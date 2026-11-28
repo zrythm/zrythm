@@ -14,6 +14,7 @@ add_subdirectory(controllers)
 add_subdirectory(operations)
 add_subdirectory(actions)
 add_subdirectory(frontends/mcp)
+add_subdirectory(frontends/scripting)
 
 target_include_directories(zrythm_frontends_gui_lib
   PUBLIC

@@ -49,6 +49,9 @@ public:
    */
   OperationEnvironment &environment () const { return environment_; }
 
+  /** The operations this dispatcher dispatches. */
+  const OperationRegistry &registry () const { return registry_; }
+
   /**
    * Runs the given typed operation against the environment.
    *

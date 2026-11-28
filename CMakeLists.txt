@@ -982,6 +982,8 @@ find_package(Qt6 6.12
     Gui
     Widgets
     Quick
+    # script engine of the scripting frontend
+    Qml
     QuickControls2
     Concurrent
     LinguistTools

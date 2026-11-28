@@ -13,3 +13,4 @@ add_subdirectory(operations)
 
 add_subdirectory(frontends/gui)
 add_subdirectory(frontends/mcp)
+add_subdirectory(frontends/scripting)
