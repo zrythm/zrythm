@@ -320,7 +320,8 @@ Zrythm makes extensive use of modern C++ features:
 - Use ranges and range-based for-loops instead of C-style for-loops
 - Use `std::span` instead of array pointers and sizes; for read-only accessors returning a collection, return `std::span<const T>` (a lightweight view) rather than `const std::vector<T>&`, so callers can't mutate the contents and the interface isn't tied to a specific container type
 - Prefer `std::string_view` over `const char *` where appropriate
-- Utilize `std::views` where possible to make code more readable, for example for filtering, transforming, or even to simply loop n times using `std::views::iota`
+- Fill a container from a range with a pipeline of `std::views::transform` and `std::views::filter` stages piped into `append_range`, so that each stage names one step; use `std::views::iota` to loop n times
+- Use the adaptors in `src/utils/views.h` as pipeline stages: `utils::views::filter_null`, `utils::views::enumerate`, `utils::views::qobject_cast_to<T>` and `utils::views::qobject_cast_and_filter<T>`
 - Use `_` as the name for unused loop variables (e.g., `for (const auto _ : std::views::iota (0, n))`)
 - Avoid implicit conversions (`int` to `float`, `double` to `float`, etc.)
 - Don't validate untrusted numeric input with `std::isfinite`/NaN checks: `ZRYTHM_EXTRA_OPTIMIZATIONS` builds compile with `-ffast-math` (implied `-ffinite-math-only`), which folds those checks away. Prefer comparisons that hold for any value (e.g. reject a range with `min >= max`)
