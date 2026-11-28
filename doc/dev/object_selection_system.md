@@ -1,5 +1,5 @@
 <!---
-SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 SPDX-License-Identifier: FSFAP
 -->
 
@@ -30,7 +30,7 @@ Zrythm uses a unified selection system that handles multiple arranger object typ
 ### Selection Feed
 Each view reports its selection model to its session, so that operations can act on what the user selected:
 - [`SelectionFeed.qml`](src/frontends/gui/qml/components/SelectionFeed.qml) joins the selection model of a view to the `selectionSource` of the session under a scope while the view exists. The timeline, the MIDI, automation and chord editors, the track list and each plugin slot list use one.
-- [`SelectionSource`](src/frontends/gui/backend/selection_source.h) answers, for a scope, with the selected objects of all its models. Each object is a UUID and a kind name. A scope returns the union of its open views.
+- [`SelectionSource`](src/frontends/gui/backend/selection_source.h) answers, for a scope, with the selected objects of its models. Each object is a UUID and a kind name. A scope keeps one selection: when one of its views selects something, the other views of the scope lose their selection. The plugin slot lists are the views that share a scope.
 - A view names its scope with a value of the `SelectionScope` enumeration, which is `Operations.SelectionScope` in QML. [operations_api.md](operations_api.md) describes how operations read a scope. The project window keeps at least one track selected, so the `track` scope answers with at least one track while the window is open.
 
 ## QML Integration

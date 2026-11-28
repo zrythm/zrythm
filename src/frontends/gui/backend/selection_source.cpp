@@ -17,6 +17,9 @@
 #include "utils/enum_utils.h"
 #include "utils/logger.h"
 #include "utils/utf8_string.h"
+#include "utils/views.h"
+
+#include <QScopedValueRollback>
 
 #include "operations/param_types.h"
 
@@ -117,16 +120,6 @@ selected_rows (const QItemSelectionModel &selection)
   return indexes;
 }
 
-/** Appends @p item to @p items unless an object with the same UUID is in it. */
-void
-append_once (std::vector<ObjectRef> &items, ObjectRef item)
-{
-  if (std::ranges::find (items, item.uuid, &ObjectRef::uuid) == items.end ())
-    {
-      items.push_back (std::move (item));
-    }
-}
-
 /** Appends to @p items the arranger objects selected at @p indexes. */
 void
 append_arranger_objects (
@@ -139,22 +132,19 @@ append_arranger_objects (
     qobject_cast<const UnifiedProxyModel *> (selection.model ());
   // addModel admits only a unified model to an arranger scope
   z_return_if_fail (unified != nullptr);
-  for (const auto &index : indexes)
-    {
-      const auto object =
-        unified->mapToSource (index)
-          .data (
-            structure::arrangement::ArrangerObjectListModel::ArrangerObjectPtrRole)
-          .value<structure::arrangement::ArrangerObject *> ();
-      if (object == nullptr)
-        {
-          continue;
-        }
-      append_once (
-        items,
-        ObjectRef{
-          registry_uuid (*object), std::string (kind_name (object->type ())) });
-    }
+  items.append_range (
+    indexes | std::views::transform ([unified] (auto &&index) {
+      return unified->mapToSource (index)
+        .data (
+          structure::arrangement::ArrangerObjectListModel::ArrangerObjectPtrRole)
+        .template value<structure::arrangement::ArrangerObject *> ();
+    })
+    | utils::views::filter_null | std::views::transform ([] (auto &&object) {
+        return ObjectRef{
+          .uuid = registry_uuid (*object),
+          .kind = std::string (kind_name (object->type ()))
+        };
+      }));
 }
 
 /**
@@ -169,15 +159,14 @@ append_uuid_rows (
   std::string_view        kind,
   std::vector<ObjectRef> &items)
 {
-  for (const auto &index : indexes)
-    {
-      const auto uuid =
-        utils::Utf8String::from_qstring (index.data (role).toString ());
-      if (!uuid.empty ())
-        {
-          append_once (items, ObjectRef{ uuid.str (), std::string (kind) });
-        }
-    }
+  items.append_range (
+    indexes | std::views::transform ([role] (auto &&index) {
+      return utils::Utf8String::from_qstring (index.data (role).toString ());
+    })
+    | std::views::filter ([] (auto &&uuid) { return !uuid.empty (); })
+    | std::views::transform ([kind] (auto &&uuid) {
+        return ObjectRef{ .uuid = uuid.str (), .kind = std::string (kind) };
+      }));
 }
 
 } // namespace
@@ -220,6 +209,35 @@ SelectionSource::addModel (SelectionScope scope, QItemSelectionModel * model)
       return candidate == model;
     });
   });
+  // the scope keeps one selection
+  QObject::connect (
+    model, &QItemSelectionModel::selectionChanged, this,
+    [this, scope_index, model] { keep_one_selection (scope_index, *model); });
+  // a model that joins with a selection clears the other models
+  keep_one_selection (scope_index, *model);
+}
+
+void
+SelectionSource::keep_one_selection (
+  std::size_t                scope_index,
+  const QItemSelectionModel &model)
+{
+  const auto &scope_models = models_[scope_index];
+  // a model acts on the selection of a scope while it is in the scope
+  if (
+    keeping_one_selection_ || !model.hasSelection ()
+    || !std::ranges::contains (scope_models, &model))
+    {
+      return;
+    }
+  const QScopedValueRollback guard (keeping_one_selection_, true);
+  for (auto * other : scope_models)
+    {
+      if (other != &model)
+        {
+          other->clearSelection ();
+        }
+    }
 }
 
 void

@@ -177,8 +177,8 @@ Scopes make that possible without giving the operations layer a view:
 
 The scopes name the views of the GUI: `timeline`, `midi_editor`,
 `automation_editor`, `chord_editor`, `audio_editor`, `track` and
-`plugin`. A scope returns the union of all its open views. A scope
-with no open view returns no items.
+`plugin`. The views of a scope keep one selection, so the scope answers
+with one selection. A scope with no open view returns no items.
 
 ## Where to Look
 

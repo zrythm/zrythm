@@ -119,14 +119,52 @@ protected:
   std::unique_ptr<SelectionSource>                      source_;
 };
 
-// A scope answers with the selection of each of its models: each object
-// once, the rows of each model top to bottom, the models in the order
-// they joined. The other scopes stay unaffected.
-TEST_F (SelectionSourceTest, AScopeUnionsTheSelectionsOfItsModels)
+// A scope answers with the selected rows of its model, top to bottom.
+// The other scopes stay unaffected.
+TEST_F (SelectionSourceTest, AScopeAnswersWithTheSelectedRowsTopToBottom)
 {
   auto * clips = add_midi_track (3);
   ASSERT_EQ (clips->rowCount (), 3);
 
+  UnifiedProxyModel view;
+  view.addSourceModel (clips);
+  QItemSelectionModel selection (&view);
+  source_->addModel (SelectionScope::MidiEditor, &selection);
+
+  // the view selects the bottom clip, then the top clip
+  selection.select (view.index (2, 0), QItemSelectionModel::Select);
+  selection.select (view.index (0, 0), QItemSelectionModel::Select);
+
+  EXPECT_EQ (
+    source_->selected_items (SelectionScope::MidiEditor),
+    (std::vector<ObjectRef>{
+      { object_uuid_at (*clips, 0), "midi_clip" },
+      { object_uuid_at (*clips, 2), "midi_clip" }
+  }));
+  EXPECT_TRUE (source_->selected_items (SelectionScope::Timeline).empty ());
+}
+
+// A removed model stops answering
+TEST_F (SelectionSourceTest, ARemovedModelNoLongerAnswers)
+{
+  auto *            clips = add_midi_track (2);
+  UnifiedProxyModel view;
+  view.addSourceModel (clips);
+  QItemSelectionModel selection (&view);
+  selection.select (view.index (0, 0), QItemSelectionModel::Select);
+  source_->addModel (SelectionScope::Timeline, &selection);
+  ASSERT_EQ (source_->selected_items (SelectionScope::Timeline).size (), 1);
+
+  source_->removeModel (SelectionScope::Timeline, &selection);
+
+  EXPECT_TRUE (source_->selected_items (SelectionScope::Timeline).empty ());
+}
+
+// A scope keeps one selection: a selection in one of its models clears
+// the other models of the scope. The other scopes are not touched.
+TEST_F (SelectionSourceTest, ASelectionInOneModelClearsTheOtherModelsOfTheScope)
+{
+  auto *            clips = add_midi_track (2);
   UnifiedProxyModel first_view;
   UnifiedProxyModel second_view;
   first_view.addSourceModel (clips);
@@ -136,44 +174,79 @@ TEST_F (SelectionSourceTest, AScopeUnionsTheSelectionsOfItsModels)
   source_->addModel (SelectionScope::MidiEditor, &first_selection);
   source_->addModel (SelectionScope::MidiEditor, &second_selection);
 
-  // the first view holds the bottom clip selected; the second view
-  // selects its clips bottom-up, the bottom clip included
-  first_selection.select (first_view.index (2, 0), QItemSelectionModel::Select);
-  second_selection.select (
-    second_view.index (2, 0), QItemSelectionModel::Select);
+  // a selection in another scope
+  UnifiedProxyModel timeline_view;
+  timeline_view.addSourceModel (clips);
+  QItemSelectionModel timeline_selection (&timeline_view);
+  source_->addModel (SelectionScope::Timeline, &timeline_selection);
+  timeline_selection.select (
+    timeline_view.index (0, 0), QItemSelectionModel::Select);
+
+  first_selection.select (first_view.index (0, 0), QItemSelectionModel::Select);
+  ASSERT_TRUE (first_selection.hasSelection ());
+
   second_selection.select (
     second_view.index (1, 0), QItemSelectionModel::Select);
-  second_selection.select (
-    second_view.index (0, 0), QItemSelectionModel::Select);
 
+  EXPECT_FALSE (first_selection.hasSelection ());
   EXPECT_EQ (
     source_->selected_items (SelectionScope::MidiEditor),
     (std::vector<ObjectRef>{
-      { object_uuid_at (*clips, 2), "midi_clip" },
-      { object_uuid_at (*clips, 0), "midi_clip" },
       { object_uuid_at (*clips, 1), "midi_clip" }
   }));
-  EXPECT_TRUE (source_->selected_items (SelectionScope::Timeline).empty ());
+  EXPECT_TRUE (timeline_selection.hasSelection ());
 }
 
-// A removed model stops answering; the other models of the scope go on
-TEST_F (SelectionSourceTest, ARemovedModelNoLongerAnswers)
+// A model that joins a scope with a selection keeps it, and the other
+// models of the scope lose their selection
+TEST_F (SelectionSourceTest, AModelThatJoinsWithASelectionClearsTheOtherModels)
 {
   auto *            clips = add_midi_track (2);
-  UnifiedProxyModel view;
-  view.addSourceModel (clips);
-  QItemSelectionModel kept (&view);
-  QItemSelectionModel removed (&view);
-  kept.select (view.index (0, 0), QItemSelectionModel::Select);
-  removed.select (view.index (1, 0), QItemSelectionModel::Select);
-  source_->addModel (SelectionScope::Timeline, &kept);
-  source_->addModel (SelectionScope::Timeline, &removed);
-  ASSERT_EQ (source_->selected_items (SelectionScope::Timeline).size (), 2);
+  UnifiedProxyModel first_view;
+  UnifiedProxyModel second_view;
+  first_view.addSourceModel (clips);
+  second_view.addSourceModel (clips);
+  QItemSelectionModel first_selection (&first_view);
+  QItemSelectionModel second_selection (&second_view);
+  source_->addModel (SelectionScope::MidiEditor, &first_selection);
+  first_selection.select (first_view.index (0, 0), QItemSelectionModel::Select);
+  ASSERT_TRUE (first_selection.hasSelection ());
 
-  source_->removeModel (SelectionScope::Timeline, &removed);
+  // the second view selects before it joins the scope
+  second_selection.select (
+    second_view.index (1, 0), QItemSelectionModel::Select);
+  source_->addModel (SelectionScope::MidiEditor, &second_selection);
 
+  EXPECT_FALSE (first_selection.hasSelection ());
   EXPECT_EQ (
-    source_->selected_items (SelectionScope::Timeline),
+    source_->selected_items (SelectionScope::MidiEditor),
+    (std::vector<ObjectRef>{
+      { object_uuid_at (*clips, 1), "midi_clip" }
+  }));
+}
+
+// A removed model no longer clears the other models of the scope
+TEST_F (SelectionSourceTest, ARemovedModelNoLongerClearsTheOtherModels)
+{
+  auto *            clips = add_midi_track (2);
+  UnifiedProxyModel first_view;
+  UnifiedProxyModel second_view;
+  first_view.addSourceModel (clips);
+  second_view.addSourceModel (clips);
+  QItemSelectionModel first_selection (&first_view);
+  QItemSelectionModel second_selection (&second_view);
+  source_->addModel (SelectionScope::MidiEditor, &first_selection);
+  source_->addModel (SelectionScope::MidiEditor, &second_selection);
+  first_selection.select (first_view.index (0, 0), QItemSelectionModel::Select);
+  ASSERT_TRUE (first_selection.hasSelection ());
+
+  source_->removeModel (SelectionScope::MidiEditor, &second_selection);
+  second_selection.select (
+    second_view.index (1, 0), QItemSelectionModel::Select);
+
+  EXPECT_TRUE (first_selection.hasSelection ());
+  EXPECT_EQ (
+    source_->selected_items (SelectionScope::MidiEditor),
     (std::vector<ObjectRef>{
       { object_uuid_at (*clips, 0), "midi_clip" }
   }));
