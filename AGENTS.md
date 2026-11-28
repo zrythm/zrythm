@@ -279,6 +279,7 @@ When editing or creating [developer documentation](doc/dev/), focus on high leve
 
 - [DESIGN.md](DESIGN.md): UI design system specification (DESIGN.md format, machine-readable tokens + rationale)
 - [debugging.md](doc/dev/debugging.md): Debugging techniques and tips
+- [operations_api.md](doc/dev/operations_api.md): The operations API (kinds, declaring an operation, reports, expected revision, session hooks, selection scopes)
 - [repo-management.md](doc/dev/repo-management.md): Repository management guidelines
 - [versioning.md](doc/dev/versioning.md): Versioning policies
 - [arranger_object_positions.md](doc/dev/arranger_object_positions.md): Position handling

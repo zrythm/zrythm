@@ -1,0 +1,194 @@
+<!---
+SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+SPDX-License-Identifier: FSFAP
+-->
+
+# The Operations API
+
+This document describes the operations library in
+[`src/operations/`](../../src/operations/). An operation is one named
+action on a session, such as `track.set_name` or `history.undo`. The
+GUI, scripts and MCP clients all call operations, so an edit from any
+of them takes the same path: the handler validates the request, pushes
+commands into the undo stack and returns a report. The frontends have
+their own documents: [scripting_frontend.md](scripting_frontend.md)
+and [mcp_server.md](mcp_server.md).
+
+The document explains the mechanisms and gives examples. It does not
+list the operations. `register_builtin_operations()` in
+`builtin_operations.cpp` shows where they are declared.
+
+## Overview
+
+```mermaid
+flowchart LR
+    GUI["GUI operators<br/>src/actions"]
+    SCRIPT["ScriptService"]
+    MCP["McpService"]
+
+    DISP["OperationDispatcher"]
+    REG["OperationRegistry"]
+    ENV["OperationEnvironment<br/>undo stack, registries, session hooks"]
+
+    GUI -->|"invoke with typed values"| DISP
+    SCRIPT -->|"dispatch by id"| DISP
+    MCP -->|"dispatch by id"| DISP
+    DISP -->|"finds the operation"| REG
+    DISP -->|"runs the handler against"| ENV
+```
+
+A session owns one registry, one environment and one dispatcher. The
+dispatcher is the entrance to both. It checks the expected revision,
+then runs the handler of the operation against the environment, and
+returns the report of the handler to the caller.
+
+## Kinds
+
+Every operation has a kind. The kind states what the operation
+touches.
+
+| Kind | Touches | Undo history | Example |
+|---|---|---|---|
+| Query | Nothing; returns data | None | `track.list` |
+| Edit | The project document | Pushes commands | `track.set_name` |
+| Control | Runtime state: engine, transport, application | Pushes no command | `transport.set_play_state`, `history.undo` |
+
+## Declaring an Operation
+
+An operation is declared once, in C++, next to its implementation,
+with `TypedOperation`. The declaration holds the kind, the id, a
+summary, one `ParamSpec` per parameter and the handler:
+
+```cpp
+TypedOperation (
+  OperationKind::Control, { "history", "undo" }, "Undo the last edit",
+  std::array<ParamSpec, 0>{},
+  [] (OperationContext &ctx) -> OperationReport { /* ... */ },
+  RevisionRequirement::Required);
+```
+
+The handler takes an `OperationContext` followed by one typed value
+per parameter, in the order of the parameter specs. The signature of
+the handler is the parameter schema. A mismatch between the parameter
+specs and the signature does not compile. A value that a parameter
+type rejects refuses the operation before the handler runs, and the
+message names the parameter.
+
+The parameter types live in `param_types.h`. Each one parses its value
+from JSON and describes its JSON schema. From the declaration the
+library derives the parameter schema, the tool definition of MCP and
+the function a script calls.
+
+An id has a group and a function. The group is one lowercase word, the
+function is lowercase snake_case, and so is every parameter name. The
+registry ignores an operation that breaks a rule and says so in the
+log.
+
+## What the Handler Receives
+
+The `OperationContext` is the only way a handler reaches the session.
+It gives the handler the environment and collects what the handler
+does:
+
+- `push_command` puts an undo command on the stack and records its
+  text for the report.
+- `undo_last` and `redo_next` move the history one step.
+- `note_affected` records an object the operation changed.
+- `applied` and `refused` build the report.
+
+The dispatcher merges what the context collected into the report: the
+texts of the commands the stack accepted and the affected objects. A
+command the stack refused turns the report into an error report.
+
+## Reports
+
+Every call returns an `OperationReport`.
+
+| Field | Content |
+|---|---|
+| `status` | `applied`, `refused` or `error` |
+| `message` | The refusal reason or the error; empty when applied |
+| `refusal_kind` | Why the operation refused, for example `invalid_parameter`, `missing_revision`, `unavailable` |
+| `result` | The payload of a query, as JSON |
+| `command_texts` | The texts of the commands the stack accepted, in order |
+| `affected_objects` | The changed objects, each as a UUID and a kind name |
+| `revision_before`, `revision_after` | The project revision before and after the call |
+
+A refusal is a normal outcome. The operation validated its input or
+the state of the session, changed nothing, and says why. An error
+report means that the operation could not run or ran only partly.
+`command_texts` then lists what ran, and the caller must not assume
+that a retry is safe.
+
+`report_to_json` renders the report as JSON. The MCP frontend and the
+scripting frontend return that object to their callers.
+
+## The Expected Revision
+
+Two callers that edit the same session can overwrite each other. One
+reads the state, another edits, and the first edits from what it read
+before. The expected revision prevents that. The undo stack numbers
+the entries of its journal, and the report of every call carries the
+current number in `revision_before` and `revision_after`.
+
+An operation that requires the revision refuses a dispatch without
+one, with `missing_revision`. It refuses a dispatch with a number
+other than the current one, with `stale_revision`. Which operations
+require it:
+
+- Every Edit.
+- A Control operation declared with `RevisionRequirement::Required`.
+  `history.undo` and `history.redo` require it because they act on the
+  history the caller last saw.
+- No Query.
+
+A refused caller reads `revision_after`, re-reads the state it needs,
+and calls again with that revision.
+
+## The Environment and the Session
+
+`OperationEnvironment` holds what every session has: the undo stack,
+the object registries, the track collection, the track factory and the
+transport. `SessionHooks` holds what a session may lack, as callables:
+
+- The queries that tell whether a send or a port connection is
+  allowed.
+- The selection provider, which returns the selected objects of a
+  scope.
+- The status message sink, which shows a message to the user.
+
+An operation that needs a hook the session did not provide refuses
+with `unavailable`. A unit test that sets no status message sink can
+call every operation and gets that refusal from `app.notify`.
+
+## Selection as Input
+
+The selection is a state of the GUI. An operation must still be able
+to act on what the user selected, for example when a script calls it.
+Scopes make that possible without giving the operations layer a view:
+
+- The GUI reports, for each scope, what its views hold selected, as
+  plain references: a UUID and a kind name per object.
+- `selection.get` is a Query with a `scope` parameter. It returns the
+  selection of that scope.
+- A handler that needs the selection declares a parameter of type
+  `SelectionRef<Scope>`. The caller passes no value for it. It
+  resolves to the selection of its scope when the operation runs.
+
+The scopes name the views of the GUI: `timeline`, `midi_editor`,
+`automation_editor`, `chord_editor`, `audio_editor`, `track` and
+`plugin`. A scope returns the union of all its open views. A scope
+with no open view returns no items.
+
+## Where to Look
+
+| File | Content |
+|---|---|
+| `operation.h` | Kinds, ids, reports, parameter specs, the naming rules |
+| `typed_operation.h` | The declaration of an operation, the tool definition |
+| `param_types.h` | The parameter types |
+| `operation_registry.h` | Registration, dispatch by id |
+| `operation_dispatcher.h` | The QObject that wraps a registry and an environment |
+| `operation_context.h` | What a handler receives |
+| `operation_environment.h` | The environment, the session hooks, the selection scopes |
+| `builtin_operations.h` | `register_builtin_operations()` |
