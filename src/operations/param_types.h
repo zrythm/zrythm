@@ -7,10 +7,12 @@
 #include <concepts>
 #include <cstdint>
 #include <expected>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "dsp/parameter.h"
 #include "dsp/port.h"
@@ -928,6 +930,156 @@ private:
   }
   structure::tracks::Track * track_;
   std::string                uuid_;
+};
+
+/**
+ * A required parameter naming a selection scope by its wire name, for
+ * example "midi_editor".
+ */
+class SelectionScopeParam
+{
+public:
+  using ValueType = SelectionScope;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    auto names = nlohmann::json::array ();
+    for (const auto scope : kSelectionScopes)
+      {
+        names.push_back (std::string (to_string (scope)));
+      }
+    return {
+      { "type", "string"          },
+      { "enum", std::move (names) },
+    };
+  }
+
+  static std::expected<SelectionScopeParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    std::string allowed_names;
+    for (const auto scope : kSelectionScopes)
+      {
+        if (!allowed_names.empty ())
+          {
+            allowed_names += ", ";
+          }
+        allowed_names += to_string (scope);
+      }
+    if (!value.is_string ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            fmt::format (
+              "expected a scope (one of: {}), got {}", allowed_names,
+              value.dump ()) });
+      }
+    const auto scope = selection_scope_from_string (value.get<std::string> ());
+    if (!scope.has_value ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            fmt::format (
+              "'{}' is not one of: {}", value.get<std::string> (),
+              allowed_names) });
+      }
+    return SelectionScopeParam{ *scope };
+  }
+
+  /** Rejects scope values that are not part of the enumeration. */
+  static std::expected<SelectionScopeParam, Refusal>
+  from_value (SelectionScope scope)
+  {
+    if (magic_enum::enum_contains (scope))
+      {
+        return SelectionScopeParam{ scope };
+      }
+    return std::unexpected (
+      Refusal{
+        utils::RefusalKind::InvalidParameter,
+        "not one of this enumeration's values" });
+  }
+
+  SelectionScope value () const { return scope_; }
+
+private:
+  explicit SelectionScopeParam (SelectionScope scope) : scope_ (scope) { }
+  SelectionScope scope_;
+};
+
+/**
+ * A parameter that resolves to the selection of @p Scope when the
+ * operation runs.
+ *
+ * The caller supplies no value; any other value is refused. The
+ * session's selection provider answers, and a session without one
+ * refuses with Unavailable.
+ */
+template <SelectionScope Scope> class SelectionRef
+{
+public:
+  using ValueType = std::vector<ObjectRef>;
+
+  static constexpr bool is_required () { return false; }
+
+  static nlohmann::json describe ()
+  {
+    return {
+      { "type", "null" },
+    };
+  }
+
+  static std::expected<SelectionRef, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &env)
+  {
+    if (!value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            fmt::format (
+              "this parameter takes no value: the operation uses the current "
+              "{} selection",
+              to_string (Scope)) });
+      }
+    auto items = env.selected_items (Scope);
+    if (!items.has_value ())
+      {
+        return std::unexpected (
+          Refusal{ items.error ().kind, items.error ().text.str () });
+      }
+    return SelectionRef{ std::move (*items) };
+  }
+
+  /**
+   * Takes the selected objects as they are: a caller that holds the
+   * selection passes it directly.
+   */
+  static std::expected<SelectionRef, Refusal>
+  from_value (std::vector<ObjectRef> items)
+  {
+    return SelectionRef{ std::move (items) };
+  }
+
+  /** The selected objects, in view order. */
+  std::span<const ObjectRef> items () const { return items_; }
+
+private:
+  explicit SelectionRef (std::vector<ObjectRef> items)
+      : items_ (std::move (items))
+  {
+  }
+  std::vector<ObjectRef> items_;
 };
 
 } // namespace zrythm::operations

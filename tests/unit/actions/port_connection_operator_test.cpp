@@ -111,11 +111,12 @@ protected:
       *project_->tracklist ()->channelSendRouting (),
       *project_->tracklist ()->singletonTracks (),
       *project_->port_connections_manager_, project_->getTransport (),
-      operations::SendConnectivityQuery{},
-      [this] (const dsp::Port &src, const dsp::Port &dest) {
-        return structure::project::ProjectGraphBuilder::
-          port_wiring_refusal_reason (*project_, src, dest);
-      });
+      operations::SessionHooks{
+        .port_connectivity_query =
+          [this] (const dsp::Port &src, const dsp::Port &dest) {
+            return structure::project::ProjectGraphBuilder::
+              port_wiring_refusal_reason (*project_, src, dest);
+          } });
     dispatcher_ = std::make_unique<operations::OperationDispatcher> (
       operation_registry_, *environment_);
     operator_ = std::make_unique<PortConnectionOperator> (*dispatcher_);

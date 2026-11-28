@@ -344,4 +344,83 @@ TEST_F (ParamTypesTest, TrackParamRefusesUuidNotInCollection)
     parsed.error ().reason.find ("no track with UUID"), std::string::npos);
 }
 
+TEST_F (ParamTypesTest, SelectionScopeParamAcceptsTheWireNames)
+{
+  for (const auto scope : kSelectionScopes)
+    {
+      const auto parsed = SelectionScopeParam::parse (
+        nlohmann::json (to_string (scope)), environment_);
+      ASSERT_TRUE (parsed.has_value ()) << to_string (scope);
+      EXPECT_EQ (parsed->value (), scope);
+    }
+
+  const auto numeric =
+    SelectionScopeParam::parse (nlohmann::json (1), environment_);
+  ASSERT_FALSE (numeric.has_value ());
+  EXPECT_EQ (numeric.error ().kind, utils::RefusalKind::InvalidParameter);
+
+  const auto missing =
+    SelectionScopeParam::parse (nlohmann::json{}, environment_);
+  ASSERT_FALSE (missing.has_value ());
+  EXPECT_EQ (missing.error ().kind, utils::RefusalKind::MissingParameter);
+
+  EXPECT_TRUE (SelectionScopeParam::is_required ());
+  const auto schema = SelectionScopeParam::describe ();
+  EXPECT_EQ (schema.at ("type").get<std::string> (), "string");
+  EXPECT_EQ (schema.at ("enum").size (), kSelectionScopes.size ());
+}
+
+TEST_F (ParamTypesTest, SelectionScopeRoundTripsThroughItsWireName)
+{
+  for (const auto scope : kSelectionScopes)
+    {
+      const auto parsed = selection_scope_from_string (to_string (scope));
+      ASSERT_TRUE (parsed.has_value ());
+      EXPECT_EQ (*parsed, scope);
+    }
+  EXPECT_FALSE (selection_scope_from_string ("MidiEditor").has_value ());
+}
+
+TEST_F (ParamTypesTest, SelectionRefTakesNoValue)
+{
+  using Ref = SelectionRef<SelectionScope::Timeline>;
+
+  // a value is refused: the parameter takes its objects from the session
+  const auto valued = Ref::parse (nlohmann::json ("a-uuid"), environment_);
+  ASSERT_FALSE (valued.has_value ());
+  EXPECT_EQ (valued.error ().kind, utils::RefusalKind::InvalidParameter);
+
+  // this environment has no views, so it holds no selection
+  const auto absent = Ref::parse (nlohmann::json{}, environment_);
+  ASSERT_FALSE (absent.has_value ());
+  EXPECT_EQ (absent.error ().kind, utils::RefusalKind::Unavailable);
+
+  EXPECT_FALSE (Ref::is_required ());
+  EXPECT_EQ (Ref::describe ().at ("type").get<std::string> (), "null");
+
+  // a caller that holds the selection passes it directly
+  const auto direct = Ref::from_value (
+    std::vector<ObjectRef>{
+      { "a", "track" }
+  });
+  ASSERT_TRUE (direct.has_value ());
+  ASSERT_EQ (direct->items ().size (), 1);
+  EXPECT_EQ (direct->items ().front ().uuid, "a");
+}
+
+TEST_F (ParamTypesTest, SelectionScopeParamRejectsAValueOutsideTheEnumeration)
+{
+  const auto outside = static_cast<SelectionScope> (kSelectionScopes.size ());
+  const auto rejected = SelectionScopeParam::from_value (outside);
+  ASSERT_FALSE (rejected.has_value ());
+  EXPECT_EQ (rejected.error ().kind, utils::RefusalKind::InvalidParameter);
+
+  for (const auto scope : kSelectionScopes)
+    {
+      const auto accepted = SelectionScopeParam::from_value (scope);
+      ASSERT_TRUE (accepted.has_value ());
+      EXPECT_EQ (accepted->value (), scope);
+    }
+}
+
 } // namespace zrythm::operations

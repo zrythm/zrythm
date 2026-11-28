@@ -23,6 +23,7 @@
 #include "structure/tracks/tracklist.h"
 #include "undo/undo_stack.h"
 #include "utils/composite_object_registry.h"
+#include "utils/logger.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 #include "utils/utf8_string.h"
@@ -123,7 +124,15 @@ protected:
     environment_ = std::make_unique<OperationEnvironment> (
       composite_registry_, registry_, *undo_stack_, *track_collection_,
       *track_factory_, *track_routing_, *channel_send_routing_,
-      *singleton_tracks_, *port_connections_manager_, transport_.get ());
+      *singleton_tracks_, *port_connections_manager_, transport_.get (),
+      SessionHooks{
+        .selection_provider =
+          [this] (SelectionScope scope) { return selected (scope); },
+        .status_message_sink =
+          [this] (const utils::Utf8String &message) {
+            notified_messages_.push_back (message);
+          },
+      });
 
     register_builtin_operations (operation_registry_);
   }
@@ -186,8 +195,29 @@ protected:
   }
 
   /**
-   * Dispatches @p id. An Edit whose options carry no expected revision
-   * gets the current one.
+   * The selection of @p scope as the session's views report it. A test
+   * fills it.
+   */
+  std::vector<ObjectRef> &selected (SelectionScope scope)
+  {
+    return selection_[static_cast<std::size_t> (scope)];
+  }
+
+  /**
+   * Replaces the environment with one that has no views and no way to
+   * show messages.
+   */
+  void use_environment_without_session_hooks ()
+  {
+    environment_ = std::make_unique<OperationEnvironment> (
+      composite_registry_, registry_, *undo_stack_, *track_collection_,
+      *track_factory_, *track_routing_, *channel_send_routing_,
+      *singleton_tracks_, *port_connections_manager_, transport_.get ());
+  }
+
+  /**
+   * Dispatches @p id. An operation that requires an expected revision
+   * gets the current one when @p options carries none.
    */
   OperationReport dispatch (
     OperationId            id,
@@ -197,7 +227,7 @@ protected:
     const auto * op = operation_registry_.find (id);
     if (
       !options.expected_revision.has_value () && op != nullptr
-      && op->kind () == OperationKind::Edit)
+      && op->requires_expected_revision ())
       {
         auto with_revision = options;
         with_revision.expected_revision = undo_stack_->revision ();
@@ -230,6 +260,8 @@ protected:
   OperationRegistry                     operation_registry_;
   std::vector<utils::UuidReference>     port_refs_;
   std::vector<utils::UuidReference>     parameter_refs_;
+  std::array<std::vector<ObjectRef>, kSelectionScopes.size ()> selection_;
+  std::vector<utils::Utf8String> notified_messages_;
 
   /**
    * The fixture's undo stack drops engine requests from this request
@@ -270,6 +302,11 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "port",      "set_connection_enabled"    },
     { "parameter", "set_value"                 },
     { "parameter", "set_value_live"            },
+    { "history",   "undo"                      },
+    { "history",   "redo"                      },
+    { "app",       "log"                       },
+    { "app",       "notify"                    },
+    { "selection", "get"                       },
   };
   for (const auto &id : expected)
     {
@@ -493,7 +530,7 @@ TEST_F (OperationsTest, OperationsExposeTheirParameterNames)
             return std::string (name);
           })
         | std::ranges::to<std::vector> ();
-      if (op.kind () == OperationKind::Edit)
+      if (op.requires_expected_revision ())
         {
           names.push_back ("expected_revision");
         }
@@ -564,7 +601,7 @@ TEST_F (OperationsTest, ToolDefinitionsMatchTheirOperationKind)
         {
           EXPECT_EQ (annotations, def.end ()) << op.id ().to_string ();
         }
-      if (op.kind () == OperationKind::Edit)
+      if (op.requires_expected_revision ())
         {
           ASSERT_NE (
             expected_revision, def.at ("inputSchema").at ("properties").end ())
@@ -1272,14 +1309,16 @@ TEST_F (OperationsTest, TrackSetSendTargetTrackPassesQueryRefusalThrough)
     composite_registry_, registry_, *undo_stack_, *track_collection_,
     *track_factory_, *track_routing_, *channel_send_routing_,
     *singleton_tracks_, *port_connections_manager_, transport_.get (),
-    [] (const structure::tracks::ChannelSend &, const dsp::Port &) {
-      return std::optional<utils::RefusalReason>{
-        utils::RefusalReason{
-                             utils::RefusalKind::CyclicRoute,
-                             utils::Utf8String::from_utf8_encoded_string (
-            "the send cannot be wired to this destination") }
-      };
-    });
+    SessionHooks{
+      .send_connectivity_query =
+        [] (const structure::tracks::ChannelSend &, const dsp::Port &) {
+          return std::optional<utils::RefusalReason>{
+            utils::RefusalReason{
+                                 utils::RefusalKind::CyclicRoute,
+                                 utils::Utf8String::from_utf8_encoded_string (
+                "the send cannot be wired to this destination") }
+          };
+        } });
 
   const auto undo_count_before = undo_stack_->count ();
   auto       report = dispatch (
@@ -1870,6 +1909,421 @@ TEST_F (OperationsTest, EditRefusesExpectedRevisionFromBeforeAnUndo)
 }
 
 // ============================================================================
+// history.undo / history.redo
+// ============================================================================
+
+TEST_F (OperationsTest, HistoryUndoAndRedoMoveTheHistory)
+{
+  auto * track = add_audio_track_directly ();
+  track->setName ("Original");
+  ASSERT_TRUE (
+    dispatch (
+      OperationId{
+        "track", "set_name"
+  },
+      { { "track", uuid_of (*track) }, { "new_name", "Intro" } })
+      .applied ());
+
+  // the fixture's dispatch helper passes the current revision
+  auto undone = dispatch ({ "history", "undo" });
+  ASSERT_TRUE (undone.applied ()) << undone.message;
+  EXPECT_EQ (track->name (), QString ("Original"));
+  EXPECT_EQ (undo_stack_->index (), 0);
+  EXPECT_EQ (undone.result.at ("undone").get<std::string> (), "Rename Track");
+  EXPECT_GT (undone.revision_after, undone.revision_before);
+  // the step pushes no command of its own
+  EXPECT_TRUE (undone.command_texts.empty ());
+
+  auto redone = dispatch ({ "history", "redo" });
+  ASSERT_TRUE (redone.applied ()) << redone.message;
+  EXPECT_EQ (track->name (), QString ("Intro"));
+  EXPECT_EQ (redone.result.at ("redone").get<std::string> (), "Rename Track");
+  EXPECT_GT (redone.revision_after, redone.revision_before);
+  EXPECT_EQ (undo_stack_->index (), 1);
+}
+
+TEST_F (OperationsTest, HistoryStepsRefuseAnEmptyDirection)
+{
+  const auto nothing_to_undo = dispatch ({ "history", "undo" });
+  ASSERT_TRUE (nothing_to_undo.refused ());
+  EXPECT_EQ (nothing_to_undo.refusal_kind, utils::RefusalKind::InvalidState);
+
+  ASSERT_TRUE (
+    dispatch (
+      OperationId{
+        "track", "add"
+  },
+      { { "type", "Audio" } })
+      .applied ());
+  const auto nothing_to_redo = dispatch ({ "history", "redo" });
+  ASSERT_TRUE (nothing_to_redo.refused ());
+  EXPECT_EQ (nothing_to_redo.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_EQ (undo_stack_->index (), 1);
+}
+
+// A caller that did not see the latest edits must not move the history
+TEST_F (OperationsTest, HistoryStepsRequireTheExpectedRevision)
+{
+  auto * track = add_audio_track_directly ();
+  track->setName ("Original");
+  const auto edit = dispatch (
+    OperationId{
+      "track", "set_name"
+  },
+    { { "track", uuid_of (*track) }, { "new_name", "Intro" } });
+  ASSERT_TRUE (edit.applied ()) << edit.message;
+
+  // without a revision the registry refuses before anything moves
+  const auto missing =
+    operation_registry_.dispatch ({ "history", "undo" }, {}, *environment_);
+  ASSERT_TRUE (missing.refused ());
+  EXPECT_EQ (missing.refusal_kind, utils::RefusalKind::MissingRevision);
+
+  // the revision from before the edit is stale
+  const auto stale = dispatch (
+    { "history", "undo" }, nlohmann::json::object (),
+    DispatchOptions{ .expected_revision = edit.revision_before });
+  ASSERT_TRUE (stale.refused ());
+  EXPECT_EQ (stale.refusal_kind, utils::RefusalKind::StaleRevision);
+  EXPECT_EQ (stale.revision_before, edit.revision_after);
+  EXPECT_EQ (track->name (), QString ("Intro"));
+  EXPECT_EQ (undo_stack_->index (), 1);
+}
+
+TEST_F (OperationsTest, HistoryStepsRefuseWhenTheEngineRefuses)
+{
+  const auto count_before = track_collection_->track_count ();
+  ASSERT_TRUE (
+    dispatch (
+      OperationId{
+        "track", "add"
+  },
+      { { "type", "Audio" } })
+      .applied ());
+  ASSERT_EQ (undo_stack_->index (), 1);
+
+  // the stack drops the engine request of the undo
+  drop_push_requests_from_ = engine_request_count_ + 1;
+  const auto report = dispatch ({ "history", "undo" });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+  EXPECT_NE (report.message.find ("engine refused"), std::string::npos);
+  EXPECT_EQ (undo_stack_->index (), 1);
+  EXPECT_EQ (track_collection_->track_count (), count_before + 1);
+  EXPECT_EQ (report.revision_after, report.revision_before);
+
+  // the same step runs once the engine cooperates again
+  drop_push_requests_from_ = 0;
+  EXPECT_TRUE (dispatch ({ "history", "undo" }).applied ());
+  EXPECT_EQ (track_collection_->track_count (), count_before);
+}
+
+// A macro groups the pushes of one edit, so a step waits for it to close
+TEST_F (OperationsTest, HistoryStepsRefuseWhileAMacroIsOpen)
+{
+  ASSERT_TRUE (
+    dispatch (
+      OperationId{
+        "track", "add"
+  },
+      { { "type", "Audio" } })
+      .applied ());
+  ASSERT_EQ (undo_stack_->index (), 1);
+
+  undo_stack_->beginMacro ("Open");
+  const auto open_macro_report = dispatch ({ "history", "undo" });
+  undo_stack_->endMacro ();
+  ASSERT_TRUE (open_macro_report.refused ());
+  EXPECT_EQ (open_macro_report.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_NE (open_macro_report.message.find ("macro"), std::string::npos);
+  EXPECT_EQ (undo_stack_->index (), 1);
+  EXPECT_EQ (
+    open_macro_report.revision_after, open_macro_report.revision_before);
+
+  // the step runs once the macro closed
+  EXPECT_TRUE (dispatch ({ "history", "undo" }).applied ());
+  EXPECT_EQ (undo_stack_->index (), 0);
+}
+
+TEST_F (OperationsTest, ToolsOfOperationsThatRequireARevisionListIt)
+{
+  for (
+    const OperationId id : {
+      OperationId{ "history", "undo" },
+      OperationId{ "history", "redo" }
+  })
+    {
+      const auto * op = operation_registry_.find (id);
+      ASSERT_NE (op, nullptr);
+      // the steps push no command, and still need the revision
+      EXPECT_EQ (op->kind (), OperationKind::Control);
+      EXPECT_TRUE (op->requires_expected_revision ());
+      const auto required =
+        op->tool_definition ("tool")
+          .at ("inputSchema")
+          .at ("required")
+          .get<std::vector<std::string>> ();
+      EXPECT_NE (
+        std::ranges::find (required, "expected_revision"), required.end ());
+    }
+
+  // an operation that leaves the history alone keeps the rule of its kind
+  EXPECT_FALSE (
+    operation_registry_.find ({ "transport", "set_play_state" })
+      ->requires_expected_revision ());
+}
+
+// ============================================================================
+// app.log / app.notify
+// ============================================================================
+
+TEST_F (OperationsTest, AppLogWritesTheMessageToTheLog)
+{
+  utils::init_test_logging ();
+
+  const auto report = dispatch (
+    OperationId{
+      "app", "log"
+  },
+    { { "message", "Hello from a script" } });
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_TRUE (report.command_texts.empty ());
+  EXPECT_EQ (report.revision_after, report.revision_before);
+  const auto entries = utils::get_last_log_entries (20);
+  EXPECT_TRUE (
+    std::ranges::any_of (
+      entries,
+      [] (const utils::Utf8String &entry) {
+        return entry.view ().find ("[app.log] Hello from a script")
+               != std::string_view::npos;
+      }))
+    << "the message is not in the last log entries";
+}
+
+// Every line of a message carries the prefix: a line without it would
+// read as an entry of the application itself
+TEST_F (OperationsTest, AppLogPrefixesEveryLineOfAMessage)
+{
+  utils::init_test_logging ();
+
+  const auto report = dispatch (
+    OperationId{
+      "app", "log"
+  },
+    { { "message", "first line\nsecond line" } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+
+  const auto entries = utils::get_last_log_entries (40);
+  const auto mentioning_second_line =
+    entries | std::views::filter ([] (const utils::Utf8String &entry) {
+      return entry.view ().find ("second line") != std::string_view::npos;
+    })
+    | std::ranges::to<std::vector> ();
+  ASSERT_FALSE (mentioning_second_line.empty ());
+  for (const auto &entry : mentioning_second_line)
+    {
+      EXPECT_NE (
+        entry.view ().find ("[app.log] second line"), std::string_view::npos);
+    }
+}
+
+TEST_F (OperationsTest, AppNotifyShowsTheMessageToTheUser)
+{
+  const auto report = dispatch (
+    OperationId{
+      "app", "notify"
+  },
+    { { "message", "Track renamed" } });
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_EQ (notified_messages_.size (), 1);
+  EXPECT_EQ (notified_messages_.front ().view (), "Track renamed");
+  EXPECT_EQ (report.revision_after, report.revision_before);
+}
+
+TEST_F (OperationsTest, AppMessagesRefuseAMissingOrOversizedMessage)
+{
+  for (
+    const OperationId id : {
+      OperationId{ "app", "log"    },
+      OperationId{ "app", "notify" }
+  })
+    {
+      const auto missing = dispatch (id);
+      ASSERT_TRUE (missing.refused ());
+      EXPECT_EQ (missing.refusal_kind, utils::RefusalKind::MissingParameter);
+
+      const auto oversized = dispatch (
+        id,
+        {
+          { "message", std::string (5000, 'x') }
+      });
+      ASSERT_TRUE (oversized.refused ());
+      EXPECT_EQ (oversized.refusal_kind, utils::RefusalKind::OutOfRange);
+    }
+  EXPECT_TRUE (notified_messages_.empty ());
+}
+
+TEST_F (OperationsTest, AppNotifyRefusesInASessionThatCannotShowMessages)
+{
+  use_environment_without_session_hooks ();
+
+  const auto report = dispatch (
+    OperationId{
+      "app", "notify"
+  },
+    { { "message", "Hello" } });
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+}
+
+// ============================================================================
+// selection.get / SelectionRef
+// ============================================================================
+
+TEST_F (OperationsTest, SelectionGetReturnsTheItemsOfTheScope)
+{
+  selected (SelectionScope::MidiEditor).push_back ({ "uuid-1", "midi_note" });
+  selected (SelectionScope::Track).push_back ({ "uuid-2", "track" });
+
+  const auto report = dispatch (
+    OperationId{
+      "selection", "get"
+  },
+    { { "scope", "midi_editor" } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto &items = report.result.at ("items");
+  ASSERT_EQ (items.size (), 1);
+  EXPECT_EQ (items.at (0).at ("uuid").get<std::string> (), "uuid-1");
+  EXPECT_EQ (items.at (0).at ("kind").get<std::string> (), "midi_note");
+  EXPECT_EQ (report.revision_after, report.revision_before);
+
+  // a scope with no selected object returns an empty list
+  const auto empty = dispatch (
+    OperationId{
+      "selection", "get"
+  },
+    { { "scope", "timeline" } });
+  ASSERT_TRUE (empty.applied ());
+  EXPECT_TRUE (empty.result.at ("items").empty ());
+}
+
+TEST_F (OperationsTest, SelectionGetRefusesAMissingOrUnknownScope)
+{
+  const auto missing = dispatch ({ "selection", "get" });
+  ASSERT_TRUE (missing.refused ());
+  EXPECT_EQ (missing.refusal_kind, utils::RefusalKind::MissingParameter);
+
+  const auto unknown = dispatch (
+    OperationId{
+      "selection", "get"
+  },
+    { { "scope", "piano_roll" } });
+  ASSERT_TRUE (unknown.refused ());
+  EXPECT_EQ (unknown.refusal_kind, utils::RefusalKind::InvalidParameter);
+  // the reason names the scopes that exist
+  EXPECT_NE (unknown.message.find ("midi_editor"), std::string::npos);
+}
+
+TEST_F (OperationsTest, SelectionGetRefusesInASessionWithoutViews)
+{
+  use_environment_without_session_hooks ();
+
+  const auto report = dispatch (
+    OperationId{
+      "selection", "get"
+  },
+    { { "scope", "timeline" } });
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+}
+
+TEST_F (OperationsTest, SelectionScopeSchemaListsTheWireNames)
+{
+  const auto schema =
+    operation_registry_.find ({ "selection", "get" })
+      ->tool_definition ("selection_get")
+      .at ("inputSchema")
+      .at ("properties")
+      .at ("scope");
+  EXPECT_EQ (schema.at ("type").get<std::string> (), "string");
+  EXPECT_EQ (
+    schema.at ("enum").get<std::vector<std::string>> (),
+    (std::vector<std::string>{
+      "timeline", "midi_editor", "automation_editor", "chord_editor",
+      "audio_editor", "track", "plugin" }));
+}
+
+TEST_F (OperationsTest, SelectionRefResolvesItsScopeWhenTheOperationRuns)
+{
+  // a query that returns the UUIDs of the timeline selection it receives
+  const auto echo_selection = TypedOperation (
+    OperationKind::Query, OperationId{ "test", "echo_selection" },
+    "Return the selected timeline objects",
+    std::array<ParamSpec, 1>{
+      { { "objects", "The selected timeline objects" } } },
+    [] (OperationContext &ctx, SelectionRef<SelectionScope::Timeline> objects)
+      -> OperationReport {
+      auto uuids = nlohmann::json::array ();
+      for (const auto &item : objects.items ())
+        {
+          uuids.push_back (item.uuid);
+        }
+      return ctx.applied (
+        nlohmann::json{
+          { "uuids", std::move (uuids) }
+      });
+    });
+  operation_registry_.register_operation (Operation (echo_selection));
+  selected (SelectionScope::Timeline) = {
+    { "uuid-a", "midi_clip" },
+    { "uuid-b", "marker"    }
+  };
+  selected (SelectionScope::Track) = {
+    { "uuid-c", "track" }
+  };
+  const OperationId              id{ "test", "echo_selection" };
+  const std::vector<std::string> timeline_uuids{ "uuid-a", "uuid-b" };
+
+  // an absent argument resolves to the selection of the declared scope
+  auto report = dispatch (id);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (
+    report.result.at ("uuids").get<std::vector<std::string>> (), timeline_uuids);
+
+  // a value is refused: the parameter takes its objects from the session
+  report = dispatch (
+    id,
+    {
+      { "objects", "uuid-c" }
+  });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  // an in-process caller passes the selection it holds
+  operations::OperationDispatcher dispatcher (
+    operation_registry_, *environment_);
+  const auto direct = dispatcher.invoke (
+    echo_selection,
+    std::vector<ObjectRef>{
+      { "uuid-z", "marker" }
+  });
+  ASSERT_TRUE (direct.applied ());
+  EXPECT_EQ (
+    direct.result.at ("uuids").get<std::vector<std::string>> (),
+    (std::vector<std::string>{ "uuid-z" }));
+
+  // a session without views cannot resolve the scope
+  use_environment_without_session_hooks ();
+  report = dispatch (id);
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+}
+
+// ============================================================================
 // Transactions over dispatched edits
 // ============================================================================
 
@@ -2124,14 +2578,15 @@ TEST_F (OperationsTest, PortConnectRefusesWhenGraphRejects)
     composite_registry_, registry_, *undo_stack_, *track_collection_,
     *track_factory_, *track_routing_, *channel_send_routing_,
     *singleton_tracks_, *port_connections_manager_, transport_.get (),
-    SendConnectivityQuery{}, [] (const dsp::Port &, const dsp::Port &) {
-      return std::optional<utils::RefusalReason>{
-        utils::RefusalReason{
-                             utils::RefusalKind::CyclicRoute,
-                             utils::Utf8String::from_utf8_encoded_string (
-            "the wiring would close a signal loop") }
-      };
-    });
+    SessionHooks{
+      .port_connectivity_query = [] (const dsp::Port &, const dsp::Port &) {
+        return std::optional<utils::RefusalReason>{
+          utils::RefusalReason{
+                               utils::RefusalKind::CyclicRoute,
+                               utils::Utf8String::from_utf8_encoded_string (
+              "the wiring would close a signal loop") }
+        };
+      } });
 
   auto report = dispatch (
     OperationId{

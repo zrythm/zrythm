@@ -320,11 +320,11 @@ TEST_F (UndoStackTest, UndoRedoIgnoredWhileMacroPending)
   undo_stack_->beginMacro (QStringLiteral ("Pending"));
 
   // Undo/redo during an unrealized macro must not touch the stack
-  undo_stack_->undo ();
+  EXPECT_FALSE (undo_stack_->undo ());
   EXPECT_TRUE (flag);
   // canUndo is false while any macro is open, including a pending one
   EXPECT_FALSE (undo_stack_->canUndo ());
-  undo_stack_->redo ();
+  EXPECT_FALSE (undo_stack_->redo ());
   EXPECT_TRUE (flag);
   EXPECT_FALSE (undo_stack_->canRedo ());
 
@@ -345,16 +345,16 @@ TEST_F (UndoStackTest, UndoRedoIgnoredWhileMacroRealized)
   ASSERT_TRUE (undo_stack_->macroActive ());
 
   // Undo/redo must remain blocked until the macro is closed
-  undo_stack_->undo ();
+  EXPECT_FALSE (undo_stack_->undo ());
   EXPECT_TRUE (flag);
-  undo_stack_->redo ();
+  EXPECT_FALSE (undo_stack_->redo ());
   EXPECT_TRUE (flag);
 
   undo_stack_->endMacro ();
 
   // Macro is closed - undo works again and reverts the whole macro
   ASSERT_TRUE (undo_stack_->canUndo ());
-  undo_stack_->undo ();
+  EXPECT_TRUE (undo_stack_->undo ());
   EXPECT_FALSE (flag);
 }
 
@@ -430,12 +430,43 @@ TEST_F (UndoStackTest, SetIndexClampsOutOfRangeValues)
 TEST_F (UndoStackTest, UndoRedoOnEmptyStackIsIgnored)
 {
   // must warn and return instead of dereferencing a null command
-  undo_stack_->undo ();
-  undo_stack_->redo ();
+  EXPECT_FALSE (undo_stack_->undo ());
+  EXPECT_FALSE (undo_stack_->redo ());
 
   EXPECT_EQ (undo_stack_->index (), 0);
   EXPECT_FALSE (undo_stack_->canUndo ());
   EXPECT_FALSE (undo_stack_->canRedo ());
+}
+
+// undo() and redo() report whether the step ran, so a caller that
+// needs the step can tell a refusal from a move
+TEST_F (UndoStackTest, UndoAndRedoReportWhetherTheStepRan)
+{
+  bool flag = false;
+  undo_stack_->push (
+    std::make_unique<ToggleCommand> (flag, QStringLiteral ("Cmd")));
+
+  EXPECT_TRUE (undo_stack_->undo ());
+  EXPECT_FALSE (flag);
+  EXPECT_TRUE (undo_stack_->redo ());
+  EXPECT_TRUE (flag);
+
+  // nothing to redo
+  EXPECT_FALSE (undo_stack_->redo ());
+
+  // an engine that drops the request leaves the step undone
+  bool            drop = false;
+  undo::UndoStack stack ([&drop] (auto &&callback, bool) {
+    if (!drop)
+      callback ();
+  });
+  stack.push (std::make_unique<PausingToggleCommand> (flag));
+  drop = true;
+  EXPECT_FALSE (stack.undo ());
+  EXPECT_TRUE (flag);
+  drop = false;
+  EXPECT_TRUE (stack.undo ());
+  EXPECT_FALSE (flag);
 }
 
 // A push from inside a command's redo() (a UI control reacting to a value

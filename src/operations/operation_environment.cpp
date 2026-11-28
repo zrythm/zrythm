@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
+#include <utility>
+
 #include "dsp/port.h"
 #include "structure/project/port_connections_manager.h"
 #include "structure/tracks/channel_send.h"
@@ -13,11 +16,50 @@
 #include "undo/undo_stack.h"
 #include "utils/composite_object_registry.h"
 #include "utils/object_registry.h"
+#include "utils/utf8_string.h"
 
 #include "operations/operation_environment.h"
+#include <fmt/format.h>
 
 namespace zrythm::operations
 {
+
+std::string_view
+to_string (SelectionScope scope)
+{
+  switch (scope)
+    {
+    case SelectionScope::Timeline:
+      return "timeline";
+    case SelectionScope::MidiEditor:
+      return "midi_editor";
+    case SelectionScope::AutomationEditor:
+      return "automation_editor";
+    case SelectionScope::ChordEditor:
+      return "chord_editor";
+    case SelectionScope::AudioEditor:
+      return "audio_editor";
+    case SelectionScope::Track:
+      return "track";
+    case SelectionScope::Plugin:
+      return "plugin";
+    }
+  std::unreachable ();
+}
+
+std::optional<SelectionScope>
+selection_scope_from_string (std::string_view name)
+{
+  const auto scope =
+    std::ranges::find (kSelectionScopes, name, [] (SelectionScope candidate) {
+      return to_string (candidate);
+    });
+  if (scope == kSelectionScopes.end ())
+    {
+      return std::nullopt;
+    }
+  return *scope;
+}
 
 OperationEnvironment::OperationEnvironment (
   utils::CompositeObjectRegistry             &object_registry,
@@ -30,8 +72,7 @@ OperationEnvironment::OperationEnvironment (
   structure::tracks::SingletonTracks         &singleton_tracks,
   structure::project::PortConnectionsManager &port_connections_manager,
   dsp::Transport *                            transport,
-  SendConnectivityQuery                       send_connectivity_query,
-  PortConnectivityQuery                       port_connectivity_query)
+  SessionHooks                                hooks)
     : object_registry_ (object_registry),
       project_object_registry_ (project_object_registry),
       undo_stack_ (undo_stack), track_collection_ (track_collection),
@@ -39,9 +80,7 @@ OperationEnvironment::OperationEnvironment (
       channel_send_routing_ (channel_send_routing),
       singleton_tracks_ (singleton_tracks),
       port_connections_manager_ (port_connections_manager),
-      transport_ (transport),
-      send_connectivity_query_ (std::move (send_connectivity_query)),
-      port_connectivity_query_ (std::move (port_connectivity_query))
+      transport_ (transport), hooks_ (std::move (hooks))
 {
 }
 
@@ -105,16 +144,39 @@ OperationEnvironment::transport () const
   return transport_;
 }
 
+std::expected<std::vector<ObjectRef>, utils::RefusalReason>
+OperationEnvironment::selected_items (SelectionScope scope) const
+{
+  const auto &provider = hooks_.selection_provider;
+  if (!provider)
+    {
+      return std::unexpected (
+        utils::RefusalReason{
+          utils::RefusalKind::Unavailable,
+          utils::Utf8String::from_utf8_encoded_string (
+            fmt::format (
+              "this session has no views, so it holds no '{}' selection",
+              to_string (scope))) });
+    }
+  return provider (scope);
+}
+
+const StatusMessageSink &
+OperationEnvironment::status_message_sink () const
+{
+  return hooks_.status_message_sink;
+}
+
 std::optional<utils::RefusalReason>
 OperationEnvironment::send_destination_refusal_reason (
   const structure::tracks::ChannelSend &send,
   const dsp::Port                      &destination) const
 {
-  if (!send_connectivity_query_)
+  if (!hooks_.send_connectivity_query)
     {
       return std::nullopt;
     }
-  return send_connectivity_query_ (send, destination);
+  return hooks_.send_connectivity_query (send, destination);
 }
 
 std::optional<utils::RefusalReason>
@@ -122,11 +184,11 @@ OperationEnvironment::port_wiring_refusal_reason (
   const dsp::Port &src,
   const dsp::Port &dest) const
 {
-  if (!port_connectivity_query_)
+  if (!hooks_.port_connectivity_query)
     {
       return std::nullopt;
     }
-  return port_connectivity_query_ (src, dest);
+  return hooks_.port_connectivity_query (src, dest);
 }
 
 structure::tracks::Track *

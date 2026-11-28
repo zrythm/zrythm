@@ -5,27 +5,35 @@ qt_add_library(zrythm_operations_lib STATIC)
 
 target_sources(zrythm_operations_lib
   PRIVATE
+    app_operations.cpp
     builtin_operations.cpp
+    history_operations.cpp
     operation_dispatcher.cpp
     operation_environment.cpp
+    operation_report_json.cpp
     parameter_operations.cpp
     port_connection_operations.cpp
+    selection_operations.cpp
     track_operations.cpp
     transport_operations.cpp
   PUBLIC
     FILE_SET HEADERS
     BASE_DIRS ".."
     FILES
+      app_operations.h
       builtin_operations.h
+      history_operations.h
       operation.h
       operation_context.h
       operation_dispatcher.h
       operation_environment.h
       operation_registry.h
+      operation_report_json.h
       pagination.h
       param_types.h
       parameter_operations.h
       port_connection_operations.h
+      selection_operations.h
       track_operations.h
       transport_operations.h
       typed_operation.h

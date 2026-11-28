@@ -23,6 +23,7 @@
 
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_registry.h"
+#include "operations/operation_report_json.h"
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
@@ -31,21 +32,6 @@ namespace zrythm::frontends::mcp
 
 namespace
 {
-
-std::string_view
-status_name (operations::OperationStatus status)
-{
-  switch (status)
-    {
-    case operations::OperationStatus::Applied:
-      return "applied";
-    case operations::OperationStatus::Refused:
-      return "refused";
-    case operations::OperationStatus::Error:
-      return "error";
-    }
-  return "error";
-}
 
 std::string_view
 journal_kind_name (undo::JournalEntryKind kind)
@@ -149,37 +135,9 @@ read_environment_request ()
 zrythm::mcp::CallToolResult
 render_report (const operations::OperationReport &report)
 {
-  nlohmann::json json = nlohmann::json::object ();
-  json["status"] = status_name (report.status);
-  if (!report.message.empty ())
-    {
-      json["message"] = report.message;
-    }
-  if (report.status == operations::OperationStatus::Refused)
-    {
-      json["refusal_kind"] =
-        std::string (utils::to_string (report.refusal_kind));
-    }
-  if (!report.result.is_null ())
-    {
-      json["result"] = report.result;
-    }
-  json["command_texts"] = report.command_texts;
-  auto affected = nlohmann::json::array ();
-  for (const auto &object : report.affected_objects)
-    {
-      affected.push_back (
-        nlohmann::json{
-          { "uuid", object.uuid },
-          { "kind", object.kind }
-      });
-    }
-  json["affected_objects"] = std::move (affected);
-  json["revision_before"] = report.revision_before;
-  json["revision_after"] = report.revision_after;
-
   zrythm::mcp::CallToolResult result;
-  result.content = { zrythm::mcp::TextContent{ json.dump () } };
+  result.content = { zrythm::mcp::TextContent{
+    operations::report_to_json (report).dump () } };
   result.is_error = report.status != operations::OperationStatus::Applied;
   return result;
 }

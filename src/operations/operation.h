@@ -33,6 +33,22 @@ enum class OperationKind
 };
 
 /**
+ * Whether a dispatch of an operation must carry the expected revision
+ * although the operation's kind needs none.
+ *
+ * Every Edit requires the revision through its kind. A Control operation
+ * that moves the undo history declares RevisionRequirement::Required, so
+ * that a caller acting on a history it no longer knows is refused.
+ */
+enum class RevisionRequirement
+{
+  /** The rule of the operation's kind applies. */
+  KindDefault,
+  /** The dispatch must carry the expected revision. */
+  Required,
+};
+
+/**
  * The identity of an operation: the group it belongs to and its function
  * inside that group.
  *
@@ -121,8 +137,11 @@ enum class OperationStatus
   Error,
 };
 
-/** An object the operation changed, identified by registry UUID. */
-struct AffectedObject
+/**
+ * A reference to an object of a session as plain data: its registry
+ * UUID and a kind name. It holds no pointer.
+ */
+struct ObjectRef
 {
   std::string uuid;
   std::string kind;
@@ -152,16 +171,18 @@ struct OperationReport
   std::vector<std::string> command_texts;
 
   /** Objects changed by this invocation. */
-  std::vector<AffectedObject> affected_objects;
+  std::vector<ObjectRef> affected_objects;
 
   /**
    * The project revision before and after this invocation, from the undo
    * stack's journal sequence.
    *
-   * The two are equal whenever the invocation pushed no history entry;
-   * Control operations push none, so their applied reports can describe
-   * changes the revisions do not track. On a refusal both carry the
-   * current revision, so a refused client can re-read and retry.
+   * The two are equal whenever the invocation moved the history neither
+   * way: it pushed no command and undid or redid no entry. An operation
+   * that only applies runtime state leaves them equal, so its applied
+   * report can describe changes the revisions do not track. On a refusal
+   * both carry the current revision, so a refused client can re-read and
+   * retry.
    */
   std::uint64_t revision_before = 0;
   std::uint64_t revision_after = 0;

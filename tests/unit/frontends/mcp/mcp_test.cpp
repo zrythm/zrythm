@@ -510,7 +510,7 @@ TEST_F (McpFrontendTest, ToolCatalogMatchesRegistry)
     }
 }
 
-TEST_F (McpFrontendTest, EditToolsRequireAnExpectedRevision)
+TEST_F (McpFrontendTest, ToolsThatNeedARevisionListItAsRequired)
 {
   const auto catalog = make_tool_catalog (operation_registry_);
   ASSERT_TRUE (catalog.has_value ()) << catalog.error ();
@@ -518,14 +518,14 @@ TEST_F (McpFrontendTest, EditToolsRequireAnExpectedRevision)
     {
       const auto  definition = tool.to_json ();
       const auto &required = definition.at ("inputSchema").at ("required");
-      const auto  is_edit =
-        catalog->by_name.at (tool.name ()).kind
-        == operations::OperationKind::Edit;
-      // An edit tool lists the revision as required; the others do not
-      // list it.
+      const auto  needs_revision =
+        operation_registry_.find (catalog->by_name.at (tool.name ()).id)
+          ->requires_expected_revision ();
+      // A tool of an operation that requires the revision lists it as
+      // required; the other tools do not list it.
       EXPECT_EQ (
         std::ranges::find (required, "expected_revision") != required.end (),
-        is_edit)
+        needs_revision)
         << tool.name ();
     }
 }
@@ -978,6 +978,95 @@ TEST_F (McpFrontendTest, StatelessRevisionRefusesAnEditWithoutExpectedRevision)
   EXPECT_EQ (report_of (applied_result).at ("status"), "applied");
   EXPECT_EQ (track->name (), QString ("Renamed"));
   EXPECT_EQ (undo_stack_->count (), 1);
+}
+
+// ============================================================================
+// Endpoint: grants of the Control tools
+// ============================================================================
+
+TEST_F (McpFrontendTest, StatelessRevisionChecksTheGrantOfControlTools)
+{
+  const auto port = http_test::McpHttpClient::pick_free_port ();
+  start_service (
+    { McpToken::from_secret (
+        QStringLiteral ("query"), McpGrant::Query,
+        QStringLiteral ("query-secret")),
+      McpToken::from_secret (
+        QStringLiteral ("control"), McpGrant::Control,
+        QStringLiteral ("control-secret")) },
+    port);
+
+  http_test::McpHttpClient query_client (port);
+  http_test::McpHttpClient control_client (port);
+  const QByteArray         query_token ("query-secret");
+  const QByteArray         control_token ("control-secret");
+
+  // app.notify is a Control tool: the query grant is refused before the
+  // operation runs
+  const auto query_notify = stateless_call (
+    query_client, query_token, 1, "app_notify",
+    {
+      { "message", "Hello" }
+  });
+  EXPECT_TRUE (query_notify.at ("isError").get<bool> ());
+  EXPECT_NE (
+    query_notify.at ("content").at (0).at ("text").get<std::string> ().find (
+      "grant"),
+    std::string::npos);
+
+  // the control grant passes the grant check; this session has no way to
+  // show messages, so the operation refuses
+  const auto control_notify = stateless_call (
+    control_client, control_token, 2, "app_notify",
+    {
+      { "message", "Hello" }
+  });
+  EXPECT_TRUE (control_notify.at ("isError").get<bool> ());
+  EXPECT_EQ (report_of (control_notify).at ("refusal_kind"), "unavailable");
+
+  // an edit for the history steps to move
+  auto *     track = add_audio_track ();
+  const auto original_name = track->name ();
+  const auto report = dispatcher_->dispatch (
+    operations::OperationId{
+      "track", "set_name"
+  },
+    nlohmann::json{
+      { "track", uuid_of (*track) },
+      { "new_name", "Before undo" },
+    },
+    operations::DispatchOptions{ .expected_revision = undo_stack_->revision () });
+  ASSERT_TRUE (report.applied ());
+
+  // history.undo needs the revision: without it the registry refuses
+  const auto missing =
+    stateless_call (control_client, control_token, 3, "history_undo");
+  EXPECT_TRUE (missing.at ("isError").get<bool> ());
+  EXPECT_EQ (report_of (missing).at ("refusal_kind"), "missing_revision");
+
+  // with the revision it saw, the control grant undoes the edit
+  const auto undone = stateless_call (
+    control_client, control_token, 4, "history_undo",
+    {
+      { "expected_revision", report.revision_after }
+  });
+  EXPECT_FALSE (undone.value ("isError", false));
+  EXPECT_EQ (
+    report_of (undone).at ("result").at ("undone").get<std::string> (),
+    "Rename Track");
+  EXPECT_EQ (track->name (), original_name);
+
+  // the query grant cannot move the history
+  const auto query_redo = stateless_call (
+    query_client, query_token, 5, "history_redo",
+    {
+      { "expected_revision", undo_stack_->revision () }
+  });
+  EXPECT_TRUE (query_redo.at ("isError").get<bool> ());
+  EXPECT_NE (
+    query_redo.at ("content").at (0).at ("text").get<std::string> ().find (
+      "grant"),
+    std::string::npos);
 }
 
 // ============================================================================

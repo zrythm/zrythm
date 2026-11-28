@@ -219,20 +219,23 @@ ProjectSession::ProjectSession (
           *project_->tracklist ()->singletonTracks (),
           *project_->port_connections_manager_,
           project_->getTransport (),
-          [this] (
-            const structure::tracks::ChannelSend &send,
-            const dsp::Port                      &destination) {
-            const auto &out_port =
-              send.is_audio ()
-                ? static_cast<const dsp::Port &> (send.get_stereo_out_port ())
-                : static_cast<const dsp::Port &> (send.get_midi_out_port ());
-            return structure::project::ProjectGraphBuilder::
-              port_wiring_refusal_reason (*project_, out_port, destination);
-          },
-          [this] (const dsp::Port &src, const dsp::Port &dest) {
-            return structure::project::ProjectGraphBuilder::
-              port_wiring_refusal_reason (*project_, src, dest);
-          })),
+          operations::SessionHooks{
+            .send_connectivity_query =
+              [this] (
+                const structure::tracks::ChannelSend &send,
+                const dsp::Port                      &destination) {
+                const auto &out_port =
+                  send.is_audio ()
+                    ? static_cast<const dsp::Port &> (send.get_stereo_out_port ())
+                    : static_cast<const dsp::Port &> (send.get_midi_out_port ());
+                return structure::project::ProjectGraphBuilder::
+                  port_wiring_refusal_reason (*project_, out_port, destination);
+              },
+            .port_connectivity_query =
+              [this] (const dsp::Port &src, const dsp::Port &dest) {
+                return structure::project::ProjectGraphBuilder::
+                  port_wiring_refusal_reason (*project_, src, dest);
+              } })),
       operation_registry_ (std::make_unique<operations::OperationRegistry> ()),
       operation_dispatcher_ (
         utils::make_qobject_unique<operations::OperationDispatcher> (

@@ -3,13 +3,20 @@
 
 #pragma once
 
+#include <array>
+#include <expected>
 #include <functional>
 #include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include "utils/composite_object_registry.h"
 #include "utils/refusal.h"
 
 #include <QUuid>
+
+#include "operations/operation.h"
 
 namespace zrythm::dsp
 {
@@ -41,6 +48,7 @@ class UndoStack;
 namespace zrythm::utils
 {
 class IObjectRegistry;
+class Utf8String;
 } // namespace zrythm::utils
 
 namespace zrythm::operations
@@ -66,6 +74,72 @@ using PortConnectivityQuery = std::function<
   std::optional<utils::RefusalReason> (const dsp::Port &, const dsp::Port &)>;
 
 /**
+ * A view that has a selection.
+ */
+enum class SelectionScope
+{
+  /** The clips, markers and tempo events of the timeline. */
+  Timeline,
+  /** The notes of the open MIDI clip. */
+  MidiEditor,
+  /** The automation points of the open automation clip. */
+  AutomationEditor,
+  /** The chord objects of the open chord clip. */
+  ChordEditor,
+  /** The content of the open audio clip. */
+  AudioEditor,
+  /** The tracks of the track list. */
+  Track,
+  /** The plugins of the plugin slot lists. */
+  Plugin,
+};
+
+/** Every selection scope, in declaration order. */
+inline constexpr auto kSelectionScopes = std::array{
+  SelectionScope::Timeline,         SelectionScope::MidiEditor,
+  SelectionScope::AutomationEditor, SelectionScope::ChordEditor,
+  SelectionScope::AudioEditor,      SelectionScope::Track,
+  SelectionScope::Plugin,
+};
+
+/** The wire name of @p scope, for example "midi_editor". */
+[[nodiscard]] std::string_view
+to_string (SelectionScope scope);
+
+/**
+ * The scope with the wire name @p name, or no value when no scope has
+ * that name.
+ */
+[[nodiscard]] std::optional<SelectionScope>
+selection_scope_from_string (std::string_view name);
+
+class OperationEnvironment;
+
+/**
+ * Returns the objects the user selected in a scope, in view order.
+ */
+using SelectionProvider = std::function<std::vector<ObjectRef> (SelectionScope)>;
+
+/** Shows a status message to the user. */
+using StatusMessageSink = std::function<void (const utils::Utf8String &message)>;
+
+/**
+ * The callouts a session gives its operations.
+ *
+ * A session fills in the ones it has; each use states what an empty
+ * function means.
+ */
+struct SessionHooks
+{
+  // the default initializers let a session name some hooks and leave the
+  // others out of its initializer
+  SendConnectivityQuery send_connectivity_query{};
+  PortConnectivityQuery port_connectivity_query{};
+  SelectionProvider     selection_provider{};
+  StatusMessageSink     status_message_sink{};
+};
+
+/**
  * The session-scoped services operations act on.
  *
  * One environment exists per open project. It is the only way operations
@@ -87,8 +161,7 @@ public:
     structure::tracks::SingletonTracks         &singleton_tracks,
     structure::project::PortConnectionsManager &port_connections_manager,
     dsp::Transport *                            transport = nullptr,
-    SendConnectivityQuery                       send_connectivity_query = {},
-    PortConnectivityQuery                       port_connectivity_query = {});
+    SessionHooks                                hooks = {});
 
   utils::CompositeObjectRegistry &object_registry () const;
 
@@ -108,6 +181,19 @@ public:
   structure::tracks::ChannelSendRouting      &channel_send_routing () const;
   structure::tracks::SingletonTracks         &singleton_tracks () const;
   structure::project::PortConnectionsManager &port_connections_manager () const;
+
+  /**
+   * Returns the objects the user selected in @p scope, in view order.
+   *
+   * Returns no value with the reason when this session has no selection
+   * source.
+   */
+  [[nodiscard]] std::expected<std::vector<ObjectRef>, utils::RefusalReason>
+  selected_items (SelectionScope scope) const;
+
+  /** The session's channel to the user for status messages, or an empty
+   * function. */
+  const StatusMessageSink &status_message_sink () const;
 
   /**
    * The session transport, or null in hosts that run without one.
@@ -152,8 +238,7 @@ private:
   structure::tracks::SingletonTracks         &singleton_tracks_;
   structure::project::PortConnectionsManager &port_connections_manager_;
   dsp::Transport *                            transport_;
-  SendConnectivityQuery                       send_connectivity_query_;
-  PortConnectivityQuery                       port_connectivity_query_;
+  SessionHooks                                hooks_;
 };
 
 } // namespace zrythm::operations

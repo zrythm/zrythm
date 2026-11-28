@@ -33,6 +33,7 @@ public:
   Operation (const TypedOperation<Handler, NumParams> &op)
       : kind_ (op.kind ()), id_ (op.id ()), summary_ (op.summary ()),
         parameter_names_ (parameter_names_of (op)),
+        requires_expected_revision_ (op.requires_expected_revision ()),
         make_tool_definition_ ([op] (std::string_view tool_name) -> nlohmann::json {
           return op.make_tool_definition (tool_name);
         }),
@@ -45,6 +46,12 @@ public:
   OperationKind      kind () const { return kind_; }
   const OperationId &id () const { return id_; }
   const std::string &summary () const { return summary_; }
+
+  /** Whether a dispatch of the operation must carry the expected revision. */
+  bool requires_expected_revision () const
+  {
+    return requires_expected_revision_;
+  }
 
   /** The names of the operation's parameters, in declaration order. */
   std::span<const std::string_view> parameter_names () const
@@ -81,6 +88,7 @@ private:
   OperationId                                      id_;
   std::string                                      summary_;
   std::vector<std::string_view>                    parameter_names_;
+  bool                                             requires_expected_revision_;
   std::function<nlohmann::json (std::string_view)> make_tool_definition_;
   std::function<OperationReport (const nlohmann::json &, OperationEnvironment &)>
     invoke_;
@@ -95,8 +103,9 @@ struct DispatchOptions
   /**
    * The project revision the caller last saw.
    *
-   * An Edit is refused when this is not set or does not match the undo
-   * stack's current revision. Query and Control operations ignore it.
+   * An operation that requires the expected revision is refused when this
+   * is not set or does not match the undo stack's current revision. The
+   * other operations ignore it.
    */
   std::optional<std::uint64_t> expected_revision;
 };
@@ -163,9 +172,10 @@ public:
    * Looks up the operation by id and runs it.
    *
    * An unknown id is an Error report; anything the operation rejects is a
-   * Refused report. An Edit is refused with MissingRevision when it carries
-   * no expected revision, and with StaleRevision when the revision is not
-   * the current one. Both checks run before argument validation. Dispatch
+   * Refused report. An operation that requires the expected revision is
+   * refused with MissingRevision when it carries none, and with
+   * StaleRevision when the revision is not the current one. Both checks run
+   * before argument validation. Dispatch
    * is not synchronized: every call must happen on one thread.
    */
   OperationReport dispatch (
@@ -184,7 +194,7 @@ public:
           current_revision);
       }
     if (
-      op->kind () == OperationKind::Edit
+      op->requires_expected_revision ()
       && !options.expected_revision.has_value ())
       {
         return refused_report (
@@ -197,7 +207,7 @@ public:
           current_revision);
       }
     if (
-      options.expected_revision.has_value () && op->kind () == OperationKind::Edit
+      options.expected_revision.has_value () && op->requires_expected_revision ()
       && *options.expected_revision != current_revision)
       {
         return refused_report (

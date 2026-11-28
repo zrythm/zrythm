@@ -24,9 +24,9 @@ namespace zrythm::operations
  * Per-invocation access to the environment for one operation handler.
  *
  * Handlers never touch the undo stack or the models directly: they push
- * commands and record affected objects through the context, and build
- * their report from it. The dispatcher merges what the context collected
- * into the report the handler returns.
+ * commands, move the history and record affected objects through the
+ * context, and build their report from it. The dispatcher merges what
+ * the context collected into the report the handler returns.
  */
 class OperationContext
 {
@@ -57,11 +57,33 @@ public:
       }
   }
 
+  /**
+   * Moves the undo history one step back and returns the text of the
+   * command the step moved.
+   *
+   * Refuses with InvalidState when there is no step to take or a macro
+   * or transaction is open, and with Unavailable when the engine
+   * refused to run the step with processing paused. The history is
+   * unchanged after a refusal.
+   */
+  [[nodiscard]] std::expected<std::string, utils::RefusalReason>
+  undo_last () const
+  {
+    return step_in_history (true);
+  }
+
+  /** Moves the undo history one step forward; see undo_last(). */
+  [[nodiscard]] std::expected<std::string, utils::RefusalReason>
+  redo_next () const
+  {
+    return step_in_history (false);
+  }
+
   /** Records an object changed by this invocation. */
   void note_affected (std::string uuid, std::string kind)
   {
     pending_affected_.push_back (
-      AffectedObject{ std::move (uuid), std::move (kind) });
+      ObjectRef{ std::move (uuid), std::move (kind) });
   }
 
   /** Builds an applied report with an optional result payload. */
@@ -151,16 +173,58 @@ public:
     return std::move (pending_command_texts_);
   }
 
-  std::vector<AffectedObject> take_affected_objects ()
+  std::vector<ObjectRef> take_affected_objects ()
   {
     return std::move (pending_affected_);
   }
 
 private:
-  OperationEnvironment *      env_;
-  std::vector<std::string>    pending_command_texts_;
-  std::vector<AffectedObject> pending_affected_;
-  int                         failed_push_count_ = 0;
+  /**
+   * Moves the undo history one step in the direction @p undoing names
+   * and returns the text of the command the step moved.
+   */
+  [[nodiscard]] std::expected<std::string, utils::RefusalReason>
+  step_in_history (bool undoing) const
+  {
+    auto &stack = env_->undo_stack ();
+    if (stack.macroActive ())
+      {
+        return std::unexpected (
+          utils::RefusalReason{
+            utils::RefusalKind::InvalidState,
+            utils::Utf8String::from_utf8_encoded_string (
+              "an undo macro or transaction is open") });
+      }
+    if (!(undoing ? stack.canUndo () : stack.canRedo ()))
+      {
+        return std::unexpected (
+          utils::RefusalReason{
+            utils::RefusalKind::InvalidState,
+            utils::Utf8String::from_utf8_encoded_string (
+              undoing ? "there is nothing to undo" : "there is nothing to redo") });
+      }
+    // the command the step moves sits next to the history index
+    const auto text = utils::Utf8String::from_qstring (
+      stack.text (undoing ? stack.index () - 1 : stack.index ()));
+    const bool ran = undoing ? stack.undo () : stack.redo ();
+    if (!ran)
+      {
+        return std::unexpected (
+          utils::RefusalReason{
+            utils::RefusalKind::Unavailable,
+            utils::Utf8String::from_utf8_encoded_string (
+              fmt::format (
+                "the engine refused to run the {} with processing paused; "
+                "the history is unchanged",
+                undoing ? "undo" : "redo")) });
+      }
+    return std::string (text.view ());
+  }
+
+  OperationEnvironment *   env_;
+  std::vector<std::string> pending_command_texts_;
+  std::vector<ObjectRef>   pending_affected_;
+  int                      failed_push_count_ = 0;
 };
 
 } // namespace zrythm::operations

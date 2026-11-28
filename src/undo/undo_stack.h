@@ -74,9 +74,24 @@ public:
    * processing paused. The command is then destroyed and the history is
    * unchanged.
    */
-  bool             push (std::unique_ptr<commands::Command> cmd);
-  Q_INVOKABLE void undo ();
-  Q_INVOKABLE void redo ();
+  bool push (std::unique_ptr<commands::Command> cmd);
+
+  /**
+   * @brief Undoes the last applied history entry.
+   *
+   * @return false when the step did not run: there is nothing to undo,
+   * a macro or transaction is open, or the engine refused to run it
+   * with processing paused. The history is then unchanged.
+   */
+  Q_INVOKABLE bool undo ();
+
+  /**
+   * @brief Applies the next redoable history entry.
+   *
+   * @return false when the step did not run, for the reasons undo()
+   * lists. The history is then unchanged.
+   */
+  Q_INVOKABLE bool redo ();
 
   bool canUndo () const { return open_macro_count_ == 0 && index_ > 0; }
   bool canRedo () const { return open_macro_count_ == 0 && index_ < count (); }

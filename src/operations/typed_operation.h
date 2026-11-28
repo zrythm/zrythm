@@ -59,6 +59,9 @@ namespace zrythm::operations
  *
  * Handlers return an OperationReport built from the context (applied or
  * refused); the dispatcher fills in pushed commands and affected objects.
+ *
+ * @p revision_requirement states whether a dispatch must carry the
+ * expected revision when the kind alone does not demand it.
  */
 template <typename Handler, std::size_t NumParams> class TypedOperation
 {
@@ -88,9 +91,11 @@ public:
     OperationId                      id,
     std::string_view                 summary,
     std::array<ParamSpec, NumParams> specs,
-    Handler                          handler)
+    Handler                          handler,
+    RevisionRequirement revision_requirement = RevisionRequirement::KindDefault)
       : kind_ (kind), id_ (id), summary_ (std::string (summary)),
-        specs_ (specs), handler_ (std::move (handler))
+        specs_ (specs), handler_ (std::move (handler)),
+        revision_requirement_ (revision_requirement)
   {
   }
 
@@ -100,6 +105,18 @@ public:
 
   /** The parameter specs, in declaration order. */
   std::span<const ParamSpec> parameter_specs () const { return specs_; }
+
+  /**
+   * Whether a dispatch must carry the expected revision.
+   *
+   * True for every Edit, and for an operation declared with
+   * RevisionRequirement::Required.
+   */
+  [[nodiscard]] bool requires_expected_revision () const
+  {
+    return kind_ == OperationKind::Edit
+           || revision_requirement_ == RevisionRequirement::Required;
+  }
 
   /**
    * Validates the arguments and runs the handler.
@@ -143,10 +160,10 @@ public:
    * published under @p tool_name.
    *
    * A query carries the annotations that it changes nothing, so no call of it
-   * destroys anything and a repeated call has no further effect. An edit also
-   * takes the required argument expected_revision: the project revision the
-   * caller last saw. The other kinds carry no annotations, so each hint keeps
-   * its default.
+   * destroys anything and a repeated call has no further effect. An operation
+   * that requires the expected revision also takes it as a required argument:
+   * the project revision the caller last saw. The other kinds carry no
+   * annotations, so each hint keeps its default.
    */
   nlohmann::json make_tool_definition (std::string_view tool_name) const
   {
@@ -154,14 +171,14 @@ public:
     nlohmann::json required = nlohmann::json::array ();
     add_param_schemas (
       std::make_index_sequence<NumParams>{}, properties, required);
-    if (kind_ == OperationKind::Edit)
+    if (requires_expected_revision ())
       {
         properties[kExpectedRevisionArgument] = {
-          { "type",        "integer"                     },
-          { "minimum",     0                             },
+          { "type",        "integer"                             },
+          { "minimum",     0                                     },
           { "description",
-           "The project revision the caller last saw. The edit is refused "
-            "when the current revision differs from it." },
+           "The project revision the caller last saw. The operation is "
+            "refused when the current revision differs from it." },
         };
         required.push_back (kExpectedRevisionArgument);
       }
@@ -260,7 +277,7 @@ private:
     std::index_sequence<I...>) const
   {
     std::optional<Refusal> failure;
-    auto                   parsed = std::tuple{
+    [[maybe_unused]] auto  parsed = std::tuple{
       parse_one<param_at<I>> (args, specs_[I], ctx.environment (), failure)...
     };
     if (failure.has_value ())
@@ -285,7 +302,7 @@ private:
       "each argument must be its parameter's ValueType, in declaration "
       "order");
     std::optional<Refusal> failure;
-    auto                   parsed = std::tuple{
+    [[maybe_unused]] auto  parsed = std::tuple{
       from_value_one<param_at<I>> (std::move (values), specs_[I], failure)...
     };
     if (failure.has_value ())
@@ -344,10 +361,11 @@ private:
   std::string                      summary_;
   std::array<ParamSpec, NumParams> specs_;
   Handler                          handler_;
+  RevisionRequirement              revision_requirement_;
 };
 
 /**
- * Deduction guide so lambda handlers deduce their type and spec count.
+ * Deduction guides so lambda handlers deduce their type and spec count.
  */
 template <typename Handler, std::size_t NumParams>
 TypedOperation (
@@ -356,5 +374,14 @@ TypedOperation (
   std::string_view,
   std::array<ParamSpec, NumParams>,
   Handler) -> TypedOperation<Handler, NumParams>;
+
+template <typename Handler, std::size_t NumParams>
+TypedOperation (
+  OperationKind,
+  OperationId,
+  std::string_view,
+  std::array<ParamSpec, NumParams>,
+  Handler,
+  RevisionRequirement) -> TypedOperation<Handler, NumParams>;
 
 } // namespace zrythm::operations

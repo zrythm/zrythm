@@ -289,31 +289,33 @@ UndoStack::revert_top_entry ()
   return invoked;
 }
 
-void
+bool
 UndoStack::undo ()
 {
   if (open_macro_count_ > 0)
     {
       z_warning ("Ignoring undo() while a macro is open");
-      return;
+      return false;
     }
   if (index_ == 0)
     {
       z_warning ("Ignoring undo() with nothing to undo");
-      return;
+      return false;
     }
   if (executing_depth_ > 0)
     {
       z_critical (
         "Refusing nested undo() while the undo stack is executing another command: undo/redo must not trigger further undos");
-      return;
+      return false;
     }
   z_debug ("Undoing");
   if (!revert_top_entry ())
     {
       z_warning (
         "The engine refused to run with processing paused; the undo did not run");
+      return false;
     }
+  return true;
 }
 
 bool
@@ -334,31 +336,33 @@ UndoStack::apply_next_entry ()
   return invoked;
 }
 
-void
+bool
 UndoStack::redo ()
 {
   if (open_macro_count_ > 0)
     {
       z_warning ("Ignoring redo() while a macro is open");
-      return;
+      return false;
     }
   if (index_ >= count ())
     {
       z_warning ("Ignoring redo() with nothing to redo");
-      return;
+      return false;
     }
   if (executing_depth_ > 0)
     {
       z_critical (
         "Refusing nested redo() while the undo stack is executing another command: undo/redo must not trigger further undos");
-      return;
+      return false;
     }
   z_debug ("Redoing");
   if (!apply_next_entry ())
     {
       z_warning (
         "The engine refused to run with processing paused; the redo did not run");
+      return false;
     }
+  return true;
 }
 
 void
