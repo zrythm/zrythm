@@ -52,6 +52,8 @@ target_sources(zrythm_frontends_gui_lib
     # realtime_property.h
     recent_projects_model.h
     recent_projects_model.cpp
+    selection_source.h
+    selection_source.cpp
     resource_manager.h
     resource_manager.cpp
     translation_manager.h

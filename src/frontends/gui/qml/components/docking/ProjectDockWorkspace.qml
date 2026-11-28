@@ -216,6 +216,7 @@ Item {
         pluginOperator: root.session.pluginOperator
         portObservationManager: root.project.portObservationManager
         project: root.project
+        session: root.session
         trackSelectionModel: root.trackSelectionModel
         tracklist: root.project.tracklist
 

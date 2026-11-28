@@ -485,6 +485,12 @@ ApplicationWindow {
     }
   }
 
+  SelectionFeed {
+    model: trackSelectionModel
+    scope: Operations.SelectionScope.Track
+    source: root.session.selectionSource
+  }
+
   // Global spacebar for play/pause
   Shortcut {
     context: Qt.ApplicationShortcut

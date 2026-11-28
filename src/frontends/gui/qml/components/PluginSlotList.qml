@@ -35,6 +35,7 @@ ListView {
   required property PluginOperator pluginOperator
   required property ProcessorParameterOperator parameterOperator
   readonly property PluginSelectionModel pluginSelectionModel: internalSelectionModel
+  required property ProjectSession session
   required property Track track
   required property TrackSelectionModel trackSelectionModel
 
@@ -151,6 +152,12 @@ ListView {
     id: internalSelectionModel
 
     model: root.pluginGroup
+  }
+
+  SelectionFeed {
+    model: internalSelectionModel
+    scope: Operations.SelectionScope.Plugin
+    source: root.session.selectionSource
   }
 
   // Shared drag source for moving plugins out of this list: owned by the

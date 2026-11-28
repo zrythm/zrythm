@@ -21,6 +21,7 @@
 #include "frontends/gui/backend/editor_arranger_objects_model.h"
 #include "frontends/gui/backend/editor_function_registry.h"
 #include "frontends/gui/backend/modular_project_model.h"
+#include "frontends/gui/backend/selection_source.h"
 #include "frontends/gui/backend/timeline_arranger_objects_model.h"
 #include "frontends/gui/qquick/generic_plugin_ui_controller.h"
 #include "frontends/gui/qquick/qfuture_qml_wrapper.h"
@@ -47,6 +48,8 @@ class OperationRegistry;
 
 namespace zrythm::frontends::gui
 {
+
+class NotificationCenter;
 
 /**
  * @brief Composition root for a project session.
@@ -132,15 +135,23 @@ class ProjectSession : public QObject
   Q_PROPERTY (
     zrythm::frontends::mcp::McpEndpoint * mcpEndpoint READ mcpEndpoint CONSTANT
       FINAL)
+  Q_PROPERTY (
+    zrythm::frontends::gui::SelectionSource * selectionSource READ
+      selectionSource CONSTANT FINAL)
   QML_ELEMENT
   QML_UNCREATABLE ("")
 
 public:
+  /**
+   * @param notification_center Shows the status messages of the
+   * session's operations. The session keeps no ownership of it.
+   */
   ProjectSession (
     utils::AppSettings                                    &app_settings,
     controllers::Clipboard                                &clipboard,
     utils::IObjectRegistry                                &app_registry,
-    utils::QObjectUniquePtr<structure::project::Project> &&project);
+    utils::QObjectUniquePtr<structure::project::Project> &&project,
+    NotificationCenter                                    &notification_center);
 
   ~ProjectSession () override;
 
@@ -199,6 +210,9 @@ public:
 
   /** The MCP endpoint of the session. */
   mcp::McpEndpoint * mcpEndpoint () const { return mcp_service_.get (); }
+
+  /** The selections of the session's views, by scope. */
+  SelectionSource * selectionSource () const;
 
   /**
    * @brief Returns the session's arranger object selection operator.
@@ -346,6 +360,11 @@ private:
     recording_coordinator_;
   utils::QObjectUniquePtr<controllers::RecordingMaterializer>
     recording_materializer_;
+
+  // The selections of the session's views. It is declared before the
+  // environment that reads it: members are destroyed in reverse
+  // declaration order, so the environment is destroyed first.
+  utils::QObjectUniquePtr<SelectionSource> selection_source_;
 
   // Operation dispatch for this session: the services operations run
   // against, and the available operations

@@ -185,6 +185,12 @@ GridLayout {
     model: root.unifiedObjectsModel
   }
 
+  SelectionFeed {
+    model: paneSelectionModel
+    scope: Operations.SelectionScope.MidiEditor
+    source: root.session.selectionSource
+  }
+
   MidiArranger {
     id: midiArranger
 

@@ -14,7 +14,9 @@
 #include "utils/composite_object_registry.h"
 #include "utils/refusal.h"
 
+#include <QObject>
 #include <QUuid>
+#include <QtQmlIntegration/qqmlintegration.h>
 
 #include "operations/operation.h"
 
@@ -53,6 +55,11 @@ class Utf8String;
 
 namespace zrythm::operations
 {
+
+// Exposes the enumerations of this namespace to QML as the type
+// "Operations"
+Q_NAMESPACE
+QML_NAMED_ELEMENT (Operations)
 
 /**
  * Answers why a channel send's output may not be wired to a
@@ -93,6 +100,7 @@ enum class SelectionScope
   /** The plugins of the plugin slot lists. */
   Plugin,
 };
+Q_ENUM_NS (SelectionScope)
 
 /** Every selection scope, in declaration order. */
 inline constexpr auto kSelectionScopes = std::array{

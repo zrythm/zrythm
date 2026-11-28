@@ -145,6 +145,8 @@ struct ObjectRef
 {
   std::string uuid;
   std::string kind;
+
+  bool operator== (const ObjectRef &) const = default;
 };
 
 /**

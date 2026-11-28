@@ -5,6 +5,7 @@
 #include <fmt/std.h>
 
 #include "controllers/project_saver.h"
+#include "frontends/gui/backend/notification_center.h"
 #include "frontends/gui/backend/project_session.h"
 #include "frontends/gui/dsp/quantize_options.h"
 #include "frontends/gui/qquick/qfuture_qml_wrapper.h"
@@ -31,11 +32,35 @@
 namespace zrythm::frontends::gui
 {
 
+namespace
+{
+
+/**
+ * Shows status messages as info notifications whose title is the
+ * message. A message that comes after the center is destroyed is
+ * dropped.
+ */
+operations::StatusMessageSink
+make_status_message_sink (NotificationCenter &center)
+{
+  return
+    [center = QPointer<NotificationCenter> (&center)] (
+      const utils::Utf8String &message) {
+      if (center != nullptr)
+        {
+          center->post (Notification::Info, message.to_qstring ());
+        }
+    };
+}
+
+} // namespace
+
 ProjectSession::ProjectSession (
   utils::AppSettings                                    &app_settings,
   controllers::Clipboard                                &clipboard,
   utils::IObjectRegistry                                &app_registry,
-  utils::QObjectUniquePtr<structure::project::Project> &&project)
+  utils::QObjectUniquePtr<structure::project::Project> &&project,
+  NotificationCenter                                    &notification_center)
     : app_settings_ (app_settings), clipboard_ (clipboard),
       project_ (std::move (project)),
       composite_registry_ (
@@ -207,6 +232,7 @@ ProjectSession::ProjectSession (
           *project_->transport_,
           *ui_state_->snapGridTimeline (),
           this)),
+      selection_source_ (utils::make_qobject_unique<SelectionSource> (this)),
       operation_environment_ (
         std::make_unique<operations::OperationEnvironment> (
           *composite_registry_,
@@ -235,7 +261,13 @@ ProjectSession::ProjectSession (
               [this] (const dsp::Port &src, const dsp::Port &dest) {
                 return structure::project::ProjectGraphBuilder::
                   port_wiring_refusal_reason (*project_, src, dest);
-              } })),
+              },
+            .selection_provider =
+              [this] (operations::SelectionScope scope) {
+                return selection_source_->selected_items (scope);
+              },
+            .status_message_sink =
+              make_status_message_sink (notification_center) })),
       operation_registry_ (std::make_unique<operations::OperationRegistry> ()),
       operation_dispatcher_ (
         utils::make_qobject_unique<operations::OperationDispatcher> (
@@ -765,6 +797,12 @@ const operations::OperationRegistry *
 ProjectSession::operation_registry () const
 {
   return operation_registry_.get ();
+}
+
+SelectionSource *
+ProjectSession::selectionSource () const
+{
+  return selection_source_.get ();
 }
 
 controllers::RecordingCoordinator *

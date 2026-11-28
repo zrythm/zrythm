@@ -1,15 +1,23 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <string_view>
+
 #include "controllers/clipboard.h"
 #include "dsp/parameter.h"
+#include "frontends/gui/backend/notification_center.h"
 #include "frontends/gui/backend/project_session.h"
 #include "frontends/gui/qquick/qfuture_qml_wrapper.h"
 #include "frontends/mcp/mcp_service.h"
+#include "plugins/modulators/engines/macro_engine.h"
+#include "plugins/modulators/modulator.h"
+#include "plugins/plugin_configuration.h"
 #include "utils/object_registry.h"
 #include "utils/qt.h"
 #include "utils/registry_utils.h"
+#include "utils/utf8_string.h"
 
+#include <QItemSelectionModel>
 #include <QSignalSpy>
 
 #include "helpers/project_fixture.h"
@@ -18,6 +26,7 @@
 
 #include "operations/operation.h"
 #include "operations/operation_registry.h"
+#include "operations/param_types.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
@@ -26,6 +35,30 @@ namespace zrythm::frontends::gui
 
 class ProjectSessionOperationsTest : public test_helpers::ProjectTestFixture
 {
+protected:
+  void SetUp () override
+  {
+    ProjectTestFixture::SetUp ();
+    center_ = utils::make_qobject_unique<NotificationCenter> ();
+  }
+
+  /** A session over a new project, which shows status messages through
+   * the notification center of the fixture. */
+  utils::QObjectUniquePtr<ProjectSession> make_session ()
+  {
+    clipboard_ = utils::make_qobject_unique<controllers::Clipboard> ();
+    auto project = create_minimal_project_without_recording_callback ();
+    utils::QObjectUniquePtr<structure::project::Project> project_ptr (
+      project.release ());
+    return utils::make_qobject_unique<ProjectSession> (
+      *app_settings_, *clipboard_, app_registry_, std::move (project_ptr),
+      *center_);
+  }
+
+  // declared before any session so that they outlive it
+  utils::ObjectRegistry                           app_registry_;
+  utils::QObjectUniquePtr<controllers::Clipboard> clipboard_;
+  utils::QObjectUniquePtr<NotificationCenter>     center_;
 };
 
 namespace
@@ -51,13 +84,8 @@ dispatch (ProjectSession &session, operations::OperationId id, nlohmann::json ar
 // registry, so control-room state accepts live writes from any frontend
 TEST_F (ProjectSessionOperationsTest, SessionLiveWritesApplicationParameter)
 {
-  auto clipboard = utils::make_qobject_unique<controllers::Clipboard> ();
-  auto project = create_minimal_project_without_recording_callback ();
-  utils::QObjectUniquePtr<structure::project::Project> project_ptr (
-    project.release ());
-  utils::ObjectRegistry app_registry;
   auto app_param_ref = utils::create_object<dsp::ProcessorParameter> (
-    app_registry, app_registry,
+    app_registry_, app_registry_,
     dsp::ProcessorParameter::UniqueId (u8"monitor_level"),
     dsp::ParameterRange (dsp::ParameterRange::Type::Linear, 0.f, 1.f, 0.f, 0.5f),
     utils::Utf8String::from_utf8_encoded_string ("Monitor Level"));
@@ -65,8 +93,7 @@ TEST_F (ProjectSessionOperationsTest, SessionLiveWritesApplicationParameter)
   ASSERT_NE (app_param, nullptr);
   app_param->setBaseValue (0.5f);
 
-  auto session = utils::make_qobject_unique<ProjectSession> (
-    *app_settings_, *clipboard, app_registry, std::move (project_ptr));
+  auto session = make_session ();
 
   const auto param_uuid =
     type_safe::get (app_param->get_uuid ())
@@ -100,13 +127,7 @@ TEST_F (ProjectSessionOperationsTest, SessionLiveWritesApplicationParameter)
 // and the same undo stack
 TEST_F (ProjectSessionOperationsTest, SessionDispatchesOperations)
 {
-  auto clipboard = utils::make_qobject_unique<controllers::Clipboard> ();
-  auto project = create_minimal_project_without_recording_callback ();
-  utils::QObjectUniquePtr<structure::project::Project> project_ptr (
-    project.release ());
-  utils::ObjectRegistry app_registry;
-  auto                  session = utils::make_qobject_unique<ProjectSession> (
-    *app_settings_, *clipboard, app_registry, std::move (project_ptr));
+  auto session = make_session ();
 
   // tracks are created after the session installed its recording callback
   session->project ()->add_default_tracks ();
@@ -145,8 +166,9 @@ TEST_F (ProjectSessionOperationsTest, SessionTracksUnsavedChanges)
   utils::QObjectUniquePtr<structure::project::Project> project_ptr (
     project.release ());
   utils::ObjectRegistry app_registry;
-  auto                  session = utils::make_qobject_unique<ProjectSession> (
-    *app_settings_, *clipboard, app_registry, std::move (project_ptr));
+  auto center = utils::make_qobject_unique<NotificationCenter> ();
+  auto session = utils::make_qobject_unique<ProjectSession> (
+    *app_settings_, *clipboard, app_registry, std::move (project_ptr), *center);
   session->project ()->add_default_tracks ();
 
   QSignalSpy changed (session.get (), &ProjectSession::hasUnsavedChangesChanged);
@@ -182,6 +204,129 @@ TEST_F (ProjectSessionOperationsTest, SessionTracksUnsavedChanges)
   EXPECT_EQ (changed.size (), 4);
 }
 
+// The session answers selection.get from the selection models its
+// views registered. A scope without a view returns no items.
+TEST_F (ProjectSessionOperationsTest, SessionAnswersSelectionGetFromItsViews)
+{
+  auto session = make_session ();
+  session->project ()->add_default_tracks ();
+  auto * selection_source = session->selectionSource ();
+
+  // two tracks of the track list
+  auto * collection = session->project ()->tracklist ()->collection ();
+  ASSERT_GE (collection->rowCount (), 2);
+  QItemSelectionModel track_selection (collection);
+  selection_source->addModel (
+    operations::SelectionScope::Track, &track_selection);
+  track_selection.select (collection->index (0, 0), QItemSelectionModel::Select);
+  track_selection.select (collection->index (1, 0), QItemSelectionModel::Select);
+
+  // a modulator of the modulators group
+  const auto descriptor = plugins::modulators::Modulator::make_descriptor (
+    plugins::modulators::MacroEngine::kDescriptorId);
+  auto config =
+    plugins::PluginConfiguration::create_new_for_descriptor (*descriptor);
+  auto plugin_ref =
+    session->project ()->plugin_factory_->create_plugin_from_setting (
+      *config,
+      plugins::PluginFactory::InstantiationFinishOptions{
+        .handler_ = [] (plugins::PluginUuidReference, bool, const QString &) { },
+        .handler_context_ = nullptr });
+  auto * modulators = session->project ()->modulators ();
+  modulators->append_plugin (plugin_ref);
+  QItemSelectionModel plugin_selection (modulators);
+  selection_source->addModel (
+    operations::SelectionScope::Plugin, &plugin_selection);
+  plugin_selection.select (
+    modulators->index (0, 0), QItemSelectionModel::Select);
+
+  auto report = dispatch (
+    *session,
+    {
+      "selection", "get"
+  },
+    { { "scope", "track" } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto &track_items = report.result.at ("items");
+  ASSERT_EQ (track_items.size (), 2);
+  for (const auto row : { 0, 1 })
+    {
+      const auto * track =
+        collection->index (row, 0)
+          .data (structure::tracks::TrackCollection::TrackPtrRole)
+          .value<structure::tracks::Track *> ();
+      ASSERT_NE (track, nullptr);
+      EXPECT_EQ (
+        track_items.at (row).at ("uuid").get<std::string> (),
+        operations::uuid_to_string (type_safe::get (track->get_uuid ())));
+      EXPECT_EQ (track_items.at (row).at ("kind"), "track");
+    }
+
+  report = dispatch (
+    *session,
+    {
+      "selection", "get"
+  },
+    { { "scope", "plugin" } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_EQ (report.result.at ("items").size (), 1);
+  EXPECT_EQ (
+    report.result.at ("items").at (0).at ("uuid").get<std::string> (),
+    operations::uuid_to_string (type_safe::get (plugin_ref.id ())));
+  EXPECT_EQ (report.result.at ("items").at (0).at ("kind"), "plugin");
+
+  report = dispatch (
+    *session,
+    {
+      "selection", "get"
+  },
+    { { "scope", "midi_editor" } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_TRUE (report.result.at ("items").empty ());
+}
+
+// A status message of the session reaches its notification center as
+// an info notification whose title is the message
+TEST_F (ProjectSessionOperationsTest, SessionShowsStatusMessagesThroughItsCenter)
+{
+  auto       session = make_session ();
+  QSignalSpy posted (center_.get (), &NotificationCenter::notificationPosted);
+
+  auto shown = dispatch (
+    *session,
+    {
+      "app", "notify"
+  },
+    { { "message", "Bounce finished" } });
+  ASSERT_TRUE (shown.applied ()) << shown.message;
+
+  EXPECT_EQ (posted.size (), 1);
+  ASSERT_EQ (center_->history ()->rowCount (), 1);
+  const auto * notification = center_->history ()->entries ()[0];
+  EXPECT_EQ (notification->severity (), Notification::Info);
+  EXPECT_EQ (
+    utils::Utf8String::from_qstring (notification->title ()).view (),
+    std::string_view ("Bounce finished"));
+}
+
+// A status message that comes after the notification center is
+// destroyed is dropped
+TEST_F (
+  ProjectSessionOperationsTest,
+  SessionDropsStatusMessagesAfterItsCenterIsGone)
+{
+  auto session = make_session ();
+  center_.reset ();
+
+  auto shown = dispatch (
+    *session,
+    {
+      "app", "notify"
+  },
+    { { "message", "Bounce finished" } });
+  EXPECT_TRUE (shown.applied ()) << shown.message;
+}
+
 class ProjectSessionMcpTest : public test_helpers::ProjectTestFixture
 {
 protected:
@@ -203,14 +348,17 @@ protected:
     auto project = create_minimal_project_without_recording_callback ();
     utils::QObjectUniquePtr<structure::project::Project> project_ptr (
       project.release ());
+    center_ = utils::make_qobject_unique<NotificationCenter> ();
     session_ = utils::make_qobject_unique<ProjectSession> (
-      *app_settings_, *clipboard_, app_registry_, std::move (project_ptr));
+      *app_settings_, *clipboard_, app_registry_, std::move (project_ptr),
+      *center_);
   }
 
   test_helpers::ScopedEnvVar token_guard_{ "ZRYTHM_MCP_TOKEN" };
   test_helpers::ScopedEnvVar port_guard_{ "ZRYTHM_MCP_PORT" };
   utils::ObjectRegistry      app_registry_;
   utils::QObjectUniquePtr<controllers::Clipboard> clipboard_;
+  utils::QObjectUniquePtr<NotificationCenter>     center_;
   utils::QObjectUniquePtr<ProjectSession>         session_;
 };
 

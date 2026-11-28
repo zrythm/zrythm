@@ -400,7 +400,8 @@ ProjectManager::make_session (const std::filesystem::path &project_dir)
     *zapp->controlRoom ()->metronome (), *zapp->controlRoom ()->monitorFader (),
     zapp->pluginManager ()->get_lv2_world ());
   return utils::make_qobject_unique<ProjectSession> (
-    app_settings_, *clipboard_, zapp->appScope ().registry (), std::move (prj));
+    app_settings_, *clipboard_, zapp->appScope ().registry (), std::move (prj),
+    *zapp->notificationCenter ());
 }
 
 bool

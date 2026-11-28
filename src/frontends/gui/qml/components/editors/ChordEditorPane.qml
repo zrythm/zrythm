@@ -155,6 +155,12 @@ GridLayout {
     model: root.unifiedObjectsModel
   }
 
+  SelectionFeed {
+    model: paneSelectionModel
+    scope: Operations.SelectionScope.ChordEditor
+    source: root.session.selectionSource
+  }
+
   // Cell (1,1): chord arranger grid
   ChordArranger {
     id: chordArranger

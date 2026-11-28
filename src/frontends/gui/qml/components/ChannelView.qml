@@ -22,6 +22,7 @@ ColumnLayout {
   required property PortObservationManager portObservationManager
   required property ProcessorParameterOperator parameterOperator
   required property Project project
+  required property ProjectSession session
   required property Track track
   required property TrackSelectionModel trackSelectionModel
   required property Tracklist tracklist
@@ -222,6 +223,7 @@ ColumnLayout {
             pluginGroup: root.channel.midiFx
             pluginImporter: root.pluginImporter
             pluginOperator: root.pluginOperator
+            session: root.session
             track: root.track
             trackSelectionModel: root.trackSelectionModel
 
@@ -270,6 +272,7 @@ ColumnLayout {
             pluginGroup: root.channel.inserts
             pluginImporter: root.pluginImporter
             pluginOperator: root.pluginOperator
+            session: root.session
             track: root.track
             trackSelectionModel: root.trackSelectionModel
 

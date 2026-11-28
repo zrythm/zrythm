@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
+#include <ranges>
 #include <utility>
 
 #include "dsp/port.h"
@@ -15,6 +16,7 @@
 #include "structure/tracks/tracklist.h"
 #include "undo/undo_stack.h"
 #include "utils/composite_object_registry.h"
+#include "utils/enum_utils.h"
 #include "utils/object_registry.h"
 #include "utils/utf8_string.h"
 
@@ -60,6 +62,19 @@ selection_scope_from_string (std::string_view name)
     }
   return *scope;
 }
+
+// A table indexed by the value of a scope needs every scope, at its
+// own value
+static_assert (
+  kSelectionScopes.size () == magic_enum::enum_count<SelectionScope> ()
+    && std::ranges::equal (
+      kSelectionScopes,
+      std::views::iota (std::size_t{ 0 }, kSelectionScopes.size ()),
+      [] (SelectionScope scope, std::size_t index) {
+        return static_cast<std::size_t> (scope) == index;
+      }),
+  "kSelectionScopes must hold every SelectionScope value, in the order of "
+  "the values");
 
 OperationEnvironment::OperationEnvironment (
   utils::CompositeObjectRegistry             &object_registry,

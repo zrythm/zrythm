@@ -270,6 +270,12 @@ SplitView {
         }
       }
 
+      SelectionFeed {
+        model: timelineArrangerSelectionModel
+        scope: Operations.SelectionScope.Timeline
+        source: root.session.selectionSource
+      }
+
       Timeline {
         id: unpinnedTimelineArranger
 

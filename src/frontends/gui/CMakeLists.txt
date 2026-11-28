@@ -352,6 +352,7 @@ set(rel_qml_file_paths
   components/LoadController.qml
   components/SaveController.qml
   components/ScaleSelectorDialog.qml
+  components/SelectionFeed.qml
   components/SnapGridButton.qml
   components/SpectrumAnalyzer.qml
   components/TempoMapLaneHeader.qml

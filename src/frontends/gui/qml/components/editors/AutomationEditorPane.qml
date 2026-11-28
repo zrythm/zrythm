@@ -85,6 +85,12 @@ GridLayout {
     model: root.unifiedObjectsModel
   }
 
+  SelectionFeed {
+    model: paneSelectionModel
+    scope: Operations.SelectionScope.AutomationEditor
+    source: root.session.selectionSource
+  }
+
   AutomationArranger {
     id: automationArranger
 

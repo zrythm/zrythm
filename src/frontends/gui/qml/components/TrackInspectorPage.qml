@@ -584,6 +584,7 @@ ScrollView {
       pluginGroup: pluginExpander.model
       pluginImporter: root.pluginImporter
       pluginOperator: root.pluginOperator
+      session: root.session
       track: root.track
       trackSelectionModel: root.trackSelectionModel
 

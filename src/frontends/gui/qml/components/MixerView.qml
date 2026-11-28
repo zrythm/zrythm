@@ -24,6 +24,7 @@ Item {
   required property PortObservationManager portObservationManager
   required property ProcessorParameterOperator parameterOperator
   required property Project project
+  required property ProjectSession session
   required property TrackSelectionModel trackSelectionModel
   required property Tracklist tracklist
 
@@ -75,6 +76,7 @@ Item {
             portObservationManager: root.portObservationManager
             project: root.project
             sectionMetrics: mixerSectionMetrics
+            session: root.session
             trackSelectionModel: root.trackSelectionModel
             tracklist: root.tracklist
             width: root.stripWidth
@@ -118,6 +120,7 @@ Item {
         portObservationManager: root.portObservationManager
         project: root.project
         sectionMetrics: mixerSectionMetrics
+        session: root.session
         track: root.tracklist.singletonTracks.masterTrack
         trackSelectionModel: root.trackSelectionModel
         tracklist: root.tracklist
