@@ -182,6 +182,12 @@ OperationEnvironment::status_message_sink () const
   return hooks_.status_message_sink;
 }
 
+const QuitRequest &
+OperationEnvironment::quit_request () const
+{
+  return hooks_.quit_request;
+}
+
 std::optional<utils::RefusalReason>
 OperationEnvironment::send_destination_refusal_reason (
   const structure::tracks::ChannelSend &send,

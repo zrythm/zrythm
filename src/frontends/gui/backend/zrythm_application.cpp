@@ -114,6 +114,12 @@ constexpr auto kQuitAfterStartupDelay = std::chrono::seconds{ 5 };
  */
 constexpr auto kStartupTimeLimit = std::chrono::seconds{ 60 };
 
+/**
+ * @brief Time between the quit request of a session operation and the
+ * quit. The reply to the request leaves the process within this time.
+ */
+constexpr auto kQuitRequestDelay = std::chrono::milliseconds{ 250 };
+
 } // namespace
 
 class ZrythmApplication::Impl
@@ -514,6 +520,15 @@ ZrythmApplication::request_quit ()
 {
   z_info ("Quitting with exit status {}", impl_->exit_status_);
   QCoreApplication::exit (impl_->exit_status_);
+}
+
+zrythm::operations::QuitRequest
+ZrythmApplication::quit_request () const
+{
+  return [this] {
+    QTimer::singleShot (
+      kQuitRequestDelay, this, &ZrythmApplication::request_quit);
+  };
 }
 
 void

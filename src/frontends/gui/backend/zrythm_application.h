@@ -22,6 +22,8 @@
 #include <QCommandLineParser>
 #include <QQmlApplicationEngine>
 
+#include "operations/operation_environment.h"
+
 class DirectoryManager;
 
 namespace zrythm::dsp
@@ -113,6 +115,16 @@ public:
   zrythm::frontends::gui::TranslationManager *     translationManager () const;
   zrythm::frontends::gui::backend::DeviceManager * deviceManager () const;
   zrythm::frontends::gui::FileSystemModel *        fileSystemModel () const;
+
+  /**
+   * @brief The hook that ends the application when a session operation
+   * asks for it.
+   *
+   * The hook returns before the application ends: the quit runs on a
+   * later event loop iteration, so the reply to the request that asked
+   * for it goes out first.
+   */
+  [[nodiscard]] zrythm::operations::QuitRequest quit_request () const;
 
   engine::session::ControlRoom * controlRoom () const;
 

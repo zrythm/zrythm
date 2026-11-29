@@ -132,6 +132,14 @@ using SelectionProvider = std::function<std::vector<ObjectRef> (SelectionScope)>
 using StatusMessageSink = std::function<void (const utils::Utf8String &message)>;
 
 /**
+ * Asks the host to end the application.
+ *
+ * The hook returns before the application ends, so the reply to the
+ * request that triggered the quit still goes out.
+ */
+using QuitRequest = std::function<void ()>;
+
+/**
  * The callouts a session gives its operations.
  *
  * A session fills in the ones it has; each use states what an empty
@@ -145,6 +153,7 @@ struct SessionHooks
   PortConnectivityQuery port_connectivity_query{};
   SelectionProvider     selection_provider{};
   StatusMessageSink     status_message_sink{};
+  QuitRequest           quit_request{};
 };
 
 /**
@@ -202,6 +211,9 @@ public:
   /** The session's channel to the user for status messages, or an empty
    * function. */
   const StatusMessageSink &status_message_sink () const;
+
+  /** The session's way to end the application, or an empty function. */
+  const QuitRequest &quit_request () const;
 
   /**
    * The session transport, or null in hosts that run without one.

@@ -229,6 +229,8 @@ declare const zrythm: {
     log (args: ZrythmAppLogArgs): ZrythmOperationReport;
     /** Show a status message to the user. Kind: control. */
     notify (args: ZrythmAppNotifyArgs): ZrythmOperationReport;
+    /** Ask the application to quit. Kind: control. */
+    quit (): ZrythmOperationReport;
   };
 
   history: {

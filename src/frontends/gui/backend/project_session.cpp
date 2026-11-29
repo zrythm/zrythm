@@ -60,7 +60,8 @@ ProjectSession::ProjectSession (
   controllers::Clipboard                                &clipboard,
   utils::IObjectRegistry                                &app_registry,
   utils::QObjectUniquePtr<structure::project::Project> &&project,
-  NotificationCenter                                    &notification_center)
+  NotificationCenter                                    &notification_center,
+  operations::QuitRequest                                quit_request)
     : app_settings_ (app_settings), clipboard_ (clipboard),
       project_ (std::move (project)),
       composite_registry_ (
@@ -266,8 +267,8 @@ ProjectSession::ProjectSession (
               [this] (operations::SelectionScope scope) {
                 return selection_source_->selected_items (scope);
               },
-            .status_message_sink =
-              make_status_message_sink (notification_center) })),
+            .status_message_sink = make_status_message_sink (notification_center),
+            .quit_request = std::move (quit_request) })),
       operation_registry_ (std::make_unique<operations::OperationRegistry> ()),
       operation_dispatcher_ (
         utils::make_qobject_unique<operations::OperationDispatcher> (

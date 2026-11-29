@@ -132,6 +132,7 @@ protected:
           [this] (const utils::Utf8String &message) {
             notified_messages_.push_back (message);
           },
+        .quit_request = [this] { ++quit_request_count_; },
       });
 
     register_builtin_operations (operation_registry_);
@@ -263,6 +264,9 @@ protected:
   std::array<std::vector<ObjectRef>, kSelectionScopes.size ()> selection_;
   std::vector<utils::Utf8String> notified_messages_;
 
+  /** Number of times the fixture's host was asked to quit. */
+  int quit_request_count_ = 0;
+
   /**
    * The fixture's undo stack drops engine requests from this request
    * number onward (1 drops every request); 0 accepts every request.
@@ -306,6 +310,7 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "history",   "redo"                      },
     { "app",       "log"                       },
     { "app",       "notify"                    },
+    { "app",       "quit"                      },
     { "selection", "get"                       },
   };
   for (const auto &id : expected)
@@ -2174,6 +2179,25 @@ TEST_F (OperationsTest, AppNotifyRefusesInASessionThatCannotShowMessages)
       "app", "notify"
   },
     { { "message", "Hello" } });
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+}
+
+TEST_F (OperationsTest, AppQuitAsksTheHostToQuit)
+{
+  const auto report = dispatch (OperationId{ "app", "quit" });
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (quit_request_count_, 1);
+  EXPECT_EQ (report.revision_after, report.revision_before);
+}
+
+TEST_F (OperationsTest, AppQuitRefusesInASessionWhoseHostCannotQuit)
+{
+  use_environment_without_session_hooks ();
+
+  const auto report = dispatch (OperationId{ "app", "quit" });
 
   ASSERT_TRUE (report.refused ());
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);

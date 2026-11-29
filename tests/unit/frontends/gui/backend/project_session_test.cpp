@@ -43,7 +43,8 @@ protected:
   }
 
   /** A session over a new project, which shows status messages through
-   * the notification center of the fixture. */
+   * the notification center of the fixture and counts its quit
+   * requests. */
   utils::QObjectUniquePtr<ProjectSession> make_session ()
   {
     clipboard_ = utils::make_qobject_unique<controllers::Clipboard> ();
@@ -52,8 +53,12 @@ protected:
       project.release ());
     return utils::make_qobject_unique<ProjectSession> (
       *app_settings_, *clipboard_, app_registry_, std::move (project_ptr),
-      *center_);
+      *center_, [this] { ++quit_request_count_; });
   }
+
+  /** Number of times the sessions of the fixture asked the host to
+   * quit. */
+  int quit_request_count_ = 0;
 
   // declared before any session so that they outlive it
   utils::ObjectRegistry                           app_registry_;
@@ -168,7 +173,8 @@ TEST_F (ProjectSessionOperationsTest, SessionTracksUnsavedChanges)
   utils::ObjectRegistry app_registry;
   auto center = utils::make_qobject_unique<NotificationCenter> ();
   auto session = utils::make_qobject_unique<ProjectSession> (
-    *app_settings_, *clipboard, app_registry, std::move (project_ptr), *center);
+    *app_settings_, *clipboard, app_registry, std::move (project_ptr), *center,
+    operations::QuitRequest{});
   session->project ()->add_default_tracks ();
 
   QSignalSpy changed (session.get (), &ProjectSession::hasUnsavedChangesChanged);
@@ -309,6 +315,19 @@ TEST_F (ProjectSessionOperationsTest, SessionShowsStatusMessagesThroughItsCenter
     std::string_view ("Bounce finished"));
 }
 
+// app.quit of the session reaches the host of the session
+TEST_F (ProjectSessionOperationsTest, SessionAsksItsHostToQuit)
+{
+  auto session = make_session ();
+
+  const auto report =
+    dispatch (*session, { "app", "quit" }, nlohmann::json::object ());
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (quit_request_count_, 1);
+  EXPECT_EQ (report.revision_after, report.revision_before);
+}
+
 // A status message that comes after the notification center is
 // destroyed is dropped
 TEST_F (
@@ -351,7 +370,7 @@ protected:
     center_ = utils::make_qobject_unique<NotificationCenter> ();
     session_ = utils::make_qobject_unique<ProjectSession> (
       *app_settings_, *clipboard_, app_registry_, std::move (project_ptr),
-      *center_);
+      *center_, operations::QuitRequest{});
   }
 
   test_helpers::ScopedEnvVar token_guard_{ "ZRYTHM_MCP_TOKEN" };

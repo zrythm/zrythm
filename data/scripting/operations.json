@@ -648,6 +648,13 @@
       "summary": "Show a status message to the user"
     },
     {
+      "id": "app.quit",
+      "kind": "control",
+      "parameters": [],
+      "requires_expected_revision": false,
+      "summary": "Ask the application to quit"
+    },
+    {
       "id": "selection.get",
       "kind": "query",
       "parameters": [

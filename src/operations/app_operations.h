@@ -21,6 +21,9 @@ inline constexpr std::size_t kMaxAppLogBytes = 4096;
 /** Longest message app.notify accepts, in bytes. */
 inline constexpr std::size_t kMaxAppNotifyBytes = 1024;
 
+/** The id of app.quit. */
+inline constexpr OperationId kAppQuitId{ "app", "quit" };
+
 /**
  * Writes a message to the application log at info level. Control; takes
  * the message.
@@ -67,6 +70,28 @@ app_notify_operation ()
             "this session cannot show messages to the user");
         }
       sink (message.value ());
+      return ctx.applied ();
+    });
+  return operation;
+}
+
+/**
+ * Asks the host to end the application. Control; takes nothing. Refuses
+ * with Unavailable in a session whose host cannot quit.
+ */
+inline const auto &
+app_quit_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Control, kAppQuitId, "Ask the application to quit",
+    std::array<ParamSpec, 0>{}, [] (OperationContext &ctx) -> OperationReport {
+      const auto &quit = ctx.environment ().quit_request ();
+      if (!quit)
+        {
+          return ctx.refused (
+            utils::RefusalKind::Unavailable, "this session's host cannot quit");
+        }
+      quit ();
       return ctx.applied ();
     });
   return operation;

@@ -34,6 +34,7 @@
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include "operations/operation_dispatcher.h"
+#include "operations/operation_environment.h"
 
 namespace zrythm::frontends::gui::old_dsp
 {
@@ -145,13 +146,16 @@ public:
   /**
    * @param notification_center Shows the status messages of the
    * session's operations. The session keeps no ownership of it.
+   * @param quit_request Ends the application when a session operation
+   * asks for it.
    */
   ProjectSession (
     utils::AppSettings                                    &app_settings,
     controllers::Clipboard                                &clipboard,
     utils::IObjectRegistry                                &app_registry,
     utils::QObjectUniquePtr<structure::project::Project> &&project,
-    NotificationCenter                                    &notification_center);
+    NotificationCenter                                    &notification_center,
+    operations::QuitRequest                                quit_request);
 
   ~ProjectSession () override;
 
