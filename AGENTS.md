@@ -463,6 +463,7 @@ Some arranger objects are [loopable](src/structure/arrangement/loopable_object.h
 - Make temp directories unique per test (e.g., prepend test name) and clean them up in teardown — prefer [make_tmp_dir()](src/utils/io_utils.h), which is unique and auto-deleting
 - Avoid depending on real-time clocks, network, or filesystem state in unit tests; mock or abstract these away
 - Use deterministic seeds for any randomized test inputs (e.g., pass a fixed seed to `std::mt19937`)
+- In end-to-end tests, wait on process events (`QProcess::waitForReadyRead()`, `waitForFinished()`) until the condition holds, and give every wait a generous bound that only decides when a failure is reported. The wait for the event is the synchronization; a delay only bounds the failure. The outcome of a test must not depend on a delay in production code.
 
 ### Test Utilities
 
