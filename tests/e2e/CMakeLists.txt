@@ -9,6 +9,7 @@ set(ZRYTHM_E2E_APP_PATH "$<TARGET_FILE:zrythm>" CACHE STRING
 add_executable(zrythm_e2e_tests
   e2e_test_main.cpp
   command_line_test.cpp
+  launcher_test.cpp
   startup_test.cpp
   new_project_test.cpp
   script_test.cpp

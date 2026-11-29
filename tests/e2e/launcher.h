@@ -320,11 +320,22 @@ public:
   /**
    * @brief Returns the environment of the runs.
    *
-   * It is the environment of this process with the variables that give
-   * a run its private directories and its headless platform. A
-   * subprocess that should see those directories runs in it.
+   * It is environment_from() applied to the environment of this
+   * process. A subprocess that should see the directories of the runs
+   * runs in it.
    */
   [[nodiscard]] QProcessEnvironment environment () const;
+
+  /**
+   * @brief Returns @p base as the environment of the runs.
+   *
+   * The result has no ZRYTHM_* variable of @p base: a run gets such a
+   * variable from the launcher and from its RunOptions only. The
+   * platform is offscreen, the plugin scan is off, and the home and
+   * the XDG directories are the private directories of the runs.
+   */
+  [[nodiscard]] QProcessEnvironment
+  environment_from (const QProcessEnvironment &base) const;
 
   /**
    * @brief Predicate for the entries tree_entries() leaves out.
@@ -617,7 +628,21 @@ ZrythmLauncher::tree_entries (
 inline QProcessEnvironment
 ZrythmLauncher::environment () const
 {
-  auto env = QProcessEnvironment::systemEnvironment ();
+  return environment_from (QProcessEnvironment::systemEnvironment ());
+}
+
+inline QProcessEnvironment
+ZrythmLauncher::environment_from (const QProcessEnvironment &base) const
+{
+  auto env = base;
+  // names are compared without case: Windows reads them that way
+  for (const auto &name : env.keys ())
+    {
+      if (name.startsWith (QStringLiteral ("ZRYTHM_"), Qt::CaseInsensitive))
+        {
+          env.remove (name);
+        }
+    }
   env.insert (QStringLiteral ("QT_QPA_PLATFORM"), QStringLiteral ("offscreen"));
   env.insert (QStringLiteral ("ZRYTHM_FATAL_DIALOG"), QStringLiteral ("0"));
   env.insert (QStringLiteral ("ZRYTHM_SKIP_PLUGIN_SCAN"), QStringLiteral ("1"));
