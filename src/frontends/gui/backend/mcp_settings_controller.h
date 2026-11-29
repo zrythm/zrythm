@@ -111,7 +111,7 @@ public:
   /**
    * Sets the port the server listens on.
    *
-   * Returns false when @p port is outside 1 to 65535, or when no
+   * Returns false when @p port is outside 0 to 65535, or when no
    * settings are set.
    */
   Q_INVOKABLE bool setPort (int port);

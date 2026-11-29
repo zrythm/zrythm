@@ -177,7 +177,7 @@ TEST_F (McpSettingsControllerTest, SetEnabledWithoutTokenIsRefused)
 
 TEST_F (McpSettingsControllerTest, SetPortOutOfRangeIsRefused)
 {
-  for (const auto port : { -1, 0, 65536 })
+  for (const auto port : { -1, 65536 })
     {
       EXPECT_FALSE (controller_->setPort (port));
     }
@@ -193,6 +193,15 @@ TEST_F (McpSettingsControllerTest, SetPortOutOfRangeIsRefused)
   EXPECT_EQ (controller_->port (), 8080);
   EXPECT_EQ (
     controller_->endpointUrl (), QStringLiteral ("http://127.0.0.1:8080/mcp"));
+}
+
+// The port 0 is a setting like any other: the system chooses a free
+// port when the server starts
+TEST_F (McpSettingsControllerTest, SetPortZeroIsStored)
+{
+  EXPECT_TRUE (controller_->setPort (0));
+  EXPECT_EQ (settings_->mcpPort (), 0);
+  EXPECT_EQ (controller_->port (), 0);
 }
 
 TEST_F (McpSettingsControllerTest, TokensFollowSettings)
