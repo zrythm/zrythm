@@ -181,6 +181,7 @@ ApplicationWindow {
     pasteAction: root.pasteAction
     preferencesDialog: preferencesDialog
     saveController: saveController
+    scriptFileDialog: scriptFileDialog
     session: root.session
   }
 
@@ -380,6 +381,21 @@ ApplicationWindow {
       const paths = Array.from(importFileDialog.selectedFiles).map(
         url => QmlUtils.toPathString(url));
       root.session.fileImporter.importFiles(paths, 0, null);
+    }
+  }
+
+  FileDialog {
+    id: scriptFileDialog
+
+    fileMode: FileDialog.OpenFile
+    nameFilters: [
+      qsTr("JavaScript files (%1)").arg("*.js"),
+      qsTr("All files (%1)").arg("*")
+    ]
+    title: qsTr("Run Script")
+
+    onAccepted: {
+      GlobalState.application.scriptRunner.runFile(root.session.operationDispatcher, scriptFileDialog.selectedFile);
     }
   }
 

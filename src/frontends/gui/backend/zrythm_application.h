@@ -28,10 +28,16 @@ namespace zrythm::dsp
 class IHardwareAudioInterface;
 }
 
+namespace zrythm::frontends::scripting
+{
+class ScriptService;
+}
+
 namespace zrythm::frontends::gui
 {
 
 class AppScope;
+class ScriptRunner;
 
 class ZrythmApplication final : public QApplication
 {
@@ -47,6 +53,9 @@ class ZrythmApplication final : public QApplication
   Q_PROPERTY (
     zrythm::frontends::gui::NotificationCenter * notificationCenter READ
       notificationCenter CONSTANT FINAL)
+  Q_PROPERTY (
+    zrythm::frontends::gui::ScriptRunner * scriptRunner READ scriptRunner
+      CONSTANT FINAL)
   Q_PROPERTY (
     zrythm::frontends::gui::TranslationManager * translationManager READ
       translationManager CONSTANT FINAL)
@@ -98,6 +107,7 @@ public:
   zrythm::frontends::gui::ProjectManager *         projectManager () const;
   old_dsp::plugins::PluginManager *                pluginManager () const;
   zrythm::frontends::gui::NotificationCenter *     notificationCenter () const;
+  zrythm::frontends::gui::ScriptRunner *           scriptRunner () const;
   zrythm::frontends::gui::TranslationManager *     translationManager () const;
   zrythm::frontends::gui::backend::DeviceManager * deviceManager () const;
   zrythm::frontends::gui::FileSystemModel *        fileSystemModel () const;

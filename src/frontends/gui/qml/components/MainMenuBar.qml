@@ -27,6 +27,7 @@ MenuBar {
   required property PreferencesDialog preferencesDialog
   readonly property Project project: session.project
   required property SaveController saveController
+  required property FileDialog scriptFileDialog
   required property ProjectSession session
 
   Menu {
@@ -214,6 +215,25 @@ MenuBar {
 
       onTriggered: {
         root.deviceManager.showDeviceSelector();
+      }
+    }
+  }
+
+  Menu {
+    title: qsTr("&Tools")
+
+    Action {
+      text: qsTr("Run Script…")
+
+      onTriggered: root.scriptFileDialog.open()
+    }
+
+    Action {
+      enabled: GlobalState.application?.scriptRunner?.hasLastScript ?? false
+      text: qsTr("Run Last Script")
+
+      onTriggered: {
+        GlobalState.application.scriptRunner.runFile(root.session.operationDispatcher, GlobalState.application.scriptRunner.lastScript);
       }
     }
   }

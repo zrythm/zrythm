@@ -76,6 +76,7 @@ target_link_libraries(zrythm_frontends_gui_lib
     zrythm_actions_lib
     zrythm_controllers_lib
     zrythm_frontends_mcp_lib
+    zrythm_frontends_scripting_lib
     zrythm_operations_lib
     zrythm::include_dirs
     zrythm::all_compile_options

@@ -27,7 +27,7 @@ library and on Qt Qml for the script engine. It has three parts.
 
 ```mermaid
 flowchart LR
-    CALLER["Caller<br/>--script, the Scripting menu"]
+    CALLER["Caller<br/>the Tools menu"]
     SCRIPT["script"]
 
     subgraph lib["zrythm_frontends_scripting_lib"]
@@ -48,6 +48,22 @@ flowchart LR
 
 Each run gets a new `QJSEngine`. A script cannot see anything another
 script left behind, and the engine goes away when the run ends.
+
+## Entry Points
+
+The **Tools** menu of the project window runs a script. It has
+two actions:
+
+- **Run Script…** opens a file dialog and runs the chosen JavaScript
+  file against the open project.
+- **Run Last Script** runs the file of the previous run again. The
+  action is disabled until a script ran.
+
+`ScriptRunner` in
+[`src/frontends/gui/backend/`](../../src/frontends/gui/backend/)
+runs the file for the window and posts one notification per run: the
+script finished, failed, was stopped at the timeout, or could not be
+read. The application owns one runner and one `ScriptService`.
 
 ## The Script Surface
 

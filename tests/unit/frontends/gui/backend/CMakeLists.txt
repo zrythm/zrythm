@@ -10,6 +10,7 @@ add_executable(zrythm_frontends_gui_backend_unit_tests
   modular_project_model_test.cpp
   notification_center_test.cpp
   project_session_test.cpp
+  script_runner_test.cpp
   selection_source_test.cpp
   timeline_arranger_objects_model_test.cpp
   xdg_desktop_portal_test.cpp

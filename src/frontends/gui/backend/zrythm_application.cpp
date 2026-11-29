@@ -19,6 +19,8 @@
 #include "frontends/gui/backend/app_scope.h"
 #include "frontends/gui/backend/offscreen_qml_scene.h"
 #include "frontends/gui/backend/plugin_protocol_paths.h"
+#include "frontends/gui/backend/script_runner.h"
+#include "frontends/scripting/script_service.h"
 #include "plugins/lv2_plugin_format.h"
 #include "utils/backtrace.h"
 #include "utils/directory_manager.h"
@@ -127,8 +129,12 @@ public:
 
   utils::QObjectUniquePtr<QLocalSocket> socket_;
 
-  std::unique_ptr<DirectoryManager>                     dir_manager_;
+  std::unique_ptr<DirectoryManager> dir_manager_;
+  // members die in reverse declaration order, so the runner dies
+  // before the center and the service it uses
   utils::QObjectUniquePtr<NotificationCenter>           notification_center_;
+  std::unique_ptr<frontends::scripting::ScriptService>  script_service_;
+  utils::QObjectUniquePtr<ScriptRunner>                 script_runner_;
   utils::QObjectUniquePtr<TranslationManager>           translation_manager_;
   utils::QObjectUniquePtr<ProjectManager>               project_manager_;
   utils::QObjectUniquePtr<FileSystemModel>              file_system_model_;
@@ -335,6 +341,10 @@ ZrythmApplication::initialize ()
 
   impl_->notification_center_ =
     utils::make_qobject_unique<NotificationCenter> (this);
+  impl_->script_service_ =
+    std::make_unique<frontends::scripting::ScriptService> ();
+  impl_->script_runner_ = utils::make_qobject_unique<ScriptRunner> (
+    *impl_->script_service_, *impl_->notification_center_, this);
   impl_->project_manager_ =
     utils::make_qobject_unique<ProjectManager> (*impl_->app_settings_, this);
 
@@ -1192,6 +1202,12 @@ zrythm::frontends::gui::NotificationCenter *
 ZrythmApplication::notificationCenter () const
 {
   return impl_->notification_center_.get ();
+}
+
+zrythm::frontends::gui::ScriptRunner *
+ZrythmApplication::scriptRunner () const
+{
+  return impl_->script_runner_.get ();
 }
 
 zrythm::frontends::gui::TranslationManager *

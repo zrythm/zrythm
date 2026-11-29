@@ -12,11 +12,11 @@
 
 #include <QByteArray>
 #include <QJSEngine>
+#include <QObject>
 #include <QString>
 
 #include "operations/operation_dispatcher.h"
 #include "operations/param_types.h"
-#include <fmt/format.h>
 
 namespace zrythm::frontends::scripting
 {
@@ -45,25 +45,31 @@ ScriptService::timeout () const
 std::string
 ScriptRunResult::describe (const std::filesystem::path &file) const
 {
-  const auto name = utils::Utf8String::from_path (file);
+  const auto name = utils::Utf8String::from_path (file).to_qstring ();
+  const auto text =
+    utils::Utf8String::from_utf8_encoded_string (message).to_qstring ();
+  QString sentence;
   switch (outcome)
     {
     case ScriptOutcome::Completed:
-      return fmt::format ("script '{}' ran to its end", name.view ());
+      sentence = QObject::tr ("script '%1' ran to its end").arg (name);
+      break;
     case ScriptOutcome::Failed:
-      if (line > 0)
-        {
-          return fmt::format (
-            "script '{}' failed at line {}: {}", name.view (), line, message);
-        }
-      return fmt::format ("script '{}' failed: {}", name.view (), message);
+      sentence =
+        line > 0
+          ? QObject::tr ("script '%1' failed at line %2: %3")
+              .arg (name, QString::number (line), text)
+          : QObject::tr ("script '%1' failed: %2").arg (name, text);
+      break;
     case ScriptOutcome::Interrupted:
-      return fmt::format ("script '{}' was stopped: {}", name.view (), message);
+      sentence = QObject::tr ("script '%1' was stopped: %2").arg (name, text);
+      break;
     case ScriptOutcome::NotRead:
-      return fmt::format (
-        "script file '{}' could not be read: {}", name.view (), message);
+      sentence =
+        QObject::tr ("script file '%1' could not be read: %2").arg (name, text);
+      break;
     }
-  std::unreachable ();
+  return utils::Utf8String::from_qstring (sentence).str ();
 }
 
 ScriptRunResult
@@ -86,7 +92,13 @@ ScriptService::run_file (
   };
   if (!operations::is_valid_utf8 (source))
     {
-      return { ScriptOutcome::NotRead, "the file is not UTF-8 text", 0 };
+      return {
+        ScriptOutcome::NotRead,
+        utils::Utf8String::from_qstring (
+          QObject::tr ("the file is not UTF-8 text"))
+          .str (),
+        0
+      };
     }
   const auto file_name = utils::Utf8String::from_path (file);
   return run (dispatcher, source, file_name.view ());
@@ -109,9 +121,10 @@ ScriptService::run (
     {
       return {
         ScriptOutcome::Interrupted,
-        fmt::format (
-          "it did not end within {} milliseconds",
-          impl_->watchdog.timeout ().count ()),
+        utils::Utf8String::from_qstring (
+          QObject::tr ("it did not end within %1 milliseconds")
+            .arg (impl_->watchdog.timeout ().count ()))
+          .str (),
         0
       };
     }
