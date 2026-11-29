@@ -329,6 +329,44 @@ TEST_F (McpFrontendTest, EnvironmentConfig)
   EXPECT_FALSE (mcp_config_from_environment ().has_value ());
 }
 
+// ZRYTHM_MCP_TOKEN holds its tokens separated by ';'. A malformed entry
+// and a secret that two entries share disable the endpoint.
+TEST_F (McpFrontendTest, EnvironmentConfigWithSeveralTokens)
+{
+  // Restores the variable on any exit, including assertion failures.
+  test_helpers::ScopedEnvVar token_guard ("ZRYTHM_MCP_TOKEN");
+
+  qputenv (
+    "ZRYTHM_MCP_TOKEN", QByteArray ("editor:full:hunter2;viewer:query:hunter3"));
+  const auto config = mcp_config_from_environment ();
+  ASSERT_TRUE (config.has_value ());
+  EXPECT_TRUE (config->enabled);
+  EXPECT_EQ (
+    config->tokens,
+    (QList<McpToken>{
+      McpToken::from_secret (
+        QStringLiteral ("editor"), McpGrant::Full, QStringLiteral ("hunter2")),
+      McpToken::from_secret (
+        QStringLiteral ("viewer"), McpGrant::Query,
+        QStringLiteral ("hunter3")) }));
+  EXPECT_EQ (mcp_environment_override (), McpEnvironmentOverride::Active);
+
+  for (
+    const auto &spec :
+    { QByteArray ("editor:full:hunter2;viewer:query"),
+      QByteArray ("editor:full:hunter2;"), QByteArray (";editor:full:hunter2"),
+      // The same secret in two entries
+      QByteArray ("editor:full:hunter2;viewer:query:hunter2") })
+    {
+      qputenv ("ZRYTHM_MCP_TOKEN", spec);
+      const auto malformed = mcp_config_from_environment ();
+      ASSERT_TRUE (malformed.has_value ()) << spec.constData ();
+      EXPECT_FALSE (malformed->enabled) << spec.constData ();
+      EXPECT_EQ (mcp_environment_override (), McpEnvironmentOverride::Malformed)
+        << spec.constData ();
+    }
+}
+
 TEST_F (McpFrontendTest, EnvironmentOverride)
 {
   // Restores the variables on any exit, including assertion failures.

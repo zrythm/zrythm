@@ -62,6 +62,25 @@ is_sha256_hex (const QString &text)
          });
 }
 
+/**
+ * The token of an environment entry "name:grant:secret", or no value
+ * when the entry is malformed.
+ */
+std::optional<McpToken>
+token_from_environment_entry (const QString &entry)
+{
+  const auto parts = entry.split (u':');
+  const auto grant =
+    parts.size () == 3 ? grant_from_identity (parts.at (1)) : std::nullopt;
+  if (
+    parts.size () != 3 || parts.at (0).isEmpty () || parts.at (2).isEmpty ()
+    || !grant.has_value ())
+    {
+      return std::nullopt;
+    }
+  return McpToken::from_secret (parts.at (0), *grant, parts.at (2));
+}
+
 /** A new token secret: random bytes from the operating system, as lowercase
  * hex. */
 QString
@@ -99,22 +118,25 @@ read_environment_request ()
     {
       return {};
     }
-  const auto parts = token_spec.split (u':');
-  const auto grant =
-    parts.size () == 3 ? grant_from_identity (parts.at (1)) : std::nullopt;
-  if (
-    parts.size () != 3 || parts.at (0).isEmpty () || parts.at (2).isEmpty ()
-    || !grant.has_value ())
-    {
-      EnvironmentRequest request;
-      request.state = McpEnvironmentOverride::Malformed;
-      return request;
-    }
   EnvironmentRequest request;
+  QSet<QString>      seen_hashes;
+  QList<McpToken>    tokens;
+  for (const auto &entry : token_spec.split (u';'))
+    {
+      const auto token = token_from_environment_entry (entry);
+      // A secret of two entries could carry either grant, so the
+      // specification names no grant for it.
+      if (!token.has_value () || seen_hashes.contains (token->sha256_hex))
+        {
+          request.state = McpEnvironmentOverride::Malformed;
+          return request;
+        }
+      seen_hashes.insert (token->sha256_hex);
+      tokens.append (*token);
+    }
   request.state = McpEnvironmentOverride::Active;
   request.config.enabled = true;
-  request.config.tokens.append (
-    McpToken::from_secret (parts.at (0), *grant, parts.at (2)));
+  request.config.tokens = std::move (tokens);
   const auto port = environment.value (QStringLiteral ("ZRYTHM_MCP_PORT"));
   if (!port.isEmpty ())
     {
@@ -279,9 +301,9 @@ mcp_config_from_environment ()
       // The settings configuration must not take over with different
       // credentials.
       z_warning (
-        "ZRYTHM_MCP_TOKEN must be 'name:grant:secret' with a non-empty "
-        "secret and a grant of query, control or full; the endpoint stays "
-        "off");
+        "ZRYTHM_MCP_TOKEN must hold 'name:grant:secret' entries separated "
+        "by ';', each with a non-empty secret and a grant of query, control "
+        "or full, and no secret in two entries; the endpoint stays off");
     }
   return McpServiceConfig{};
 }

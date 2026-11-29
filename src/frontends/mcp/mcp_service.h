@@ -207,12 +207,13 @@ add_token (QList<McpToken> &tokens, const QString &name, McpGrant grant);
 /**
  * Builds the endpoint configuration from the process environment.
  *
- * A ZRYTHM_MCP_TOKEN of the form "name:grant:secret" enables the
- * endpoint with that token; ZRYTHM_MCP_PORT overrides the listen port.
- * Returns no value when no token is set. A malformed token or port is
- * authoritative: it returns a disabled configuration instead of
- * falling back to the settings, so the endpoint never runs with
- * credentials the environment did not name.
+ * A ZRYTHM_MCP_TOKEN of one or more ';'-separated entries of the form
+ * "name:grant:secret" enables the endpoint with those tokens;
+ * ZRYTHM_MCP_PORT overrides the listen port. Returns no value when no
+ * token is set. A malformed entry, a secret that two entries share, or
+ * a malformed port is authoritative: it returns a disabled
+ * configuration instead of falling back to the settings, so the
+ * endpoint never runs with credentials the environment did not name.
  */
 std::optional<McpServiceConfig>
 mcp_config_from_environment ();
@@ -222,11 +223,13 @@ enum class McpEnvironmentOverride
 {
   /** ZRYTHM_MCP_TOKEN is not set; the settings decide. */
   None,
-  /** ZRYTHM_MCP_TOKEN names a token; the endpoint uses it. */
+  /** ZRYTHM_MCP_TOKEN names at least one token; the endpoint uses
+   * them. */
   Active,
   /**
-   * ZRYTHM_MCP_TOKEN is set but not valid, or ZRYTHM_MCP_PORT is not a
-   * TCP port number. The endpoint stays off.
+   * ZRYTHM_MCP_TOKEN holds a malformed entry or a secret in two
+   * entries, or ZRYTHM_MCP_PORT is not a TCP port number. The endpoint
+   * stays off.
    */
   Malformed,
 };
