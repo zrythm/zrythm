@@ -19,8 +19,7 @@ Menu {
   // Runs the object operations (mute, color, timebase).
   required property ArrangerObjectSelectionOperator selectionOperator
 
-  // Receives the cut, copy, paste, duplicate and delete requests, which
-  // the window's global actions send as well.
+  // Receives the cut, copy, paste, duplicate and delete requests.
   required property ViewContext viewContext
 
   // Values assigned each time the menu opens, in onAboutToShow.
@@ -32,14 +31,20 @@ Menu {
     property point menuPos
   }
 
-  // Read the entry visibility from the operator each time the menu opens:
-  // as bindings, these calls would not track the selection content.
+  // The operator reports the entry visibility for the current selection
+  // content, so read it each time the menu opens.
   onAboutToShow: {
     lastOpen.timebaseEntryVisible = root.selectionOperator.selectionHasTimebaseProviders(root.arrangerSelectionModel);
     lastOpen.colorEntryVisible = root.selectionOperator.selectionHasColorableObjects(root.arrangerSelectionModel);
+    // Qt lists the entry of a sub-menu independently of the sub-menu's
+    // own `visible`, which opens and closes the sub-menu popup. The
+    // entry's visibility is assigned here.
+    for (let i = 0; i < root.count; ++i) {
+      if (root.menuAt(i) === timebaseMenu)
+        root.itemAt(i).visible = lastOpen.timebaseEntryVisible;
+    }
     // The menu's x and y are relative to its parent item. Record its
-    // position in overlay coordinates while it is open, for the color
-    // picker.
+    // position in overlay coordinates for the color picker.
     lastOpen.menuPos = root.parent.mapToItem(Overlay.overlay, root.x, root.y);
   }
 
@@ -87,7 +92,7 @@ Menu {
 
     visible: lastOpen.colorEntryVisible
 
-    // Opens the picker centered on the menu, with the same top edge
+    // Opens the picker centered on the menu, with the same top edge.
     onTriggered: {
       colorPicker.x = lastOpen.menuPos.x + (root.width - colorPicker.width) / 2
       colorPicker.y = lastOpen.menuPos.y
@@ -100,8 +105,9 @@ Menu {
   }
 
   Menu {
+    id: timebaseMenu
+
     title: qsTr("Timebase")
-    visible: lastOpen.timebaseEntryVisible
 
     MenuItem {
       text: qsTr("Inherit from Track")
@@ -144,8 +150,9 @@ Menu {
       colorPicker.pickedTrack = root.selectionOperator.firstSelectedColorableObjectTrack(root.arrangerSelectionModel);
     }
     onColorSelected: (picked) => {
-      // A pick equal to the owning track's type default resets to
-      // the default instead of pinning the mode-specific default
+      // A pick equal to the default color of the track's type unsets the
+      // color, so the object follows the default color of the active theme
+      // mode
       if (colorPicker.pickedTrack && Qt.colorEqual(picked, TrackColors.defaultColor(colorPicker.pickedTrack.type, ZrythmTheme.darkMode)))
         root.selectionOperator.unsetColor(root.arrangerSelectionModel);
       else
