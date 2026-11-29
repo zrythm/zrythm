@@ -1,0 +1,8 @@
+{
+  "name": "zrythm-mcp-inspector",
+  "private": true,
+  "description": "Pins the MCP Inspector that the end-to-end tests run in CI",
+  "dependencies": {
+    "@modelcontextprotocol/inspector": "2.17.0"
+  }
+}

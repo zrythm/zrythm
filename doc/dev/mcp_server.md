@@ -10,7 +10,8 @@ in [`src/frontends/mcp/mcpserver/`](../../src/frontends/mcp/mcpserver/)
 that serves the Model Context Protocol (MCP) over Streamable HTTP. The
 library holds no application code. The application that uses it
 supplies an authenticator, its tools with their call handler, and any
-number of resource providers.
+number of resource providers. The application side is described in
+[mcp_frontend.md](mcp_frontend.md).
 
 ## Overview
 

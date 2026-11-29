@@ -287,6 +287,7 @@ When editing or creating [developer documentation](doc/dev/), focus on high leve
 - [scenes_architecture.md](doc/dev/scenes_architecture.md): Scene system design
 - [plugin_group_architecture.md](doc/dev/plugin_group_architecture.md): Plugin grouping
 - [mcp_server.md](doc/dev/mcp_server.md): MCP server library architecture (layers, life cycle, protocol revisions, request flow, state and limits)
+- [mcp_frontend.md](doc/dev/mcp_frontend.md): MCP frontend of a project session (service, worker, tools, tokens and grants, configuration, environment override)
 - [scripting_frontend.md](doc/dev/scripting_frontend.md): Scripting frontend (script surface, expected revision, interruption)
 
 ---

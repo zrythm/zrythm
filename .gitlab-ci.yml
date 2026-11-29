@@ -168,6 +168,8 @@ default:
       paths:
         - venv
         - .cache/CPM
+        # the npm download cache of the MCP Inspector install
+        - .cache/npm
 
 configure:gnu/linux:
   extends: .gnu-linux-template
@@ -562,8 +564,13 @@ build:gnu/linux:
     - job: check:clang-format
     - job: check:tools
   timeout: 2h # a lot of tools are run here
+  variables:
+    npm_config_cache: "$CI_PROJECT_DIR/.cache/npm"
   script:
     - cmake --build conanbuild/${BUILD_TYPE} --config ${BUILD_TYPE} --parallel --target all all_verify_interface_header_sets
+    # the end-to-end tests run the MCP Inspector when its command is set; the
+    # lock file pins the version
+    - if [ -n "${ZRYTHM_MCP_INSPECTOR_COMMAND:-}" ]; then npm ci --prefix tools/mcp-inspector; fi
     - *unix_test_cmd
     - APPIMAGE_EXTRACT_AND_RUN=1 cpack -G AppImage -C ${BUILD_TYPE} --config conanbuild/${BUILD_TYPE}/CPackConfig.cmake -B package-${BUILD_TYPE}
     # run the packaged app's installation selfcheck
@@ -572,6 +579,7 @@ build:gnu/linux:
     matrix:
       - BUILD_TYPE: Debug
         HOST_PROFILE: gcc_debug
+        ZRYTHM_MCP_INSPECTOR_COMMAND: "$CI_PROJECT_DIR/tools/mcp-inspector/node_modules/.bin/mcp-inspector"
       - BUILD_TYPE: Release
         HOST_PROFILE: gcc_release
   artifacts:
