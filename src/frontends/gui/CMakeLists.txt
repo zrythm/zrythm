@@ -250,11 +250,14 @@ set(rel_qml_file_paths
   components/arranger/AutomationClipView.qml
   components/arranger/Arranger.qml
   components/arranger/ArrangerAutoScroller.qml
+  components/arranger/ArrangerCutLine.qml
   components/arranger/AudioArranger.qml
   components/arranger/ArrangerObjectBaseView.qml
   components/arranger/ArrangerObjectContextMenu.qml
   components/arranger/ArrangerDragState.qml
   components/arranger/ArrangerObjectLoader.qml
+  components/arranger/ArrangerPlayhead.qml
+  components/arranger/ArrangerSelectionRectangle.qml
   components/arranger/ChordClipContent.qml
   components/arranger/ChordClipView.qml
   components/arranger/FileDropFeedback.qml

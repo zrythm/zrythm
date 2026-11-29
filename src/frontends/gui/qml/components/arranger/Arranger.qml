@@ -432,7 +432,7 @@ Item {
     }
 
     // Use recursive search to find child objects in the selection rectangle
-    const selectionRect = Qt.rect(selectionRectangle.x, selectionRectangle.y, selectionRectangle.width, selectionRectangle.height);
+    const selectionRect = arrangerMouseArea.dragRect;
     const hitChildren = findArrangerObjectLoadersInRectRecursive(arrangerContent, selectionRect, true);
 
     // Select each found object
@@ -792,78 +792,25 @@ Item {
           z: 10
         }
 
-        // Playhead: accent at rest, recordColor while recording
-        Rectangle {
-          id: playhead
-
-          color: root.transport.recordingActive ? ZrythmTheme.recordColor : palette.accent
-          height: parent.height
-          width: 2
-          x: root.transport.playhead.ticks * root.ruler.pxPerTick - width / 2
-          z: 1000
+        ArrangerPlayhead {
+          height: arrangerContent.height
+          pxPerTick: root.ruler.pxPerTick
+          recordingActive: root.transport.recordingActive
+          ticks: root.transport.playhead.ticks
         }
 
-        // Glow hugging the playhead line: 6 px falloff per side,
-        // peaking at 0.2 alpha next to the line
-        Rectangle {
-          gradient: Gradient {
-            orientation: Gradient.Horizontal
-
-            GradientStop {
-              color: Qt.alpha(playhead.color, 0)
-              position: 0
-            }
-            GradientStop {
-              color: Qt.alpha(playhead.color, 0.2)
-              position: 0.5
-            }
-            GradientStop {
-              color: Qt.alpha(playhead.color, 0)
-              position: 1
-            }
-          }
-          height: playhead.height
-          width: playhead.width + 12
-          x: playhead.x - 6
-          z: playhead.z - 1
+        ArrangerSelectionRectangle {
+          deleting: root.currentAction === Arranger.DeleteSelecting
+          dragRect: arrangerMouseArea.dragRect
+          visible: root.currentAction === Arranger.Selecting || root.currentAction === Arranger.DeleteSelecting
         }
 
-        // Selection rectangle
-        Rectangle {
-          id: selectionRectangle
-
-          readonly property color baseColor: scrollView.currentAction === Arranger.DeleteSelecting ? ZrythmTheme.errorColor : ZrythmTheme.backgroundAppendColor
-          readonly property real maxX: Math.max(arrangerMouseArea.startCoordinates.x, arrangerMouseArea.currentCoordinates.x)
-          readonly property real maxY: Math.max(arrangerMouseArea.startCoordinates.y, arrangerMouseArea.currentCoordinates.y)
-          readonly property real minX: Math.min(arrangerMouseArea.startCoordinates.x, arrangerMouseArea.currentCoordinates.x)
-          readonly property real minY: Math.min(arrangerMouseArea.startCoordinates.y, arrangerMouseArea.currentCoordinates.y)
-
-          border.color: baseColor
-          border.width: 2
-          color: Qt.alpha(baseColor, 0.1)
-          height: maxY - minY
-          opacity: 0.5
-          visible: scrollView.currentAction === Arranger.Selecting || scrollView.currentAction === Arranger.DeleteSelecting
-          width: maxX - minX
-          x: minX
-          y: minY
-          z: 1
-        }
-
-        // Cut line indicator for the Cut tool: spans the hovered object, or
-        // the full height when over empty space (cut-all preview)
-        Rectangle {
-          id: cutLineIndicator
-
-          readonly property point hoveredObjectPos: root.hoveredObject ? root.hoveredObject.mapToItem(arrangerContent, 0, 0) : Qt.point(0, 0)
-
-          color: ZrythmTheme.errorColor
-          height: root.hoveredObject ? root.hoveredObject.height : parent.height
+        ArrangerCutLine {
+          cutTicks: arrangerMouseArea.currentCutTicks
+          height: arrangerContent.height
+          hoveredObject: root.hoveredObject
+          pxPerTick: root.ruler.pxPerTick
           visible: root.tool.effectiveToolValue === ArrangerTool.Cut && (arrangerMouseArea.hovered || root.hoveredObject !== null)
-          width: 2
-          x: arrangerMouseArea.currentCutTicks * root.ruler.pxPerTick - width / 2
-          y: hoveredObjectPos.y
-          z: 100
         }
 
         MouseArea {
@@ -871,6 +818,13 @@ Item {
 
           property alias action: scrollView.currentAction
           property point currentCoordinates
+          // Rectangle from the press point to the current pointer, in the
+          // coordinates of this MouseArea: the rubber band of a selection
+          // or delete-selection drag.
+          readonly property rect dragRect: Qt.rect(Math.min(startCoordinates.x, currentCoordinates.x),
+                                                   Math.min(startCoordinates.y, currentCoordinates.y),
+                                                   Math.abs(currentCoordinates.x - startCoordinates.x),
+                                                   Math.abs(currentCoordinates.y - startCoordinates.y))
           // Snapped (if snap is on) timeline ticks at the cursor, used for
           // the Cut tool's cut position and line indicator.
           // When hovering an object, the object view's hover position is
@@ -1294,11 +1248,7 @@ Item {
               root.undoStack.endMacro();
             } else if (action === Arranger.DeleteSelecting) {
               // Rectangle erase: delete all objects enclosed in the drag rect
-              const rectX = Math.min(startCoordinates.x, currentCoordinates.x);
-              const rectY = Math.min(startCoordinates.y, currentCoordinates.y);
-              const rectWidth = Math.abs(currentCoordinates.x - startCoordinates.x);
-              const rectHeight = Math.abs(currentCoordinates.y - startCoordinates.y);
-              root.eraseObjectsInRect(Qt.rect(rectX, rectY, rectWidth, rectHeight));
+              root.eraseObjectsInRect(dragRect);
               root.undoStack.endMacro();
             } else if (root.objectPainting) {
               root.objectPainting = false;
