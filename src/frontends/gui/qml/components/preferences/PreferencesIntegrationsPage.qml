@@ -35,9 +35,22 @@ ZrythmPreferencesPage {
   ]
   property McpEndpoint mcpEndpoint: null
 
-  // The subtitle of the enable row. While the endpoint starts, listens
-  // or has failed it names that state; otherwise it says what the
-  // settings allow.
+  // The address clients connect to: the port the endpoint listens on
+  // while it listens, otherwise the configured port. It is empty while
+  // the configured port is 0 and the endpoint does not listen, because
+  // that port is chosen when the server starts.
+  readonly property string serverAddress: {
+    const endpoint = root.mcpEndpoint;
+    if (endpoint !== null && endpoint.state === McpEndpoint.Listening)
+      return controller.endpointUrlForPort(endpoint.listeningPort);
+    if (controller.port === 0)
+      return "";
+    return controller.endpointUrl;
+  }
+
+  // The subtitle of the enable row. While the endpoint starts or has
+  // failed it names that state. Otherwise it names the address clients
+  // connect to, or what the settings still need for the server.
   readonly property string serverSubtitle: {
     const endpoint = root.mcpEndpoint;
     if (endpoint !== null) {
@@ -46,9 +59,15 @@ ZrythmPreferencesPage {
       if (endpoint.state === McpEndpoint.Failed)
         return qsTr("The server is not running.");
     }
-    if (!controller.canEnable)
+    const listening = endpoint !== null && endpoint.state === McpEndpoint.Listening;
+    // The settings play no part while the environment names the token.
+    if (!listening && controller.settingsOverridden)
+      return qsTr("The server is not running.");
+    if (!listening && !controller.canEnable)
       return qsTr("Add an access token to enable the server.");
-    return qsTr("Clients connect to %1").arg(controller.endpointUrl);
+    if (root.serverAddress === "")
+      return qsTr("The port is chosen when the server starts.");
+    return qsTr("Clients connect to %1").arg(root.serverAddress);
   }
   title: qsTr("Integrations")
 
@@ -372,7 +391,7 @@ ZrythmPreferencesPage {
       Label {
         Layout.fillWidth: true
         objectName: "secretServerAddress"
-        text: controller.endpointUrl
+        text: root.serverAddress === "" ? qsTr("The port is chosen when the server starts.") : root.serverAddress
         wrapMode: Text.WrapAnywhere
       }
 

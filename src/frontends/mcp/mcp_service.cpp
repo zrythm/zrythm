@@ -435,6 +435,9 @@ McpService::start ()
           return;
         }
       z_info ("MCP endpoint listening on 127.0.0.1:{}", port);
+      // The port is set first, so that a reader of stateChanged()
+      // finds it.
+      set_listening_port (port);
       set_state (State::Listening);
       Q_EMIT started ();
     });

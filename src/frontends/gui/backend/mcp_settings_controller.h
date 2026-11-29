@@ -64,11 +64,16 @@ public:
   /** Whether the server is set to run. */
   [[nodiscard]] bool enabled () const;
 
-  /** The TCP port the server listens on. */
+  /** The configured TCP port of the server. The port 0 makes the
+   * system choose a free port when the server starts. */
   [[nodiscard]] int port () const;
 
-  /** The address MCP clients connect to. */
+  /** The address MCP clients connect to with the configured port. */
   [[nodiscard]] QString endpointUrl () const;
+
+  /** The address MCP clients connect to when the server listens on
+   * @p port. */
+  Q_INVOKABLE QString endpointUrlForPort (int port) const;
 
   /** Whether the process environment overrides the settings. */
   [[nodiscard]] bool settingsOverridden () const

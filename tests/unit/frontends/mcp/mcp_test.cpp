@@ -813,17 +813,39 @@ TEST_F (McpFrontendTest, ServiceFailsOnAPortThatIsNotAPortNumber)
   EXPECT_TRUE (service.errorText ().contains (QStringLiteral ("70000")));
 }
 
-TEST_F (McpFrontendTest, ServiceStartsOnAPortTheSystemChooses)
+// A configured port 0 makes the system choose the port. The endpoint
+// reports that port while it listens, and no port after it stops
+TEST_F (McpFrontendTest, ServiceReportsThePortTheSystemChoosesWhileItListens)
 {
   McpService service (operation_registry_, *dispatcher_, *undo_stack_);
   QSignalSpy started (&service, &McpService::started);
   QSignalSpy errors (&service, &McpService::error_occurred);
+  EXPECT_EQ (service.listeningPort (), 0);
 
   service.apply_config (enabled_config (0));
   ASSERT_TRUE (started.wait (10000)) << "the endpoint did not start";
   EXPECT_TRUE (errors.isEmpty ());
   EXPECT_EQ (service.state (), McpEndpoint::State::Listening);
   EXPECT_TRUE (service.is_running ());
+  const auto port = service.listeningPort ();
+  ASSERT_GT (port, 0);
+
+  // The reported port is the port the server serves.
+  http_test::McpHttpClient client (static_cast<quint16> (port));
+  const auto               response = client.send (
+    http_test::McpHttpClient::Request{}
+      .json_body (
+        http_test::rpc_request (
+          1, "tools/list",
+          http_test::stateless_params (nlohmann::json::object ())))
+      .stateless ("tools/list")
+      .bearer ("full-secret"));
+  EXPECT_EQ (response.status, 200) << response.body.toStdString ();
+
+  // A disabled endpoint reports no port.
+  service.apply_config (McpServiceConfig ());
+  EXPECT_EQ (service.state (), McpEndpoint::State::Off);
+  EXPECT_EQ (service.listeningPort (), 0);
 }
 
 TEST_F (McpFrontendTest, ServiceReportsAPortThatIsInUse)

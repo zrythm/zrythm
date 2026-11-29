@@ -41,7 +41,8 @@ flowchart TB
 
 - **`McpEndpoint`** is the state of the endpoint that the GUI shows:
   `Off`, `Starting`, `Listening` or `Failed`. `Failed` comes with a
-  text that says what failed.
+  text that says what failed, and `Listening` comes with the port in
+  use.
 - **`McpService`** is the endpoint of one project session. It lives on
   the main thread. It applies a configuration, which starts, restarts
   or stops the endpoint. It runs every tool call through the operation
@@ -105,9 +106,11 @@ environment did not name. The preferences page shows that the
 environment overrides the settings.
 
 The endpoint listens on 127.0.0.1. The port 0 makes the system choose
-a free port at startup. The log line `MCP endpoint listening on
-127.0.0.1:<port>` names the port in use, which is how a script that
-starts the application finds a chosen port.
+a free port at startup. The endpoint reports the port in use while it
+listens, and the preferences page shows it in the address of the
+server. The log line `MCP endpoint listening on 127.0.0.1:<port>` names
+the port too, which is how a script that starts the application finds
+a chosen port.
 
 ## Tests
 

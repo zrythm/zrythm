@@ -65,7 +65,13 @@ McpSettingsController::port () const
 QString
 McpSettingsController::endpointUrl () const
 {
-  return QStringLiteral ("http://127.0.0.1:%1/mcp").arg (port ());
+  return endpointUrlForPort (port ());
+}
+
+QString
+McpSettingsController::endpointUrlForPort (const int port) const
+{
+  return QStringLiteral ("http://127.0.0.1:%1/mcp").arg (port);
 }
 
 QString

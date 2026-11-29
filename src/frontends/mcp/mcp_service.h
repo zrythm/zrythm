@@ -57,7 +57,8 @@ struct McpServiceConfig
 
   /**
    * TCP port on 127.0.0.1. The port 0 makes the system choose a free
-   * port; the log line of the start names the chosen port.
+   * port; listeningPort() holds the chosen port while the endpoint
+   * listens, and the log line of the start names it.
    */
   int port = 7777;
 
@@ -104,7 +105,8 @@ public:
   [[nodiscard]] bool is_running () const { return worker_ != nullptr; }
 
 Q_SIGNALS:
-  /** The endpoint listens. state() is Listening. */
+  /** The endpoint listens. state() is Listening and listeningPort()
+   * is the port in use. */
   void started ();
   /** The endpoint could not start and is not running. state() is
    * Failed, and @p message says what failed. */

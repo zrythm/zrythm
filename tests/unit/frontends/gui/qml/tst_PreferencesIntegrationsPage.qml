@@ -171,7 +171,7 @@ TestCase {
     compare(notice.visible, false);
     compare(row.subtitle, "Starting…");
 
-    testMcpEndpoint.listen();
+    testMcpEndpoint.listen(7777);
     compare(notice.visible, false);
     compare(row.subtitle, "Clients connect to http://127.0.0.1:7777/mcp");
   }
@@ -185,9 +185,48 @@ TestCase {
     verify(notice);
     compare(notice.visible, true);
 
-    testMcpEndpoint.listen();
+    testMcpEndpoint.listen(7777);
     compare(notice.visible, false);
     compare(row.subtitle, "Clients connect to http://127.0.0.1:7777/mcp");
+  }
+
+  // With the port 0 configured, the address names the port the endpoint
+  // chose while it listens, and no address is shown while it is off
+  function test_address_follows_the_port_in_use() {
+    testAppSettings.mcpPort = 0;
+    const page = makeEnabledPage(testMcpEndpoint);
+    const row = findChild(page, "mcpEnabledRow");
+    verify(row);
+    compare(row.subtitle, "The port is chosen when the server starts.");
+
+    testMcpEndpoint.listen(51234);
+    compare(row.subtitle, "Clients connect to http://127.0.0.1:51234/mcp");
+
+    // The dialog that shows a new token names the port in use.
+    findChild(page, "addTokenButton").clicked();
+    const addDialog = findChild(page, "addTokenDialog");
+    tryVerify(() => addDialog.visible);
+    findChild(page, "tokenNameField").text = "Desk";
+    findChild(page, "addTokenConfirmButton").clicked();
+    const secretDialog = findChild(page, "tokenSecretDialog");
+    tryVerify(() => secretDialog.visible);
+    compare(findChild(page, "secretServerAddress").text, "http://127.0.0.1:51234/mcp");
+
+    testMcpEndpoint.turnOff();
+    compare(row.subtitle, "The port is chosen when the server starts.");
+  }
+
+  // With the token in the environment and no token in the settings, the
+  // subtitle names the address while the endpoint listens
+  function test_environment_override_names_the_address_while_listening() {
+    testUtils.setEnvironmentVariable("ZRYTHM_MCP_TOKEN", "ci:full:hunter2");
+    const page = makePage(testMcpEndpoint);
+    const row = findChild(page, "mcpEnabledRow");
+    verify(row);
+    compare(row.subtitle, "The server is not running.");
+
+    testMcpEndpoint.listen(40000);
+    compare(row.subtitle, "Clients connect to http://127.0.0.1:40000/mcp");
   }
 
   function test_page_without_an_endpoint_says_where_clients_connect() {

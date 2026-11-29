@@ -28,7 +28,12 @@ public:
   }
 
   Q_INVOKABLE void start () { set_state (State::Starting); }
-  Q_INVOKABLE void listen () { set_state (State::Listening); }
+  /** Listens on @p port. The port is set before the state. */
+  Q_INVOKABLE void listen (int port)
+  {
+    set_listening_port (port);
+    set_state (State::Listening);
+  }
   Q_INVOKABLE void turnOff () { set_state (State::Off); }
   /** The reason goes first: a state other than Failed clears it. */
   Q_INVOKABLE void fail (const QString &reason)

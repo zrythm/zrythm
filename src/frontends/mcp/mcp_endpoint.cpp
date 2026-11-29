@@ -24,6 +24,22 @@ McpEndpoint::set_state (const State state)
     }
   state_ = state;
   Q_EMIT stateChanged ();
+  // The port belongs to the Listening state.
+  if (state != State::Listening)
+    {
+      set_listening_port (0);
+    }
+}
+
+void
+McpEndpoint::set_listening_port (const int port)
+{
+  if (listening_port_ == port)
+    {
+      return;
+    }
+  listening_port_ = port;
+  Q_EMIT listeningPortChanged ();
 }
 
 void
