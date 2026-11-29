@@ -119,6 +119,17 @@ RUN apt-get install -y software-properties-common && \
     apt-get install -y --only-upgrade git && \
     git --version
 
+# Node.js 26 (from NodeSource — Ubuntu 22.04 ships 12.22.9). The e2e tests
+# run the MCP Inspector CLI through it, which needs
+# ^22.23.4 || ^24.22.1 || >=26.12.1. This runs before the Python 3.12 block
+# points /usr/bin/python3 at 3.12: the setup script calls apt, which imports
+# apt_pkg from the distro python3 (3.10).
+RUN wget -qO /tmp/nodesource_setup.sh https://deb.nodesource.com/setup_26.x && \
+    bash /tmp/nodesource_setup.sh && \
+    rm -f /tmp/nodesource_setup.sh && \
+    apt-get install -y nodejs && \
+    node --version && npm --version
+
 # Python 3.12 (from deadsnakes PPA — Sphinx 9.x requires Python 3.11+)
 RUN apt-get install -y software-properties-common && \
     add-apt-repository -y ppa:deadsnakes/ppa && \
