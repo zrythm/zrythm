@@ -180,10 +180,11 @@ private:
    * @brief Checks the options of the command line.
    *
    * --new-project takes one non-empty directory, and it cannot be
-   * combined with --project or a project argument. --script takes one
-   * non-empty file and needs a project to open or create. On an invalid
-   * command line, the application prints a message to standard error and
-   * exits with EXIT_FAILURE.
+   * combined with --project or a project argument. The value of
+   * --project and a project argument cannot be empty or blank. --script
+   * takes one non-empty file and needs a project to open or create. On
+   * an invalid command line, the application prints a message to
+   * standard error and exits with EXIT_FAILURE.
    */
   void validate_command_line () const;
 

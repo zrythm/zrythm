@@ -799,6 +799,19 @@ ZrythmApplication::validate_command_line () const
         tr ("Option --script needs --new-project, --project or a project."));
     }
 
+  const auto projects = cmd_line_parser_.values (u"project"_s);
+  if (!projects.isEmpty () && projects.front ().trimmed ().isEmpty ())
+    {
+      exit_with_error (tr ("Option --project needs a project."));
+    }
+  const auto project_arguments = cmd_line_parser_.positionalArguments ();
+  if (
+    !project_arguments.isEmpty ()
+    && project_arguments.front ().trimmed ().isEmpty ())
+    {
+      exit_with_error (tr ("A project argument cannot be empty."));
+    }
+
   const auto new_project_dirs = cmd_line_parser_.values (u"new-project"_s);
   if (new_project_dirs.size () > 1)
     {

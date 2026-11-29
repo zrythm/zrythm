@@ -140,6 +140,31 @@ TEST_F (StartupTest, NewProjectOptionWithoutDirectoryExitsWithFailure)
     }
 }
 
+// An empty or blank value of --project is refused before a project is
+// opened
+TEST_F (StartupTest, ProjectOptionWithoutProjectExitsWithFailure)
+{
+  for (const auto &project : { QString{}, QStringLiteral ("   ") })
+    {
+      const auto result = launcher_.run (
+        {
+          QStringLiteral ("--dummy"),
+          QStringLiteral ("--quit-after-startup"),
+          QStringLiteral ("--project"),
+          project,
+        },
+        kExitsWithoutEventLoop);
+      expect_exit_code (result, EXIT_FAILURE);
+      EXPECT_TRUE (result.standard_error.contains (QStringLiteral ("--project")))
+        << result.describe ();
+      EXPECT_EQ (
+        count_lines_holding (
+          result.standard_output, QStringLiteral ("Project to open:")),
+        0)
+        << result.describe ();
+    }
+}
+
 // A project argument with --new-project is refused before a project is
 // opened
 TEST_F (StartupTest, PositionalProjectConflictsWithNewProject)
@@ -167,6 +192,31 @@ TEST_F (StartupTest, PositionalProjectConflictsWithNewProject)
     << result.describe ();
   EXPECT_TRUE (ZrythmLauncher::tree_entries (parent_dir).isEmpty ())
     << to_utf8 (parent_dir);
+}
+
+// An empty or blank project argument is refused before a project is
+// opened
+TEST_F (StartupTest, EmptyProjectArgumentExitsWithFailure)
+{
+  for (const auto &project : { QString{}, QStringLiteral ("   ") })
+    {
+      const auto result = launcher_.run (
+        {
+          QStringLiteral ("--dummy"),
+          QStringLiteral ("--quit-after-startup"),
+          project,
+        },
+        kExitsWithoutEventLoop);
+      expect_exit_code (result, EXIT_FAILURE);
+      EXPECT_TRUE (
+        result.standard_error.contains (QStringLiteral ("project argument")))
+        << result.describe ();
+      EXPECT_EQ (
+        count_lines_holding (
+          result.standard_output, QStringLiteral ("Project to open:")),
+        0)
+        << result.describe ();
+    }
 }
 
 // The launcher ends an application that does not exit
