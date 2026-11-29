@@ -252,6 +252,7 @@ set(rel_qml_file_paths
   components/arranger/ArrangerAutoScroller.qml
   components/arranger/AudioArranger.qml
   components/arranger/ArrangerObjectBaseView.qml
+  components/arranger/ArrangerObjectContextMenu.qml
   components/arranger/ArrangerDragState.qml
   components/arranger/ArrangerObjectLoader.qml
   components/arranger/ChordClipContent.qml
