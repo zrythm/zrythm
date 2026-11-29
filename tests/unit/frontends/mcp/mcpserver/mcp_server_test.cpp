@@ -719,7 +719,7 @@ TEST_F (McpServerTest, DiscoverListsTheRevisionsAndTheCapabilities)
   EXPECT_EQ (
     result.at ("supportedVersions"),
     (nlohmann::json{ "2026-07-28", "2025-11-25" }));
-  EXPECT_EQ (result.at ("instructions"), kInstructions);
+  EXPECT_EQ (result.at ("instructions").get<std::string> (), kInstructions);
   EXPECT_EQ (
     result.at ("_meta").at (meta_key (kServerInfoKey)),
     (nlohmann::json{
@@ -1048,7 +1048,7 @@ TEST_F (McpServerTest, ResourcesListMergesTheProviders)
   ASSERT_EQ (response.status, 200) << response.body.toStdString ();
   const auto resources = response.json ().at ("result").at ("resources");
   ASSERT_EQ (resources.size (), 2u);
-  EXPECT_EQ (resources.at (0).at ("uri"), kNotesUri);
+  EXPECT_EQ (resources.at (0).at ("uri").get<std::string> (), kNotesUri);
   EXPECT_EQ (resources.at (1).at ("uri"), "other://log");
 }
 
@@ -1119,7 +1119,7 @@ TEST_F (McpServerTest, ResourceReadReturnsTheContentsOfTheProvider)
   ASSERT_EQ (response.status, 200) << response.body.toStdString ();
   const auto contents = response.json ().at ("result").at ("contents");
   ASSERT_EQ (contents.size (), 1u);
-  EXPECT_EQ (contents.at (0).at ("uri"), kNotesUri);
+  EXPECT_EQ (contents.at (0).at ("uri").get<std::string> (), kNotesUri);
   EXPECT_EQ (contents.at (0).at ("text"), "initial");
   EXPECT_EQ (contents.at (0).at ("mimeType"), "text/plain");
 }
@@ -1195,7 +1195,8 @@ TEST_F (McpServerTest, ListenStreamReceivesTheResourcesItAskedFor)
   ASSERT_TRUE (update.has_value ()) << "the subscribed stream got no update";
   const auto update_json = update->json ();
   EXPECT_EQ (update_json.at ("method"), "notifications/resources/updated");
-  EXPECT_EQ (update_json.at ("params").at ("uri"), kNotesUri);
+  EXPECT_EQ (
+    update_json.at ("params").at ("uri").get<std::string> (), kNotesUri);
   EXPECT_EQ (
     update_json.at ("params").at ("_meta").at (meta_key (kSubscriptionIdKey)),
     5);
@@ -1332,7 +1333,7 @@ TEST_F (McpServerTest, LegacyInitializeStartsASession)
       { "name",    "test-server" },
       { "version", "1.0"         }
   }));
-  EXPECT_EQ (result.at ("instructions"), kInstructions);
+  EXPECT_EQ (result.at ("instructions").get<std::string> (), kInstructions);
   EXPECT_EQ (result.at ("capabilities").at ("resources").at ("subscribe"), true);
 
   // The server answers the revision that it supports when the client
@@ -1397,7 +1398,8 @@ TEST_F (McpServerTest, LegacyStreamCarriesTheSubscribedUpdates)
   const auto update = stream->next_event ();
   ASSERT_TRUE (update.has_value ()) << "the stream got no update";
   EXPECT_EQ (update->json ().at ("method"), "notifications/resources/updated");
-  EXPECT_EQ (update->json ().at ("params").at ("uri"), kNotesUri);
+  EXPECT_EQ (
+    update->json ().at ("params").at ("uri").get<std::string> (), kNotesUri);
   // The notification is not a response, so it has no id.
   EXPECT_FALSE (update->json ().contains ("id"));
 
