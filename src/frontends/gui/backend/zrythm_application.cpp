@@ -953,8 +953,8 @@ ZrythmApplication::setup_script_run ()
       // joins its views to the session before the script runs
       QTimer::singleShot (
         0, this,
-        [this, session = QPointer<ProjectSession> (session), script_file] {
-          if (session == nullptr)
+        [this, session_guard = QPointer<ProjectSession> (session), script_file] {
+          if (session_guard == nullptr)
             {
               z_warning (
                 "The project closed before the script '{}' could run",
@@ -962,7 +962,7 @@ ZrythmApplication::setup_script_run ()
               impl_->exit_status_ = EXIT_FAILURE;
               return;
             }
-          run_requested_script (*session, script_file);
+          run_requested_script (*session_guard, script_file);
         });
     });
 }

@@ -44,11 +44,11 @@ operations::StatusMessageSink
 make_status_message_sink (NotificationCenter &center)
 {
   return
-    [center = QPointer<NotificationCenter> (&center)] (
+    [center_guard = QPointer<NotificationCenter> (&center)] (
       const utils::Utf8String &message) {
-      if (center != nullptr)
+      if (center_guard != nullptr)
         {
-          center->post (Notification::Info, message.to_qstring ());
+          center_guard->post (Notification::Info, message.to_qstring ());
         }
     };
 }
