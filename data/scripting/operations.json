@@ -1,0 +1,676 @@
+{
+  "operations": [
+    {
+      "id": "track.set_name",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the track to rename",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "new_name",
+          "required": true,
+          "schema": {
+            "description": "New track name (1 to 128 bytes)",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Rename a track"
+    },
+    {
+      "id": "track.set_color",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the track",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "color",
+          "required": true,
+          "schema": {
+            "description": "New color as a hex string, e.g. \"#ff5588\"",
+            "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set a track's color"
+    },
+    {
+      "id": "track.unset_color",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the track",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Reset a track's color to its type-derived default"
+    },
+    {
+      "id": "track.set_comment",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the track",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "comment",
+          "required": true,
+          "schema": {
+            "description": "New comment (0 to 4096 bytes); an empty string clears it",
+            "maxLength": 4096,
+            "minLength": 0,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set a track's comment"
+    },
+    {
+      "id": "track.set_timebase",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the track",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "timebase",
+          "required": true,
+          "schema": {
+            "description": "New timebase override",
+            "enum": [
+              "Musical",
+              "Absolute"
+            ],
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set a track's timebase override"
+    },
+    {
+      "id": "track.route",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the track to route",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "target",
+          "required": true,
+          "schema": {
+            "description": "UUID of the routing target",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Route a track to another track"
+    },
+    {
+      "id": "track.unroute",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the track to unroute",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Remove a track's route"
+    },
+    {
+      "id": "track.add_send",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the track",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "is_prefader",
+          "required": true,
+          "schema": {
+            "description": "Whether the send taps before the fader",
+            "type": "boolean"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Add a send to a track's channel"
+    },
+    {
+      "id": "track.remove_send",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the track that owns the send",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "send",
+          "required": true,
+          "schema": {
+            "description": "UUID of the send",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Remove a send from a track's channel"
+    },
+    {
+      "id": "track.set_send_prefader",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "send",
+          "required": true,
+          "schema": {
+            "description": "UUID of the send",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "is_prefader",
+          "required": true,
+          "schema": {
+            "description": "Whether the send taps before the fader",
+            "type": "boolean"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Move a send's tap point before or after the channel fader"
+    },
+    {
+      "id": "track.set_send_target_track",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the track that owns the send",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "send",
+          "required": true,
+          "schema": {
+            "description": "UUID of the send",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "target_track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the destination track",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Point a channel send at a track"
+    },
+    {
+      "id": "track.set_send_target_port",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the track that owns the send",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "send",
+          "required": true,
+          "schema": {
+            "description": "UUID of the send",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "target_port",
+          "required": true,
+          "schema": {
+            "description": "UUID of the destination sidechain port",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Point a channel send at a plugin sidechain input"
+    },
+    {
+      "id": "track.clear_send_target",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the track that owns the send",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "send",
+          "required": true,
+          "schema": {
+            "description": "UUID of the send",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Clear a channel send's destination"
+    },
+    {
+      "id": "track.add",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "type",
+          "required": true,
+          "schema": {
+            "description": "Type of track to add",
+            "enum": [
+              "Instrument",
+              "Audio",
+              "Master",
+              "Chord",
+              "Marker",
+              "AudioBus",
+              "AudioGroup",
+              "Midi",
+              "MidiBus",
+              "MidiGroup",
+              "Folder"
+            ],
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Add a new empty track"
+    },
+    {
+      "id": "track.list",
+      "kind": "query",
+      "parameters": [
+        {
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "default": 1000,
+            "description": "Maximum number of tracks to return",
+            "maximum": 5000,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "cursor",
+          "required": false,
+          "schema": {
+            "default": "",
+            "description": "Opaque pagination cursor from a previous response's next_cursor",
+            "maxLength": 256,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "List the project's tracks"
+    },
+    {
+      "id": "transport.set_play_state",
+      "kind": "control",
+      "parameters": [
+        {
+          "name": "state",
+          "required": true,
+          "schema": {
+            "description": "Requested play state",
+            "enum": [
+              "RollRequested",
+              "Rolling",
+              "PauseRequested",
+              "Paused"
+            ],
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Set the transport play state (rolling, pause requested, ...)"
+    },
+    {
+      "id": "port.connect",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "source",
+          "required": true,
+          "schema": {
+            "description": "UUID of the source (output) port",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "destination",
+          "required": true,
+          "schema": {
+            "description": "UUID of the destination (input) port",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Connect two ports"
+    },
+    {
+      "id": "port.disconnect",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "source",
+          "required": true,
+          "schema": {
+            "description": "UUID of the source port",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "destination",
+          "required": true,
+          "schema": {
+            "description": "UUID of the destination port",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Remove a port connection"
+    },
+    {
+      "id": "port.set_connection_multiplier",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "source",
+          "required": true,
+          "schema": {
+            "description": "UUID of the source port",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "destination",
+          "required": true,
+          "schema": {
+            "description": "UUID of the destination port",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "multiplier",
+          "required": true,
+          "schema": {
+            "description": "New strength (-2.0 to 2.0; CV destinations accept -1.0 to 1.0)",
+            "maximum": 2.0,
+            "minimum": -2.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Change a port connection's strength"
+    },
+    {
+      "id": "port.set_connection_enabled",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "source",
+          "required": true,
+          "schema": {
+            "description": "UUID of the source port",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "destination",
+          "required": true,
+          "schema": {
+            "description": "UUID of the destination port",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "enabled",
+          "required": true,
+          "schema": {
+            "description": "Whether the connection processes signal",
+            "type": "boolean"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Enable or disable a port connection"
+    },
+    {
+      "id": "parameter.set_value",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "parameter",
+          "required": true,
+          "schema": {
+            "description": "UUID of the processor parameter",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "value",
+          "required": true,
+          "schema": {
+            "description": "New base value in the normalized 0.0-1.0 range",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set a parameter's base value"
+    },
+    {
+      "id": "parameter.set_value_live",
+      "kind": "control",
+      "parameters": [
+        {
+          "name": "parameter",
+          "required": true,
+          "schema": {
+            "description": "UUID of the processor parameter",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "value",
+          "required": true,
+          "schema": {
+            "description": "New base value in the normalized 0.0-1.0 range",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Set a parameter's base value as live, non-undoable state"
+    },
+    {
+      "id": "history.undo",
+      "kind": "control",
+      "parameters": [],
+      "requires_expected_revision": true,
+      "summary": "Undo the last edit"
+    },
+    {
+      "id": "history.redo",
+      "kind": "control",
+      "parameters": [],
+      "requires_expected_revision": true,
+      "summary": "Redo the edit that was undone last"
+    },
+    {
+      "id": "app.log",
+      "kind": "control",
+      "parameters": [
+        {
+          "name": "message",
+          "required": true,
+          "schema": {
+            "description": "Message to write",
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Write a message to the application log"
+    },
+    {
+      "id": "app.notify",
+      "kind": "control",
+      "parameters": [
+        {
+          "name": "message",
+          "required": true,
+          "schema": {
+            "description": "Message to show",
+            "maxLength": 1024,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Show a status message to the user"
+    },
+    {
+      "id": "selection.get",
+      "kind": "query",
+      "parameters": [
+        {
+          "name": "scope",
+          "required": true,
+          "schema": {
+            "description": "The view: timeline, midi_editor, automation_editor, chord_editor, audio_editor, track or plugin",
+            "enum": [
+              "timeline",
+              "midi_editor",
+              "automation_editor",
+              "chord_editor",
+              "audio_editor",
+              "track",
+              "plugin"
+            ],
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Return the objects the user selected in a view"
+    }
+  ]
+}

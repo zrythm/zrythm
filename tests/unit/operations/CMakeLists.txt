@@ -4,6 +4,7 @@
 add_executable(zrythm_operations_unit_tests
   operations_test.cpp
   param_types_test.cpp
+  registry_dump_test.cpp
 )
 
 set_target_properties(zrythm_operations_unit_tests PROPERTIES

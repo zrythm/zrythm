@@ -15,7 +15,7 @@ through the undo stack. The operations themselves are the subject of
 ## Overview
 
 The library is a static library that depends on the operations
-library and on Qt Qml for the script engine. It has three parts.
+library and on Qt Qml for the script engine. It has four parts.
 
 - **`ScriptService`** runs a script. One service serves the
   application. Each call names the session it runs against with the
@@ -24,6 +24,8 @@ library and on Qt Qml for the script engine. It has three parts.
   the one thread of the library.
 - **The registry bridge** gives a script its surface: the global
   object `zrythm`, built from the operation registry of the session.
+- **The definition files** describe the surface outside the
+  application, for editors and tools.
 
 ```mermaid
 flowchart LR
@@ -34,6 +36,7 @@ flowchart LR
         SVC["ScriptService"]
         WD["ScriptWatchdog<br/>thread"]
         BR["registry bridge"]
+        FILES["Definition files"]
     end
 
     DISP["OperationDispatcher<br/>of one session"]
@@ -44,6 +47,7 @@ flowchart LR
     WD -.->|"setInterrupted"| SCRIPT
     SCRIPT -->|"calls"| BR
     BR -->|"dispatch by id"| DISP
+    FILES -.->|"describe the surface of"| BR
 ```
 
 Each run gets a new `QJSEngine`. A script cannot see anything another
@@ -97,6 +101,47 @@ The sandbox surface of a script is the registry.
 No model object reaches a script. The bridge is the only QObject the
 engine wraps. It has one method, scripts cannot reach it, and every
 value it returns comes out of `JSON.parse`.
+
+## Definition Files
+
+Two files in [`data/scripting/`](../../data/scripting/) describe the
+script surface outside the application:
+
+- `operations.json` lists every builtin operation with its id, its
+  kind, its summary, whether it requires the expected revision, and its
+  parameters with their JSON schema and description.
+- `zrythm.d.ts` holds the TypeScript declarations of the surface: the
+  global object `zrythm` with one method per operation, one interface
+  for the arguments of each operation, the report, and `zrythm.call`.
+  Scripts stay JavaScript. The declarations give an editor completion
+  and checks while it writes a script.
+
+```mermaid
+flowchart LR
+    REG["OperationRegistry<br/>of the builtin operations"]
+    FILES["make_definition_files()"]
+    JSON["operations.json"]
+    TS["zrythm.d.ts"]
+    TEST["unit test"]
+
+    REG --> FILES
+    FILES -->|"zrythm-operation-dump writes"| JSON
+    FILES -->|"zrythm-operation-dump writes"| TS
+    FILES -.->|"gives the same text to"| TEST
+    TEST -->|"compares"| JSON
+    TEST -->|"compares"| TS
+```
+
+`operations::dump_registry()` describes the registry as JSON, and
+`make_typescript_definitions()` turns that JSON into the declarations.
+A build with tests builds the tool `zrythm-operation-dump`, which
+writes both files into a directory:
+
+    zrythm-operation-dump <source tree>/data/scripting
+
+The unit test `DefinitionFilesTest.CommittedFilesMatchTheRegistry`
+makes the same text and compares it with the committed files. A change
+to an operation fails this test until the files are written again.
 
 ## Expected Revision
 

@@ -2,7 +2,14 @@
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 add_executable(zrythm_frontends_scripting_unit_tests
+  definition_files_test.cpp
   scripting_test.cpp
+  typescript_definitions_test.cpp
+)
+
+# The directory of the committed definition files, see doc/dev/scripting_frontend.md
+target_compile_definitions(zrythm_frontends_scripting_unit_tests PRIVATE
+  ZRYTHM_SCRIPTING_DIR="${CMAKE_SOURCE_DIR}/data/scripting"
 )
 
 set_target_properties(zrythm_frontends_scripting_unit_tests PROPERTIES
