@@ -10,12 +10,15 @@
  *
  * Every run gets a private user data directory, a private home directory
  * and a private working directory below one temporary tree, so a run does
- * not read or write the files of the user who runs the tests.
+ * not read or write the files of the user who runs the tests. The
+ * output of a run goes to files in the same tree.
  */
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <ranges>
 #include <stdexcept>
 #include <string>
@@ -160,6 +163,98 @@ RunResult::describe () const
   return to_utf8 (text);
 }
 
+/** What a run gets besides its arguments. */
+struct RunOptions
+{
+  /**
+   * The value of @c --user-data-dir. Empty stands for the private
+   * directory of the launcher.
+   */
+  QString user_data_dir;
+
+  /** Variables of this run, on top of the environment of the
+   * launcher. */
+  QProcessEnvironment environment;
+};
+
+/**
+ * @brief A run of the application in progress.
+ *
+ * The constructor starts the application. The destructor ends the
+ * application when it still runs, so no run outlives its object.
+ *
+ * The application writes its output to files. A pipe would fill while
+ * the test waits on something else, and the application would block on
+ * its next line of output.
+ */
+class RunningApplication
+{
+public:
+  /**
+   * @brief Starts the application.
+   *
+   * @param environment The environment of the run.
+   * @param working_directory The directory the application starts in.
+   * @param standard_output_file The file the standard output goes to.
+   * @param standard_error_file The file the standard error goes to.
+   * @param arguments The command line arguments, without the program
+   * name.
+   */
+  RunningApplication (
+    const QProcessEnvironment &environment,
+    const QString             &working_directory,
+    const QString             &standard_output_file,
+    const QString             &standard_error_file,
+    QStringList                arguments);
+  ~RunningApplication ();
+
+  RunningApplication (const RunningApplication &) = delete;
+  RunningApplication &operator= (const RunningApplication &) = delete;
+
+  /** True while the application runs. */
+  [[nodiscard]] bool is_running () const;
+
+  /** The standard output the application wrote so far. */
+  [[nodiscard]] QString standard_output () const;
+
+  /** The standard error the application wrote so far. */
+  [[nodiscard]] QString standard_error () const;
+
+  /**
+   * @brief Waits for the end of the application, at most @p bound,
+   * then reads what the application wrote.
+   *
+   * @return True when the application wrote something new. False when
+   * nothing new arrived or it ended. The output so far is readable
+   * after the call either way.
+   */
+  bool wait_for_output (std::chrono::milliseconds bound);
+
+  /**
+   * @brief Waits for the end of the application until @p deadline,
+   * counted from the start of the run.
+   *
+   * When the application still runs at @p deadline, the launcher ends
+   * it and the result says so.
+   */
+  [[nodiscard]] RunResult wait_for_exit (std::chrono::milliseconds deadline);
+
+private:
+  /** Reads what the application wrote since the last call. */
+  void collect_output ();
+
+  /** Ends the application: terminate, then kill. */
+  void end ();
+
+  std::unique_ptr<QProcess>             process_;
+  std::chrono::steady_clock::time_point start_time_;
+  QFile                                 standard_output_file_;
+  QFile                                 standard_error_file_;
+  QByteArray                            standard_output_;
+  QByteArray                            standard_error_;
+  RunResult                             result_;
+};
+
 /**
  * @brief Starts the application with private directories.
  *
@@ -174,16 +269,29 @@ public:
   ZrythmLauncher &operator= (const ZrythmLauncher &) = delete;
 
   /**
+   * @brief Starts the application and returns the run in progress.
+   *
+   * @param arguments Command line arguments, without the program name.
+   * @param options The user data directory and the environment of the
+   * run.
+   * @return The run in progress.
+   *
+   * The run gets @c --user-data-dir with its user data directory, and
+   * the application starts in the private working directory of the
+   * launcher.
+   */
+  [[nodiscard]] RunningApplication
+  start (QStringList arguments, RunOptions options = {}) const;
+
+  /**
    * @brief Runs the application and waits for its end.
    *
    * @param arguments Command line arguments, without the program name.
-   * @param deadline Time the application gets to exit.
+   * @param deadline Time from the start of the run the application
+   * gets to exit.
    * @return The output and the end state of the run.
    *
-   * The run gets @c --user-data-dir with the private directory of the
-   * launcher, and the application starts in the private working
-   * directory. When the application still runs at @p deadline, the
-   * launcher terminates it and the result says so.
+   * The run gets the private user data directory of the launcher.
    */
   [[nodiscard]] RunResult
   run (QStringList arguments, std::chrono::milliseconds deadline) const;
@@ -210,6 +318,15 @@ public:
   [[nodiscard]] QString working_dir () const;
 
   /**
+   * @brief Returns the environment of the runs.
+   *
+   * It is the environment of this process with the variables that give
+   * a run its private directories and its headless platform. A
+   * subprocess that should see those directories runs in it.
+   */
+  [[nodiscard]] QProcessEnvironment environment () const;
+
+  /**
    * @brief Predicate for the entries tree_entries() leaves out.
    *
    * Returns true to leave the entry out. The argument is the path of
@@ -229,14 +346,12 @@ public:
   [[nodiscard]] static QStringList
   tree_entries (const QString &directory, const TreeEntryFilter &ignore = {});
 
-private:
-  /** Returns the environment of the runs. */
-  [[nodiscard]] QProcessEnvironment environment () const;
-
   QTemporaryDir temp_dir_;
   QString       user_data_dir_;
   QString       home_dir_;
   QString       working_dir_;
+  /** Numbers the output files of the runs. */
+  mutable std::atomic<int> run_count_{ 0 };
 };
 
 inline ZrythmLauncher::ZrythmLauncher ()
@@ -276,11 +391,139 @@ inline ZrythmLauncher::ZrythmLauncher ()
 #endif
 }
 
+inline RunningApplication::RunningApplication (
+  const QProcessEnvironment &environment,
+  const QString             &working_directory,
+  const QString             &standard_output_file,
+  const QString             &standard_error_file,
+  QStringList                arguments)
+    : process_ (std::make_unique<QProcess> ()),
+      start_time_ (std::chrono::steady_clock::now ())
+{
+  result_.arguments = arguments;
+  process_->setStandardOutputFile (standard_output_file);
+  process_->setStandardErrorFile (standard_error_file);
+  process_->setProcessEnvironment (environment);
+  process_->setWorkingDirectory (working_directory);
+  process_->start (QString::fromUtf8 (ZRYTHM_E2E_APP_PATH), arguments);
+  result_.started = process_->waitForStarted ();
+  standard_output_file_.setFileName (standard_output_file);
+  standard_error_file_.setFileName (standard_error_file);
+  if (
+    !standard_output_file_.open (QIODevice::ReadOnly)
+    || !standard_error_file_.open (QIODevice::ReadOnly))
+    {
+      // the destructor of a constructor that throws does not run
+      end ();
+      throw std::runtime_error (
+        "Cannot open the output files of the end-to-end run");
+    }
+  if (!result_.started)
+    {
+      // the start may have timed out after the application was created
+      end ();
+    }
+}
+
+inline RunningApplication::~RunningApplication ()
+{
+  if (process_ != nullptr && is_running ())
+    {
+      end ();
+    }
+}
+
+inline bool
+RunningApplication::is_running () const
+{
+  // The state of the process changes only while a wait runs, so a wait
+  // without a timeout refreshes it.
+  return !process_->waitForFinished (0);
+}
+
+inline QString
+RunningApplication::standard_output () const
+{
+  return QString::fromUtf8 (standard_output_);
+}
+
+inline QString
+RunningApplication::standard_error () const
+{
+  return QString::fromUtf8 (standard_error_);
+}
+
+inline bool
+RunningApplication::wait_for_output (std::chrono::milliseconds bound)
+{
+  const auto size_before = standard_output_.size () + standard_error_.size ();
+  process_->waitForFinished (to_msecs (bound));
+  collect_output ();
+  return standard_output_.size () + standard_error_.size () != size_before;
+}
+
+inline RunResult
+RunningApplication::wait_for_exit (std::chrono::milliseconds deadline)
+{
+  const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds> (
+    deadline - (std::chrono::steady_clock::now () - start_time_));
+  const std::chrono::milliseconds no_time{ 0 };
+  if (!process_->waitForFinished (to_msecs (std::max (remaining, no_time))))
+    {
+      result_.ended_by_launcher = true;
+      end ();
+    }
+  result_.deadline = deadline;
+  collect_output ();
+  result_.exit_status = process_->exitStatus ();
+  result_.exit_code = process_->exitCode ();
+  return result_;
+}
+
+inline void
+RunningApplication::collect_output ()
+{
+  // Each file is read from where the last call ended.
+  standard_output_ += standard_output_file_.readAll ();
+  standard_error_ += standard_error_file_.readAll ();
+  result_.standard_output = QString::fromUtf8 (standard_output_);
+  result_.standard_error = QString::fromUtf8 (standard_error_);
+}
+
+inline void
+RunningApplication::end ()
+{
+  process_->terminate ();
+  process_->waitForFinished (to_msecs (kEndWait));
+  process_->kill ();
+  process_->waitForFinished (to_msecs (kEndWait));
+}
+
+inline RunningApplication
+ZrythmLauncher::start (QStringList arguments, RunOptions options) const
+{
+  const auto user_data_dir =
+    options.user_data_dir.isEmpty () ? user_data_dir_ : options.user_data_dir;
+  arguments.prepend (user_data_dir);
+  arguments.prepend (QStringLiteral ("--user-data-dir"));
+
+  auto run_environment = environment ();
+  run_environment.insert (options.environment);
+  const auto run_number = run_count_++;
+  return RunningApplication (
+    run_environment, working_dir_,
+    temp_dir_.filePath (
+      QStringLiteral ("run-%1-standard-output.log").arg (run_number)),
+    temp_dir_.filePath (
+      QStringLiteral ("run-%1-standard-error.log").arg (run_number)),
+    std::move (arguments));
+}
+
 inline RunResult
 ZrythmLauncher::run (QStringList arguments, std::chrono::milliseconds deadline)
   const
 {
-  return run (std::move (arguments), deadline, user_data_dir_);
+  return start (std::move (arguments)).wait_for_exit (deadline);
 }
 
 inline RunResult
@@ -289,37 +532,8 @@ ZrythmLauncher::run (
   std::chrono::milliseconds deadline,
   const QString            &user_data_dir) const
 {
-  arguments.prepend (user_data_dir);
-  arguments.prepend (QStringLiteral ("--user-data-dir"));
-
-  QProcess process;
-  process.setProcessEnvironment (environment ());
-  process.setWorkingDirectory (working_dir_);
-
-  RunResult result;
-  result.arguments = arguments;
-  result.deadline = deadline;
-  process.start (QString::fromUtf8 (ZRYTHM_E2E_APP_PATH), arguments);
-  result.started = process.waitForStarted ();
-  if (!result.started)
-    {
-      // the start may have timed out after the application was created
-      process.kill ();
-      process.waitForFinished (to_msecs (kEndWait));
-    }
-  else if (!process.waitForFinished (to_msecs (deadline)))
-    {
-      result.ended_by_launcher = true;
-      process.terminate ();
-      process.waitForFinished (to_msecs (kEndWait));
-      process.kill ();
-      process.waitForFinished (to_msecs (kEndWait));
-    }
-  result.exit_status = process.exitStatus ();
-  result.exit_code = process.exitCode ();
-  result.standard_output = process.readAllStandardOutput ();
-  result.standard_error = process.readAllStandardError ();
-  return result;
+  return start (std::move (arguments), RunOptions{ .user_data_dir = user_data_dir })
+    .wait_for_exit (deadline);
 }
 
 inline QString
