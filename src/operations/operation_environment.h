@@ -134,8 +134,7 @@ using StatusMessageSink = std::function<void (const utils::Utf8String &message)>
 /**
  * Asks the host to end the application.
  *
- * The hook returns before the application ends, so the reply to the
- * request that triggered the quit still goes out.
+ * The hook returns before the application ends.
  */
 using QuitRequest = std::function<void ()>;
 

@@ -157,8 +157,7 @@ transport. `SessionHooks` holds what a session may lack, as callables:
   scope.
 - The status message sink, which shows a message to the user.
 - The quit request, which asks the host to end the application. The
-  hook returns before the application ends, so the reply to the
-  request that asked for it still goes out.
+  hook returns before the application ends.
 
 An operation that needs a hook the session did not provide refuses
 with `unavailable`. A unit test that sets no status message sink can

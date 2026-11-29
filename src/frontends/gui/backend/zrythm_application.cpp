@@ -116,7 +116,8 @@ constexpr auto kStartupTimeLimit = std::chrono::seconds{ 60 };
 
 /**
  * @brief Time between the quit request of a session operation and the
- * quit. The reply to the request leaves the process within this time.
+ * start of the quit. It leaves the caller time to send the reply of
+ * the request that asked for the quit.
  */
 constexpr auto kQuitRequestDelay = std::chrono::milliseconds{ 250 };
 

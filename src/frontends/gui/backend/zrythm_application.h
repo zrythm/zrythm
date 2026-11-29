@@ -120,9 +120,9 @@ public:
    * @brief The hook that ends the application when a session operation
    * asks for it.
    *
-   * The hook returns before the application ends: the quit runs on a
-   * later event loop iteration, so the reply to the request that asked
-   * for it goes out first.
+   * The hook returns before the application ends: the quit starts on a
+   * later event loop iteration, which leaves the caller time to send
+   * the reply of the request that asked for it.
    */
   [[nodiscard]] zrythm::operations::QuitRequest quit_request () const;
 
