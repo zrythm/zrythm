@@ -27,7 +27,7 @@ library and on Qt Qml for the script engine. It has three parts.
 
 ```mermaid
 flowchart LR
-    CALLER["Caller<br/>the Tools menu"]
+    CALLER["Caller<br/>--script, the Tools menu"]
     SCRIPT["script"]
 
     subgraph lib["zrythm_frontends_scripting_lib"]
@@ -51,19 +51,27 @@ script left behind, and the engine goes away when the run ends.
 
 ## Entry Points
 
-The **Tools** menu of the project window runs a script. It has
-two actions:
+Two entry points run a script file, and both go through `ScriptRunner`:
 
-- **Run Script…** opens a file dialog and runs the chosen JavaScript
-  file against the open project.
-- **Run Last Script** runs the file of the previous run again. The
-  action is disabled until a script ran.
+- The **Tools** menu of the project window. It has two actions:
+  - **Run Script…** opens a file dialog and runs the chosen JavaScript
+    file against the open project.
+  - **Run Last Script** runs the file of the previous run again. The
+    action is disabled until a script ran.
+- The option `--script <file>` of the command line. It needs a project
+  on the command line (`--new-project`, `--project` or a project
+  argument). The script runs once, when that project is loaded at
+  startup. A failed load or creation drops the script.
 
 `ScriptRunner` in
 [`src/frontends/gui/backend/`](../../src/frontends/gui/backend/)
-runs the file for the window and posts one notification per run: the
-script finished, failed, was stopped at the timeout, or could not be
-read. The application owns one runner and one `ScriptService`.
+runs the file and posts one notification per run: the script finished,
+failed, was stopped at the timeout, or could not be read. A run of
+`--script` is the last script too, so **Run Last Script** runs it
+again. The application owns one runner and one `ScriptService`.
+
+With `--quit-after-startup`, the application exits with status 1 when
+the script failed, was stopped or could not be read.
 
 ## The Script Surface
 

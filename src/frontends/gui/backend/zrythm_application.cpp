@@ -41,6 +41,7 @@
 #include <QLocalSocket>
 #include <QMessageBox>
 #include <QPalette>
+#include <QPointer>
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
@@ -181,8 +182,15 @@ public:
   QString new_project_template_dir_;
 
   /**
-   * EXIT_FAILURE when a project load or creation failed or startup timed
-   * out.
+   * Script file requested with --script, as an absolute path. Empty
+   * without the option and once its run was queued or its project
+   * failed to load.
+   */
+  QString script_file_;
+
+  /**
+   * EXIT_FAILURE when a project load or creation failed, startup timed
+   * out, or the script requested with --script did not run to its end.
    */
   int exit_status_{};
 
@@ -347,6 +355,10 @@ ZrythmApplication::initialize ()
     *impl_->script_service_, *impl_->notification_center_, this);
   impl_->project_manager_ =
     utils::make_qobject_unique<ProjectManager> (*impl_->app_settings_, this);
+  if (cmd_line_parser_.isSet (u"script"_s))
+    {
+      setup_script_run ();
+    }
 
   // The connection context makes the posts run on the GUI thread (the
   // loading-failure signal is also emitted from worker threads)
@@ -732,6 +744,13 @@ ZrythmApplication::setup_command_line_options ()
           "Create the new project from the project in the given directory, "
           "together with --new-project"),
        u"directory"_s },
+      { u"script"_s,
+       tr (
+          "Run the JavaScript file against the project once the project is "
+          "loaded, together with --new-project, --project or a project "
+          "argument. With --quit-after-startup, the application exits with "
+          "status 1 when the script fails, is stopped or cannot be read"),
+       u"file"_s },
       { u"user-data-dir"_s,
        tr (
           "Keep settings, data and caches in the given directory instead "
@@ -743,8 +762,9 @@ ZrythmApplication::setup_command_line_options ()
       {
        u"quit-after-startup"_s, tr (
           "Exit %1 seconds after startup. Exit with status 1 when the "
-          "project could not be loaded or created, or when startup is not "
-          "finished after %2 seconds")
+          "project could not be loaded or created, when startup is not "
+          "finished after %2 seconds, or when the script given with "
+          "--script did not run to its end")
           .arg (static_cast<int> (kQuitAfterStartupDelay.count ()))
           .arg (static_cast<int> (kStartupTimeLimit.count ())),
        },
@@ -763,6 +783,21 @@ ZrythmApplication::validate_command_line () const
       QCommandLineParser::MessageType::Error,
       applicationName () + ": " + message + '\n', EXIT_FAILURE);
   };
+
+  const auto scripts = cmd_line_parser_.values (u"script"_s);
+  if (scripts.size () > 1)
+    {
+      exit_with_error (tr ("Give --script only once."));
+    }
+  if (!scripts.isEmpty () && scripts.front ().trimmed ().isEmpty ())
+    {
+      exit_with_error (tr ("Option --script needs a file."));
+    }
+  if (!scripts.isEmpty () && !project_requested_on_command_line ())
+    {
+      exit_with_error (
+        tr ("Option --script needs --new-project, --project or a project."));
+    }
 
   const auto new_project_dirs = cmd_line_parser_.values (u"new-project"_s);
   if (new_project_dirs.size () > 1)
@@ -858,6 +893,78 @@ ZrythmApplication::process_command_line ()
   impl_->startup_project_requested_ =
     !pending_project_file_.isEmpty ()
     || !impl_->new_project_parent_dir_.isEmpty ();
+
+  // A relative file is taken from the working directory
+  if (cmd_line_parser_.isSet (u"script"_s))
+    {
+      impl_->script_file_ =
+        QFileInfo (cmd_line_parser_.value (u"script"_s).trimmed ())
+          .absoluteFilePath ();
+    }
+}
+
+bool
+ZrythmApplication::project_requested_on_command_line () const
+{
+  return cmd_line_parser_.isSet (u"new-project"_s)
+         || cmd_line_parser_.isSet (u"project"_s)
+         || !cmd_line_parser_.positionalArguments ().isEmpty ();
+}
+
+void
+ZrythmApplication::setup_script_run ()
+{
+  QObject::connect (
+    impl_->project_manager_.get (), &ProjectManager::projectLoadingFailed, this,
+    [this] (const QString &) {
+      if (impl_->script_file_.isEmpty ())
+        {
+          return;
+        }
+      z_warning (
+        "The project did not load, so the script '{}' was not run",
+        std::exchange (impl_->script_file_, QString{}));
+    });
+  QObject::connect (
+    impl_->project_manager_.get (), &ProjectManager::projectLoaded, this,
+    [this] (ProjectSession * session) {
+      if (impl_->script_file_.isEmpty ())
+        {
+          return;
+        }
+      const auto script_file =
+        utils::Utf8String::from_qstring (
+          std::exchange (impl_->script_file_, QString{}))
+          .to_path ();
+      // The run is queued: the load returns and the project window
+      // joins its views to the session before the script runs
+      QTimer::singleShot (
+        0, this,
+        [this, session = QPointer<ProjectSession> (session), script_file] {
+          if (session == nullptr)
+            {
+              z_warning (
+                "The project closed before the script '{}' could run",
+                script_file);
+              impl_->exit_status_ = EXIT_FAILURE;
+              return;
+            }
+          run_requested_script (*session, script_file);
+        });
+    });
+}
+
+void
+ZrythmApplication::run_requested_script (
+  ProjectSession              &session,
+  const std::filesystem::path &script_file)
+{
+  const auto result = impl_->script_runner_->runFile (
+    *session.operationDispatcher (), script_file);
+  if (result.outcome != frontends::scripting::ScriptOutcome::Completed)
+    {
+      impl_->exit_status_ = EXIT_FAILURE;
+    }
 }
 
 void

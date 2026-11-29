@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <tuple>
 #include <utility>
 
 #include "frontends/gui/backend/notification_center.h"
@@ -93,22 +94,29 @@ ScriptRunner::runFile (
       z_warning ("A script needs the URL of a local file; nothing was run");
       return;
     }
+  std::ignore = runFile (*dispatcher, local_file.to_path ());
+}
 
-  const auto script_path = local_file.to_path ();
-  const auto result = service_.run_file (*dispatcher, script_path);
+frontends::scripting::ScriptRunResult
+ScriptRunner::runFile (
+  const zrythm::operations::OperationDispatcher &dispatcher,
+  const std::filesystem::path                   &file)
+{
+  const auto result = service_.run_file (dispatcher, file);
   if (center_ != nullptr)
     {
       center_->post (
         outcome_severity (result.outcome), outcome_title (result.outcome),
-        utils::Utf8String::from_utf8_encoded_string (
-          result.describe (script_path))
+        utils::Utf8String::from_utf8_encoded_string (result.describe (file))
           .to_qstring ());
     }
 
   // the run ends before the signal: a handler of the signal may start
   // the next run
-  last_script_ = file;
+  last_script_ =
+    QUrl::fromLocalFile (utils::Utf8String::from_path (file).to_qstring ());
   Q_EMIT lastScriptChanged ();
+  return result;
 }
 
 } // namespace zrythm::frontends::gui

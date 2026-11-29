@@ -40,6 +40,7 @@ TEST_F (CommandLineTest, HelpListsTheOptions)
       "--user-data-dir <directory>",
       "--dummy",
       "--quit-after-startup",
+      "--script <file>",
     })
     {
       EXPECT_TRUE (result.standard_output.contains (QString::fromUtf8 (option)))

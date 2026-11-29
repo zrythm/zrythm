@@ -11,6 +11,7 @@ add_executable(zrythm_e2e_tests
   command_line_test.cpp
   startup_test.cpp
   new_project_test.cpp
+  script_test.cpp
   user_data_dir_test.cpp
   launcher.h
   mcp_client.h

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <expected>
+#include <filesystem>
 
 #include "engine/session/control_room.h"
 #include "frontends/gui/backend/chord_preset_manager.h"
@@ -37,6 +38,7 @@ namespace zrythm::frontends::gui
 {
 
 class AppScope;
+class ProjectSession;
 class ScriptRunner;
 
 class ZrythmApplication final : public QApplication
@@ -175,14 +177,18 @@ private:
   void setup_command_line_options ();
 
   /**
-   * @brief Checks the project options of the command line.
+   * @brief Checks the options of the command line.
    *
    * --new-project takes one non-empty directory, and it cannot be
-   * combined with --project or a project argument. On an invalid command
-   * line, the application prints a message to standard error and exits
-   * with EXIT_FAILURE.
+   * combined with --project or a project argument. --script takes one
+   * non-empty file and needs a project to open or create. On an invalid
+   * command line, the application prints a message to standard error and
+   * exits with EXIT_FAILURE.
    */
   void validate_command_line () const;
+
+  /** Whether the command line names a project to open or to create. */
+  [[nodiscard]] bool project_requested_on_command_line () const;
 
   /**
    * @brief Uses the private directory requested with --user-data-dir, then
@@ -197,6 +203,27 @@ private:
   void post_exec_initialization ();
   void setup_device_manager ();
   void setup_control_room ();
+
+  /**
+   * @brief Runs the script requested with --script when the requested
+   * project is loaded, and drops it when the load or creation of that
+   * project fails.
+   *
+   * The run is queued, so the script starts after the load returned and
+   * the project window exists. The script runs once.
+   */
+  void setup_script_run ();
+
+  /**
+   * @brief Runs the script file @p script_file against the project of
+   * @p session with the script runner, which shows the outcome.
+   *
+   * A run that fails, is stopped or cannot read the file sets the exit
+   * status to EXIT_FAILURE.
+   */
+  void run_requested_script (
+    ProjectSession              &session,
+    const std::filesystem::path &script_file);
 
   /**
    * @brief Makes the application quit a fixed delay after startup.
@@ -227,7 +254,8 @@ private:
    * @brief Leaves the event loop.
    *
    * The exit status is EXIT_FAILURE when loading or creating a project
-   * failed since startup or startup did not end within its time limit,
+   * failed since startup, startup did not end within its time limit, or
+   * the script requested with --script did not run to its end;
    * EXIT_SUCCESS otherwise.
    */
   void request_quit ();

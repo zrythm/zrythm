@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <memory>
 #include <ranges>
 #include <string>
@@ -51,17 +52,24 @@ protected:
 
   /**
    * Writes @p source to the file @p name in the script directory and
-   * returns the URL of the file.
+   * returns the path of the file.
    */
-  QUrl write_script (std::string_view name, std::string_view source) const
+  std::filesystem::path
+  script_file (std::string_view name, std::string_view source) const
   {
     const auto file =
       utils::Utf8String::from_qstring (script_dir_->path ()).to_path ()
       / utils::Utf8String::from_utf8_encoded_string (name).to_path ();
     utils::io::set_file_contents (
       file, utils::Utf8String::from_utf8_encoded_string (source));
+    return file;
+  }
+
+  /** Writes the script and returns the URL of its file. */
+  QUrl write_script (std::string_view name, std::string_view source) const
+  {
     return QUrl::fromLocalFile (
-      utils::Utf8String::from_path (file).to_qstring ());
+      utils::Utf8String::from_path (script_file (name, source)).to_qstring ());
   }
 
   /** The notification at @p row of the history, which lists the newest
@@ -144,6 +152,34 @@ TEST_F (ScriptRunnerTest, RunFileShowsTheOutcomeAndRemembersTheScript)
   EXPECT_EQ (posted_at (0)->severity (), Notification::Error);
   EXPECT_EQ (posted_title (0), "Script File Not Read");
   EXPECT_NE (posted_detail (0).find ("missing.js"), std::string::npos);
+}
+
+// A run of a path returns how the script ended, and the script becomes
+// the last script
+TEST_F (ScriptRunnerTest, RunFileOfAPathReturnsTheOutcome)
+{
+  auto      &dispatcher = *session_->operationDispatcher ();
+  const auto url_of = [] (const std::filesystem::path &file) {
+    return QUrl::fromLocalFile (
+      utils::Utf8String::from_path (file).to_qstring ());
+  };
+
+  const auto notify_file = script_file (
+    "notify.js", "zrythm.app.notify ({ message: \"from the script\" });");
+  const auto completed = runner_->runFile (dispatcher, notify_file);
+  EXPECT_EQ (completed.outcome, frontends::scripting::ScriptOutcome::Completed);
+  EXPECT_EQ (runner_->lastScript (), url_of (notify_file));
+
+  const auto failed = runner_->runFile (
+    dispatcher, script_file ("throws.js", "throw new Error (\"boom\");"));
+  EXPECT_EQ (failed.outcome, frontends::scripting::ScriptOutcome::Failed);
+  EXPECT_EQ (failed.line, 1);
+
+  const auto not_read = runner_->runFile (
+    dispatcher,
+    utils::Utf8String::from_qstring (script_dir_->path ()).to_path ()
+      / "missing.js");
+  EXPECT_EQ (not_read.outcome, frontends::scripting::ScriptOutcome::NotRead);
 }
 
 // A script that does not end is stopped at the timeout of the service,
