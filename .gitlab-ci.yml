@@ -698,8 +698,11 @@ build:mac-arm:
     - if (! $?) { exit 1 }
     - ctest --test-dir "conanbuild/${env:BUILD_TYPE}" -C "${env:BUILD_TYPE}" -D NightlyTest -D NightlySubmit --rerun-failed --output-on-failure
     - if (("${env:BUILD_TYPE}" -eq "Release") -and ("${env:RUN_BENCHMARKS}" -eq "1")) { cmake --build "conanbuild/${env:BUILD_TYPE}" --config "${env:BUILD_TYPE}" --target run_all_benchmarks }
-    # Use shorter path for packaging to avoid Windows path length limitations
-    - $shortPackageDir = "C:\tmp\package-${env:CPACK_SYSTEM_NAME}-${env:BUILD_TYPE}"
+    # Keep the packaging directory short: the install tree holds paths of
+    # about 220 characters and the code signer writes a 39-character
+    # temporary suffix next to each file, which must stay below MAX_PATH
+    # (260)
+    - $shortPackageDir = "C:\tmp\pkg-${env:BUILD_TYPE}"
     - if (Test-Path $shortPackageDir) { Remove-Item -Recurse -Force $shortPackageDir }
     - New-Item -ItemType Directory -Path $shortPackageDir -Force
     - cpack -G INNOSETUP -C ${env:BUILD_TYPE} --config "conanbuild/${env:BUILD_TYPE}/CPackConfig.cmake" -B $shortPackageDir; if (-not $?) { Get-Content "$shortPackageDir/_CPack_Packages/${env:CPACK_SYSTEM_NAME}/INNOSETUP/ISCCOutput.log"; exit 1 }
