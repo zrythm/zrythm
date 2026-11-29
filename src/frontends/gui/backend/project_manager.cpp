@@ -47,6 +47,12 @@ ProjectManager::ProjectManager (
 {
   z_debug ("Initializing project manager...");
   init_templates ();
+  QObject::connect (
+    &creation_watcher_, &QFutureWatcherBase::finished, this,
+    &ProjectManager::report_project_work_may_have_ended);
+  QObject::connect (
+    &load_watcher_, &QFutureWatcherBase::finished, this,
+    &ProjectManager::report_project_work_may_have_ended);
 }
 
 namespace
@@ -675,6 +681,7 @@ ProjectManager::createNewProject (
         Q_EMIT projectLoadingFailed (
           tr ("Failed to create the project. See the log for details."));
       });
+  creation_watcher_.setFuture (creation_future_);
 
   return true;
 }
@@ -822,6 +829,7 @@ ProjectManager::loadProject (const QString &filepath)
     });
 
   load_future_ = future;
+  load_watcher_.setFuture (future);
 
   future.onCanceled (this, [] () {
     z_debug ("Project load cancelled");
@@ -886,8 +894,46 @@ ProjectManager::setActiveSession (ProjectSession * project)
   if (active_session_)
     {
       active_session_->setParent (this);
+      QObject::connect (
+        active_session_.get (), &ProjectSession::savingChanged, this,
+        &ProjectManager::report_project_work_may_have_ended);
     }
 
   Q_EMIT activeSessionChanged (active_session_.get ());
+  // The saves of a session that was destroyed end with it, so a quit
+  // that waits for them goes on here.
+  report_project_work_may_have_ended ();
+}
+
+bool
+ProjectManager::is_project_work_in_progress () const
+{
+  return is_project_operation_in_progress ()
+         || (active_session_ != nullptr && active_session_->isSaving ());
+}
+
+void
+ProjectManager::call_when_project_work_ends (
+  QObject *              context,
+  std::function<void ()> callback)
+{
+  assert (context != nullptr);
+  if (!is_project_work_in_progress ())
+    {
+      callback ();
+      return;
+    }
+  QObject::connect (
+    this, &ProjectManager::projectWorkEnded, context, std::move (callback),
+    Qt::SingleShotConnection);
+}
+
+void
+ProjectManager::report_project_work_may_have_ended ()
+{
+  if (!is_project_work_in_progress ())
+    {
+      Q_EMIT projectWorkEnded ();
+    }
 }
 }

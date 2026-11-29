@@ -210,6 +210,35 @@ TEST_F (ProjectSessionOperationsTest, SessionTracksUnsavedChanges)
   EXPECT_EQ (changed.size (), 4);
 }
 
+// isSaving is true from the call of save() until the save ended, and
+// savingChanged reports both moments
+TEST_F (ProjectSessionOperationsTest, SessionReportsASaveInFlight)
+{
+  // The provider constructor never touches the OS clipboard, which this
+  // test environment does not provide
+  auto clipboard = utils::make_qobject_unique<controllers::Clipboard> (
+    [] () -> QString { return {}; }, [] (const QString &) { });
+  auto project = create_minimal_project_without_recording_callback ();
+  utils::QObjectUniquePtr<structure::project::Project> project_ptr (
+    project.release ());
+  auto center = utils::make_qobject_unique<NotificationCenter> ();
+  auto session = utils::make_qobject_unique<ProjectSession> (
+    *app_settings_, *clipboard, app_registry_, std::move (project_ptr), *center,
+    operations::QuitRequest{});
+  session->setProjectDirectory (
+    utils::Utf8String::from_path (project_dir_).to_qstring ());
+  QSignalSpy saving (session.get (), &ProjectSession::savingChanged);
+  EXPECT_FALSE (session->isSaving ());
+
+  const std::unique_ptr<qquick::QFutureQmlWrapper> wrapper (session->save ());
+  // The save runs on a pool thread; its end reaches the session on a
+  // later pass of the event loop
+  EXPECT_TRUE (session->isSaving ());
+  EXPECT_EQ (saving.size (), 1);
+  ASSERT_TRUE (saving.wait (test_helpers::kFutureWaitTimeout));
+  EXPECT_FALSE (session->isSaving ());
+}
+
 // The session answers selection.get from the selection models its
 // views registered. A scope without a view returns no items.
 TEST_F (ProjectSessionOperationsTest, SessionAnswersSelectionGetFromItsViews)

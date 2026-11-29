@@ -264,7 +264,13 @@ private:
   void startupTimeLimitReached ();
 
   /**
-   * @brief Leaves the event loop.
+   * @brief Quits when no project work is in progress.
+   *
+   * The application leaves the event loop at once when no project
+   * creation, project load or save is in progress, and otherwise when
+   * the last one in progress ends. A quit that waits longer than the
+   * quit wait limit ends the application anyway, with a warning.
+   * Later requests do nothing.
    *
    * The exit status is EXIT_FAILURE when loading or creating a project
    * failed since startup, startup did not end within its time limit, or
@@ -272,6 +278,10 @@ private:
    * EXIT_SUCCESS otherwise.
    */
   void request_quit ();
+
+  /** Leaves the event loop with the exit status. The first call ends
+   * the application; later calls do nothing. */
+  void finish_quit ();
 
 protected:
   bool notify (QObject * receiver, QEvent * event) override;

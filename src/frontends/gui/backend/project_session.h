@@ -31,6 +31,7 @@
 #include "undo/undo_stack.h"
 #include "utils/composite_object_registry.h"
 
+#include <QFuture>
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include "operations/operation_dispatcher.h"
@@ -176,6 +177,15 @@ public:
    */
   bool hasUnsavedChanges () const { return has_unsaved_changes_; }
 
+  /**
+   * @brief Whether a save of the project runs.
+   *
+   * isSaving() is true from the call of save() or saveAs() until the
+   * save ended, also when the save failed to start. savingChanged()
+   * reports each change.
+   */
+  bool isSaving () const { return saves_in_flight_ > 0; }
+
   /** The session's operation dispatcher. */
   operations::OperationDispatcher *          operationDispatcher () const;
   TimelineArrangerObjectsModel *             timelineArrangerObjects () const;
@@ -275,8 +285,12 @@ Q_SIGNALS:
   void titleChanged (const QString &title);
   void projectDirectoryChanged (const QString &directory);
   void hasUnsavedChangesChanged ();
+  /** isSaving() changed. */
+  void savingChanged ();
 
 private:
+  /** Counts @p future as a running save until it ends. */
+  void track_save (QFuture<QString> future);
   /**
    * @brief Wires MIDI input selection channel changes to track processors.
    *
@@ -306,6 +320,9 @@ private:
   // UI-thread only (saveAs runs there and the finished handler is
   // queued back to this thread)
   bool save_as_in_flight_ = false;
+
+  /** The saves of save() and saveAs() that did not end yet. */
+  int saves_in_flight_{};
 
   // Project title and directory
   utils::Utf8String     title_;

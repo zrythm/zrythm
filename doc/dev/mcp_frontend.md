@@ -67,8 +67,11 @@ or failed operation gives an error result, and the client reads
 `refusal_kind` and `message` from the report.
 
 `app_quit` asks the application to end. It is a Control operation with
-no parameters, and it needs the `full` grant. The application quits
-after the reply of the call has left the process.
+no parameters, and it needs the `full` grant. The application starts
+the quit 250 ms after it applies the operation, which gives the
+endpoint time to send the reply of the call. The quit waits for a
+project creation, a project load or a save that is in progress, up to
+30 s.
 
 ## Tokens and grants
 

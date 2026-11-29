@@ -163,9 +163,37 @@ public:
    */
   controllers::Clipboard * clipboard () const;
 
+  /**
+   * @brief Whether a project creation, a project load or a save of the
+   * active project is in progress.
+   */
+  [[nodiscard]] bool is_project_work_in_progress () const;
+
+  /**
+   * @brief Calls @p callback when no project work is in progress.
+   *
+   * The callback runs at once, on the calling thread, when no project
+   * creation, project load or save is in progress. Otherwise it runs on
+   * the thread of @p context when the last one in progress ends, and it
+   * does not run after @p context is destroyed.
+   *
+   * @param context The object whose thread runs the callback. It must
+   * not be null.
+   * @param callback The function to call.
+   */
+  void call_when_project_work_ends (
+    QObject *              context,
+    std::function<void ()> callback);
+
 Q_SIGNALS:
   void projectLoaded (ProjectSession * project);
   void projectLoadingFailed (const QString &errorMessage);
+
+  /**
+   * @brief A project creation, a project load or a save ended, and no
+   * project work is in progress any more.
+   */
+  void projectWorkEnded ();
 
   /**
    * @brief Emitted after a project with failed plugin instantiations
@@ -263,6 +291,14 @@ private:
   }
 
 private:
+  /**
+   * @brief Emits projectWorkEnded() when no project work is in
+   * progress.
+   *
+   * Runs after a project creation, a project load or a save ended.
+   */
+  void report_project_work_may_have_ended ();
+
   utils::AppSettings &app_settings_;
 
   /** Project template directories. */
@@ -303,6 +339,16 @@ private:
    * @ref load_future_ is in progress.
    */
   QFuture<void> creation_future_;
+
+  /**
+   * @brief Report the end of the creation and the load in progress.
+   *
+   * The last step of a future chain cannot see its own future as
+   * finished, so the end of the chain is read from the finished() of
+   * a watcher.
+   */
+  QFutureWatcher<void>    creation_watcher_;
+  QFutureWatcher<QString> load_watcher_;
 };
 
 } /// namespace zrythm::frontends::gui

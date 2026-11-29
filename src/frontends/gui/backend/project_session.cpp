@@ -20,6 +20,7 @@
 #include "utils/version.h"
 
 #include <QFuture>
+#include <QFutureWatcher>
 #include <QPointer>
 #include <QPromise>
 #include <QQmlEngine>
@@ -634,6 +635,28 @@ ProjectSession::~ProjectSession ()
   recording_materializer_.reset ();
 }
 
+void
+ProjectSession::track_save (QFuture<QString> future)
+{
+  ++saves_in_flight_;
+  if (saves_in_flight_ == 1)
+    {
+      Q_EMIT savingChanged ();
+    }
+  // The watcher lives until the save ends, also when the save fails or
+  // is canceled.
+  auto * watcher = new QFutureWatcher<QString> (this);
+  QObject::connect (watcher, &QFutureWatcherBase::finished, this, [this, watcher] {
+    --saves_in_flight_;
+    watcher->deleteLater ();
+    if (saves_in_flight_ == 0)
+      {
+        Q_EMIT savingChanged ();
+      }
+  });
+  watcher->setFuture (std::move (future));
+}
+
 QString
 ProjectSession::title () const
 {
@@ -888,6 +911,7 @@ ProjectSession::save ()
   auto       future = controllers::ProjectSaver::save (
     *project_, *ui_state_, *undo_stack_, utils::get_app_version (),
     project_directory_, false);
+  track_save (future);
 
   auto * wrapper =
     new frontends::gui::qquick::QFutureQmlWrapperT<QString> (future);
@@ -990,6 +1014,7 @@ ProjectSession::saveAs (
       save_as_in_flight_ = false;
       future = QtFuture::makeReadyValueFuture (QString ());
     }
+  track_save (future);
 
   auto * wrapper =
     new frontends::gui::qquick::QFutureQmlWrapperT<QString> (future);

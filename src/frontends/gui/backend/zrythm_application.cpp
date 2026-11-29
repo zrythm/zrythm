@@ -33,10 +33,12 @@
 #include "utils/utf8_string.h"
 #include "utils/version.h"
 
+#include <QEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QFileOpenEvent>
 #include <QFontDatabase>
+#include <QGuiApplication>
 #include <QIcon>
 #include <QLocalSocket>
 #include <QMessageBox>
@@ -50,6 +52,7 @@
 #include <QQuickStyle>
 #include <QTimer>
 #include <QTranslator>
+#include <QWindow>
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -120,6 +123,12 @@ constexpr auto kStartupTimeLimit = std::chrono::seconds{ 60 };
  * the request that asked for the quit.
  */
 constexpr auto kQuitRequestDelay = std::chrono::milliseconds{ 250 };
+
+/**
+ * @brief Longest time a quit waits for the project work in progress.
+ * A quit that waits longer ends the application anyway.
+ */
+constexpr auto kQuitWaitLimit = std::chrono::seconds{ 30 };
 
 } // namespace
 
@@ -215,6 +224,18 @@ public:
    * under --quit-after-startup. Null without the option.
    */
   std::unique_ptr<QTimer> startup_limit_timer_;
+
+  /** Whether a quit was requested. Later requests do nothing. */
+  bool quit_requested_{};
+
+  /** Whether the quit ended the event loop. */
+  bool quit_finished_{};
+
+  /**
+   * Counts from the request of a quit to the end of its wait for the
+   * project work in progress. Null until a quit is requested.
+   */
+  std::unique_ptr<QTimer> quit_wait_timer_;
 };
 
 ZrythmApplication::ZrythmApplication (int &argc, char ** argv)
@@ -519,6 +540,40 @@ ZrythmApplication::startupTimeLimitReached ()
 void
 ZrythmApplication::request_quit ()
 {
+  if (impl_->quit_requested_)
+    {
+      return;
+    }
+  impl_->quit_requested_ = true;
+  // The teardown of the application destroys the project, which a
+  // creation, a load or a save still uses on another thread.
+  impl_->quit_wait_timer_ = std::make_unique<QTimer> ();
+  impl_->quit_wait_timer_->setSingleShot (true);
+  QObject::connect (
+    impl_->quit_wait_timer_.get (), &QTimer::timeout, this, [this] {
+      z_warning (
+        "Project work did not end within {} seconds; quitting anyway",
+        kQuitWaitLimit.count ());
+      finish_quit ();
+    });
+  impl_->quit_wait_timer_->start (kQuitWaitLimit);
+  impl_->project_manager_->call_when_project_work_ends (this, [this] {
+    finish_quit ();
+  });
+}
+
+void
+ZrythmApplication::finish_quit ()
+{
+  if (impl_->quit_finished_)
+    {
+      return;
+    }
+  impl_->quit_finished_ = true;
+  if (impl_->quit_wait_timer_ != nullptr)
+    {
+      impl_->quit_wait_timer_->stop ();
+    }
   z_info ("Quitting with exit status {}", impl_->exit_status_);
   QCoreApplication::exit (impl_->exit_status_);
 }
@@ -1050,6 +1105,28 @@ ZrythmApplication::event (QEvent * event)
     {
       auto * file_open_event = static_cast<QFileOpenEvent *> (event);
       setPendingProjectFile (file_open_event->file ());
+      return true;
+    }
+  // A quit that asks the application, as the close of the last window
+  // and the Quit item of macOS do, waits for the project work in
+  // progress like every quit. The windows close first, as
+  // QGuiApplication does for the event: a window that refuses to close
+  // holds the quit back.
+  if (event->type () == QEvent::Quit)
+    {
+      for (auto * window : QGuiApplication::topLevelWindows ())
+        {
+          // A closed window has no platform window
+          if (window->handle () != nullptr && !window->close ())
+            {
+              event->ignore ();
+              return true;
+            }
+        }
+      // The event loop is left by request_quit(), with the exit status
+      // of the application
+      event->ignore ();
+      request_quit ();
       return true;
     }
   return QApplication::event (event);
