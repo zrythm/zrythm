@@ -57,20 +57,44 @@ grant_from_identity (const QString &identity)
   return std::nullopt;
 }
 
-/** Whether the grant allows an operation of the given kind. */
-constexpr bool
-grant_allows (McpGrant grant, operations::OperationKind kind)
+/** The grant every operation of @p kind needs. */
+constexpr McpGrant
+grant_required_by (operations::OperationKind kind)
 {
-  switch (grant)
+  switch (kind)
+    {
+    case operations::OperationKind::Query:
+      return McpGrant::Query;
+    case operations::OperationKind::Control:
+      return McpGrant::Control;
+    case operations::OperationKind::Edit:
+      return McpGrant::Full;
+    }
+  return McpGrant::Full;
+}
+
+/** Whether @p held covers @p required: a grant covers the grants below
+ * it. */
+constexpr bool
+grant_covers (McpGrant held, McpGrant required)
+{
+  switch (held)
     {
     case McpGrant::Query:
-      return kind == operations::OperationKind::Query;
+      return required == McpGrant::Query;
     case McpGrant::Control:
-      return kind != operations::OperationKind::Edit;
+      return required != McpGrant::Full;
     case McpGrant::Full:
       return true;
     }
   return false;
+}
+
+/** Whether the grant allows an operation of the given kind. */
+constexpr bool
+grant_allows (McpGrant grant, operations::OperationKind kind)
+{
+  return grant_covers (grant, grant_required_by (kind));
 }
 
 } // namespace zrythm::frontends::mcp

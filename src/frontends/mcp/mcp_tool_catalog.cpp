@@ -3,10 +3,34 @@
 
 #include "frontends/mcp/mcp_tool_catalog.h"
 
+#include "operations/app_operations.h"
 #include <fmt/format.h>
 
 namespace zrythm::frontends::mcp
 {
+
+namespace
+{
+
+/**
+ * The grant a call of the operation @p id of kind @p kind needs.
+ *
+ * An operation needs the grant of its kind, except app.quit: it ends the
+ * application for every caller, so only the full grant may ask for it.
+ */
+McpGrant
+required_grant_of (
+  const operations::OperationId &id,
+  operations::OperationKind      kind)
+{
+  if (id == operations::kAppQuitId)
+    {
+      return McpGrant::Full;
+    }
+  return grant_required_by (kind);
+}
+
+} // namespace
 
 std::string
 mcp_tool_name (const operations::OperationId &id)
@@ -41,7 +65,9 @@ make_tool_catalog (const operations::OperationRegistry &registry)
               id.to_string (), tool.error ()));
         }
       catalog.by_name.emplace (
-        tool_name, McpCatalogTool{ id, operation.kind () });
+        tool_name,
+        McpCatalogTool{
+          id, operation.kind (), required_grant_of (id, operation.kind ()) });
       catalog.tools.push_back (std::move (*tool));
     }
   return catalog;

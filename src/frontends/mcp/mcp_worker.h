@@ -70,9 +70,10 @@ enum class McpStartError
  *
  * The object is created on the main thread, moved to the worker thread,
  * and every slot runs there. Each request is identified by the grant of
- * its bearer token. A tool call that the grant allows is handed to the
- * dispatch function, which marshals it to the main thread; the result is
- * marshaled back and fulfills the call's future on this thread.
+ * its bearer token. A tool call whose required grant the token's grant
+ * covers is handed to the dispatch function, which marshals it to the
+ * main thread; the result is marshaled back and fulfills the call's
+ * future on this thread.
  *
  * Calls still awaiting a result when the worker is destroyed are
  * abandoned: their futures never resolve, which is safe because the

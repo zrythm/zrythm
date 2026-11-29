@@ -9,6 +9,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "frontends/mcp/mcp_grant.h"
+
 #include "operations/operation.h"
 #include "operations/operation_registry.h"
 #include <mcpserver/mcp_types.h>
@@ -36,6 +38,9 @@ struct McpCatalogTool
 {
   operations::OperationId   id;
   operations::OperationKind kind;
+
+  /** The grant a call of the tool needs. */
+  McpGrant required_grant = McpGrant::Query;
 };
 
 /**
@@ -45,7 +50,8 @@ struct McpCatalogTool
  * The catalog is built once per endpoint start and never mutated, so the
  * worker thread can read it without synchronization. Tools map one-to-one
  * to operations. A tool is named by mcp_tool_name(), and its definition
- * is the one the registry builds for that name.
+ * is the one the registry builds for that name. A tool needs the grant
+ * its operation's kind needs, except that app.quit needs the full grant.
  */
 struct McpToolCatalog
 {

@@ -238,7 +238,7 @@ McpWorkerController::start_server (Config config)
         tool != config_.catalog.by_name.end (),
         finished_with (
           zrythm::mcp::CallToolResult::error ("the tool has no operation")));
-      if (!grant_allows (context.identity.grant, tool->second.kind))
+      if (!grant_covers (context.identity.grant, tool->second.required_grant))
         {
           return finished_with (
             zrythm::mcp::CallToolResult::error (
