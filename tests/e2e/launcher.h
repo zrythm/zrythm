@@ -382,16 +382,19 @@ ZrythmLauncher::tree_entries (
   while (it.hasNext ())
     {
       it.next ();
-      const auto info = it.fileInfo ();
-      const auto relative_path =
-        base.relativeFilePath (info.absoluteFilePath ());
+      const auto path = it.filePath ();
+      const auto relative_path = base.relativeFilePath (path);
       if (ignore && ignore (relative_path))
         continue;
+      // An NTFS directory listing can hold an outdated size and
+      // modification time of a recently changed entry, so both are
+      // read from the entry itself
+      const QFileInfo entry_info (path);
       entries
         << QStringLiteral ("%1, %2, %3")
              .arg (
-               relative_path, QString::number (info.size ()),
-               QString::number (info.lastModified ().toMSecsSinceEpoch ()));
+               relative_path, QString::number (entry_info.size ()),
+               QString::number (entry_info.lastModified ().toMSecsSinceEpoch ()));
     }
   entries.sort ();
   return entries;
