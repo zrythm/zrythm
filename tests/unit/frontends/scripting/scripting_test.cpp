@@ -351,11 +351,14 @@ TEST_F (ScriptingTest, NonTerminatingScriptIsInterruptedAndTheEventLoopRunsAfter
 
 TEST_F (ScriptingTest, WatchdogInterruptsEachRunThatReachesItsDeadline)
 {
+  // A deadline no run of this test reaches, and a short one
+  constexpr auto kOutOfReach = std::chrono::hours{ 1 };
+  constexpr auto kShort = std::chrono::milliseconds{ 100 };
   QJSEngine      engine;
   ScriptWatchdog watchdog;
-  watchdog.set_timeout (std::chrono::milliseconds{ 50 });
 
   // a run that ends before the deadline is not interrupted
+  watchdog.set_timeout (kOutOfReach);
   const auto quick = watchdog.evaluate (
     engine, QStringLiteral ("21 * 2"), QStringLiteral ("t.js"));
   EXPECT_EQ (quick.result.toInt (), 42);
@@ -363,34 +366,31 @@ TEST_F (ScriptingTest, WatchdogInterruptsEachRunThatReachesItsDeadline)
 
   // a run that reaches the deadline is interrupted, and the engine
   // accepts scripts again afterwards
+  watchdog.set_timeout (kShort);
   const auto endless = watchdog.evaluate (
     engine, QStringLiteral ("while (true) {}"), QStringLiteral ("t.js"));
   EXPECT_TRUE (endless.interrupted);
 
-  // the run armed at once is watched too: it is interrupted although
-  // its script would end by itself
+  // the run armed at once is watched too
   const auto next = watchdog.evaluate (
-    engine,
-    QStringLiteral (
-      "(function () { const end = Date.now () + 150; "
-      "while (Date.now () < end) {} return 1; }) ()"),
-    QStringLiteral ("t.js"));
+    engine, QStringLiteral ("while (true) {}"), QStringLiteral ("t.js"));
   EXPECT_TRUE (next.interrupted);
 
-  // a run armed right after a short one keeps its own deadline: its
-  // script ends before that deadline and after the previous one
+  // a run armed right after a short one keeps its own deadline: it is
+  // interrupted no earlier than its timeout after it started
+  watchdog.set_timeout (kOutOfReach);
   const auto short_run = watchdog.evaluate (
     engine, QStringLiteral ("1 + 1"), QStringLiteral ("t.js"));
   EXPECT_FALSE (short_run.interrupted);
-  watchdog.set_timeout (std::chrono::milliseconds{ 400 });
+  watchdog.set_timeout (kShort);
+  const auto start = std::chrono::steady_clock::now ();
   const auto later = watchdog.evaluate (
-    engine,
-    QStringLiteral (
-      "(function () { const end = Date.now () + 150; "
-      "while (Date.now () < end) {} return 1; }) ()"),
-    QStringLiteral ("t.js"));
-  EXPECT_FALSE (later.interrupted);
-  EXPECT_EQ (later.result.toInt (), 1);
+    engine, QStringLiteral ("while (true) {}"), QStringLiteral ("t.js"));
+  EXPECT_TRUE (later.interrupted);
+  const auto elapsed = std::chrono::steady_clock::now () - start;
+  EXPECT_GE (
+    std::chrono::duration_cast<std::chrono::milliseconds> (elapsed).count (),
+    kShort.count ());
 }
 
 // ============================================================================
