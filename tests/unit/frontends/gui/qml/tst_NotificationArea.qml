@@ -34,6 +34,45 @@ TestCase {
     return null;
   }
 
+  // The column that stacks the toasts of the area.
+  function toastColumnOf(area: NotificationArea): Column {
+    for (const child of area.children) {
+      if (child instanceof Column)
+        return child;
+    }
+    return null;
+  }
+
+  // The toasts the column shows, top to bottom.
+  function toastsOf(column: Item): var {
+    for (const child of column.children) {
+      if (child instanceof Repeater) {
+        const toasts = [];
+        for (let i = 0; i < child.count; ++i)
+          toasts.push(child.itemAt(i));
+        return toasts;
+      }
+    }
+    return [];
+  }
+
+  // The ParallelAnimation among the children of the toast.
+  function enterAnimationOf(toast: Item): ParallelAnimation {
+    for (const child of toast.data) {
+      if (child instanceof ParallelAnimation)
+        return child;
+    }
+    return null;
+  }
+
+  // Waits until the enter animation of the toast has finished. The
+  // position of a toast is final only then.
+  function waitForEnterAnimation(toast: Item): void {
+    const animation = enterAnimationOf(toast);
+    verify(animation !== null);
+    tryVerify(() => !animation.running);
+  }
+
   function test_visibleToastsCappedAtThree() {
     const area = makeArea({ "infoDurationMs": 0 });
     for (let i = 0; i < 5; ++i)
@@ -126,6 +165,39 @@ TestCase {
     area.dismissTopmost();
     tryCompare(area, "pendingCount", 1);
     compare(area.visibleCount, 3);
+  }
+
+  // The enter animation of a toast that a newer toast pushes down must
+  // leave it in its slot below the newer toast
+  function test_toastsPostedInOneIterationAreStacked() {
+    const area = makeArea({ "infoDurationMs": 60000, "successDurationMs": 60000 });
+    area.notificationCenter.postInfo("first", "");
+    area.notificationCenter.postSuccess("second", "");
+    const column = toastColumnOf(area);
+    const toasts = toastsOf(column);
+    compare(toasts.length, 2);
+    waitForEnterAnimation(toasts[1]);
+    compare(toasts[0].y, 0);
+    compare(toasts[1].y, toasts[0].y + toasts[0].height + column.spacing);
+  }
+
+  // A toast promoted from the queue enters in the free slot, below the
+  // toasts that are already visible
+  function test_promotedToastIsStackedBelowTheVisibleToasts() {
+    const area = makeArea({ "infoDurationMs": 60000 });
+    for (let i = 0; i < 4; ++i)
+      area.notificationCenter.postInfo("toast " + i, "");
+    compare(area.visibleCount, 3);
+    compare(area.pendingCount, 1);
+    area.dismissTopmost();
+    tryCompare(area, "pendingCount", 0);
+    const column = toastColumnOf(area);
+    const toasts = toastsOf(column);
+    compare(toasts.length, 3);
+    waitForEnterAnimation(toasts[2]);
+    compare(toasts[0].y, 0);
+    compare(toasts[1].y, toasts[0].y + toasts[0].height + column.spacing);
+    compare(toasts[2].y, toasts[1].y + toasts[1].height + column.spacing);
   }
 
   function test_coalescedEventRestartsDismissTimer() {

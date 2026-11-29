@@ -274,6 +274,12 @@ Item {
     radius: ZrythmTheme.textFieldRadius
     width: root.width
 
+    // The Column sets the position of the toast, so the enter animation
+    // moves this offset instead
+    transform: Translate {
+      id: enterOffset
+    }
+
     Component.onCompleted: {
       toast.occurrences = [toast.notification];
       enterAnimation.start();
@@ -319,7 +325,7 @@ Item {
         easing.type: ZrythmTheme.animationEasingType
         from: -8
         property: "y"
-        target: toast
+        target: enterOffset
         to: 0
       }
     }
