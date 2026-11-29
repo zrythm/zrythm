@@ -55,7 +55,10 @@ struct McpServiceConfig
 {
   bool enabled = false;
 
-  /** TCP port on 127.0.0.1. */
+  /**
+   * TCP port on 127.0.0.1. The port 0 makes the system choose a free
+   * port; the log line of the start names the chosen port.
+   */
   int port = 7777;
 
   QList<McpToken> tokens;
@@ -145,11 +148,14 @@ private:
 QList<McpToken>
 parse_token_entries (const QStringList &entries);
 
-/** Whether @p port is a usable TCP port number (1 to 65535). */
+/**
+ * Whether @p port is a usable TCP port number (0 to 65535). The port 0
+ * makes the system choose a free port.
+ */
 constexpr bool
 is_valid_mcp_port (int port)
 {
-  return port > 0 && port <= 65535;
+  return port >= 0 && port <= 65535;
 }
 
 /**

@@ -85,7 +85,8 @@ class McpWorkerController : public QObject
 
 public:
   /**
-   * The listen address is always loopback; @c port is its TCP port.
+   * The listen address is always loopback; @c port is its TCP port,
+   * and 0 makes the system choose a free port.
    *
    * @c token_hashes maps the lowercase hex SHA-256 of each accepted
    * bearer token to the grant it carries. The server refuses to start
@@ -118,7 +119,11 @@ public:
   void push_journal_entry (nlohmann::json entry);
 
 Q_SIGNALS:
-  void server_started ();
+  /**
+   * The endpoint listens on @p port: the configured port, or the port
+   * the system chose for a configured port 0.
+   */
+  void server_started (quint16 port);
   /** The endpoint could not start. @p message says what failed. */
   void server_error (const QString &message, McpStartError reason);
 

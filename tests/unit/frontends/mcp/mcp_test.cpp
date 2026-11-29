@@ -312,10 +312,17 @@ TEST_F (McpFrontendTest, EnvironmentConfig)
   EXPECT_FALSE (bad_grant->enabled);
 
   qputenv ("ZRYTHM_MCP_TOKEN", QByteArray ("ci:full:hunter2"));
-  qputenv ("ZRYTHM_MCP_PORT", QByteArray ("0"));
+  qputenv ("ZRYTHM_MCP_PORT", QByteArray ("-1"));
   const auto bad_port = mcp_config_from_environment ();
   ASSERT_TRUE (bad_port.has_value ());
   EXPECT_FALSE (bad_port->enabled);
+
+  // The port 0 lets the system choose the port.
+  qputenv ("ZRYTHM_MCP_PORT", QByteArray ("0"));
+  const auto chosen_port = mcp_config_from_environment ();
+  ASSERT_TRUE (chosen_port.has_value ());
+  EXPECT_TRUE (chosen_port->enabled);
+  EXPECT_EQ (chosen_port->port, 0);
 
   qunsetenv ("ZRYTHM_MCP_TOKEN");
   qunsetenv ("ZRYTHM_MCP_PORT");
@@ -473,9 +480,9 @@ TEST_F (McpFrontendTest, GeneratedSecretAuthenticates)
 
 TEST_F (McpFrontendTest, McpPortRange)
 {
+  EXPECT_TRUE (is_valid_mcp_port (0));
   EXPECT_TRUE (is_valid_mcp_port (1));
   EXPECT_TRUE (is_valid_mcp_port (65535));
-  EXPECT_FALSE (is_valid_mcp_port (0));
   EXPECT_FALSE (is_valid_mcp_port (65536));
   EXPECT_FALSE (is_valid_mcp_port (-1));
 }
@@ -694,6 +701,38 @@ TEST_F (McpFrontendTest, WorkerReportsAPortThatIsInUse)
   EXPECT_EQ (started.size (), 0);
 }
 
+// A configured port 0 makes the system choose the port, and the start
+// reports that port
+TEST_F (McpFrontendTest, WorkerReportsThePortTheSystemChooses)
+{
+  McpWorkerController worker ([] (const McpDispatchRequest &) { });
+  QSignalSpy          started (&worker, &McpWorkerController::server_started);
+  McpWorkerController::Config config;
+  config.port = 0;
+  config.token_hashes.insert (
+    McpToken::from_secret (
+      QStringLiteral ("full"), McpGrant::Full, QStringLiteral ("full-secret"))
+      .sha256_hex,
+    McpGrant::Full);
+  config.catalog = std::move (*make_tool_catalog (operation_registry_));
+  worker.start_server (std::move (config));
+  ASSERT_EQ (started.size (), 1);
+  const auto port = started.at (0).at (0).value<quint16> ();
+  ASSERT_GT (port, 0);
+
+  // The reported port is the port the server serves.
+  http_test::McpHttpClient client (port);
+  const auto               response = client.send (
+    http_test::McpHttpClient::Request{}
+      .json_body (
+        http_test::rpc_request (
+          1, "tools/list",
+          http_test::stateless_params (nlohmann::json::object ())))
+      .stateless ("tools/list")
+      .bearer ("full-secret"));
+  EXPECT_EQ (response.status, 200) << response.body.toStdString ();
+}
+
 // ============================================================================
 // Service state
 // ============================================================================
@@ -734,6 +773,19 @@ TEST_F (McpFrontendTest, ServiceFailsOnAPortThatIsNotAPortNumber)
     errors.at (0).at (1).value<McpStartError> (), McpStartError::InvalidPort);
   EXPECT_EQ (service.state (), McpEndpoint::State::Failed);
   EXPECT_TRUE (service.errorText ().contains (QStringLiteral ("70000")));
+}
+
+TEST_F (McpFrontendTest, ServiceStartsOnAPortTheSystemChooses)
+{
+  McpService service (operation_registry_, *dispatcher_, *undo_stack_);
+  QSignalSpy started (&service, &McpService::started);
+  QSignalSpy errors (&service, &McpService::error_occurred);
+
+  service.apply_config (enabled_config (0));
+  ASSERT_TRUE (started.wait (10000)) << "the endpoint did not start";
+  EXPECT_TRUE (errors.isEmpty ());
+  EXPECT_EQ (service.state (), McpEndpoint::State::Listening);
+  EXPECT_TRUE (service.is_running ());
 }
 
 TEST_F (McpFrontendTest, ServiceReportsAPortThatIsInUse)

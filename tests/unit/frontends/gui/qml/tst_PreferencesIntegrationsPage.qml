@@ -233,13 +233,21 @@ TestCase {
     verify(portField);
     verify(errorLabel);
 
-    for (const text of ["0", "70000", "abc"]) {
+    for (const text of ["70000", "abc"]) {
       portField.text = text;
       portField.accepted();
       compare(testAppSettings.mcpPort, 7777, text);
       compare(errorLabel.visible, true, text);
       compare(portField.text, "7777", text);
     }
+
+    // The port 0 lets the system choose a free port at startup.
+    portField.text = "0";
+    portField.accepted();
+    compare(testAppSettings.mcpPort, 0);
+    compare(errorLabel.visible, false);
+    compare(portField.text, "0");
+    testAppSettings.mcpPort = 7777;
 
     // Leaving the field commits the port the same way.
     portField.forceActiveFocus();

@@ -183,7 +183,7 @@ ZrythmPreferencesPage {
         color: ZrythmTheme.errorTextColor
         font: ZrythmTheme.smallTextFont
         objectName: "mcpPortError"
-        text: qsTr("Enter a port number from 1 to 65535.")
+        text: qsTr("Enter a port number from 0 to 65535. 0 picks a free port at startup.")
         visible: false
       }
     }

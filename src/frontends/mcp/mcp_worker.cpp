@@ -307,7 +307,7 @@ McpWorkerController::start_server (Config config)
       return;
     }
   server_ = std::move (server);
-  Q_EMIT server_started ();
+  Q_EMIT server_started (server_->listening_port ());
 }
 
 void

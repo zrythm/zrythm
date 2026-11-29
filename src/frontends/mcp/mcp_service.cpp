@@ -406,12 +406,13 @@ McpService::start ()
   // endpoint stopped or restarted, and it is ignored.
   const auto start_count = ++start_count_;
   connect (
-    worker_, &McpWorkerController::server_started, this, [this, start_count] () {
+    worker_, &McpWorkerController::server_started, this,
+    [this, start_count] (quint16 port) {
       if (start_count != start_count_)
         {
           return;
         }
-      z_info ("MCP endpoint listening on 127.0.0.1:{}", config_.port);
+      z_info ("MCP endpoint listening on 127.0.0.1:{}", port);
       set_state (State::Listening);
       Q_EMIT started ();
     });
@@ -501,7 +502,9 @@ McpService::start_error_text (
         "The server is enabled without an access token, so it stays off. "
         "Add a token.");
     case McpStartError::InvalidPort:
-      return tr ("%1 is not a port number. Enter a port from 1 to 65535.")
+      return tr (
+               "%1 is not a port number. Enter a port from 0 to 65535; "
+               "0 picks a free port at startup.")
         .arg (port);
     case McpStartError::Other:
       return tr ("The MCP server could not start: %1").arg (message);
