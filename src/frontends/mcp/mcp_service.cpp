@@ -442,8 +442,8 @@ McpService::start ()
     json["command_texts"] = entry.command_texts;
     QMetaObject::invokeMethod (
       worker_,
-      [worker = worker_, json = std::move (json)] () mutable {
-        worker->push_journal_entry (std::move (json));
+      [worker = worker_, entry_json = std::move (json)] () mutable {
+        worker->push_journal_entry (std::move (entry_json));
       },
       Qt::QueuedConnection);
   });
