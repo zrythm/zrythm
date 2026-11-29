@@ -48,7 +48,12 @@ described_operation (
   };
 }
 
-/** A registry dump that holds @p operations. */
+/**
+ * A registry dump that holds @p operations.
+ *
+ * Build @p operations with nlohmann::json::array(): a braced list with
+ * one element that is a json object names that object itself on MSVC.
+ */
 nlohmann::json
 dump_of (nlohmann::json operations)
 {
@@ -62,22 +67,24 @@ nlohmann::json
 track_set_name_dump ()
 {
   return dump_of (
-    {
-      described_operation (
-        "track.set_name", "edit", true, "Rename a track",
-        { described_parameter (
-            "track", true,
-                                          { { "type", "string" },
-              { "format", "uuid" },
-              { "description", "UUID of the track to rename" } }),
-                                          described_parameter (
-            "new_name", true,
-                                          { { "type", "string" },
-              { "minLength", 1 },
-              { "maxLength", 128 },
-              { "description", "New track name\n(1 to 128 bytes)" } }) }
-           )
-  });
+    nlohmann::json::array (
+      {
+        described_operation (
+          "track.set_name", "edit", true, "Rename a track",
+          nlohmann::json::array (
+            { described_parameter (
+                "track", true,
+                            { { "type", "string" },
+                  { "format", "uuid" },
+                  { "description", "UUID of the track to rename" } }),
+                            described_parameter (
+                "new_name", true,
+                            { { "type", "string" },
+                  { "minLength", 1 },
+                  { "maxLength", 128 },
+                  { "description", "New track name\n(1 to 128 bytes)" } }) }
+             ))
+  }));
 }
 
 /** Checks that @p text holds @p part. Prints @p text when it does not. */
@@ -121,9 +128,10 @@ TEST (TypeScriptDefinitionsTest, DeclaresTheMethodOfAnEdit)
 TEST (TypeScriptDefinitionsTest, DeclaresTheMethodOfAnOperationWithoutParameters)
 {
   const auto text = make_typescript_definitions (dump_of (
-    { described_operation (
-      "history.undo", "control", true, "Undo the last edit.",
-      nlohmann::json::array ()) }));
+    nlohmann::json::array (
+      { described_operation (
+        "history.undo", "control", true, "Undo the last edit.",
+        nlohmann::json::array ()) })));
   expect_holds (text, R"ts(  history: {
     /** Undo the last edit. Kind: control. */
     undo (expectedRevision: number): ZrythmOperationReport;
@@ -137,19 +145,21 @@ TEST (TypeScriptDefinitionsTest, DeclaresTheMethodOfAnOperationWithoutParameters
 TEST (TypeScriptDefinitionsTest, DeclaresTheMethodOfAQueryWithOptionalArguments)
 {
   const auto text = make_typescript_definitions (dump_of (
-    {
-      described_operation (
-        "track.list", "query", false, "List the project's tracks",
-        { described_parameter (
-            "limit", false,
-                                                       { { "type", "integer" },
-              { "default", 1000 },
-              { "description", "Maximum number of tracks to return" } }),
-                                                       described_parameter (
-            "cursor", false,
-                                                       { { "type", "string" }, { "maxLength", 512 } }) }
-           )
-  }));
+    nlohmann::json::array (
+      {
+        described_operation (
+          "track.list", "query", false, "List the project's tracks",
+          nlohmann::json::array (
+            { described_parameter (
+                "limit", false,
+                            { { "type", "integer" },
+                  { "default", 1000 },
+                  { "description", "Maximum number of tracks to return" } }),
+                            described_parameter (
+                "cursor", false,
+                            { { "type", "string" }, { "maxLength", 512 } }) }
+             ))
+  })));
   expect_holds (text, R"ts(interface ZrythmTrackListArgs {
   /** Maximum number of tracks to return */
   limit?: number;
@@ -167,15 +177,17 @@ TEST (TypeScriptDefinitionsTest, DeclaresTheMethodOfAQueryWithOptionalArguments)
 TEST (TypeScriptDefinitionsTest, DeclaresAnEditWithOptionalArguments)
 {
   const auto text = make_typescript_definitions (dump_of (
-    {
-      described_operation (
-        "track.set_color", "edit", true, "Set the color of a track",
-        { described_parameter (
-          "color", false,
-                                                    { { "type", "string" },
-            { "description", "New color as a hex string" } }) }
-           )
-  }));
+    nlohmann::json::array (
+      {
+        described_operation (
+          "track.set_color", "edit", true, "Set the color of a track",
+          nlohmann::json::array (
+            { described_parameter (
+              "color", false,
+                            { { "type", "string" },
+                { "description", "New color as a hex string" } }) }
+             ))
+  })));
   expect_holds (text, R"ts(    /** Set the color of a track. Kind: edit. */
     set_color (args: ZrythmTrackSetColorArgs | undefined, expectedRevision: number): ZrythmOperationReport;
 )ts");
@@ -186,29 +198,32 @@ TEST (TypeScriptDefinitionsTest, DeclaresAnEditWithOptionalArguments)
 TEST (TypeScriptDefinitionsTest, TypesTheValuesOfEachSchema)
 {
   const auto text = make_typescript_definitions (dump_of (
-    {
-      described_operation (
-        "demo.values", "control", false, "Show the types",
-        { described_parameter ("name", false, { { "type", "string" } }),
-                                              described_parameter ("count", false, { { "type", "integer" } }),
-                                              described_parameter ("gain", false, { { "type", "number" } }),
-                                              described_parameter ("on", false, { { "type", "boolean" } }),
-                                              described_parameter (
-            "items", false,
-                                              { { "type", "array" }, { "items", { { "type", "string" } } } }),
-                                              described_parameter (
-            "tags", false,
-                                              { { "type", "array" },
-              { "items", { { "type", { "string", "null" } } } } }),
-                                              described_parameter (
-            "maybe", false, { { "type", { "string", "null" } } }),
-                                              described_parameter ("selection", false, { { "type", "null" } }),
-                                              described_parameter ("anything", false, nlohmann::json::object ()),
-                                              described_parameter (
-            "timebase", true,
-                                              { { "type", "string" }, { "enum", { "Musical", "Absolute" } } }) }
-           )
-  }));
+    nlohmann::json::array (
+      {
+        described_operation (
+          "demo.values", "control", false, "Show the types",
+          nlohmann::json::array (
+            { described_parameter ("name", false, { { "type", "string" } }),
+                            described_parameter ("count", false, { { "type", "integer" } }),
+                            described_parameter ("gain", false, { { "type", "number" } }),
+                            described_parameter ("on", false, { { "type", "boolean" } }),
+                            described_parameter (
+                "items", false,
+                            { { "type", "array" }, { "items", { { "type", "string" } } } }),
+                            described_parameter (
+                "tags", false,
+                            { { "type", "array" },
+                  { "items", { { "type", { "string", "null" } } } } }),
+                            described_parameter (
+                "maybe", false, { { "type", { "string", "null" } } }),
+                            described_parameter ("selection", false, { { "type", "null" } }),
+                            described_parameter ("anything", false, nlohmann::json::object ()),
+                            described_parameter (
+                "timebase", true,
+                            { { "type", "string" },
+                  { "enum", { "Musical", "Absolute" } } }) }
+             ))
+  })));
   expect_holds (text, R"ts(interface ZrythmDemoValuesArgs {
   name?: string;
   count?: number;
@@ -229,19 +244,22 @@ TEST (TypeScriptDefinitionsTest, TypesTheValuesOfEachSchema)
 TEST (TypeScriptDefinitionsTest, OrdersTheGroupsAndTheirMethods)
 {
   const auto text = make_typescript_definitions (dump_of (
-    {
-      described_operation (
-        "track.set_name", "edit", true, "Rename a track",
-        { described_parameter ("track",   true, { { "type", "string" } }) }
-           ),
-      described_operation (
-        "app.log", "control", false, "Write a message to the log",
-        { described_parameter ("message", true, { { "type", "string" } }) }
-           ),
-      described_operation (
-        "track.list", "query", false, "List the project's tracks",
-        nlohmann::json::array ()),
-  }));
+    nlohmann::json::array (
+      {
+        described_operation (
+          "track.set_name", "edit", true, "Rename a track",
+          nlohmann::json::array (
+            { described_parameter ("track",   true, { { "type", "string" } }) }
+             )),
+        described_operation (
+          "app.log", "control", false, "Write a message to the log",
+          nlohmann::json::array (
+            { described_parameter ("message", true, { { "type", "string" } }) }
+             )),
+        described_operation (
+          "track.list", "query", false, "List the project's tracks",
+          nlohmann::json::array ())
+  })));
   const auto set_name = text.find ("\n    set_name (");
   const auto log = text.find ("\n    log (");
   const auto list = text.find ("\n    list (");
