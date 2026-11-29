@@ -124,8 +124,9 @@ read_environment_request ()
   for (const auto &entry : token_spec.split (u';'))
     {
       const auto token = token_from_environment_entry (entry);
-      // A secret of two entries could carry either grant, so the
-      // specification names no grant for it.
+      // Two tokens with one secret cannot be told apart at
+      // authentication, so a malformed entry or a shared secret
+      // refuses the whole specification.
       if (!token.has_value () || seen_hashes.contains (token->sha256_hex))
         {
           request.state = McpEnvironmentOverride::Malformed;
@@ -170,9 +171,9 @@ McpToken
 McpToken::from_secret (const QString &name, McpGrant grant, const QString &secret)
 {
   return McpToken{
-    name,
-    grant,
-    QString::fromLatin1 (
+    .name = name,
+    .grant = grant,
+    .sha256_hex = QString::fromLatin1 (
       QCryptographicHash::hash (secret.toUtf8 (), QCryptographicHash::Sha256)
         .toHex ()),
   };
@@ -210,7 +211,8 @@ parse_token_entries (const QStringList &entries)
           continue;
         }
       seen_hashes.insert (hash);
-      tokens.append (McpToken{ parts.at (0), *grant, hash });
+      tokens.append (
+        McpToken{ .name = parts.at (0), .grant = *grant, .sha256_hex = hash });
     }
   return tokens;
 }

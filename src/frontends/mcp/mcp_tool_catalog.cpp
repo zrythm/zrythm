@@ -46,6 +46,7 @@ make_tool_catalog (const operations::OperationRegistry &registry)
   for (const auto &operation : registry.operations ())
     {
       const auto &id = operation.id ();
+      const auto  kind = operation.kind ();
       const auto  tool_name = mcp_tool_name (id);
       if (tool_name.size () > kMaxToolNameLength)
         {
@@ -67,7 +68,9 @@ make_tool_catalog (const operations::OperationRegistry &registry)
       catalog.by_name.emplace (
         tool_name,
         McpCatalogTool{
-          id, operation.kind (), required_grant_of (id, operation.kind ()) });
+          .id = id,
+          .kind = kind,
+          .required_grant = required_grant_of (id, kind) });
       catalog.tools.push_back (std::move (*tool));
     }
   return catalog;

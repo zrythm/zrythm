@@ -90,11 +90,4 @@ grant_covers (McpGrant held, McpGrant required)
   return false;
 }
 
-/** Whether the grant allows an operation of the given kind. */
-constexpr bool
-grant_allows (McpGrant grant, operations::OperationKind kind)
-{
-  return grant_covers (grant, grant_required_by (kind));
-}
-
 } // namespace zrythm::frontends::mcp

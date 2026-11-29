@@ -39,8 +39,9 @@ struct McpCatalogTool
   operations::OperationId   id;
   operations::OperationKind kind;
 
-  /** The grant a call of the tool needs. */
-  McpGrant required_grant = McpGrant::Query;
+  /** The grant a call of the tool needs. It defaults to the full
+   * grant. */
+  McpGrant required_grant = McpGrant::Full;
 };
 
 /**
