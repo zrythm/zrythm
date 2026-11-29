@@ -14,6 +14,15 @@ deadlock:_dbus
 # OpenGL functions initialization on QSGRenderThread (M0->M1 vs M1->M0).
 deadlock:QOpenGLSharedResource
 
+# Qt Network (6.12): lock-order-inversion between the first lookup of the
+# TLS backend and the teardown of QCoreApplication.
+# QSslSocketPrivate::tlsBackendInUse() takes backendMutex and then the
+# mutex of the TLS backend loader (M0->M1). The reset of the loader
+# holds that mutex while the destroyed() handler of a backend takes
+# backendMutex (M1->M0). Every test that accepts one HTTP connection
+# and then destroys its QCoreApplication reports it.
+deadlock:QSslSocketPrivate*tlsBackendInUse*
+
 # Qt Wayland: client-side decoration accessed from main thread and
 # QSGRenderThread without synchronization.
 race:QWaylandAbstractDecoration
