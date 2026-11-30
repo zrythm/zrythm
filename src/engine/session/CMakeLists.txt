@@ -5,6 +5,4 @@ target_sources(zrythm_frontends_gui_lib
   PRIVATE
     control_room.h
     control_room.cpp
-    midi_mapping.h
-    midi_mapping.cpp
 )

@@ -15,7 +15,6 @@
 
 #include "dsp/dummy_hardware_audio_interface.h"
 #include "dsp/juce_hardware_audio_interface.h"
-#include "engine/session/midi_mapping.h"
 #include "frontends/gui/backend/app_scope.h"
 #include "frontends/gui/backend/offscreen_qml_scene.h"
 #include "frontends/gui/backend/plugin_protocol_paths.h"
@@ -175,8 +174,6 @@ public:
   std::shared_ptr<frontends::gui::backend::DeviceManager> device_manager_;
 
   std::unique_ptr<dsp::IHardwareAudioInterface> hw_audio_interface_;
-
-  std::unique_ptr<engine::session::MidiMappings> midi_mappings_;
 
   /** DSP context (disables denormals) for the main thread. */
   std::unique_ptr<DspContextRAII> dsp_context_;
