@@ -203,3 +203,6 @@ out
 
 # Brainstorming/visual companion
 .superpowers/
+
+# Local agent notes
+AGENTS.local.md
