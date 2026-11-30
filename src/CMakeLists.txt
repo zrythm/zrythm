@@ -16,6 +16,7 @@ add_subdirectory(operations)
 add_subdirectory(actions)
 add_subdirectory(frontends/mcp)
 add_subdirectory(frontends/scripting)
+add_subdirectory(bootstrap)
 
 target_include_directories(zrythm_frontends_gui_lib
   PUBLIC
@@ -74,6 +75,7 @@ target_compile_definitions(zrythm_frontends_gui_lib PRIVATE $<$<BOOL:${ZRYTHM_DE
 target_link_libraries(zrythm_frontends_gui_lib
   PUBLIC
     zrythm_actions_lib
+    zrythm_bootstrap_lib
     zrythm_controllers_lib
     zrythm_engine_lib
     zrythm_frontends_mcp_lib

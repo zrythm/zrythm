@@ -12,10 +12,10 @@
 #include "utils/format_qt.h"
 #include <fmt/std.h>
 
+#include "bootstrap/app_scope.h"
 #include "controllers/project_json_serializer.h"
 #include "controllers/project_loader.h"
 #include "controllers/project_saver.h"
-#include "frontends/gui/backend/app_scope.h"
 #include "frontends/gui/backend/project_manager.h"
 #include "frontends/gui/backend/project_session.h"
 #include "frontends/gui/backend/qt_plugin_host_window.h"

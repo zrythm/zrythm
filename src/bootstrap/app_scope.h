@@ -4,7 +4,7 @@
 
 #include "utils/object_registry.h"
 
-namespace zrythm::frontends::gui
+namespace zrythm::bootstrap
 {
 
 /**
@@ -27,4 +27,4 @@ private:
   utils::ObjectRegistry registry_;
 };
 
-} // namespace zrythm::frontends::gui
+} // namespace zrythm::bootstrap

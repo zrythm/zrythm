@@ -36,10 +36,14 @@ namespace zrythm::frontends::scripting
 class ScriptService;
 }
 
+namespace zrythm::bootstrap
+{
+class AppScope;
+}
+
 namespace zrythm::frontends::gui
 {
 
-class AppScope;
 class ProjectSession;
 class ScriptRunner;
 
@@ -127,7 +131,7 @@ public:
 
   engine::ControlRoom * controlRoom () const;
 
-  AppScope &appScope () const;
+  bootstrap::AppScope &appScope () const;
 
   ChordPresetManager * chordPresetManager () const;
 

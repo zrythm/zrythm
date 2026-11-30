@@ -13,9 +13,9 @@
 #include "utils/format_qt.h"
 #include <fmt/std.h>
 
+#include "bootstrap/app_scope.h"
 #include "dsp/dummy_hardware_audio_interface.h"
 #include "dsp/juce_hardware_audio_interface.h"
-#include "frontends/gui/backend/app_scope.h"
 #include "frontends/gui/backend/offscreen_qml_scene.h"
 #include "frontends/gui/backend/plugin_protocol_paths.h"
 #include "frontends/gui/backend/script_runner.h"
@@ -154,7 +154,7 @@ public:
   utils::QObjectUniquePtr<TranslationManager>          translation_manager_;
   utils::QObjectUniquePtr<ProjectManager>              project_manager_;
   utils::QObjectUniquePtr<FileSystemModel>             file_system_model_;
-  std::unique_ptr<AppScope>                            app_scope_;
+  std::unique_ptr<bootstrap::AppScope>                 app_scope_;
   utils::QObjectUniquePtr<engine::ControlRoom>         control_room_;
 
   utils::QObjectUniquePtr<ChordPresetManager> chord_preset_manager_;
@@ -337,7 +337,7 @@ ZrythmApplication::initialize ()
 
   // Application-scope state; control room objects register into its
   // registry
-  impl_->app_scope_ = std::make_unique<AppScope> ();
+  impl_->app_scope_ = std::make_unique<bootstrap::AppScope> ();
 
   // Create control room after command-line parsing to avoid leaking
   // AudioBuffers when --help/--version calls std::exit()
@@ -1443,7 +1443,7 @@ ZrythmApplication::controlRoom () const
   return impl_->control_room_.get ();
 }
 
-AppScope &
+bootstrap::AppScope &
 ZrythmApplication::appScope () const
 {
   return *impl_->app_scope_;
