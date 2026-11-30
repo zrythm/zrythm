@@ -3,12 +3,12 @@
 
 #include "dsp/fader.h"
 #include "dsp/metronome.h"
-#include "engine/session/control_room.h"
+#include "engine/control_room.h"
 #include "structure/tracks/track_all.h"
 #include "utils/float_ranges.h"
 #include "utils/registry_utils.h"
 
-namespace zrythm::engine::session
+namespace zrythm::engine
 {
 namespace
 {

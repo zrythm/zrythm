@@ -5,7 +5,7 @@
 
 #include "dsp/fader.h"
 #include "dsp/parameter.h"
-#include "engine/session/control_room.h"
+#include "engine/control_room.h"
 #include "utils/object_registry.h"
 
 #include "helpers/scoped_juce_qapplication.h"
@@ -13,7 +13,7 @@
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
 
-namespace zrythm::engine::session
+namespace zrythm::engine
 {
 
 class ControlRoomTest
@@ -127,4 +127,4 @@ TEST_F (ControlRoomTest, MonoToggleSumsBothChannels)
   EXPECT_NEAR (left, right, 0.01f);
 }
 
-} // namespace zrythm::engine::session
+} // namespace zrythm::engine

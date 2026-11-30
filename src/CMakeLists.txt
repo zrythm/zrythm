@@ -10,6 +10,7 @@ add_subdirectory(plugins)
 add_subdirectory(structure)
 add_subdirectory(commands)
 add_subdirectory(undo)
+add_subdirectory(engine)
 add_subdirectory(controllers)
 add_subdirectory(operations)
 add_subdirectory(actions)
@@ -21,7 +22,6 @@ target_include_directories(zrythm_frontends_gui_lib
     # C++ headers in QML modules must be available as toplevel includes
     # https://bugreports.qt.io/browse/QTBUG-87221
     ${CMAKE_CURRENT_SOURCE_DIR}/frontends/gui/backend
-    ${CMAKE_CURRENT_SOURCE_DIR}/engine/session
 )
 
 # create a plugin so that types get exposed to QML
@@ -37,6 +37,7 @@ qt_add_qml_module(zrythm_frontends_gui_lib
     QtQuick # For QColor and other value types referenced by Q_PROPERTY declarations
     TARGET zrythm_utils_lib
     TARGET zrythm_dsp_lib
+    TARGET zrythm_engine_lib
     TARGET zrythm_arrangement_lib
     TARGET zrythm_structure_scenes_lib
     TARGET zrythm_structure_tracks_lib
@@ -53,7 +54,6 @@ qt_add_qml_module(zrythm_frontends_gui_lib
 set_target_properties(zrythm_frontends_gui_libplugin PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
 
 add_subdirectory(frontends/gui)
-add_subdirectory(engine)
 
 target_sources(zrythm_frontends_gui_lib PRIVATE globals.cpp)
 if(MSVC)
@@ -75,6 +75,7 @@ target_link_libraries(zrythm_frontends_gui_lib
   PUBLIC
     zrythm_actions_lib
     zrythm_controllers_lib
+    zrythm_engine_lib
     zrythm_frontends_mcp_lib
     zrythm_frontends_scripting_lib
     zrythm_operations_lib

@@ -148,14 +148,14 @@ public:
   std::unique_ptr<DirectoryManager> dir_manager_;
   // members die in reverse declaration order, so the runner dies
   // before the center and the service it uses
-  utils::QObjectUniquePtr<NotificationCenter>           notification_center_;
-  std::unique_ptr<frontends::scripting::ScriptService>  script_service_;
-  utils::QObjectUniquePtr<ScriptRunner>                 script_runner_;
-  utils::QObjectUniquePtr<TranslationManager>           translation_manager_;
-  utils::QObjectUniquePtr<ProjectManager>               project_manager_;
-  utils::QObjectUniquePtr<FileSystemModel>              file_system_model_;
-  std::unique_ptr<AppScope>                             app_scope_;
-  utils::QObjectUniquePtr<engine::session::ControlRoom> control_room_;
+  utils::QObjectUniquePtr<NotificationCenter>          notification_center_;
+  std::unique_ptr<frontends::scripting::ScriptService> script_service_;
+  utils::QObjectUniquePtr<ScriptRunner>                script_runner_;
+  utils::QObjectUniquePtr<TranslationManager>          translation_manager_;
+  utils::QObjectUniquePtr<ProjectManager>              project_manager_;
+  utils::QObjectUniquePtr<FileSystemModel>             file_system_model_;
+  std::unique_ptr<AppScope>                            app_scope_;
+  utils::QObjectUniquePtr<engine::ControlRoom>         control_room_;
 
   utils::QObjectUniquePtr<ChordPresetManager> chord_preset_manager_;
 
@@ -341,12 +341,11 @@ ZrythmApplication::initialize ()
 
   // Create control room after command-line parsing to avoid leaking
   // AudioBuffers when --help/--version calls std::exit()
-  impl_
-    ->control_room_ = utils::make_qobject_unique<engine::session::ControlRoom> (
+  impl_->control_room_ = utils::make_qobject_unique<engine::ControlRoom> (
     impl_->app_scope_->registry (),
     load_metronome_sample (u":/qt/qml/Zrythm/wav/square_emphasis.wav"_s),
     load_metronome_sample (u":/qt/qml/Zrythm/wav/square_normal.wav"_s),
-    [this] () -> engine::session::ControlRoom::RealtimeTracks {
+    [this] () -> engine::ControlRoom::RealtimeTracks {
       if (!impl_->project_manager_)
         {
           return {};
@@ -592,8 +591,8 @@ ZrythmApplication::setup_control_room ()
     auto * app_settings = impl_->app_settings_.get ();
     control_room->setDimOutput (app_settings->monitorDimEnabled ());
     QObject::connect (
-      control_room, &engine::session::ControlRoom::dimOutputChanged,
-      app_settings, &utils::AppSettings::set_monitorDimEnabled);
+      control_room, &engine::ControlRoom::dimOutputChanged, app_settings,
+      &utils::AppSettings::set_monitorDimEnabled);
 
     control_room->muteVolume ()->setBaseValue (
       control_room->muteVolume ()->range ().convertTo0To1 (
@@ -1438,7 +1437,7 @@ ZrythmApplication::fileSystemModel () const
   return impl_->file_system_model_.get ();
 }
 
-engine::session::ControlRoom *
+engine::ControlRoom *
 ZrythmApplication::controlRoom () const
 {
   return impl_->control_room_.get ();

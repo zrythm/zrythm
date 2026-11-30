@@ -6,7 +6,7 @@
 #include <expected>
 #include <filesystem>
 
-#include "engine/session/control_room.h"
+#include "engine/control_room.h"
 #include "frontends/gui/backend/chord_preset_manager.h"
 #include "frontends/gui/backend/device_manager.h"
 #include "frontends/gui/backend/file_system_model.h"
@@ -70,8 +70,7 @@ class ZrythmApplication final : public QApplication
     zrythm::frontends::gui::FileSystemModel * fileSystemModel READ
       fileSystemModel CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::engine::session::ControlRoom * controlRoom READ controlRoom CONSTANT
-      FINAL)
+    zrythm::engine::ControlRoom * controlRoom READ controlRoom CONSTANT FINAL)
   Q_PROPERTY (
     ChordPresetManager * chordPresetManager READ chordPresetManager CONSTANT
       FINAL)
@@ -126,7 +125,7 @@ public:
    */
   [[nodiscard]] zrythm::operations::QuitRequest quit_request () const;
 
-  engine::session::ControlRoom * controlRoom () const;
+  engine::ControlRoom * controlRoom () const;
 
   AppScope &appScope () const;
 
