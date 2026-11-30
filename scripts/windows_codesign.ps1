@@ -25,7 +25,8 @@
 #                                       skipping signing
 #
 # Signing runs only when CERTUM_EMAIL and CERTUM_OTP are set; pipelines
-# without them leave the artifacts unsigned. A signing or verification
+# without them leave the artifacts unsigned. A failure of the ssign login
+# step is retried 30 seconds later, up to 3 times. A signing or verification
 # failure always exits with a nonzero status.
 
 param(
@@ -158,6 +159,12 @@ if ($targets.Count -eq 0) {
 
 Write-Output ("windows codesign: signing {0} file(s) with {1}" -f $targets.Count, $ssign)
 
+# ssign logs in with one TOTP code, which changes every 30 seconds, and does
+# not retry. Certum rejects a code that another login already used, so a login
+# can fail when two packaging jobs sign at the same time. A failed login signs
+# nothing, so the batch is signed again 30 seconds later with a fresh code.
+$maxLoginRetries = 3
+
 function Invoke-SignBatch
 {
   param([string[]]$Batch)
@@ -169,12 +176,23 @@ function Invoke-SignBatch
 
   # ssign reads CERTUM_EMAIL and CERTUM_OTP from the environment, signs every
   # file of the batch in one cloud session, and embeds an RFC 3161 timestamp
-  $output = & $ssign $timestampArgs @Batch 2>&1
-  if ($LASTEXITCODE -ne 0) {
-    [Console]::Error.WriteLine("ssign failed:`n" + ($output | Out-String))
-    exit 1
+  $attempts = $maxLoginRetries + 1
+  for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+    $output = & $ssign $timestampArgs @Batch 2>&1
+    if ($LASTEXITCODE -eq 0) {
+      Write-Output $output
+      return
+    }
+    $text = $output | Out-String
+    # ssign reports a failed login with a "0: login" line in its output
+    $loginFailed = $text -match '\b0: login\b'
+    if (-not $loginFailed -or $attempt -eq $attempts) {
+      [Console]::Error.WriteLine("ssign failed:`n" + $text)
+      exit 1
+    }
+    Write-Warning "windows codesign: ssign login failed, retrying in 30 seconds (retry $attempt of $maxLoginRetries)"
+    Start-Sleep -Seconds 30
   }
-  Write-Output $output
 }
 
 function Invoke-VerifyBatch
