@@ -6,12 +6,12 @@
 #include <expected>
 #include <filesystem>
 
+#include "bootstrap/plugin_manager.h"
 #include "engine/control_room.h"
 #include "frontends/gui/backend/chord_preset_manager.h"
 #include "frontends/gui/backend/device_manager.h"
 #include "frontends/gui/backend/file_system_model.h"
 #include "frontends/gui/backend/notification_center.h"
-#include "frontends/gui/backend/plugin_manager.h"
 #include "frontends/gui/backend/project_manager.h"
 #include "frontends/gui/backend/translation_manager.h"
 #include "utils/app_settings.h"

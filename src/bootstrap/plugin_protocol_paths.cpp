@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: © 2018-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include "frontends/gui/backend/plugin_protocol_paths.h"
-#include "frontends/gui/backend/zrythm_application.h"
+#include "bootstrap/plugin_protocol_paths.h"
 #include "utils/directory_manager.h"
 #include "utils/io_utils.h"
 
@@ -26,8 +25,10 @@ add_expanded_paths (auto &arr, const QStringList &paths_from_settings)
     }
 }
 
-PluginProtocolPaths::PluginProtocolPaths (utils::AppSettings &app_settings)
-    : app_settings_ (app_settings)
+PluginProtocolPaths::PluginProtocolPaths (
+  utils::AppSettings &app_settings,
+  IDirectoryManager  &directory_manager)
+    : app_settings_ (app_settings), directory_manager_ (directory_manager)
 {
 }
 
@@ -128,12 +129,9 @@ PluginProtocolPaths::get_lv2_paths ()
     }
 
   /* add special paths */
-  auto &dir_mgr =
-    dynamic_cast<frontends::gui::ZrythmApplication *> (qApp)
-      ->get_directory_manager ();
-  auto builtin_plugins_path = dir_mgr.get_dir (
+  auto builtin_plugins_path = directory_manager_.get_dir (
     DirectoryManager::DirectoryType::SYSTEM_BUNDLED_PLUGINSDIR);
-  auto special_plugins_path = dir_mgr.get_dir (
+  auto special_plugins_path = directory_manager_.get_dir (
     DirectoryManager::DirectoryType::SYSTEM_SPECIAL_LV2_PLUGINS_DIR);
   ret->add_path (builtin_plugins_path);
   ret->add_path (special_plugins_path);
@@ -233,10 +231,7 @@ PluginProtocolPaths::get_vst3_paths ()
     }
 
   /* add bundled VST3 plugins path */
-  auto &dir_mgr =
-    dynamic_cast<frontends::gui::ZrythmApplication *> (qApp)
-      ->get_directory_manager ();
-  auto bundled_vst3_path = dir_mgr.get_dir (
+  auto bundled_vst3_path = directory_manager_.get_dir (
     DirectoryManager::DirectoryType::SYSTEM_BUNDLED_VST3_PLUGINSDIR);
   ret->add_path (bundled_vst3_path);
 

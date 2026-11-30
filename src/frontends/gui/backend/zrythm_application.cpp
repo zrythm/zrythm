@@ -14,10 +14,10 @@
 #include <fmt/std.h>
 
 #include "bootstrap/app_scope.h"
+#include "bootstrap/plugin_protocol_paths.h"
 #include "dsp/dummy_hardware_audio_interface.h"
 #include "dsp/juce_hardware_audio_interface.h"
 #include "frontends/gui/backend/offscreen_qml_scene.h"
-#include "frontends/gui/backend/plugin_protocol_paths.h"
 #include "frontends/gui/backend/script_runner.h"
 #include "frontends/scripting/script_service.h"
 #include "plugins/lv2_plugin_format.h"
@@ -415,10 +415,11 @@ ZrythmApplication::initialize ()
   impl_->plugin_manager_ = utils::make_qobject_unique<
     zrythm::frontends::gui::old_dsp::plugins::PluginManager> (
     [this] (const auto protocol) {
-      return plugins::PluginProtocolPaths (*impl_->app_settings_)
-        .get_for_protocol (protocol);
+      plugins::PluginProtocolPaths paths (
+        *impl_->app_settings_, *impl_->dir_manager_);
+      return paths.get_for_protocol (protocol);
     },
-    impl_->user_dirs_, this);
+    impl_->user_dirs_, *impl_->dir_manager_, this);
 
   launch_engine_process ();
 

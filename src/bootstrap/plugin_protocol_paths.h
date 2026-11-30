@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2024-2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2024-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
@@ -7,13 +7,21 @@
 #include "utils/app_settings.h"
 #include "utils/file_path_list.h"
 
+class IDirectoryManager;
+
 namespace zrythm::plugins
 {
 
 class PluginProtocolPaths
 {
 public:
-  explicit PluginProtocolPaths (utils::AppSettings &app_settings);
+  /**
+   * @param app_settings Settings that hold the search paths of each protocol.
+   * @param directory_manager Supplies the directories of the bundled plugins.
+   */
+  PluginProtocolPaths (
+    utils::AppSettings &app_settings,
+    IDirectoryManager  &directory_manager);
 
   std::unique_ptr<utils::FilePathList>
   get_for_protocol (Protocol::ProtocolType protocol);
@@ -33,6 +41,7 @@ public:
 
 private:
   utils::AppSettings &app_settings_;
+  IDirectoryManager  &directory_manager_;
 };
 
 } // namespace zrythm::plugins

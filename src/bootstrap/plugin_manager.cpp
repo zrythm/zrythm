@@ -6,8 +6,8 @@
 #include <algorithm>
 #include <memory>
 
-#include "frontends/gui/backend/plugin_manager.h"
-#include "frontends/gui/backend/plugin_protocol_paths.h"
+#include "bootstrap/plugin_manager.h"
+#include "bootstrap/plugin_protocol_paths.h"
 #include "plugins/faust/faust_registry.h"
 #include "plugins/lv2_plugin_format.h"
 #include "plugins/lv2_world.h"
@@ -41,8 +41,10 @@ zrythm::frontends::gui::old_dsp::plugins::known_plugin_file_missing (
 PluginManager::PluginManager (
   zrythm::plugins::ProtocolPluginPathsProvider plugin_paths_provider,
   const utils::UserDirectories                &user_dirs,
+  IDirectoryManager                           &directory_manager,
   QObject *                                    parent)
-    : QObject (parent), collections_ (PluginCollections::read_or_new ()),
+    : QObject (parent),
+      collections_ (PluginCollections::read_or_new (directory_manager)),
       user_dirs_ (user_dirs)
 {
   // One LV2 world per process, shared by the scan format and the plugins

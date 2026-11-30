@@ -28,12 +28,6 @@ target_sources(zrythm_frontends_gui_lib
     notification_center.cpp
     notification_model.h
     notification_model.cpp
-    plugin_collections.h
-    plugin_collections.cpp
-    plugin_manager.h
-    plugin_manager.cpp
-    plugin_protocol_paths.h
-    plugin_protocol_paths.cpp
     offscreen_qml_scene.h
     offscreen_qml_scene.cpp
     preset_popup_controller.h

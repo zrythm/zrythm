@@ -5,7 +5,7 @@
 
 #include <filesystem>
 
-#include "frontends/gui/backend/plugin_collections.h"
+#include "bootstrap/plugin_collections.h"
 #include "plugins/plugin_catalog.h"
 #include "plugins/plugin_configuration.h"
 #include "plugins/plugin_descriptor.h"
@@ -57,11 +57,14 @@ public:
   /**
    * @param plugin_paths_provider Returns the search paths of a protocol.
    * @param user_dirs Directories that hold the cache of scanned plugins.
+   * @param directory_manager Supplies the directory of the plugin
+   *   collections file.
    * @param parent Parent object.
    */
   PluginManager (
     zrythm::plugins::ProtocolPluginPathsProvider plugin_paths_provider,
     const utils::UserDirectories                &user_dirs,
+    IDirectoryManager                           &directory_manager,
     QObject *                                    parent = nullptr);
 
   QString getCurrentlyScanningPlugin () const

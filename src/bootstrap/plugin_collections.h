@@ -3,9 +3,12 @@
 
 #pragma once
 
+#include <filesystem>
 #include <vector>
 
 #include "plugins/plugin_descriptor.h"
+
+class IDirectoryManager;
 
 /**
  * @addtogroup plugins
@@ -82,12 +85,22 @@ class PluginCollections
 {
 public:
   /**
-   * @brief Returns a new instance with the cache pre-filled from the cache
-   * file, or an empty instance if there is no file or an error occurred.
+   * @brief Creates an empty instance.
    *
+   * @param directory_manager Supplies the user directory of the cache file.
+   */
+  PluginCollections (IDirectoryManager &directory_manager);
+
+  /**
+   * @brief Returns a new instance with the cache pre-filled from the cache
+   * file in the user directory, or an empty instance if there is no file or
+   * an error occurred.
+   *
+   * @param directory_manager Supplies the user directory of the cache file.
    * @return std::unique_ptr<PluginCollections>
    */
-  static std::unique_ptr<PluginCollections> read_or_new ();
+  static std::unique_ptr<PluginCollections>
+  read_or_new (IDirectoryManager &directory_manager);
 
   /**
    * @brief Serializes the cached descriptors to the standard file.
@@ -135,11 +148,16 @@ private:
   /**
    * @brief Deletes the cache file.
    *
-   * @throw ZrythmException if an error occurred while deleting the file.
+   * The file is left alone when it does not exist. A failed deletion is
+   * logged.
    */
-  static void delete_file ();
+  void delete_file () const;
 
-  static std::filesystem::path get_file_path ();
+  /**
+   * Path of the cache file. It is empty when the user directory is not
+   * available.
+   */
+  std::filesystem::path file_path_;
 
 public:
   /** Plugin collections. */

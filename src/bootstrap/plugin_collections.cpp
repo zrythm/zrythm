@@ -5,8 +5,7 @@
 
 #include <fmt/std.h>
 
-#include "frontends/gui/backend/plugin_collections.h"
-#include "frontends/gui/backend/zrythm_application.h"
+#include "bootstrap/plugin_collections.h"
 #include "utils/directory_manager.h"
 #include "utils/exceptions.h"
 #include "utils/format.h"
@@ -97,15 +96,13 @@ from_json (const nlohmann::json &j, PluginCollection &p)
 
 /* ============================================================================ */
 
-std::filesystem::path
-PluginCollections::get_file_path ()
+PluginCollections::PluginCollections (IDirectoryManager &directory_manager)
 {
   auto zrythm_dir =
-    dynamic_cast<ZrythmApplication *> (qApp)->get_directory_manager ().get_dir (
-      IDirectoryManager::DirectoryType::USER_TOP);
-  z_return_val_if_fail (!zrythm_dir.empty (), "");
+    directory_manager.get_dir (IDirectoryManager::DirectoryType::USER_TOP);
+  z_return_if_fail (!zrythm_dir.empty ());
 
-  return std::filesystem::path (zrythm_dir) / PLUGIN_COLLECTIONS_JSON_FILENAME;
+  file_path_ = zrythm_dir / PLUGIN_COLLECTIONS_JSON_FILENAME;
 }
 
 void
@@ -113,7 +110,7 @@ PluginCollections::serialize_to_file () const
 {
   z_info ("Serializing plugin collections...");
   nlohmann::json json = *this;
-  auto           path = get_file_path ();
+  const auto    &path = file_path_;
   z_return_if_fail (
     !path.empty () && path.is_absolute () && path.has_parent_path ());
   z_debug ("Writing plugin collections to {}...", path);
@@ -130,9 +127,9 @@ PluginCollections::serialize_to_file () const
 }
 
 void
-PluginCollections::delete_file ()
+PluginCollections::delete_file () const
 {
-  auto path = get_file_path ();
+  const auto &path = file_path_;
   if (!std::filesystem::exists (path))
     {
       z_info ("Plugin collections file at {} does not exist", path);
@@ -150,10 +147,10 @@ PluginCollections::delete_file ()
 }
 
 std::unique_ptr<PluginCollections>
-PluginCollections::read_or_new ()
+PluginCollections::read_or_new (IDirectoryManager &directory_manager)
 {
-  auto ret = std::make_unique<PluginCollections> ();
-  auto path = get_file_path ();
+  auto        ret = std::make_unique<PluginCollections> (directory_manager);
+  const auto &path = ret->file_path_;
   if (!std::filesystem::exists (path))
     {
       z_info ("Plugin collections file at {} does not exist", path);
@@ -187,7 +184,7 @@ PluginCollections::read_or_new ()
 
       try
         {
-          delete_file ();
+          ret->delete_file ();
         }
       catch (const ZrythmException &e2)
         {

@@ -39,6 +39,7 @@ qt_add_qml_module(zrythm_frontends_gui_lib
     TARGET zrythm_utils_lib
     TARGET zrythm_dsp_lib
     TARGET zrythm_engine_lib
+    TARGET zrythm_bootstrap_lib
     TARGET zrythm_arrangement_lib
     TARGET zrythm_structure_scenes_lib
     TARGET zrythm_structure_tracks_lib
