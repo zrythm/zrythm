@@ -8,7 +8,22 @@ All notable changes to this project will be documented in this file.
 
 For changes prior to v2.0.0, see [CHANGELOG-old.v1.md](CHANGELOG-old.v1.md).
 
-## [v2.0.0-alpha.9] - 2026-11-22
+## [v2.0.0-alpha.10] - 2026-11-30
+
+### Added
+- An MCP server: external AI clients run the operations of the open
+  project, with edits on the undo stack; enable it in Preferences →
+  Integrations, which holds the port and the access tokens
+- Scripting: JavaScript files run the operations of a project, with
+  every edit undoable, from the Tools menu of the project window or
+  with --script on the command line; TypeScript declarations ship so
+  editors can check and complete scripts
+- New command line options: --new-project creates and opens a project
+  in a directory, --user-data-dir puts settings, data and caches in
+  one directory, and --dummy runs without audio hardware
+- Closing a project window with unsaved changes asks whether to save
+  them first; the window title carries an asterisk until they are
+  saved
 
 ### Changed
 - Projects saved by earlier alphas no longer load: the project
@@ -27,6 +42,9 @@ For changes prior to v2.0.0, see [CHANGELOG-old.v1.md](CHANGELOG-old.v1.md).
   so taskbars show a sharp icon at every size
 - Saving no longer writes a project-debug.json copy next to the
   project file
+- The template chosen in Create New Project works now: the new
+  project starts with the template's tracks and audio;
+  --new-project-with-template does the same from the command line
 
 ### Fixed
 - File dialogs did nothing on GNU/Linux desktops without an XDG
@@ -46,6 +64,23 @@ For changes prior to v2.0.0, see [CHANGELOG-old.v1.md](CHANGELOG-old.v1.md).
 - Audio worker pool jobs could be rejected or stall in the queue during
   rare submission races; submissions now retry and queued entries are
   always picked up
+- A project given on the command line was loaded twice, which
+  aborted the process; a request to open a project is handled once
+  now (#5334)
+- A quit during a project creation, load or save could tear the
+  project down while the work still ran; the quit waits for the work
+  to end now
+- A failure to load the interface left Zrythm running without a
+  window; startup fails with an error now
+- Toasts that arrived together, and toasts promoted from the queue,
+  landed on top of the visible toasts; toasts enter their own slots
+  now
+- The Timebase sub-menu of the arranger context menu opened by
+  itself beside the menu, and its entry was listed even for objects
+  without a timebase; the sub-menu opens from its entry now, only
+  when the selection has objects with a timebase
+- A blank project path on the command line opened the working
+  directory as a project; empty paths are refused now
 
 ## [v2.0.0-alpha.8] - 2026-11-14
 
