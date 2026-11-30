@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: © 2019-2022, 2024-2025 Alexandros Theodotou <alex@zrythm.org>
+# SPDX-FileCopyrightText: © 2019-2022, 2024-2026 Alexandros Theodotou <alex@zrythm.org>
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 set(app_id "org.zrythm.Zrythm")
@@ -241,6 +241,26 @@ endif()
 
 # Templates
 install(DIRECTORY DESTINATION ${CMAKE_INSTALL_DATADIR}/${prog_name_lowercase}/templates)
+
+# Scripting definition files for editors and tools
+set(scripting_definition_files
+  ${CMAKE_CURRENT_SOURCE_DIR}/scripting/zrythm.d.ts
+  ${CMAKE_CURRENT_SOURCE_DIR}/scripting/operations.json
+)
+if(APPLE)
+  # an app bundle keeps them in its Resources directory
+  install(
+    FILES ${scripting_definition_files}
+    DESTINATION $<TARGET_BUNDLE_CONTENT_DIR:zrythm>/Resources/scripting
+    COMPONENT Runtime
+  )
+else()
+  install(
+    FILES ${scripting_definition_files}
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/${prog_name_lowercase}/scripting
+    COMPONENT Runtime
+  )
+endif()
 
 # CSS themes
 # add_subdirectory(css-themes)
