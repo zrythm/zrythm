@@ -5,19 +5,23 @@ qt_add_library(zrythm_engine_lib STATIC)
 
 target_sources(zrythm_engine_lib
   PRIVATE
-    control_room.h
     control_room.cpp
+  PUBLIC
+    FILE_SET HEADERS
+    BASE_DIRS ".."
+    FILES
+      control_room.h
 )
 
 set_target_properties(zrythm_engine_lib PROPERTIES
   UNITY_BUILD ${ZRYTHM_UNITY_BUILD}
+  VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
 )
 
+# The generated QML type registration includes the header of each QML
+# type by its base name (QTBUG-87221)
 target_include_directories(zrythm_engine_lib
-  PUBLIC
-    # C++ headers in QML modules must be available as toplevel includes
-    # https://bugreports.qt.io/browse/QTBUG-87221
-    ${CMAKE_CURRENT_SOURCE_DIR}
+  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
 target_precompile_headers(zrythm_engine_lib REUSE_FROM zrythm_structure_tracks_lib)

@@ -5,30 +5,34 @@ qt_add_library(zrythm_bootstrap_lib STATIC)
 
 target_sources(zrythm_bootstrap_lib
   PRIVATE
-    app_scope.h
-    application_core.h
     application_core.cpp
-    command_line.h
     command_line.cpp
-    plugin_collections.h
     plugin_collections.cpp
-    plugin_manager.h
     plugin_manager.cpp
-    plugin_protocol_paths.h
     plugin_protocol_paths.cpp
-    verify_installation.h
     verify_installation.cpp
+  PUBLIC
+    FILE_SET HEADERS
+    BASE_DIRS ".."
+    FILES
+      app_scope.h
+      application_core.h
+      command_line.h
+      plugin_collections.h
+      plugin_manager.h
+      plugin_protocol_paths.h
+      verify_installation.h
 )
 
 set_target_properties(zrythm_bootstrap_lib PROPERTIES
   UNITY_BUILD ${ZRYTHM_UNITY_BUILD}
+  VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
 )
 
+# The generated QML type registration includes the header of each QML
+# type by its base name (QTBUG-87221)
 target_include_directories(zrythm_bootstrap_lib
-  PUBLIC
-    # C++ headers in QML modules must be available as toplevel includes
-    # https://bugreports.qt.io/browse/QTBUG-87221
-    ${CMAKE_CURRENT_SOURCE_DIR}
+  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
 target_precompile_headers(zrythm_bootstrap_lib REUSE_FROM zrythm_plugins_lib)
