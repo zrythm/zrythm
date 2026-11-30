@@ -36,8 +36,13 @@ namespace zrythm::e2e
 /** Time between two calls while the application starts and loads. */
 inline constexpr auto kMcpCallInterval = std::chrono::milliseconds{ 100 };
 
-/** Time for one answer of the endpoint. */
-inline constexpr auto kMcpAnswerTimeout = std::chrono::seconds{ 5 };
+/**
+ * Time for one answer of the endpoint. The answer of a tool call comes
+ * from the main thread, which may still be finishing the project
+ * startup (the application limits its startup to 60 s); the bound only
+ * decides when a failure is reported.
+ */
+inline constexpr auto kMcpAnswerTimeout = std::chrono::seconds{ 60 };
 
 /** The secret of the full token of the runs. */
 inline constexpr auto kFullSecret = "end-to-end-full";

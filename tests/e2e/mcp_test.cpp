@@ -28,6 +28,9 @@ namespace zrythm::e2e
 namespace
 {
 
+/** Lines of the application log that a failure message shows. */
+inline constexpr int kLogTailLines = 80;
+
 /** The last @p count lines of @p output, without color codes. */
 [[nodiscard]] QString
 tail_of (const QString &output, int count)
@@ -70,9 +73,10 @@ public:
     return 0;
   }
 
-  /** The output of the application so far. */
-  [[nodiscard]] QString output () const
+  /** The output of the application, read up to the moment of the call. */
+  [[nodiscard]] QString output ()
   {
+    run_.wait_for_output (std::chrono::milliseconds{ 0 });
     return run_.standard_output () + run_.standard_error ();
   }
 
@@ -121,7 +125,7 @@ TEST_F (McpEndToEndTest, EndpointChecksRevisionsAndGrantsAndEndsByTheQuitTool)
   const auto     port = application.wait_for_endpoint (kQuitAfterStartup);
   ASSERT_GT (port, 0)
     << "the endpoint did not start\n"
-    << to_utf8 (tail_of (application.output (), 40));
+    << to_utf8 (tail_of (application.output (), kLogTailLines));
   const QByteArray full_token (kFullSecret);
   const QByteArray query_token (kQuerySecret);
 
@@ -136,7 +140,9 @@ TEST_F (McpEndToEndTest, EndpointChecksRevisionsAndGrantsAndEndsByTheQuitTool)
 
   // A query returns the tracks and the revision of the project
   const auto before = call_tool (port, full_token, kTrackListTool);
-  ASSERT_TRUE (before.ok ()) << before.describe ();
+  ASSERT_TRUE (before.ok ())
+    << before.describe () << "\n"
+    << to_utf8 (tail_of (application.output (), kLogTailLines));
   const auto items =
     before.report.value ("result").toObject ().value ("items").toArray ();
   ASSERT_FALSE (items.isEmpty ()) << before.describe ();
@@ -154,14 +160,18 @@ TEST_F (McpEndToEndTest, EndpointChecksRevisionsAndGrantsAndEndsByTheQuitTool)
       { "new_name",          "Renamed over MCP"             },
       { "expected_revision", static_cast<double> (revision) }
   });
-  ASSERT_TRUE (edited.ok ()) << edited.describe ();
+  ASSERT_TRUE (edited.ok ())
+    << edited.describe () << "\n"
+    << to_utf8 (tail_of (application.output (), kLogTailLines));
   const auto edited_revision =
     edited.report.value ("revision_after").toInteger ();
   EXPECT_GT (edited_revision, revision) << edited.describe ();
 
   // The next query sees the edit at the new revision
   const auto after = call_tool (port, full_token, kTrackListTool);
-  ASSERT_TRUE (after.ok ()) << after.describe ();
+  ASSERT_TRUE (after.ok ())
+    << after.describe () << "\n"
+    << to_utf8 (tail_of (application.output (), kLogTailLines));
   EXPECT_EQ (
     after.report.value ("revision_after").toInteger (), edited_revision);
   auto renamed = false;
@@ -223,7 +233,9 @@ TEST_F (McpEndToEndTest, EndpointChecksRevisionsAndGrantsAndEndsByTheQuitTool)
   // The full token ends the run through app_quit: the client gets the
   // result, then the application exits with success
   const auto quit = call_tool (port, full_token, kAppQuitTool);
-  ASSERT_TRUE (quit.ok ()) << quit.describe ();
+  ASSERT_TRUE (quit.ok ())
+    << quit.describe () << "\n"
+    << to_utf8 (tail_of (application.output (), kLogTailLines));
   EXPECT_EQ (text_of (quit.report, "status"), "applied");
   const auto run = application.run ().wait_for_exit (kQuitAfterStartup);
   expect_exit_code (run, EXIT_SUCCESS);
@@ -246,7 +258,7 @@ TEST_F (McpEndToEndTest, InspectorCliListsCallsAndRefusesACallWithoutToken)
   const auto     port = application.wait_for_endpoint (kQuitAfterStartup);
   ASSERT_GT (port, 0)
     << "the endpoint did not start\n"
-    << to_utf8 (tail_of (application.output (), 40));
+    << to_utf8 (tail_of (application.output (), kLogTailLines));
   const QByteArray full_token (kFullSecret);
   const auto       storage =
     launcher_.make_directory (QStringLiteral ("inspector-storage"));
