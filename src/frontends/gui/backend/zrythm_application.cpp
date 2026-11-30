@@ -159,8 +159,7 @@ public:
 
   utils::QObjectUniquePtr<ChordPresetManager> chord_preset_manager_;
 
-  utils::QObjectUniquePtr<zrythm::frontends::gui::old_dsp::plugins::PluginManager>
-    plugin_manager_;
+  utils::QObjectUniquePtr<zrythm::bootstrap::PluginManager> plugin_manager_;
 
   utils::QObjectUniquePtr<QProcess> engine_process_;
 
@@ -413,9 +412,9 @@ ZrythmApplication::initialize ()
     *impl_->app_settings_, this);
   impl_->file_system_model_ = utils::make_qobject_unique<FileSystemModel> (this);
   impl_->plugin_manager_ = utils::make_qobject_unique<
-    zrythm::frontends::gui::old_dsp::plugins::PluginManager> (
+    zrythm::bootstrap::PluginManager> (
     [this] (const auto protocol) {
-      plugins::PluginProtocolPaths paths (
+      bootstrap::PluginProtocolPaths paths (
         *impl_->app_settings_, *impl_->dir_manager_);
       return paths.get_for_protocol (protocol);
     },
@@ -1402,7 +1401,7 @@ ZrythmApplication::projectManager () const
   return impl_->project_manager_.get ();
 }
 
-zrythm::frontends::gui::old_dsp::plugins::PluginManager *
+zrythm::bootstrap::PluginManager *
 ZrythmApplication::pluginManager () const
 {
   return impl_->plugin_manager_.get ();

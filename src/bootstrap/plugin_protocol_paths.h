@@ -9,12 +9,14 @@
 
 class IDirectoryManager;
 
-namespace zrythm::plugins
+namespace zrythm::bootstrap
 {
 
 class PluginProtocolPaths
 {
 public:
+  using Protocol = zrythm::plugins::Protocol;
+
   /**
    * @param app_settings Settings that hold the search paths of each protocol.
    * @param directory_manager Supplies the directories of the bundled plugins.
@@ -44,4 +46,4 @@ private:
   IDirectoryManager  &directory_manager_;
 };
 
-} // namespace zrythm::plugins
+} // namespace zrythm::bootstrap

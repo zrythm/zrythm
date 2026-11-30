@@ -17,7 +17,7 @@ using namespace zrythm;
 constexpr const char * PLUGIN_COLLECTIONS_JSON_FILENAME =
   "plugin-collections.json";
 
-namespace zrythm::frontends::gui::old_dsp::plugins
+namespace zrythm::bootstrap
 {
 
 bool
@@ -211,9 +211,7 @@ PluginCollections::serialize_to_file_no_throw () const
 }
 
 void
-PluginCollections::add (
-  const zrythm::frontends::gui::old_dsp::plugins::PluginCollection &collection,
-  bool                                                              serialize)
+PluginCollections::add (const PluginCollection &collection, bool serialize)
 {
   collections_.emplace_back (utils::clone_unique (collection));
 
@@ -223,7 +221,7 @@ PluginCollections::add (
     }
 }
 
-const zrythm::frontends::gui::old_dsp::plugins::PluginCollection *
+const PluginCollection *
 PluginCollections::find_from_name (std::string_view name) const
 {
   auto it = std::ranges::find_if (collections_, [&name] (const auto &collection) {
@@ -256,4 +254,4 @@ from_json (const nlohmann::json &j, PluginCollections &pc)
 {
   j.at (PluginCollections::kCollectionsKey).get_to (pc.collections_);
 }
-}
+} // namespace zrythm::bootstrap

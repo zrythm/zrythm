@@ -21,10 +21,10 @@
 
 #include <nlohmann/json.hpp>
 
-using namespace zrythm::frontends::gui::old_dsp::plugins;
+using namespace zrythm::bootstrap;
 
 bool
-zrythm::frontends::gui::old_dsp::plugins::known_plugin_file_missing (
+zrythm::bootstrap::known_plugin_file_missing (
   const zrythm::plugins::PluginDescriptor &descriptor)
 {
   // internal (Faust) plugins are not file-based

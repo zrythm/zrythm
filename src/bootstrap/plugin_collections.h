@@ -11,14 +11,14 @@
 class IDirectoryManager;
 
 /**
- * @addtogroup plugins
+ * @addtogroup bootstrap
  *
  * @{
  */
 
 using namespace std::string_view_literals;
 
-namespace zrythm::frontends::gui::old_dsp::plugins
+namespace zrythm::bootstrap
 {
 
 /**
@@ -164,7 +164,7 @@ public:
   std::vector<std::unique_ptr<PluginCollection>> collections_;
 };
 
-} // namespace zrythm::frontends::gui::old_dsp::plugins
+} // namespace zrythm::bootstrap
 
 /**
  * @}

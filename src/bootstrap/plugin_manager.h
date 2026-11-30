@@ -19,7 +19,7 @@ class Lv2World;
 class PluginScanFormatManager;
 }
 
-namespace zrythm::frontends::gui::old_dsp::plugins
+namespace zrythm::bootstrap
 {
 
 /**
@@ -178,4 +178,4 @@ private:
   int num_new_plugins_ = 0;
 };
 
-} // namespace zrythm::frontends::gui::old_dsp::plugins
+} // namespace zrythm::bootstrap

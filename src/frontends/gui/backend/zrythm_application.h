@@ -56,8 +56,8 @@ class ZrythmApplication final : public QApplication
     zrythm::frontends::gui::ProjectManager * projectManager READ projectManager
       CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::frontends::gui::old_dsp::plugins::PluginManager * pluginManager READ
-      pluginManager CONSTANT FINAL)
+    zrythm::bootstrap::PluginManager * pluginManager READ pluginManager CONSTANT
+      FINAL)
   Q_PROPERTY (
     zrythm::frontends::gui::NotificationCenter * notificationCenter READ
       notificationCenter CONSTANT FINAL)
@@ -112,7 +112,7 @@ public:
 
   zrythm::utils::AppSettings *                     appSettings () const;
   zrythm::frontends::gui::ProjectManager *         projectManager () const;
-  old_dsp::plugins::PluginManager *                pluginManager () const;
+  bootstrap::PluginManager *                       pluginManager () const;
   zrythm::frontends::gui::NotificationCenter *     notificationCenter () const;
   zrythm::frontends::gui::ScriptRunner *           scriptRunner () const;
   zrythm::frontends::gui::TranslationManager *     translationManager () const;

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2019, 2023 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2019, 2023, 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 /**
@@ -7,9 +7,14 @@
  */
 
 /**
+ * @defgroup bootstrap Bootstrap
+ * @brief Composition of the objects a host creates and owns.
+ */
+
+/**
  * @defgroup dsp DSP
  * @brief DSP (audio/MIDI signal processing) code.
- * 
+ *
  * @{
  */
 
@@ -63,6 +68,6 @@
 
 /**
  * @defgroup widgets Widgets
- * @brief Custom GUI elements that reflect the 
+ * @brief Custom GUI elements that reflect the
  *   backend.
  */

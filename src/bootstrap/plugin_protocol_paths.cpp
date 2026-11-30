@@ -5,7 +5,6 @@
 #include "utils/directory_manager.h"
 #include "utils/io_utils.h"
 
-using namespace zrythm::plugins;
 using namespace zrythm;
 
 static void
@@ -24,6 +23,9 @@ add_expanded_paths (auto &arr, const QStringList &paths_from_settings)
         }
     }
 }
+
+namespace zrythm::bootstrap
+{
 
 PluginProtocolPaths::PluginProtocolPaths (
   utils::AppSettings &app_settings,
@@ -418,3 +420,5 @@ PluginProtocolPaths::get_au_paths ()
 
   return ret;
 }
+
+} // namespace zrythm::bootstrap
