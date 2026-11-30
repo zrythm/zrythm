@@ -5,6 +5,7 @@
 #include <iostream>
 #include <ranges>
 
+#include "bootstrap/verify_installation.h"
 #include "frontends/gui/backend/xdg_desktop_portal.h"
 #include "frontends/gui/backend/zrythm_application.h"
 #include "utils/logger.h"
@@ -49,8 +50,7 @@ main (int argc, char ** argv)
   verify_parser.parse (args);
   if (verify_parser.isSet ("verify-installation"))
     {
-      const auto result =
-        zrythm::frontends::gui::ZrythmApplication::verify_installation ();
+      const auto result = zrythm::bootstrap::verify_installation ();
       if (!result)
         {
           std::cerr

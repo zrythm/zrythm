@@ -6,12 +6,18 @@ qt_add_library(zrythm_bootstrap_lib STATIC)
 target_sources(zrythm_bootstrap_lib
   PRIVATE
     app_scope.h
+    application_core.h
+    application_core.cpp
+    command_line.h
+    command_line.cpp
     plugin_collections.h
     plugin_collections.cpp
     plugin_manager.h
     plugin_manager.cpp
     plugin_protocol_paths.h
     plugin_protocol_paths.cpp
+    verify_installation.h
+    verify_installation.cpp
 )
 
 set_target_properties(zrythm_bootstrap_lib PROPERTIES
@@ -32,8 +38,19 @@ target_link_libraries(zrythm_bootstrap_lib
     ${zrythm_link_libs}
     zrythm_plugins_lib
     zrythm_utils_lib
+    zrythm_engine_lib
+    zrythm_frontends_scripting_lib
     zrythm::include_dirs
     zrythm::all_compile_options
+)
+
+# Metronome click samples, read by ApplicationCore
+qt_add_resources(zrythm_bootstrap_lib "metronome_samples"
+  PREFIX "/bootstrap"
+  BASE "${CMAKE_SOURCE_DIR}/data/samples/klick"
+  FILES
+    "${CMAKE_SOURCE_DIR}/data/samples/klick/square_emphasis.wav"
+    "${CMAKE_SOURCE_DIR}/data/samples/klick/square_normal.wav"
 )
 
 # create a plugin so that types get exposed to QML

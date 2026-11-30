@@ -3,7 +3,6 @@
 
 #pragma once
 
-#include <expected>
 #include <filesystem>
 
 #include "bootstrap/plugin_manager.h"
@@ -19,7 +18,6 @@
 #include "utils/utf8_string.h"
 
 #include <QApplication>
-#include <QCommandLineParser>
 #include <QQmlApplicationEngine>
 
 #include "operations/operation_environment.h"
@@ -39,6 +37,11 @@ class ScriptService;
 namespace zrythm::bootstrap
 {
 class AppScope;
+}
+
+namespace zrythm::bootstrap::command_line
+{
+struct Request;
 }
 
 namespace zrythm::frontends::gui
@@ -93,18 +96,6 @@ public:
   ZrythmApplication (int &argc, char ** argv);
   ~ZrythmApplication () override;
   Q_DISABLE_COPY_MOVE (ZrythmApplication)
-
-  /**
-   * @brief Checks that the data required at startup exists in the
-   * installation being executed, resolving each location the same way
-   * startup does.
-   *
-   * Callable without an instance: the constructor itself requires this
-   * data.
-   *
-   * @return An error describing the first failed check, or success.
-   */
-  static std::expected<void, zrythm::utils::Utf8String> verify_installation ();
 
   void setup_ui ();
   void setup_ipc ();
@@ -189,36 +180,17 @@ private:
    */
   void initialize ();
 
-  void setup_command_line_options ();
-
   /**
-   * @brief Checks the options of the command line.
+   * @brief Keeps what the application needs from the command line.
    *
-   * --new-project takes one non-empty directory, and it cannot be
-   * combined with --project or a project argument. The value of
-   * --project and a project argument cannot be empty or blank. --script
-   * takes one non-empty file and needs a project to open or create. On
-   * an invalid command line, the application prints a message to
-   * standard error and exits with EXIT_FAILURE.
+   * A project to open becomes the pending project file. A project to
+   * create is kept until the creation starts, and a script to run until
+   * its run is queued or its project fails to load.
    */
-  void validate_command_line () const;
+  void apply_command_line (const bootstrap::command_line::Request &request);
 
-  /** Whether the command line names a project to open or to create. */
-  [[nodiscard]] bool project_requested_on_command_line () const;
-
-  /**
-   * @brief Uses the private directory requested with --user-data-dir, then
-   * requests every location once.
-   *
-   * @throw ZrythmException When the directory cannot be used, or when a
-   * location cannot be given.
-   */
-  void setup_user_directories ();
-
-  void process_command_line ();
   void post_exec_initialization ();
   void setup_device_manager ();
-  void setup_control_room ();
 
   /**
    * @brief Runs the script requested with --script when the requested
@@ -296,9 +268,6 @@ private Q_SLOTS:
 
 Q_SIGNALS:
   void pendingProjectFileChanged (const QString &path);
-
-public:
-  QCommandLineParser cmd_line_parser_;
 
 private:
   class Impl;

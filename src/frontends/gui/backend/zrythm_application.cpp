@@ -5,7 +5,6 @@
 
 #include <chrono>
 #include <cstdlib>
-#include <expected>
 #include <filesystem>
 #include <ranges>
 #include <utility>
@@ -13,14 +12,14 @@
 #include "utils/format_qt.h"
 #include <fmt/std.h>
 
-#include "bootstrap/app_scope.h"
-#include "bootstrap/plugin_protocol_paths.h"
+#include "bootstrap/application_core.h"
+#include "bootstrap/command_line.h"
+#include "bootstrap/verify_installation.h"
 #include "dsp/dummy_hardware_audio_interface.h"
 #include "dsp/juce_hardware_audio_interface.h"
 #include "frontends/gui/backend/offscreen_qml_scene.h"
 #include "frontends/gui/backend/script_runner.h"
 #include "frontends/scripting/script_service.h"
-#include "plugins/lv2_plugin_format.h"
 #include "utils/backtrace.h"
 #include "utils/directory_manager.h"
 #include "utils/dsp_context.h"
@@ -32,8 +31,8 @@
 #include "utils/utf8_string.h"
 #include "utils/version.h"
 
+#include <QCommandLineParser>
 #include <QEvent>
-#include <QFile>
 #include <QFileInfo>
 #include <QFileOpenEvent>
 #include <QFontDatabase>
@@ -53,8 +52,6 @@
 #include <QTranslator>
 #include <QWindow>
 
-#include <juce_audio_formats/juce_audio_formats.h>
-
 // FIXME: temporarily disabled - engine-process not currently used
 // #include "engine-process/ipc_message.h"
 #include "frontends/gui/backend/juce_event_loop_bridge.h"
@@ -68,53 +65,6 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
-
-/// Loads a metronome click sample embedded as a Qt resource.
-juce::AudioSampleBuffer
-load_metronome_sample (const QString &resource_path)
-{
-  QFile file (resource_path);
-  if (!file.open (QFile::ReadOnly))
-    {
-      throw std::runtime_error (
-        fmt::format ("Failed to open file at {}", file.fileName ()));
-    }
-
-  const QByteArray                         wav_bytes = file.readAll ();
-  std::unique_ptr<juce::AudioFormatReader> reader;
-  {
-    auto stream = std::make_unique<juce::MemoryInputStream> (
-      wav_bytes.constData (), static_cast<size_t> (wav_bytes.size ()), false);
-    juce::WavAudioFormat wav_format;
-    reader.reset (wav_format.createReaderFor (stream.release (), true));
-  }
-  if (reader == nullptr)
-    {
-      throw std::runtime_error (
-        fmt::format ("Not a valid WAV: {}", resource_path));
-    }
-
-  const int num_channels = static_cast<int> (reader->numChannels);
-  const int num_samples = static_cast<int> (reader->lengthInSamples);
-
-  juce::AudioSampleBuffer buffer (num_channels, num_samples);
-  reader->read (&buffer, 0, num_samples, 0, true, num_channels > 1);
-  return buffer;
-}
-
-/**
- * @brief Delay between the end of startup and the quit of
- * --quit-after-startup.
- */
-constexpr auto kQuitAfterStartupDelay = std::chrono::seconds{ 5 };
-
-/**
- * @brief Time that --quit-after-startup gives startup to finish.
- *
- * The application quits with EXIT_FAILURE when startup is not finished
- * after this time.
- */
-constexpr auto kStartupTimeLimit = std::chrono::seconds{ 60 };
 
 /**
  * @brief Time between the quit request of a session operation and the
@@ -135,31 +85,24 @@ class ZrythmApplication::Impl
 {
 public:
   std::unique_ptr<backward::SignalHandling> signal_handling_;
-  std::unique_ptr<juce::ScopedJuceInitialiser_GUI>
-    juce_message_handler_initializer_;
 
-  utils::QObjectUniquePtr<utils::AppSettings> app_settings_;
+  // Destroyed after every member below: they use the objects it owns
+  std::unique_ptr<bootstrap::ApplicationCore> application_core_;
 
-  /** Directories of the settings, data and caches of this run. */
-  utils::UserDirectories user_dirs_{};
+  /** The command line of this run. */
+  bootstrap::command_line::Request request_{};
 
   utils::QObjectUniquePtr<QLocalSocket> socket_;
 
-  std::unique_ptr<DirectoryManager> dir_manager_;
   // members die in reverse declaration order, so the runner dies
   // before the center and the service it uses
-  utils::QObjectUniquePtr<NotificationCenter>          notification_center_;
-  std::unique_ptr<frontends::scripting::ScriptService> script_service_;
-  utils::QObjectUniquePtr<ScriptRunner>                script_runner_;
-  utils::QObjectUniquePtr<TranslationManager>          translation_manager_;
-  utils::QObjectUniquePtr<ProjectManager>              project_manager_;
-  utils::QObjectUniquePtr<FileSystemModel>             file_system_model_;
-  std::unique_ptr<bootstrap::AppScope>                 app_scope_;
-  utils::QObjectUniquePtr<engine::ControlRoom>         control_room_;
+  utils::QObjectUniquePtr<NotificationCenter> notification_center_;
+  utils::QObjectUniquePtr<ScriptRunner>       script_runner_;
+  utils::QObjectUniquePtr<TranslationManager> translation_manager_;
+  utils::QObjectUniquePtr<ProjectManager>     project_manager_;
+  utils::QObjectUniquePtr<FileSystemModel>    file_system_model_;
 
   utils::QObjectUniquePtr<ChordPresetManager> chord_preset_manager_;
-
-  utils::QObjectUniquePtr<zrythm::bootstrap::PluginManager> plugin_manager_;
 
   utils::QObjectUniquePtr<QProcess> engine_process_;
 
@@ -176,9 +119,6 @@ public:
 
   /** DSP context (disables denormals) for the main thread. */
   std::unique_ptr<DspContextRAII> dsp_context_;
-
-  /** Whether the command line requested a project to open or to create. */
-  bool startup_project_requested_{};
 
   /**
    * Parent directory of the project requested with --new-project. Empty
@@ -262,7 +202,7 @@ ZrythmApplication::ZrythmApplication (int &argc, char ** argv)
 void
 ZrythmApplication::initialize ()
 {
-  if (const auto verification = verify_installation (); !verification)
+  if (const auto verification = bootstrap::verify_installation (); !verification)
     {
       throw utils::ZrythmException (verification.error ().view ());
     }
@@ -297,53 +237,27 @@ ZrythmApplication::initialize ()
   qRegisterMetaType<utils::ExpandableTickRange> ();
 
   // Parsed before anything below is created: --help, --version and an
-  // invalid command line exit here, and the user directories decide
-  // where the settings and the log are written
-  setup_command_line_options ();
-  cmd_line_parser_.process (*this);
-  validate_command_line ();
-  setup_user_directories ();
-
-  impl_->app_settings_ = utils::make_qobject_unique<utils::AppSettings> (
-    impl_->user_dirs_.make_settings_backend (), impl_->user_dirs_, this);
-  auto * app_settings = impl_->app_settings_.get ();
-  impl_->dir_manager_ = std::make_unique<DirectoryManager> (
-    [app_settings] () {
-      return utils::Utf8String::from_qstring (app_settings->zrythmUserPath ())
-        .to_path ();
-    },
-    [app_settings] () {
-      return utils::Utf8String::
-        from_qstring (app_settings->zrythmUserPathDefaultValue ())
-          .to_path ();
-    },
-    [] () {
-      return utils::Utf8String::from_qstring (applicationDirPath ()).to_path ();
-    });
-  utils::init_logging (impl_->user_dirs_);
-  if (impl_->user_dirs_.is_private ())
+  // invalid command line exit here
+  QCommandLineParser cmd_line_parser;
+  bootstrap::command_line::add_options (cmd_line_parser);
+  cmd_line_parser.process (*this);
+  if (
+    const auto valid = bootstrap::command_line::validate (cmd_line_parser);
+    !valid)
     {
-      z_info (
-        "Data directory: '{}'; cache directory: '{}'",
-        impl_->user_dirs_.data_dir (), impl_->user_dirs_.cache_dir ());
+      QCommandLineParser::showMessageAndExit (
+        QCommandLineParser::MessageType::Error,
+        applicationName () + ": " + valid.error () + '\n', EXIT_FAILURE);
     }
-  process_command_line ();
 
+  const auto request = bootstrap::command_line::read (cmd_line_parser);
   zrythm::utils::start_tracy ();
   zrythm::utils::set_thread_name ("Main");
 
   ZoneScopedN ("App initialization");
 
-  // Application-scope state; control room objects register into its
-  // registry
-  impl_->app_scope_ = std::make_unique<bootstrap::AppScope> ();
-
-  // Create control room after command-line parsing to avoid leaking
-  // AudioBuffers when --help/--version calls std::exit()
-  impl_->control_room_ = utils::make_qobject_unique<engine::ControlRoom> (
-    impl_->app_scope_->registry (),
-    load_metronome_sample (u":/qt/qml/Zrythm/wav/square_emphasis.wav"_s),
-    load_metronome_sample (u":/qt/qml/Zrythm/wav/square_normal.wav"_s),
+  impl_->application_core_ = std::make_unique<bootstrap::ApplicationCore> (
+    request,
     [this] () -> engine::ControlRoom::RealtimeTracks {
       if (!impl_->project_manager_)
         {
@@ -356,14 +270,11 @@ ZrythmApplication::initialize ()
         }
       return project_session->project ()->tracks_rt_;
     },
-    this);
+    nullptr);
+  apply_command_line (request);
 
   impl_->chord_preset_manager_ =
     utils::make_qobject_unique<ChordPresetManager> (this);
-
-  // Initialize JUCE
-  impl_->juce_message_handler_initializer_ =
-    std::make_unique<juce::ScopedJuceInitialiser_GUI> ();
 
   // Dispatch JUCE events (JUCE messages and X11 events for JUCE-created
   // windows) inside Qt's event loop (no-op outside GNU/Linux)
@@ -372,13 +283,12 @@ ZrythmApplication::initialize ()
 
   impl_->notification_center_ =
     utils::make_qobject_unique<NotificationCenter> (this);
-  impl_->script_service_ =
-    std::make_unique<frontends::scripting::ScriptService> ();
   impl_->script_runner_ = utils::make_qobject_unique<ScriptRunner> (
-    *impl_->script_service_, *impl_->notification_center_, this);
-  impl_->project_manager_ =
-    utils::make_qobject_unique<ProjectManager> (*impl_->app_settings_, this);
-  if (cmd_line_parser_.isSet (u"script"_s))
+    impl_->application_core_->script_service (), *impl_->notification_center_,
+    this);
+  impl_->project_manager_ = utils::make_qobject_unique<ProjectManager> (
+    impl_->application_core_->app_settings (), this);
+  if (impl_->request_.script_file)
     {
       setup_script_run ();
     }
@@ -404,21 +314,13 @@ ZrythmApplication::initialize ()
   QObject::connect (
     this, &QCoreApplication::aboutToQuit, this,
     &ZrythmApplication::onAboutToQuit);
-  if (cmd_line_parser_.isSet (u"quit-after-startup"_s))
+  if (impl_->request_.quit_after_startup)
     {
       setup_quit_after_startup ();
     }
   impl_->translation_manager_ = utils::make_qobject_unique<TranslationManager> (
-    *impl_->app_settings_, this);
+    impl_->application_core_->app_settings (), this);
   impl_->file_system_model_ = utils::make_qobject_unique<FileSystemModel> (this);
-  impl_->plugin_manager_ = utils::make_qobject_unique<
-    zrythm::bootstrap::PluginManager> (
-    [this] (const auto protocol) {
-      bootstrap::PluginProtocolPaths paths (
-        *impl_->app_settings_, *impl_->dir_manager_);
-      return paths.get_for_protocol (protocol);
-    },
-    impl_->user_dirs_, *impl_->dir_manager_, this);
 
   launch_engine_process ();
 
@@ -426,8 +328,6 @@ ZrythmApplication::initialize ()
   impl_->dsp_context_ = std::make_unique<DspContextRAII> ();
 
   setup_device_manager ();
-
-  setup_control_room ();
 
   setup_ui ();
 
@@ -476,7 +376,9 @@ ZrythmApplication::post_exec_initialization ()
 
   // With no requested project, the first event loop iteration ends
   // startup
-  if (impl_->quit_timer_ && !impl_->startup_project_requested_)
+  if (
+    impl_->quit_timer_
+    && !bootstrap::command_line::requests_project (impl_->request_))
     {
       startupFinished ();
     }
@@ -487,7 +389,8 @@ ZrythmApplication::setup_quit_after_startup ()
 {
   z_info (
     "Quitting {} seconds after startup; a project was requested: {}",
-    kQuitAfterStartupDelay.count (), impl_->startup_project_requested_);
+    bootstrap::command_line::kQuitAfterStartupDelay.count (),
+    bootstrap::command_line::requests_project (impl_->request_));
 
   impl_->quit_timer_ = std::make_unique<QTimer> ();
   impl_->quit_timer_->setSingleShot (true);
@@ -500,7 +403,8 @@ ZrythmApplication::setup_quit_after_startup ()
   QObject::connect (
     impl_->startup_limit_timer_.get (), &QTimer::timeout, this,
     &ZrythmApplication::startupTimeLimitReached);
-  impl_->startup_limit_timer_->start (kStartupTimeLimit);
+  impl_->startup_limit_timer_->start (
+    bootstrap::command_line::kStartupTimeLimit);
 
   // Startup ends when the requested project is loaded or refused
   auto * project_manager = impl_->project_manager_.get ();
@@ -521,14 +425,15 @@ ZrythmApplication::startupFinished ()
     }
   impl_->startup_finished_ = true;
   impl_->startup_limit_timer_->stop ();
-  impl_->quit_timer_->start (kQuitAfterStartupDelay);
+  impl_->quit_timer_->start (bootstrap::command_line::kQuitAfterStartupDelay);
 }
 
 void
 ZrythmApplication::startupTimeLimitReached ()
 {
   z_warning (
-    "Startup did not finish within {} seconds", kStartupTimeLimit.count ());
+    "Startup did not finish within {} seconds",
+    bootstrap::command_line::kStartupTimeLimit.count ());
   impl_->exit_status_ = EXIT_FAILURE;
   request_quit ();
 }
@@ -584,110 +489,13 @@ ZrythmApplication::quit_request () const
 }
 
 void
-ZrythmApplication::setup_control_room ()
-{
-  {
-    auto * control_room = impl_->control_room_.get ();
-    auto * app_settings = impl_->app_settings_.get ();
-    control_room->setDimOutput (app_settings->monitorDimEnabled ());
-    QObject::connect (
-      control_room, &engine::ControlRoom::dimOutputChanged, app_settings,
-      &utils::AppSettings::set_monitorDimEnabled);
-
-    control_room->muteVolume ()->setBaseValue (
-      control_room->muteVolume ()->range ().convertTo0To1 (
-        app_settings->monitorMuteVolume ()));
-    QObject::connect (
-      control_room->muteVolume (), &dsp::ProcessorParameter::baseValueChanged,
-      app_settings, [app_settings, control_room] (float value) {
-        app_settings->set_monitorMuteVolume (
-          control_room->muteVolume ()->range ().convertFrom0To1 (value));
-      });
-
-    control_room->listenVolume ()->setBaseValue (
-      control_room->listenVolume ()->range ().convertTo0To1 (
-        app_settings->monitorListenVolume ()));
-    QObject::connect (
-      control_room->listenVolume (), &dsp::ProcessorParameter::baseValueChanged,
-      app_settings, [app_settings, control_room] (float value) {
-        app_settings->set_monitorListenVolume (
-          control_room->listenVolume ()->range ().convertFrom0To1 (value));
-      });
-
-    control_room->dimVolume ()->setBaseValue (
-      control_room->dimVolume ()->range ().convertTo0To1 (
-        app_settings->monitorDimVolume ()));
-    QObject::connect (
-      control_room->dimVolume (), &dsp::ProcessorParameter::baseValueChanged,
-      app_settings, [app_settings, control_room] (float value) {
-        app_settings->set_monitorDimVolume (
-          control_room->dimVolume ()->range ().convertFrom0To1 (value));
-      });
-
-    {
-      auto * monitor_fader = control_room->monitorFader ();
-      monitor_fader->gain ()->setBaseValue (
-        monitor_fader->gain ()->range ().convertTo0To1 (
-          app_settings->monitorVolume ()));
-      QObject::connect (
-        monitor_fader->gain (), &dsp::ProcessorParameter::baseValueChanged,
-        app_settings, [app_settings, monitor_fader] (float value) {
-          app_settings->set_monitorVolume (
-            monitor_fader->gain ()->range ().convertFrom0To1 (value));
-        });
-
-      monitor_fader->monoToggle ()->setBaseValue (
-        app_settings->monitorMonoEnabled () ? 1.f : 0.f);
-      QObject::connect (
-        monitor_fader->monoToggle (), &dsp::ProcessorParameter::baseValueChanged,
-        app_settings, [app_settings, monitor_fader] (float value) {
-          app_settings->set_monitorMonoEnabled (
-            monitor_fader->monoToggle ()->range ().isToggled (value));
-        });
-
-      monitor_fader->mute ()->setBaseValue (
-        app_settings->monitorMuteEnabled () ? 1.f : 0.f);
-      QObject::connect (
-        monitor_fader->mute (), &dsp::ProcessorParameter::baseValueChanged,
-        app_settings, [app_settings, monitor_fader] (float value) {
-          app_settings->set_monitorMuteEnabled (
-            monitor_fader->mute ()->range ().isToggled (value));
-        });
-    }
-
-    {
-      auto * metronome = control_room->metronome ();
-      metronome->setVolume (
-        static_cast<float> (app_settings->metronomeVolume ()));
-      QObject::connect (
-        metronome, &dsp::Metronome::volumeChanged, app_settings,
-        [app_settings] (float value) {
-          app_settings->set_metronomeVolume (static_cast<double> (value));
-        });
-      QObject::connect (
-        app_settings, &utils::AppSettings::metronomeVolumeChanged, metronome,
-        [metronome] (double value) {
-          metronome->setVolume (static_cast<float> (value));
-        });
-
-      metronome->setEnabled (app_settings->metronomeEnabled ());
-      QObject::connect (
-        metronome, &dsp::Metronome::enabledChanged, app_settings,
-        &utils::AppSettings::set_metronomeEnabled);
-      QObject::connect (
-        app_settings, &utils::AppSettings::metronomeEnabledChanged, metronome,
-        &dsp::Metronome::setEnabled);
-    }
-  }
-}
-
-void
 ZrythmApplication::setup_device_manager ()
 {
   const bool dummy_engine = dummyEngine ();
   const auto filepath =
     utils::Utf8String::from_path (
-      impl_->user_dirs_.data_dir () / u8"device_setup.xml")
+      impl_->application_core_->user_directories ().data_dir ()
+      / u8"device_setup.xml")
       .to_juce_file ();
   impl_->device_manager_ = std::make_shared<
     frontends::gui::backend::DeviceManager> (
@@ -757,238 +565,33 @@ ZrythmApplication::setup_device_manager ()
     dsp::JuceHardwareAudioInterface::create (impl_->device_manager_);
 }
 
-std::expected<void, zrythm::utils::Utf8String>
-ZrythmApplication::verify_installation ()
-{
-  // the LV2 world created during startup requires the LV2 specification
-  // bundles
-  const auto spec_bundles_dir =
-    zrythm::plugins::Lv2PluginFormat::get_spec_bundles_dir ();
-  std::error_code ec;
-  if (!std::filesystem::is_directory (spec_bundles_dir, ec))
-    {
-      return std::unexpected (
-        zrythm::utils::Utf8String::from_utf8_encoded_string (
-          fmt::format (
-            "LV2 specification bundles not found in '{}': the installation is "
-            "incomplete (reinstall Zrythm)",
-            spec_bundles_dir)));
-    }
-
-  const auto num_bundles = std::ranges::count_if (
-    std::filesystem::directory_iterator{ spec_bundles_dir, ec },
-    [] (const auto &entry) {
-      return entry.is_directory () && entry.path ().extension () == ".lv2";
-    });
-  if (ec || num_bundles == 0)
-    {
-      return std::unexpected (
-        zrythm::utils::Utf8String::from_utf8_encoded_string (
-          fmt::format (
-            "no LV2 specification bundles (.lv2 directories) found in '{}'",
-            spec_bundles_dir)));
-    }
-
-  return {};
-}
-
 void
-ZrythmApplication::setup_command_line_options ()
+ZrythmApplication::apply_command_line (
+  const bootstrap::command_line::Request &request)
 {
-  cmd_line_parser_.setApplicationDescription (
-    u"Zrythm Digital Audio Workstation"_s);
-  cmd_line_parser_.addHelpOption ();
-  cmd_line_parser_.addVersionOption ();
-
-  cmd_line_parser_.addOptions (
+  impl_->request_ = request;
+  if (request.project_to_open)
     {
-      { u"project"_s, tr ("Open project"), u"project"_s, u"project"_s },
-      {
-       u"new-project"_s, tr ("Create a new project in the given directory, then open it"),
-       u"directory"_s, },
-      { u"new-project-with-template"_s,
-       tr (
-          "Create the new project from the project in the given directory, "
-          "together with --new-project"),
-       u"directory"_s },
-      { u"script"_s,
-       tr (
-          "Run the JavaScript file against the project once the project is "
-          "loaded, together with --new-project, --project or a project "
-          "argument. With --quit-after-startup, the application exits with "
-          "status 1 when the script fails, is stopped or cannot be read"),
-       u"file"_s },
-      { u"user-data-dir"_s,
-       tr (
-          "Keep settings, data and caches in the given directory instead "
-          "of the system locations"),
-       u"directory"_s },
-      {
-       u"dummy"_s, tr ("Use dummy audio/midi engine"),
-       },
-      {
-       u"quit-after-startup"_s, tr (
-          "Exit %1 seconds after startup. Exit with status 1 when the "
-          "project could not be loaded or created, when startup is not "
-          "finished after %2 seconds, or when the script given with "
-          "--script did not run to its end")
-          .arg (static_cast<int> (kQuitAfterStartupDelay.count ()))
-          .arg (static_cast<int> (kStartupTimeLimit.count ())),
-       },
-  });
-
-  cmd_line_parser_.addPositionalArgument (
-    u"project"_s, tr ("Project file (.zpj) or project directory to open"),
-    u"[project]"_s);
-}
-
-void
-ZrythmApplication::validate_command_line () const
-{
-  const auto exit_with_error = [] (const QString &message) {
-    QCommandLineParser::showMessageAndExit (
-      QCommandLineParser::MessageType::Error,
-      applicationName () + ": " + message + '\n', EXIT_FAILURE);
-  };
-
-  const auto scripts = cmd_line_parser_.values (u"script"_s);
-  if (scripts.size () > 1)
-    {
-      exit_with_error (tr ("Give --script only once."));
+      setPendingProjectFile (
+        utils::Utf8String::from_path (*request.project_to_open).to_qstring ());
     }
-  if (!scripts.isEmpty () && scripts.front ().trimmed ().isEmpty ())
+  if (request.new_project_parent_dir)
     {
-      exit_with_error (tr ("Option --script needs a file."));
-    }
-  if (!scripts.isEmpty () && !project_requested_on_command_line ())
-    {
-      exit_with_error (
-        tr ("Option --script needs --new-project, --project or a project."));
-    }
-
-  const auto projects = cmd_line_parser_.values (u"project"_s);
-  if (!projects.isEmpty () && projects.front ().trimmed ().isEmpty ())
-    {
-      exit_with_error (tr ("Option --project needs a project."));
-    }
-  const auto project_arguments = cmd_line_parser_.positionalArguments ();
-  if (
-    !project_arguments.isEmpty ()
-    && project_arguments.front ().trimmed ().isEmpty ())
-    {
-      exit_with_error (tr ("A project argument cannot be empty."));
-    }
-
-  const auto new_project_dirs = cmd_line_parser_.values (u"new-project"_s);
-  if (new_project_dirs.size () > 1)
-    {
-      exit_with_error (tr ("Give --new-project only once."));
-    }
-  const auto template_dirs =
-    cmd_line_parser_.values (u"new-project-with-template"_s);
-  if (template_dirs.size () > 1)
-    {
-      exit_with_error (tr ("Give --new-project-with-template only once."));
-    }
-  if (new_project_dirs.isEmpty ())
-    {
-      if (!template_dirs.isEmpty ())
-        {
-          exit_with_error (
-            tr ("Option --new-project-with-template needs --new-project."));
-        }
-      return;
-    }
-  if (new_project_dirs.front ().trimmed ().isEmpty ())
-    {
-      exit_with_error (tr ("Option --new-project needs a directory."));
-    }
-  if (cmd_line_parser_.isSet (u"project"_s))
-    {
-      exit_with_error (
-        tr ("Options --project and --new-project cannot be used together."));
-    }
-  if (!cmd_line_parser_.positionalArguments ().isEmpty ())
-    {
-      exit_with_error (
-        tr ("A project argument cannot be used together with --new-project."));
-    }
-  if (!template_dirs.isEmpty () && template_dirs.front ().trimmed ().isEmpty ())
-    {
-      exit_with_error (
-        tr ("Option --new-project-with-template needs a directory."));
-    }
-}
-
-void
-ZrythmApplication::setup_user_directories ()
-{
-  if (!cmd_line_parser_.isSet (u"user-data-dir"_s))
-    {
-      return;
-    }
-
-  const auto directory =
-    utils::Utf8String::from_qstring (
-      cmd_line_parser_.value (u"user-data-dir"_s).trimmed ())
-      .to_path ();
-  auto user_dirs = utils::UserDirectories::make_private (directory);
-  if (!user_dirs)
-    {
-      throw utils::ZrythmException (user_dirs.error ().view ());
-    }
-  impl_->user_dirs_ = std::move (*user_dirs);
-
-  // Every location is requested here, so a location that cannot be given
-  // ends the startup before a binding reads it
-  impl_->user_dirs_.check_locations ();
-}
-
-void
-ZrythmApplication::process_command_line ()
-{
-  // validate_command_line() admits at most one project request
-  if (cmd_line_parser_.isSet (u"new-project"_s))
-    {
-      // A relative directory is taken from the working directory
       impl_->new_project_parent_dir_ =
-        QFileInfo (cmd_line_parser_.value (u"new-project"_s).trimmed ())
-          .absoluteFilePath ();
-      if (cmd_line_parser_.isSet (u"new-project-with-template"_s))
-        {
-          impl_->new_project_template_dir_ =
-            QFileInfo (
-              cmd_line_parser_.value (u"new-project-with-template"_s).trimmed ())
-              .absoluteFilePath ();
-        }
+        utils::Utf8String::from_path (*request.new_project_parent_dir)
+          .to_qstring ();
     }
-  else if (cmd_line_parser_.isSet (u"project"_s))
+  if (request.new_project_template_dir)
     {
-      setPendingProjectFile (cmd_line_parser_.value (u"project"_s));
+      impl_->new_project_template_dir_ =
+        utils::Utf8String::from_path (*request.new_project_template_dir)
+          .to_qstring ();
     }
-  else if (!cmd_line_parser_.positionalArguments ().isEmpty ())
-    {
-      setPendingProjectFile (cmd_line_parser_.positionalArguments ().front ());
-    }
-  impl_->startup_project_requested_ =
-    !pending_project_file_.isEmpty ()
-    || !impl_->new_project_parent_dir_.isEmpty ();
-
-  // A relative file is taken from the working directory
-  if (cmd_line_parser_.isSet (u"script"_s))
+  if (request.script_file)
     {
       impl_->script_file_ =
-        QFileInfo (cmd_line_parser_.value (u"script"_s).trimmed ())
-          .absoluteFilePath ();
+        utils::Utf8String::from_path (*request.script_file).to_qstring ();
     }
-}
-
-bool
-ZrythmApplication::project_requested_on_command_line () const
-{
-  return cmd_line_parser_.isSet (u"new-project"_s)
-         || cmd_line_parser_.isSet (u"project"_s)
-         || !cmd_line_parser_.positionalArguments ().isEmpty ();
 }
 
 void
@@ -1078,7 +681,7 @@ ZrythmApplication::pendingProjectFile () const
 bool
 ZrythmApplication::startupProjectRequested () const
 {
-  return impl_->startup_project_requested_;
+  return bootstrap::command_line::requests_project (impl_->request_);
 }
 
 QString
@@ -1392,7 +995,7 @@ ZrythmApplication::~ZrythmApplication ()
 zrythm::utils::AppSettings *
 ZrythmApplication::appSettings () const
 {
-  return impl_->app_settings_.get ();
+  return &impl_->application_core_->app_settings ();
 }
 
 zrythm::frontends::gui::ProjectManager *
@@ -1404,7 +1007,7 @@ ZrythmApplication::projectManager () const
 zrythm::bootstrap::PluginManager *
 ZrythmApplication::pluginManager () const
 {
-  return impl_->plugin_manager_.get ();
+  return &impl_->application_core_->plugin_manager ();
 }
 
 zrythm::frontends::gui::NotificationCenter *
@@ -1440,13 +1043,13 @@ ZrythmApplication::fileSystemModel () const
 engine::ControlRoom *
 ZrythmApplication::controlRoom () const
 {
-  return impl_->control_room_.get ();
+  return &impl_->application_core_->control_room ();
 }
 
 bootstrap::AppScope &
 ZrythmApplication::appScope () const
 {
-  return *impl_->app_scope_;
+  return impl_->application_core_->app_scope ();
 }
 
 ChordPresetManager *
@@ -1458,7 +1061,7 @@ ZrythmApplication::chordPresetManager () const
 DirectoryManager &
 ZrythmApplication::get_directory_manager () const
 {
-  return *impl_->dir_manager_;
+  return impl_->application_core_->directory_manager ();
 }
 
 QQmlApplicationEngine *
@@ -1482,5 +1085,5 @@ ZrythmApplication::hw_audio_interface () const
 bool
 ZrythmApplication::dummyEngine () const
 {
-  return cmd_line_parser_.isSet (u"dummy"_s);
+  return impl_->request_.dummy_engine;
 }
