@@ -215,6 +215,9 @@ target_link_libraries(zrythm_plugins_lib
     zrythm_vst3_hosting_lib
     nlohmann_json_schema_validator
     $<$<TARGET_EXISTS:zrythm_faust_plugins>:zrythm_faust_plugins>
+    Qt6::Core
+    Qt6::Gui
+    Qt6::QmlModels
 )
 
 add_library(zrythm::plugins_lib ALIAS zrythm_plugins_lib)

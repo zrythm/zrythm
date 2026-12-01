@@ -87,6 +87,17 @@ has_error_lines (const QString &output)
          || count_lines_holding (plain_output, QStringLiteral ("[critical]")) > 0;
 }
 
+/** True when @p output holds a QML error: a line that reports a
+ * TypeError or a ReferenceError. */
+[[nodiscard]] inline bool
+has_qml_error_lines (const QString &output)
+{
+  const auto plain_output = without_color_codes (output);
+  return count_lines_holding (plain_output, QStringLiteral ("TypeError")) > 0
+         || count_lines_holding (plain_output, QStringLiteral ("ReferenceError"))
+              > 0;
+}
+
 /** Returns @p text in UTF-8, for the messages of GoogleTest. */
 [[nodiscard]] inline std::string
 to_utf8 (const QString &text)

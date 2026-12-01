@@ -3,7 +3,8 @@
 
 #pragma once
 
-#include <QCoreApplication>
+#include "utils/qfuture_outcome.h"
+
 #include <QFutureWatcher>
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -96,13 +97,7 @@ public:
   void cancel () override { future_.cancel (); }
 
 private:
-  // Runs when the future reaches its terminal state. A stored exception
-  // also puts the future into the canceled state, so isCanceled() alone
-  // cannot distinguish an exception from a user cancel;
-  // waitForFinished() is the probe: on a finished future it returns
-  // immediately and rethrows only when an exception is stored (result()
-  // is undefined behavior on a canceled future without results, so it
-  // cannot probe)
+  // Runs when the future reaches its terminal state
   void resolve_outcome ()
   {
     if (resolved_)
@@ -110,31 +105,21 @@ private:
 
     resolved_ = true;
 
-    try
+    const auto outcome = utils::future_outcome (future_);
+    switch (outcome.end)
       {
-        future_.waitForFinished ();
-      }
-    catch (const std::exception &e)
-      {
-        const auto error = QString::fromUtf8 (e.what ());
-        emit_outcome_later ([this, error] () { Q_EMIT failed (error); });
-        return;
-      }
-    catch (...)
-      {
-        emit_outcome_later ([this] () {
-          Q_EMIT failed (QCoreApplication::tr ("Unknown error"));
+      case utils::FutureEnd::Failed:
+        emit_outcome_later ([this, error = outcome.error] () {
+          Q_EMIT failed (error);
         });
-        return;
-      }
-
-    if (future_.isCanceled ())
-      {
+        break;
+      case utils::FutureEnd::Canceled:
         emit_outcome_later ([this] () { Q_EMIT canceled (); });
-        return;
+        break;
+      case utils::FutureEnd::Succeeded:
+        emit_outcome_later ([this] () { Q_EMIT succeeded (); });
+        break;
       }
-
-    emit_outcome_later ([this] () { Q_EMIT succeeded (); });
   }
 
   // Queues the outcome so it is never delivered during the event loop

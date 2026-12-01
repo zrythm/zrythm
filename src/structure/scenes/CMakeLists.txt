@@ -7,6 +7,9 @@ target_link_libraries(zrythm_structure_scenes_lib
   PUBLIC
     zrythm_structure_tracks_lib
     zrythm::all_compile_options
+    Qt6::Core
+    Qt6::Gui
+    Qt6::QmlModels
 )
 target_sources(zrythm_structure_scenes_lib
   PRIVATE

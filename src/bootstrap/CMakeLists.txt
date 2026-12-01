@@ -10,6 +10,7 @@ target_sources(zrythm_bootstrap_lib
     plugin_collections.cpp
     plugin_manager.cpp
     plugin_protocol_paths.cpp
+    session.cpp
     verify_installation.cpp
   PUBLIC
     FILE_SET HEADERS
@@ -21,6 +22,7 @@ target_sources(zrythm_bootstrap_lib
       plugin_collections.h
       plugin_manager.h
       plugin_protocol_paths.h
+      session.h
       verify_installation.h
 )
 
@@ -44,8 +46,17 @@ target_link_libraries(zrythm_bootstrap_lib
     zrythm_utils_lib
     zrythm_engine_lib
     zrythm_frontends_scripting_lib
+    zrythm_frontends_mcp_lib
+    zrythm_operations_lib
+    Qt6::Core
     zrythm::include_dirs
     zrythm::all_compile_options
+  PRIVATE
+    zrythm_controllers_lib
+    zrythm_structure_project_lib
+    zrythm_structure_tracks_lib
+    zrythm_undo_lib
+    Qt6::Concurrent
 )
 
 # Metronome click samples, read by ApplicationCore

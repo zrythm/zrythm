@@ -3,6 +3,7 @@
 
 add_executable(zrythm_bootstrap_unit_tests
   command_line_test.cpp
+  session_test.cpp
 )
 
 set_target_properties(zrythm_bootstrap_unit_tests PROPERTIES

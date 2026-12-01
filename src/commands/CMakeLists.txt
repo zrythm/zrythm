@@ -72,6 +72,8 @@ target_link_libraries(zrythm_commands_lib
     zrythm_structure_project_lib
     zrythm::include_dirs
     zrythm::all_compile_options
+    Qt6::Core
+    Qt6::Gui
 )
 
 qt_add_qml_module(zrythm_commands_lib

@@ -9,6 +9,8 @@ target_link_libraries(zrythm_arrangement_lib
     zrythm_dsp_lib
     zrythm::include_dirs
     zrythm::all_compile_options
+    Qt6::Core
+    Qt6::QmlModels
 )
 target_sources(zrythm_arrangement_lib
   PRIVATE

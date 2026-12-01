@@ -45,6 +45,10 @@ target_link_libraries(zrythm_controllers_lib
     zrythm_undo_lib
     zrythm::include_dirs
     zrythm::all_compile_options
+    Qt6::Core
+  PRIVATE
+    Qt6::Gui
+    Qt6::Concurrent
 )
 
 # create a plugin so that types get exposed to QML

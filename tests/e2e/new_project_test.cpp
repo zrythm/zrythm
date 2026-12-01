@@ -70,6 +70,9 @@ TEST_F (NewProjectTest, CreatesAProjectThatLoads)
   expect_exit_code (created, EXIT_SUCCESS);
   EXPECT_FALSE (has_error_lines (created.standard_output))
     << created.describe ();
+  EXPECT_FALSE (
+    has_qml_error_lines (created.standard_output + created.standard_error))
+    << created.describe ();
   EXPECT_EQ (
     count_lines_holding (
       created.standard_output, QStringLiteral ("a project was requested: true")),
@@ -90,6 +93,9 @@ TEST_F (NewProjectTest, CreatesAProjectThatLoads)
     kQuitAfterStartup);
   expect_exit_code (opened, EXIT_SUCCESS);
   EXPECT_FALSE (has_error_lines (opened.standard_output)) << opened.describe ();
+  EXPECT_FALSE (
+    has_qml_error_lines (opened.standard_output + opened.standard_error))
+    << opened.describe ();
   EXPECT_EQ (
     count_lines_holding (
       opened.standard_output, QStringLiteral ("Loading project from")),
@@ -165,6 +171,9 @@ TEST_F (NewProjectTest, CreatesAProjectFromTemplate)
     run_new_project (launcher_, parent_dir, template_dir.absolutePath ());
   expect_exit_code (created, EXIT_SUCCESS);
   EXPECT_FALSE (has_error_lines (created.standard_output))
+    << created.describe ();
+  EXPECT_FALSE (
+    has_qml_error_lines (created.standard_output + created.standard_error))
     << created.describe ();
 
   // The project is saved in the new directory

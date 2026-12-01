@@ -3,7 +3,7 @@
 
 # Renders the window icon SVG to PNG files at build time (see main.cpp)
 add_executable(render-icon main.cpp)
-target_link_libraries(render-icon PRIVATE zrythm::qt_libs)
+target_link_libraries(render-icon PRIVATE Qt6::Gui Qt6::Svg)
 set_target_properties(render-icon PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
 
 if(WIN32)

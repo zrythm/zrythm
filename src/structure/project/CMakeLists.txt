@@ -70,8 +70,10 @@ target_link_libraries(zrythm_structure_project_lib
     zrythm_dsp_lib
     nlohmann_json_schema_validator
     zrythm::all_compile_options
+    Qt6::Core
+    Qt6::Gui
+    Qt6::QmlModels
 )
-
 target_sources(zrythm_structure_project_lib
   PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}/project_json_schema.h"

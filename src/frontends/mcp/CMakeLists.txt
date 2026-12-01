@@ -36,6 +36,8 @@ target_link_libraries(zrythm_frontends_mcp_lib
     zrythm::include_dirs
     zrythm::all_compile_options
     zrythm_mcp_server_lib
+    Qt6::Core
+    Qt6::Network
 )
 
 qt_add_qml_module(zrythm_frontends_mcp_lib

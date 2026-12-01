@@ -14,6 +14,7 @@
 #include "actions/track_collection_operator.h"
 #include "actions/track_creator.h"
 #include "actions/uuid_property_operator.h"
+#include "bootstrap/session.h"
 #include "controllers/clipboard.h"
 #include "controllers/recording_coordinator.h"
 #include "controllers/recording_materializer.h"
@@ -25,27 +26,19 @@
 #include "frontends/gui/backend/timeline_arranger_objects_model.h"
 #include "frontends/gui/qquick/generic_plugin_ui_controller.h"
 #include "frontends/gui/qquick/qfuture_qml_wrapper.h"
-#include "frontends/mcp/mcp_service.h"
+#include "frontends/mcp/mcp_endpoint.h"
 #include "structure/project/project.h"
 #include "structure/project/project_ui_state.h"
 #include "undo/undo_stack.h"
-#include "utils/composite_object_registry.h"
 
-#include <QFuture>
+#include <QUrl>
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include "operations/operation_dispatcher.h"
-#include "operations/operation_environment.h"
 
 namespace zrythm::frontends::gui::old_dsp
 {
 class QuantizeOptions;
-}
-
-namespace zrythm::operations
-{
-class OperationEnvironment;
-class OperationRegistry;
 }
 
 namespace zrythm::frontends::gui
@@ -54,18 +47,17 @@ namespace zrythm::frontends::gui
 class NotificationCenter;
 
 /**
- * @brief Composition root for a project session.
+ * @brief The project session of the GUI.
  *
- * Owns and coordinates all the components needed for an active project:
- * - Core Project data
- * - Serializable UI state (ProjectUiState)
- * - Undo/redo history
- * - Action handlers for user operations
- *
- * QML accesses UI components (tool, clipEditor, timeline, snapGrids) via the
- * uiState property.
+ * A bootstrap::Session with the objects the views need: the arranger
+ * object models, the editor functions, the operators, the transport
+ * controller, the selection source, the generic plugin UI controller,
+ * the modular project model, the recording coordinator with its
+ * materializer, and the application clipboard. QML accesses UI
+ * components (tool, clipEditor, timeline, snapGrids) via the uiState
+ * property.
  */
-class ProjectSession : public QObject
+class ProjectSession : public bootstrap::Session
 {
   Q_OBJECT
   Q_PROPERTY (QString title READ title WRITE setTitle NOTIFY titleChanged FINAL)
@@ -160,34 +152,34 @@ public:
 
   ~ProjectSession () override;
 
-  QString                       title () const;
-  void                          setTitle (const QString &title);
-  QString                       projectDirectory () const;
-  void                          setProjectDirectory (const QString &directory);
-  structure::project::Project * project () const;
-  structure::project::ProjectUiState * uiState () const;
-  undo::UndoStack *                    undoStack () const;
+  // The accessors of the QML properties of the session core, each
+  // named after its property
+  void    setTitle (const QString &title) { Session::set_title (title); }
+  QString projectDirectory () const { return Session::project_directory (); }
+  void    setProjectDirectory (const QString &directory)
+  {
+    Session::set_project_directory (directory);
+  }
+  structure::project::ProjectUiState * uiState () const
+  {
+    return Session::ui_state ();
+  }
+  undo::UndoStack * undoStack () const { return Session::undo_stack (); }
 
   /**
-   * @brief Whether the project changed since its last successful save.
-   *
-   * A change is an edit in the undo history. The flag clears when the
-   * history is back at the state of the last save, and when a save
-   * succeeds.
+   * Whether the project changed since its last successful save
+   * (Session::has_unsaved_changes()).
    */
-  bool hasUnsavedChanges () const { return has_unsaved_changes_; }
+  bool hasUnsavedChanges () const { return Session::has_unsaved_changes (); }
 
-  /**
-   * @brief Whether a save of the project runs.
-   *
-   * isSaving() is true from the call of save() or saveAs() until the
-   * save ended, also when the save failed to start. savingChanged()
-   * reports each change.
-   */
-  bool isSaving () const { return saves_in_flight_ > 0; }
+  /** Whether a save of the project is running (Session::is_saving()). */
+  bool isSaving () const { return Session::is_saving (); }
 
   /** The session's operation dispatcher. */
-  operations::OperationDispatcher *          operationDispatcher () const;
+  operations::OperationDispatcher * operationDispatcher () const
+  {
+    return Session::operation_dispatcher ();
+  }
   TimelineArrangerObjectsModel *             timelineArrangerObjects () const;
   EditorArrangerObjectsModel *               editorArrangerObjects () const;
   EditorFunctionRegistry *                   editorFunctions () const;
@@ -207,23 +199,12 @@ public:
   controllers::RecordingCoordinator *   recordingCoordinator () const;
 
   /**
-   * The services operation dispatch runs against for this session.
-   */
-  operations::OperationEnvironment * operation_environment () const;
-
-  /**
-   * The operations available in this session, with the builtin
-   * operations registered.
-   */
-  const operations::OperationRegistry * operation_registry () const;
-
-  /**
    * @brief Returns the application-wide object clipboard.
    */
   controllers::Clipboard * clipboard () const { return &clipboard_; }
 
   /** The MCP endpoint of the session. */
-  mcp::McpEndpoint * mcpEndpoint () const { return mcp_service_.get (); }
+  mcp::McpEndpoint * mcpEndpoint () const { return Session::mcp_endpoint (); }
 
   /** The selections of the session's views, by scope. */
   SelectionSource * selectionSource () const;
@@ -273,78 +254,9 @@ public:
     const QString &name,
     bool           overwrite_existing_project);
 
-  /**
-   * @brief Finds a backup directory newer than the main project file.
-   *
-   * @return The backup path if one exists with a newer timestamp, nullopt
-   * otherwise.
-   */
-  std::optional<std::filesystem::path> get_newer_backup ();
-
-Q_SIGNALS:
-  void titleChanged (const QString &title);
-  void projectDirectoryChanged (const QString &directory);
-  void hasUnsavedChangesChanged ();
-  /** isSaving() changed. */
-  void savingChanged ();
-
 private:
-  /** Counts @p future as a running save until it ends. */
-  void track_save (QFuture<QString> future);
-  /**
-   * @brief Wires MIDI input selection channel changes to track processors.
-   *
-   * Iterates existing tracks and connects to TrackCollection::rowsInserted
-   * to handle tracks added later.
-   */
-  void wire_midi_input_selections_to_tracks ();
-
-  /** @brief Sets the saved state and updates hasUnsavedChanges(). */
-  void set_saved_state (std::uint64_t state_id);
-
-  /** @brief Recomputes hasUnsavedChanges() from the undo history. */
-  void update_has_unsaved_changes ();
-
-  /**
-   * @brief Wires the chord track's MIDI expansion to the chord pad bank.
-   */
-  void wire_chord_track_to_pad_bank ();
-
-  utils::AppSettings &app_settings_;
-
   // Application-wide object clipboard (shared across project sessions)
   controllers::Clipboard &clipboard_;
-
-  // True while a Save As is running: overlapping calls are refused so
-  // each save's identity restore only ever sees its own lineage.
-  // UI-thread only (saveAs runs there and the finished handler is
-  // queued back to this thread)
-  bool save_as_in_flight_ = false;
-
-  /** The saves of save() and saveAs() that did not end yet. */
-  int saves_in_flight_{};
-
-  // Project title and directory
-  utils::Utf8String     title_;
-  std::filesystem::path project_directory_;
-
-  // UndoStack::stateId() at the last successful save; 0 matches a history
-  // with no applied entry
-  std::uint64_t saved_state_id_{};
-  bool          has_unsaved_changes_{ false };
-
-  // Core project data
-  utils::QObjectUniquePtr<structure::project::Project> project_;
-
-  // Resolves the project registry and the application registry; the
-  // session's operations dispatch against this composite
-  std::unique_ptr<utils::CompositeObjectRegistry> composite_registry_;
-
-  // Serializable UI state (tool, clipEditor, timeline, snapGrids)
-  utils::QObjectUniquePtr<structure::project::ProjectUiState> ui_state_;
-
-  // Undo/redo history
-  utils::QObjectUniquePtr<undo::UndoStack> undo_stack_;
 
   // Unified arranger object models (timeline-wide and open-clip)
   utils::QObjectUniquePtr<TimelineArrangerObjectsModel>
@@ -382,19 +294,13 @@ private:
   utils::QObjectUniquePtr<controllers::RecordingMaterializer>
     recording_materializer_;
 
-  // The selections of the session's views. It is declared before the
-  // environment that reads it: members are destroyed in reverse
-  // declaration order, so the environment is destroyed first.
+  // The selections of the session's views, read by the selection
+  // provider of the session core. The provider runs only inside a
+  // dispatched operation, on the session's thread. No dispatch runs
+  // while the session is constructed or destroyed, so the provider
+  // never reads this pointer while null or after this member is
+  // destroyed.
   utils::QObjectUniquePtr<SelectionSource> selection_source_;
-
-  // Operation dispatch for this session: the services operations run
-  // against, and the available operations
-  std::unique_ptr<operations::OperationEnvironment> operation_environment_;
-  std::unique_ptr<operations::OperationRegistry>    operation_registry_;
-  utils::QObjectUniquePtr<operations::OperationDispatcher> operation_dispatcher_;
-
-  /** The MCP frontend exposing the operations over the operations API. */
-  utils::QObjectUniquePtr<mcp::McpService> mcp_service_;
 };
 
 } // namespace zrythm::frontends::gui

@@ -84,6 +84,13 @@ target_link_libraries(zrythm_frontends_gui_lib
     zrythm_operations_lib
     zrythm::include_dirs
     zrythm::all_compile_options
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+    Qt6::Quick
+    Qt6::QuickControls2
+    Qt6::Qml
+    Qt6::Concurrent
     Qt6::CanvasPainter
     Qt6::GuiPrivate
 )
@@ -104,7 +111,13 @@ if(WIN32)
 endif()
 
 target_sources(zrythm PRIVATE main.cpp)
-target_link_libraries(zrythm PRIVATE zrythm_frontends_gui_lib zrythm_frontends_gui_qml_lib)
+# Qt ships the SVG image format plugin with Qt Svg. The executable links
+# the module so that the deployment tools ship the plugin.
+target_link_libraries(zrythm PRIVATE
+  zrythm_frontends_gui_lib
+  zrythm_frontends_gui_qml_lib
+  Qt6::Svg
+)
 target_precompile_headers(zrythm REUSE_FROM zrythm_frontends_gui_lib)
 
 if(OS_GNU)

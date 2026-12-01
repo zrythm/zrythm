@@ -33,6 +33,7 @@ target_link_libraries(zrythm_engine_lib
     zrythm_structure_tracks_lib
     zrythm::include_dirs
     zrythm::all_compile_options
+    Qt6::Core
 )
 
 # create a plugin so that types get exposed to QML

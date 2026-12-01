@@ -984,6 +984,10 @@ find_package(Qt6 6.12
     Quick
     # script engine of the scripting frontend
     Qml
+    # QModelIndex in the QML type info of the item model libraries
+    QmlModels
+    # MCP frontend
+    Network
     QuickControls2
     Concurrent
     LinguistTools
@@ -1018,22 +1022,7 @@ elseif(APPLE)
   find_program(MACDEPLOYQT_EXECUTABLE macdeployqt REQUIRED PATHS "${QT6_INSTALL_PREFIX}/bin" NO_DEFAULT_PATH)
 endif()
 
-add_library(qt_libs INTERFACE)
-target_link_libraries(qt_libs
-  INTERFACE
-  Qt6::Core
-  Qt6::Gui
-  Qt6::Widgets
-  Qt6::Quick
-  Qt6::QuickControls2
-  # for qmltc
-  # Qt6::QmlPrivate
-  # Qt6::QuickPrivate
-  Qt6::Concurrent
-  Qt6::Svg
-)
-add_library(zrythm::qt_libs ALIAS qt_libs)
-
+# Every target links the Qt modules it uses itself.
 list(APPEND zrythm_link_libs
   zita-resampler::zita-resampler
   zrythm::soxr
@@ -1063,7 +1052,6 @@ list(APPEND zrythm_link_libs
   farbot::farbot
   MPMCQueue::MPMCQueue
   Au::au
-  zrythm::qt_libs
   zrythm::sanitizers
   zrythm::lightweight_semaphore
 )
@@ -1159,6 +1147,83 @@ if(ZRYTHM_TESTS)
   add_subdirectory(tests)
 endif()
 add_subdirectory(doc)
+
+# The libraries below the GUI, and the tests that exercise them alone,
+# link no target of the GUI and no Qt module that only the GUI uses. A
+# target that does fails the configuration.
+set(ZRYTHM_GUI_LINK_TARGETS
+  zrythm_frontends_gui_lib
+  zrythm_frontends_gui_qml_lib
+  zrythm_docking
+  zrythm_style
+  Qt6::Quick
+  Qt6::QuickControls2
+  Qt6::Widgets
+  Qt6::Svg
+)
+set(ZRYTHM_NON_GUI_LIBRARIES
+  zrythm_utils_lib
+  zrythm_dsp_lib
+  zrythm_plugins_lib
+  zrythm_arrangement_lib
+  zrythm_structure_tracks_lib
+  zrythm_structure_scenes_lib
+  zrythm_structure_project_lib
+  zrythm_commands_lib
+  zrythm_undo_lib
+  zrythm_engine_lib
+  zrythm_controllers_lib
+  zrythm_operations_lib
+  zrythm_actions_lib
+  zrythm_mcp_server_lib
+  zrythm_frontends_mcp_lib
+  zrythm_frontends_scripting_lib
+  zrythm_bootstrap_lib
+)
+
+# Fails the configuration when @p target links one of
+# ZRYTHM_GUI_LINK_TARGETS directly. A target named inside a generator
+# expression of a link entry counts as linked, whatever its condition.
+function(zrythm_assert_no_gui_links target)
+  set(entries)
+  foreach (property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+    get_target_property(links "${target}" ${property})
+    if (links)
+      list(APPEND entries ${links})
+    endif ()
+  endforeach ()
+
+  foreach (entry IN LISTS entries)
+    string(
+      REGEX MATCHALL
+        "[A-Za-z0-9_][A-Za-z0-9_.+-]*(::[A-Za-z0-9_][A-Za-z0-9_.+-]*)*"
+        names "${entry}")
+    foreach (name IN LISTS names)
+      set(resolved "${name}")
+      while (TARGET "${resolved}")
+        get_target_property(aliased "${resolved}" ALIASED_TARGET)
+        if (NOT aliased)
+          break ()
+        endif ()
+        set(resolved "${aliased}")
+      endwhile ()
+      if (resolved IN_LIST ZRYTHM_GUI_LINK_TARGETS)
+        message(FATAL_ERROR "${target} links ${name}")
+      endif ()
+    endforeach ()
+  endforeach ()
+endfunction ()
+
+foreach(_target IN LISTS ZRYTHM_NON_GUI_LIBRARIES)
+  # A target behind a build option is absent in builds without it
+  if(TARGET ${_target})
+    zrythm_assert_no_gui_links(${_target})
+  endif()
+endforeach()
+if(TARGET zrythm_bootstrap_unit_tests)
+  zrythm_assert_no_gui_links(zrythm_bootstrap_unit_tests)
+endif()
+unset(_target)
 
 #==============================================================================
 # CPack / Packaging

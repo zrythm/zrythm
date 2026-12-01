@@ -175,8 +175,10 @@ target_link_libraries(zrythm_dsp_lib
     zrythm::utils_lib
     zrythm::include_dirs
     zrythm::all_compile_options
+    Qt6::Core
   PRIVATE
     loop-tempo-estimator
+    Qt6::Concurrent
 )
 
 # create a plugin so that types get exposed to QML

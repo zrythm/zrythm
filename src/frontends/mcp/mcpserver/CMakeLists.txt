@@ -46,6 +46,7 @@ target_link_libraries(zrythm_mcp_server_lib
   PUBLIC
     zrythm::utils_lib
     nlohmann_json::nlohmann_json
+    Qt6::Core
     Qt6::HttpServer
     Qt6::Network
 )

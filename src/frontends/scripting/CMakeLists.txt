@@ -33,6 +33,7 @@ target_link_libraries(zrythm_frontends_scripting_lib
     zrythm_operations_lib
     zrythm::include_dirs
     zrythm::all_compile_options
+    Qt6::Core
     Qt6::Qml
 )
 

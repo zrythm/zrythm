@@ -90,6 +90,7 @@ target_sources(zrythm_utils_lib
       monotonic_time_provider.h
       pcg_rand.h
       playback_cache_scheduler.h
+      qfuture_outcome.h
       qt.h
       raii_utils.h
       ranges.h
@@ -136,9 +137,13 @@ target_precompile_headers(zrythm_utils_lib
 
 target_link_libraries(zrythm_utils_lib
   PUBLIC
-  zrythm::include_dirs
-  ${zrythm_link_libs}
-  zrythm::all_compile_options
+    zrythm::include_dirs
+    ${zrythm_link_libs}
+    zrythm::all_compile_options
+    Qt6::Core
+    Qt6::Gui
+  PRIVATE
+    Qt6::Concurrent
 )
 
 # create a plugin so that types get exposed to QML
