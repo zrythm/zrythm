@@ -98,6 +98,9 @@ template <> inline auto log_api<> = SpdlogApi{};
 /**
  * @brief Starts the application log in the cache directory of @p user_dirs.
  *
+ * Messages of the Qt logging system are forwarded to the log, with
+ * their logging category.
+ *
  * A later call does nothing. A message of error level or higher aborts
  * the process when no debugger is attached. Under a debugger, the process
  * stops at the message, and a message of critical level then exits with

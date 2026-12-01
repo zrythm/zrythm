@@ -9,6 +9,9 @@
 #include "utils/rt_logger.h"
 #include "utils/threads.h"
 #include "utils/user_directories.h"
+#include "utils/utf8_string.h"
+
+#include <QtLogging>
 
 #include <juce_core/juce_core.h>
 #include <spdlog/pattern_formatter.h>
@@ -241,10 +244,53 @@ detail::SpdlogApi::
   l->spd_logger->log (src, to_spdlog_level (level), msg);
 }
 
+namespace
+{
+
+/**
+ * Forwards a message of Qt's own logging system to the application log,
+ * with the logging category of the message.
+ *
+ * A critical message of Qt is logged as a warning: the application log
+ * ends the process on an error-level message, and a critical message of
+ * Qt does not end it.
+ */
+void
+log_qt_message (
+  QtMsgType                 type,
+  const QMessageLogContext &context,
+  const QString            &message)
+{
+  const auto category =
+    context.category != nullptr
+      ? std::string_view (context.category)
+      : std::string_view ("qt");
+  const auto text = Utf8String::from_qstring (message);
+  switch (type)
+    {
+    case QtDebugMsg:
+      z_debug ("[{}] {}", category, text);
+      break;
+    case QtInfoMsg:
+      z_info ("[{}] {}", category, text);
+      break;
+    case QtWarningMsg:
+    case QtCriticalMsg:
+      z_warning ("[{}] {}", category, text);
+      break;
+    case QtFatalMsg:
+      z_critical ("[{}] {}", category, text);
+      break;
+    }
+}
+
+} // namespace
+
 void
 init_logging (const UserDirectories &user_dirs)
 {
   detail::log_api<>.init (false, user_dirs.cache_dir ());
+  qInstallMessageHandler (log_qt_message);
 }
 
 void
