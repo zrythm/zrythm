@@ -56,4 +56,15 @@ classify_save_target (
   return classify_directory (target);
 }
 
+std::filesystem::path
+resolve_project_directory (const std::filesystem::path &path)
+{
+  const QFileInfo file_info (utils::Utf8String::from_path (path).to_qstring ());
+  const auto      directory =
+    file_info.isDir ()
+      ? file_info.absoluteFilePath ()
+      : file_info.absoluteDir ().absolutePath ();
+  return utils::Utf8String::from_qstring (directory).to_path ();
+}
+
 } // namespace zrythm::structure::project

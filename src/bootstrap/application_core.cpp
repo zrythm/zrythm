@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <stdexcept>
+#include <utility>
+
 #include "utils/format_qt.h"
 
 #include "bootstrap/app_scope.h"
@@ -75,7 +78,7 @@ public:
     juce_message_handler_initializer_;
 
   /** Directories of the settings, data and caches of this run. */
-  utils::UserDirectories user_dirs_{};
+  utils::UserDirectories user_dirs_;
 
   utils::QObjectUniquePtr<utils::AppSettings> app_settings_;
 
@@ -105,7 +108,7 @@ ApplicationCore::ApplicationCore (
       impl_->user_dirs_ = std::move (*user_dirs);
 
       // Every location is requested here, so a location that cannot be
-      // given ends the startup before a binding reads it
+      // given ends the startup before anything reads it
       impl_->user_dirs_.check_locations ();
     }
 

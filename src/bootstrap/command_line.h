@@ -41,7 +41,8 @@ struct Request
 {
   /**
    * Directory of the project to open, from --project or a project
-   * argument. A project file resolves to its directory.
+   * argument. A path that is not an existing directory is taken as a
+   * project file and resolves to its directory.
    */
   std::optional<std::filesystem::path> project_to_open;
 
@@ -59,8 +60,7 @@ struct Request
 
   /**
    * Directory that holds the settings, data and caches of the run, from
-   * --user-data-dir. A relative path is taken from the working
-   * directory.
+   * --user-data-dir.
    */
   std::optional<std::filesystem::path> user_data_dir;
 
@@ -83,26 +83,20 @@ void
 add_options (QCommandLineParser &parser);
 
 /**
- * @brief Checks the options of @p parser.
- *
- * --new-project takes one non-empty directory, and it cannot be
- * combined with --project or a project argument. The value of
- * --project and a project argument cannot be empty or blank. --script
- * takes one non-empty file and needs a project to open or create.
- *
- * @return The message of the first rule the command line breaks, or
- * success.
- */
-[[nodiscard]] std::expected<void, QString>
-validate (const QCommandLineParser &parser);
-
-/**
  * @brief Returns what @p parser asks for.
  *
- * Call it on a parser that validate () accepted. A relative path is
- * taken from the working directory.
+ * Every path of the request is absolute: a relative path on the
+ * command line is taken from the working directory.
+ *
+ * @return The request, or the message of the first rule the command
+ * line breaks. --script takes one non-empty file and needs a project
+ * to open or create. --project takes one non-empty project and cannot
+ * be combined with a project argument or --new-project. A project
+ * argument cannot be empty or blank. --new-project takes one non-empty
+ * directory, and --new-project-with-template takes one and needs
+ * --new-project. --user-data-dir takes one non-empty directory.
  */
-[[nodiscard]] Request
+[[nodiscard]] std::expected<Request, QString>
 read (const QCommandLineParser &parser);
 
 } // namespace zrythm::bootstrap::command_line

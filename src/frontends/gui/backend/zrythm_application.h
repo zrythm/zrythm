@@ -189,6 +189,14 @@ private:
    */
   void apply_command_line (const bootstrap::command_line::Request &request);
 
+  /**
+   * @brief Makes @p directory the project to open.
+   *
+   * A directory that is already pending is ignored. Each change is
+   * announced by pendingProjectFileChanged().
+   */
+  void set_pending_project_directory (const QString &directory);
+
   void post_exec_initialization ();
   void setup_device_manager ();
 

@@ -109,4 +109,37 @@ TEST_F (ProjectDirectoryTest, SaveTargetIgnoresTrailingSeparatorOnParent)
     DirectoryContent::NonExistent);
 }
 
+// An existing directory is the project directory
+TEST_F (ProjectDirectoryTest, ResolvesAnExistingDirectoryToItself)
+{
+  const auto dir = tmp_path_ / "song";
+  utils::io::mkdir (dir);
+  EXPECT_EQ (resolve_project_directory (dir), dir);
+}
+
+// A project file resolves to the directory that holds it
+TEST_F (ProjectDirectoryTest, ResolvesAProjectFileToItsDirectory)
+{
+  const auto dir = tmp_path_ / "song";
+  utils::io::mkdir (dir);
+  const auto file = dir / "song.zpj";
+  utils::io::set_file_contents (file, utils::Utf8String ());
+  EXPECT_EQ (resolve_project_directory (file), dir);
+}
+
+// A path that is no existing directory is taken as a project file
+TEST_F (ProjectDirectoryTest, ResolvesAMissingPathToItsParent)
+{
+  EXPECT_EQ (
+    resolve_project_directory (tmp_path_ / "no-such-project"), tmp_path_);
+}
+
+// A relative path is taken from the working directory
+TEST_F (ProjectDirectoryTest, ResolvesARelativePathFromTheWorkingDirectory)
+{
+  EXPECT_EQ (
+    resolve_project_directory ("no-such-directory-7f3a9c/project"),
+    std::filesystem::current_path () / "no-such-directory-7f3a9c");
+}
+
 } // namespace zrythm::structure::project

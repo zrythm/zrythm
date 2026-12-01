@@ -42,12 +42,13 @@ class PluginManager;
  * The core makes the user directories of the command line, starts the
  * log and owns the settings, the directory manager, the application
  * scope, the control room, the plugin manager, the script service and
- * the JUCE message thread. Everything it owns dies with the core.
+ * the JUCE message thread. Everything it owns dies with the core. The
+ * accessors hand out mutable references: a host and its objects use
+ * the services directly.
  *
- * A host creates the core after it parsed its command line. The parser
- * ends the process for --help and --version without destroying objects,
- * and the audio buffers of an existing control room would then be
- * reported as a leak.
+ * A host creates the core after it parsed its command line: the parser
+ * ends the process for --help and --version without destroying
+ * objects.
  */
 class ApplicationCore final : public QObject
 {

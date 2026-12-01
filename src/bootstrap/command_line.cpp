@@ -1,11 +1,15 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <ranges>
+
 #include "bootstrap/command_line.h"
+#include "structure/project/project_directory.h"
 #include "utils/utf8_string.h"
 
-#include <QDir>
 #include <QFileInfo>
+#include <QObject>
+#include <QStringList>
 
 using namespace Qt::StringLiterals;
 
@@ -33,20 +37,11 @@ absolute_path (const QString &path)
     .to_path ();
 }
 
-/**
- * Returns the directory of the project that @p path names: @p path
- * itself when it is a directory, otherwise the directory of the project
- * file.
- */
+/** Returns @p string as a path. */
 std::filesystem::path
-project_directory (const QString &path)
+path_of (const QString &string)
 {
-  const QFileInfo file_info (path);
-  const auto      directory =
-    file_info.isDir ()
-      ? file_info.absoluteFilePath ()
-      : file_info.absoluteDir ().absolutePath ();
-  return utils::Utf8String::from_qstring (directory).to_path ();
+  return utils::Utf8String::from_qstring (string).to_path ();
 }
 
 /** Returns whether @p parser names a project to open or to create. */
@@ -55,6 +50,152 @@ project_requested (const QCommandLineParser &parser)
 {
   return parser.isSet (u"new-project"_s) || parser.isSet (u"project"_s)
          || !parser.positionalArguments ().isEmpty ();
+}
+
+/** Returns whether any value of @p values is empty or blank. */
+bool
+has_blank_value (const QStringList &values)
+{
+  return std::ranges::any_of (values, [] (const QString &value) {
+    return value.trimmed ().isEmpty ();
+  });
+}
+
+/** Returns the message of the first rule @p parser breaks, or none. */
+std::optional<QString>
+validate (const QCommandLineParser &parser)
+{
+  const auto scripts = parser.values (u"script"_s);
+  if (scripts.size () > 1)
+    {
+      return QObject::tr ("Give --script only once.");
+    }
+  if (has_blank_value (scripts))
+    {
+      return QObject::tr ("Option --script needs a file.");
+    }
+  if (!scripts.isEmpty () && !project_requested (parser))
+    {
+      return QObject::tr (
+        "Option --script needs --new-project, --project or a project.");
+    }
+
+  const auto projects = parser.values (u"project"_s);
+  const auto project_arguments = parser.positionalArguments ();
+  if (projects.size () > 1)
+    {
+      return QObject::tr ("Give --project only once.");
+    }
+  if (has_blank_value (projects))
+    {
+      return QObject::tr ("Option --project needs a project.");
+    }
+  if (has_blank_value (project_arguments))
+    {
+      return QObject::tr ("A project argument cannot be empty.");
+    }
+  if (!projects.isEmpty () && !project_arguments.isEmpty ())
+    {
+      return QObject::tr (
+        "A project argument cannot be used together with --project.");
+    }
+
+  const auto new_project_dirs = parser.values (u"new-project"_s);
+  const auto template_dirs = parser.values (u"new-project-with-template"_s);
+  if (new_project_dirs.size () > 1)
+    {
+      return QObject::tr ("Give --new-project only once.");
+    }
+  if (template_dirs.size () > 1)
+    {
+      return QObject::tr ("Give --new-project-with-template only once.");
+    }
+  if (!new_project_dirs.isEmpty ())
+    {
+      if (has_blank_value (new_project_dirs))
+        {
+          return QObject::tr ("Option --new-project needs a directory.");
+        }
+      if (parser.isSet (u"project"_s))
+        {
+          return QObject::tr (
+            "Options --project and --new-project cannot be used together.");
+        }
+      if (!project_arguments.isEmpty ())
+        {
+          return QObject::tr (
+            "A project argument cannot be used together with --new-project.");
+        }
+    }
+  if (!template_dirs.isEmpty ())
+    {
+      if (new_project_dirs.isEmpty ())
+        {
+          return QObject::tr (
+            "Option --new-project-with-template needs --new-project.");
+        }
+      if (has_blank_value (template_dirs))
+        {
+          return QObject::tr (
+            "Option --new-project-with-template needs a directory.");
+        }
+    }
+
+  const auto user_data_dirs = parser.values (u"user-data-dir"_s);
+  if (user_data_dirs.size () > 1)
+    {
+      return QObject::tr ("Give --user-data-dir only once.");
+    }
+  if (has_blank_value (user_data_dirs))
+    {
+      return QObject::tr ("Option --user-data-dir needs a directory.");
+    }
+
+  return std::nullopt;
+}
+
+/** Returns what @p parser asks for. Call it on a parser that validate ()
+ * accepted. */
+Request
+read_request (const QCommandLineParser &parser)
+{
+  Request request;
+
+  // validate () admits at most one project request
+  if (parser.isSet (u"new-project"_s))
+    {
+      request.new_project_parent_dir =
+        absolute_path (trimmed_value (parser, u"new-project"_s));
+      if (parser.isSet (u"new-project-with-template"_s))
+        {
+          request.new_project_template_dir = absolute_path (
+            trimmed_value (parser, u"new-project-with-template"_s));
+        }
+    }
+  else if (parser.isSet (u"project"_s))
+    {
+      request.project_to_open = structure::project::resolve_project_directory (
+        path_of (trimmed_value (parser, u"project"_s)));
+    }
+  else if (!parser.positionalArguments ().isEmpty ())
+    {
+      request.project_to_open = structure::project::resolve_project_directory (
+        path_of (parser.positionalArguments ().front ()));
+    }
+
+  if (parser.isSet (u"script"_s))
+    {
+      request.script_file = absolute_path (trimmed_value (parser, u"script"_s));
+    }
+  if (parser.isSet (u"user-data-dir"_s))
+    {
+      request.user_data_dir =
+        absolute_path (trimmed_value (parser, u"user-data-dir"_s));
+    }
+
+  request.dummy_engine = parser.isSet (u"dummy"_s);
+  request.quit_after_startup = parser.isSet (u"quit-after-startup"_s);
+  return request;
 }
 
 } // namespace
@@ -75,7 +216,7 @@ add_options (QCommandLineParser &parser)
 
   parser.addOptions (
     {
-      { u"project"_s, QObject::tr ("Open project"), u"project"_s, u"project"_s },
+      { u"project"_s, QObject::tr ("Open project"), u"project"_s },
       {
        u"new-project"_s, QObject::tr ("Create a new project in the given directory, then open it"),
        u"directory"_s, },
@@ -116,129 +257,14 @@ add_options (QCommandLineParser &parser)
     u"[project]"_s);
 }
 
-std::expected<void, QString>
-validate (const QCommandLineParser &parser)
-{
-  const auto error = [] (const QString &message) {
-    return std::unexpected (message);
-  };
-
-  const auto scripts = parser.values (u"script"_s);
-  if (scripts.size () > 1)
-    {
-      return error (QObject::tr ("Give --script only once."));
-    }
-  if (!scripts.isEmpty () && scripts.front ().trimmed ().isEmpty ())
-    {
-      return error (QObject::tr ("Option --script needs a file."));
-    }
-  if (!scripts.isEmpty () && !project_requested (parser))
-    {
-      return error (
-        QObject::tr (
-          "Option --script needs --new-project, --project or a project."));
-    }
-
-  const auto projects = parser.values (u"project"_s);
-  if (!projects.isEmpty () && projects.front ().trimmed ().isEmpty ())
-    {
-      return error (QObject::tr ("Option --project needs a project."));
-    }
-  const auto project_arguments = parser.positionalArguments ();
-  if (
-    !project_arguments.isEmpty ()
-    && project_arguments.front ().trimmed ().isEmpty ())
-    {
-      return error (QObject::tr ("A project argument cannot be empty."));
-    }
-
-  const auto new_project_dirs = parser.values (u"new-project"_s);
-  if (new_project_dirs.size () > 1)
-    {
-      return error (QObject::tr ("Give --new-project only once."));
-    }
-  const auto template_dirs = parser.values (u"new-project-with-template"_s);
-  if (template_dirs.size () > 1)
-    {
-      return error (QObject::tr ("Give --new-project-with-template only once."));
-    }
-  if (new_project_dirs.isEmpty ())
-    {
-      if (!template_dirs.isEmpty ())
-        {
-          return error (
-            QObject::tr (
-              "Option --new-project-with-template needs --new-project."));
-        }
-      return {};
-    }
-  if (new_project_dirs.front ().trimmed ().isEmpty ())
-    {
-      return error (QObject::tr ("Option --new-project needs a directory."));
-    }
-  if (parser.isSet (u"project"_s))
-    {
-      return error (
-        QObject::tr (
-          "Options --project and --new-project cannot be used together."));
-    }
-  if (!parser.positionalArguments ().isEmpty ())
-    {
-      return error (
-        QObject::tr (
-          "A project argument cannot be used together with --new-project."));
-    }
-  if (!template_dirs.isEmpty () && template_dirs.front ().trimmed ().isEmpty ())
-    {
-      return error (
-        QObject::tr ("Option --new-project-with-template needs a directory."));
-    }
-
-  return {};
-}
-
-Request
+std::expected<Request, QString>
 read (const QCommandLineParser &parser)
 {
-  Request request;
-
-  // validate () admits at most one project request
-  if (parser.isSet (u"new-project"_s))
+  if (const auto refusal = validate (parser))
     {
-      request.new_project_parent_dir =
-        absolute_path (trimmed_value (parser, u"new-project"_s));
-      if (parser.isSet (u"new-project-with-template"_s))
-        {
-          request.new_project_template_dir = absolute_path (
-            trimmed_value (parser, u"new-project-with-template"_s));
-        }
+      return std::unexpected (*refusal);
     }
-  else if (parser.isSet (u"project"_s))
-    {
-      request.project_to_open =
-        project_directory (trimmed_value (parser, u"project"_s));
-    }
-  else if (!parser.positionalArguments ().isEmpty ())
-    {
-      request.project_to_open =
-        project_directory (parser.positionalArguments ().front ());
-    }
-
-  if (parser.isSet (u"script"_s))
-    {
-      request.script_file = absolute_path (trimmed_value (parser, u"script"_s));
-    }
-  if (parser.isSet (u"user-data-dir"_s))
-    {
-      request.user_data_dir =
-        utils::Utf8String::from_qstring (
-          trimmed_value (parser, u"user-data-dir"_s))
-          .to_path ();
-    }
-
-  request.dummy_engine = parser.isSet (u"dummy"_s);
-  request.quit_after_startup = parser.isSet (u"quit-after-startup"_s);
-  return request;
+  return read_request (parser);
 }
 
 } // namespace zrythm::bootstrap::command_line

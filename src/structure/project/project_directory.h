@@ -57,4 +57,15 @@ classify_save_target (
   const std::filesystem::path &parent_directory,
   const utils::Utf8String     &name);
 
+/**
+ * @brief Returns the directory of the project that @p path names.
+ *
+ * @p path stays as it is when it names an existing directory. Anything
+ * else is taken as a project file and resolves to the directory that
+ * holds it. A relative path is taken from the working directory, and
+ * the result is absolute.
+ */
+[[nodiscard]] std::filesystem::path
+resolve_project_directory (const std::filesystem::path &path);
+
 } // namespace zrythm::structure::project

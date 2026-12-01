@@ -20,6 +20,7 @@
 #include "frontends/gui/backend/offscreen_qml_scene.h"
 #include "frontends/gui/backend/script_runner.h"
 #include "frontends/scripting/script_service.h"
+#include "structure/project/project_directory.h"
 #include "utils/backtrace.h"
 #include "utils/directory_manager.h"
 #include "utils/dsp_context.h"
@@ -33,7 +34,6 @@
 
 #include <QCommandLineParser>
 #include <QEvent>
-#include <QFileInfo>
 #include <QFileOpenEvent>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -90,7 +90,7 @@ public:
   std::unique_ptr<bootstrap::ApplicationCore> application_core_;
 
   /** The command line of this run. */
-  bootstrap::command_line::Request request_{};
+  bootstrap::command_line::Request request_;
 
   utils::QObjectUniquePtr<QLocalSocket> socket_;
 
@@ -241,23 +241,21 @@ ZrythmApplication::initialize ()
   QCommandLineParser cmd_line_parser;
   bootstrap::command_line::add_options (cmd_line_parser);
   cmd_line_parser.process (*this);
-  if (
-    const auto valid = bootstrap::command_line::validate (cmd_line_parser);
-    !valid)
+  const auto request = bootstrap::command_line::read (cmd_line_parser);
+  if (!request)
     {
       QCommandLineParser::showMessageAndExit (
         QCommandLineParser::MessageType::Error,
-        applicationName () + ": " + valid.error () + '\n', EXIT_FAILURE);
+        applicationName () + ": " + request.error () + '\n', EXIT_FAILURE);
     }
 
-  const auto request = bootstrap::command_line::read (cmd_line_parser);
   zrythm::utils::start_tracy ();
   zrythm::utils::set_thread_name ("Main");
 
   ZoneScopedN ("App initialization");
 
   impl_->application_core_ = std::make_unique<bootstrap::ApplicationCore> (
-    request,
+    *request,
     [this] () -> engine::ControlRoom::RealtimeTracks {
       if (!impl_->project_manager_)
         {
@@ -271,7 +269,7 @@ ZrythmApplication::initialize ()
       return project_session->project ()->tracks_rt_;
     },
     nullptr);
-  apply_command_line (request);
+  apply_command_line (*request);
 
   impl_->chord_preset_manager_ =
     utils::make_qobject_unique<ChordPresetManager> (this);
@@ -572,7 +570,7 @@ ZrythmApplication::apply_command_line (
   impl_->request_ = request;
   if (request.project_to_open)
     {
-      setPendingProjectFile (
+      set_pending_project_directory (
         utils::Utf8String::from_path (*request.project_to_open).to_qstring ());
     }
   if (request.new_project_parent_dir)
@@ -658,17 +656,21 @@ ZrythmApplication::setPendingProjectFile (const QString &path)
 
   // ProjectManager::loadProject() expects a project directory, so resolve
   // .zpj files to their parent directory
-  const QFileInfo file_info (path);
-  const auto      dir_path =
-    file_info.isDir ()
-      ? file_info.absoluteFilePath ()
-      : file_info.absoluteDir ().absolutePath ();
+  set_pending_project_directory (
+    utils::Utf8String::from_path (
+      structure::project::resolve_project_directory (
+        utils::Utf8String::from_qstring (path).to_path ()))
+      .to_qstring ());
+}
 
-  if (dir_path == pending_project_file_)
+void
+ZrythmApplication::set_pending_project_directory (const QString &directory)
+{
+  if (directory == pending_project_file_)
     return;
 
-  z_info ("Project to open: {}", dir_path);
-  pending_project_file_ = dir_path;
+  z_info ("Project to open: {}", directory);
+  pending_project_file_ = directory;
   Q_EMIT pendingProjectFileChanged (pending_project_file_);
 }
 

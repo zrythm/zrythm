@@ -24,32 +24,33 @@ parse_arguments (QCommandLineParser &parser, const QStringList &arguments)
 {
   add_options (parser);
   const auto parsed = parser.parse (arguments);
-  EXPECT_TRUE (parsed) << parser.errorText ().toStdString ();
+  EXPECT_TRUE (parsed)
+    << utils::Utf8String::from_qstring (parser.errorText ()).view ();
 }
 
-/** Returns the message of validate () for arguments it refuses. */
+/** Returns the message of read () for arguments it refuses. */
 QString
 refusal_of (const QStringList &arguments)
 {
   QCommandLineParser parser;
   parse_arguments (parser, arguments);
-  const auto result = validate (parser);
+  const auto result = read (parser);
   EXPECT_FALSE (result.has_value ());
-  return result.error ();
+  return result ? QString{} : result.error ();
 }
 
-/** Returns read () for arguments that validate () accepts. */
+/** Returns the request of read () for arguments it accepts. */
 Request
 request_of (const QStringList &arguments)
 {
   QCommandLineParser parser;
   parse_arguments (parser, arguments);
-  const auto result = validate (parser);
+  const auto result = read (parser);
   EXPECT_TRUE (result.has_value ());
-  return read (parser);
+  return result ? *result : Request{};
 }
 
-/** Returns @p path, a relative path, as the working directory holds it. */
+/** Returns @p path, a relative path, resolved from the working directory. */
 std::filesystem::path
 in_working_directory (const QString &path)
 {
@@ -93,6 +94,30 @@ TEST (CommandLineTest, ProjectWithoutPathIsRefused)
   EXPECT_EQ (
     refusal_of ({ u"zrythm"_s, u"--project"_s, u""_s }),
     u"Option --project needs a project."_s);
+}
+
+// --project given twice is refused
+TEST (CommandLineTest, ProjectGivenTwiceIsRefused)
+{
+  EXPECT_EQ (
+    refusal_of ({ u"zrythm"_s, u"--project"_s, u"a"_s, u"--project"_s, u"b"_s }),
+    u"Give --project only once."_s);
+}
+
+// Every project argument is checked, also a later one
+TEST (CommandLineTest, BlankLaterProjectArgumentIsRefused)
+{
+  EXPECT_EQ (
+    refusal_of ({ u"zrythm"_s, u"a"_s, u" "_s }),
+    u"A project argument cannot be empty."_s);
+}
+
+// A project argument together with --project is refused
+TEST (CommandLineTest, ProjectArgumentAndProjectAreRefused)
+{
+  EXPECT_EQ (
+    refusal_of ({ u"zrythm"_s, u"--project"_s, u"a"_s, u"b"_s }),
+    u"A project argument cannot be used together with --project."_s);
 }
 
 // An empty project argument is refused
@@ -165,6 +190,24 @@ TEST (CommandLineTest, TemplateWithoutDirectoryIsRefused)
     u"Option --new-project-with-template needs a directory."_s);
 }
 
+// --user-data-dir without a directory is refused
+TEST (CommandLineTest, UserDataDirWithoutDirectoryIsRefused)
+{
+  EXPECT_EQ (
+    refusal_of ({ u"zrythm"_s, u"--user-data-dir"_s, u""_s }),
+    u"Option --user-data-dir needs a directory."_s);
+}
+
+// --user-data-dir given twice is refused
+TEST (CommandLineTest, UserDataDirGivenTwiceIsRefused)
+{
+  EXPECT_EQ (
+    refusal_of (
+      { u"zrythm"_s, u"--user-data-dir"_s, u"a"_s, u"--user-data-dir"_s,
+        u"b"_s }),
+    u"Give --user-data-dir only once."_s);
+}
+
 // A command line without options requests nothing
 TEST (CommandLineTest, BareCommandLineRequestsNothing)
 {
@@ -179,8 +222,8 @@ TEST (CommandLineTest, BareCommandLineRequestsNothing)
   EXPECT_FALSE (request.quit_after_startup);
 }
 
-// A project path that is no existing directory is taken as a project
-// file and resolves to its directory
+// A project path that is not an existing directory is taken as a
+// project file and resolves to its directory
 TEST (CommandLineTest, ReadsTheProjectFileAsItsDirectory)
 {
   const auto request =
@@ -227,9 +270,7 @@ TEST (CommandLineTest, ReadsTheScriptAndTheFlags)
   ASSERT_TRUE (request.script_file.has_value ());
   EXPECT_EQ (*request.script_file, in_working_directory (u"scripts/a.js"_s));
   ASSERT_TRUE (request.user_data_dir.has_value ());
-  EXPECT_EQ (
-    *request.user_data_dir,
-    utils::Utf8String::from_qstring (u"data"_s).to_path ());
+  EXPECT_EQ (*request.user_data_dir, in_working_directory (u"data"_s));
   EXPECT_TRUE (request.dummy_engine);
   EXPECT_TRUE (request.quit_after_startup);
 }
