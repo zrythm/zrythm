@@ -4,6 +4,7 @@
 #include "bootstrap/plugin_protocol_paths.h"
 #include "utils/directory_manager.h"
 #include "utils/io_utils.h"
+#include "utils/logger.h"
 
 using namespace zrythm;
 

@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "utils/format_qt.h"
+#include <fmt/std.h>
 
 #include "bootstrap/app_scope.h"
 #include "bootstrap/application_core.h"

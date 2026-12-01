@@ -10,9 +10,14 @@
 #include "utils/exceptions.h"
 #include "utils/format.h"
 #include "utils/io_utils.h"
+#include "utils/logger.h"
+#include "utils/serialization.h"
 #include "utils/utf8_string.h"
 
+#include <nlohmann/json.hpp>
+
 using namespace zrythm;
+using zrythm::utils::ZrythmException;
 
 constexpr const char * PLUGIN_COLLECTIONS_JSON_FILENAME =
   "plugin-collections.json";
