@@ -255,7 +255,10 @@ TEST_F (SessionTest, SessionTracksASaveAndRecordsTheSavedState)
   ASSERT_TRUE (wait_for_end (future));
   EXPECT_FALSE (future.isCanceled ());
   EXPECT_FALSE (future.result ().isEmpty ());
-  ASSERT_TRUE (saving.wait (test_helpers::kFutureWaitTimeout));
+  ASSERT_TRUE (
+    QTest::qWaitFor (
+      [&] { return saving.size () == 2; },
+      QDeadlineTimer (test_helpers::kFutureWaitTimeout)));
   EXPECT_FALSE (session->is_saving ());
   EXPECT_FALSE (session->has_unsaved_changes ());
   EXPECT_EQ (changed.size (), 2);
@@ -330,8 +333,11 @@ TEST_F (SessionTest, SessionMovesToTheSavedCopyOnSaveAs)
   EXPECT_EQ (
     utils::Utf8String::from_qstring (future.result ()).to_path (), copy);
 
-  // The session applies the outcome on a later pass of the event loop
-  ASSERT_TRUE (title.wait (test_helpers::kFutureWaitTimeout));
+  // The session applies the outcome on a pass of the event loop
+  ASSERT_TRUE (
+    QTest::qWaitFor (
+      [&] { return title.size () == 1; },
+      QDeadlineTimer (test_helpers::kFutureWaitTimeout)));
   EXPECT_EQ (session->title (), QString ("Copy"));
   EXPECT_EQ (
     utils::Utf8String::from_qstring (session->project_directory ()).to_path (),
