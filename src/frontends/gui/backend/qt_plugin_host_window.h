@@ -36,12 +36,12 @@ public:
     return currentWindowSystem ();
   }
 
-  void  setSizeAndCenter (int width, int height) override;
-  void  setSize (int width, int height) override;
-  void  setResizable (bool resizable) override;
-  void  setVisible (bool shouldBeVisible) override;
-  WId   getEmbedWindowId () const override;
-  float contentScaleFactor () const override;
+  void     setSizeAndCenter (int width, int height) override;
+  void     setSize (int width, int height) override;
+  void     setResizable (bool resizable) override;
+  void     setVisible (bool shouldBeVisible) override;
+  quintptr getEmbedWindowId () const override;
+  float    contentScaleFactor () const override;
 
   std::optional<QSize> attachNativeView (quintptr native_view) override;
 

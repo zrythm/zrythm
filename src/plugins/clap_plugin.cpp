@@ -639,7 +639,7 @@ ClapPlugin::on_ui_visibility_changed ()
 }
 
 static clap_window
-make_clap_window (plugins::WindowSystem window_system, WId window)
+make_clap_window (plugins::WindowSystem window_system, quintptr window)
 {
   clap_window w{};
   switch (window_system)

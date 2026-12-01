@@ -13,7 +13,6 @@
 #include <QObject>
 #include <QSize>
 #include <QTimer>
-#include <QtGui/qwindowdefs.h>
 
 namespace zrythm::plugins
 {
@@ -150,7 +149,7 @@ public:
    *
    * To be used in natively hosted plugins.
    */
-  virtual WId getEmbedWindowId () const = 0;
+  virtual quintptr getEmbedWindowId () const = 0;
 
   /**
    * @brief Adopts a native view handle a plugin format received for

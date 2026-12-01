@@ -565,7 +565,7 @@ QtPluginHostWindow::setVisible (bool shouldBeVisible)
     }
 }
 
-WId
+quintptr
 QtPluginHostWindow::getEmbedWindowId () const
 {
   return pimpl_->content_->winId ();

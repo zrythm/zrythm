@@ -1831,10 +1831,10 @@ X11PluginHostWindow::refresh_scale_factor ()
   Q_EMIT contentScaleFactorChanged (new_scale);
 }
 
-WId
+quintptr
 X11PluginHostWindow::getEmbedWindowId () const
 {
-  return static_cast<WId> (pimpl_->embed_win_);
+  return static_cast<quintptr> (pimpl_->embed_win_);
 }
 
 float
@@ -1967,7 +1967,7 @@ void
 X11PluginHostWindow::refresh_scale_factor ()
 {
 }
-WId
+quintptr
 X11PluginHostWindow::getEmbedWindowId () const
 {
   return 0;

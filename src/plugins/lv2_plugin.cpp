@@ -5245,8 +5245,7 @@ Lv2Plugin::show_editor (bool force_float_window)
 
     if (ui.editor_window != nullptr)
       {
-        ui.parent_window_ =
-          static_cast<quintptr> (ui.editor_window->getEmbedWindowId ());
+        ui.parent_window_ = ui.editor_window->getEmbedWindowId ();
       }
     ui.resize_feature_ = LV2UI_Resize{
       .handle = pimpl_.get (), .ui_resize = &Lv2PluginImpl::ui_resize

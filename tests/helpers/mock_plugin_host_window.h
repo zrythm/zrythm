@@ -70,7 +70,7 @@ public:
   {
     ++state_->complete_native_embedding_calls;
   }
-  WId getEmbedWindowId () const override { return kEmbedWindowId; }
+  quintptr getEmbedWindowId () const override { return kEmbedWindowId; }
 
   float contentScaleFactor () const override
   {
@@ -92,7 +92,7 @@ public:
   }
 
   /** Dummy native window ID returned by getEmbedWindowId(). */
-  static constexpr WId kEmbedWindowId = 12345;
+  static constexpr quintptr kEmbedWindowId = 12345;
 
 private:
   std::shared_ptr<MockPluginHostWindowState> state_;
