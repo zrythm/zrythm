@@ -413,7 +413,7 @@ private:
     auto * watcher = new QFutureWatcher<QString> (&session_);
     QObject::connect (
       watcher, &QFutureWatcherBase::finished, watcher,
-      [this, watcher, future, ended = std::move (ended)] () mutable {
+      [this, watcher, future, on_ended = std::move (ended)] () mutable {
         --saves_in_flight_;
         watcher->deleteLater ();
         if (saves_in_flight_ == 0)
@@ -421,7 +421,7 @@ private:
             Q_EMIT session_.savingChanged ();
           }
         const auto outcome = utils::future_outcome (future);
-        ended (
+        on_ended (
           outcome,
           outcome.end == utils::FutureEnd::Succeeded
             ? future.result ()
