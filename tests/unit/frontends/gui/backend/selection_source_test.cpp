@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
+#include <ostream>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -34,6 +35,8 @@ namespace arrangement = structure::arrangement;
 using operations::ObjectRef;
 using operations::SelectionScope;
 
+} // namespace zrythm::frontends::gui
+
 namespace zrythm::operations
 {
 
@@ -45,6 +48,9 @@ PrintTo (const ObjectRef &ref, std::ostream * os)
 }
 
 } // namespace zrythm::operations
+
+namespace zrythm::frontends::gui
+{
 
 class SelectionSourceTest : public ::testing::Test
 {
