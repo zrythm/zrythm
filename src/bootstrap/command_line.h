@@ -11,6 +11,8 @@
 #include <QCommandLineParser>
 #include <QString>
 
+class QCoreApplication;
+
 /**
  * @addtogroup bootstrap
  *
@@ -27,10 +29,11 @@ namespace zrythm::bootstrap::command_line
 inline constexpr auto kQuitAfterStartupDelay = std::chrono::seconds{ 5 };
 
 /**
- * @brief Time that --quit-after-startup gives startup to finish.
+ * @brief Time that a host gives startup to finish.
  *
- * The host quits with EXIT_FAILURE when startup is not finished after
- * this time.
+ * A host that applies the limit quits with EXIT_FAILURE when startup
+ * is not finished after this time. Each host states when it applies
+ * the limit.
  */
 inline constexpr auto kStartupTimeLimit = std::chrono::seconds{ 60 };
 
@@ -98,6 +101,42 @@ add_options (QCommandLineParser &parser);
  */
 [[nodiscard]] std::expected<Request, QString>
 read (const QCommandLineParser &parser);
+
+/**
+ * @brief Reads the command line of @p app.
+ *
+ * Sets the application name, version and organization of @p app: the
+ * --version output and the location of the settings use them. Then
+ * adds the options, processes the arguments of @p app and reads them.
+ *
+ * @return What the command line asks for.
+ *
+ * --help and --version print to the standard output and end the
+ * process with EXIT_SUCCESS. A command line that read() refuses
+ * prints its message to the standard error and ends the process with
+ * EXIT_FAILURE.
+ */
+[[nodiscard]] Request
+parse (QCoreApplication &app);
+
+/**
+ * @brief Runs the installation check when the command line of the
+ * process holds --verify-installation.
+ *
+ * Prints the result of the check to the standard output or to the
+ * standard error.
+ *
+ * @param argc The number of the arguments of the process.
+ * @param argv The arguments of the process.
+ * @return The exit status of the process after the check ran, or no
+ * value when the option is not on the command line.
+ *
+ * The check needs no application object. Run it before the
+ * application object exists: the application object needs what the
+ * check verifies.
+ */
+[[nodiscard]] std::optional<int>
+run_installation_check (int argc, char ** argv);
 
 } // namespace zrythm::bootstrap::command_line
 

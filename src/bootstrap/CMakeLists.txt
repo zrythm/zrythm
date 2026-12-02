@@ -8,6 +8,7 @@ target_sources(zrythm_bootstrap_lib
     active_session_manager.cpp
     application_core.cpp
     command_line.cpp
+    juce_event_loop_bridge.cpp
     plugin_collections.cpp
     plugin_manager.cpp
     plugin_protocol_paths.cpp
@@ -21,6 +22,7 @@ target_sources(zrythm_bootstrap_lib
       app_scope.h
       application_core.h
       command_line.h
+      juce_event_loop_bridge.h
       plugin_collections.h
       plugin_manager.h
       plugin_protocol_paths.h

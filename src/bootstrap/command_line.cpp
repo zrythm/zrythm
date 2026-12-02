@@ -1,12 +1,18 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include "zrythm-config.h"
+
+#include <cstdlib>
+#include <iostream>
 #include <ranges>
 
 #include "bootstrap/command_line.h"
+#include "bootstrap/verify_installation.h"
 #include "structure/project/project_directory.h"
 #include "utils/utf8_string.h"
 
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QObject>
 #include <QStringList>
@@ -265,6 +271,56 @@ read (const QCommandLineParser &parser)
       return std::unexpected (*refusal);
     }
   return read_request (parser);
+}
+
+Request
+parse (QCoreApplication &app)
+{
+  app.setApplicationName (u"Zrythm"_s);
+  app.setApplicationVersion (QString::fromUtf8 (PACKAGE_VERSION));
+  app.setOrganizationName (u"Zrythm.org"_s);
+  app.setOrganizationDomain (u"zrythm.org"_s);
+
+  QCommandLineParser parser;
+  add_options (parser);
+  parser.process (app);
+  auto request = read (parser);
+  if (!request)
+    {
+      QCommandLineParser::showMessageAndExit (
+        QCommandLineParser::MessageType::Error,
+        app.applicationName () + ": " + request.error () + '\n', EXIT_FAILURE);
+    }
+  return std::move (*request);
+}
+
+std::optional<int>
+run_installation_check (int argc, char ** argv)
+{
+  QCommandLineParser verify_parser;
+  verify_parser.addOption (
+    { QStringLiteral ("verify-installation"),
+      QObject::tr ("Verify that the installation is complete, then exit") });
+  QStringList args;
+  for (const auto i : std::views::iota (0, argc))
+    {
+      args << QString::fromUtf8 (argv[i]);
+    }
+  verify_parser.parse (args);
+  if (!verify_parser.isSet (u"verify-installation"_s))
+    {
+      return std::nullopt;
+    }
+
+  const auto result = verify_installation ();
+  if (!result)
+    {
+      std::cerr
+        << "installation check failed: " << result.error ().view () << std::endl;
+      return EXIT_FAILURE;
+    }
+  std::cout << "installation OK" << std::endl;
+  return EXIT_SUCCESS;
 }
 
 } // namespace zrythm::bootstrap::command_line

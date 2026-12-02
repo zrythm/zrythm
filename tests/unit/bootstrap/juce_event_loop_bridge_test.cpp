@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include "frontends/gui/backend/juce_event_loop_bridge.h"
+#include "bootstrap/juce_event_loop_bridge.h"
 
 #ifdef __linux__
 
@@ -30,8 +30,8 @@ TEST (JuceEventLoopBridgeTest, DispatchesRegisteredFdCallbacks)
 {
   zrythm::test_helpers::ScopedQCoreApplication app;
 
-  juce::ScopedJuceInitialiser_GUI                      juce_initializer;
-  zrythm::frontends::gui::backend::JuceEventLoopBridge bridge;
+  juce::ScopedJuceInitialiser_GUI        juce_initializer;
+  zrythm::bootstrap::JuceEventLoopBridge bridge;
 
   int fds[2];
   ASSERT_EQ (::socketpair (AF_LOCAL, SOCK_STREAM, 0, fds), 0);
@@ -57,8 +57,8 @@ TEST (JuceEventLoopBridgeTest, DispatchesDescriptorRegisteredFromAnotherThread)
 {
   zrythm::test_helpers::ScopedQCoreApplication app;
 
-  juce::ScopedJuceInitialiser_GUI                      juce_initializer;
-  zrythm::frontends::gui::backend::JuceEventLoopBridge bridge;
+  juce::ScopedJuceInitialiser_GUI        juce_initializer;
+  zrythm::bootstrap::JuceEventLoopBridge bridge;
 
   int fds[2];
   ASSERT_EQ (::socketpair (AF_LOCAL, SOCK_STREAM, 0, fds), 0);
@@ -100,8 +100,8 @@ TEST (
 {
   zrythm::test_helpers::ScopedQCoreApplication app;
 
-  juce::ScopedJuceInitialiser_GUI                      juce_initializer;
-  zrythm::frontends::gui::backend::JuceEventLoopBridge bridge;
+  juce::ScopedJuceInitialiser_GUI        juce_initializer;
+  zrythm::bootstrap::JuceEventLoopBridge bridge;
 
   int fds[2];
   ASSERT_EQ (::socketpair (AF_LOCAL, SOCK_STREAM, 0, fds), 0);

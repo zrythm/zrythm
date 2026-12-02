@@ -3,9 +3,7 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <stdexcept>
 
-#include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QStringList>
@@ -29,16 +27,7 @@ write_script (
   const QString        &name,
   const QString        &source)
 {
-  const auto path = launcher.make_file (name);
-  QFile      file (path);
-  if (
-    !file.open (QIODevice::WriteOnly | QIODevice::Truncate)
-    || file.write (source.toUtf8 ()) < 0)
-    {
-      throw std::runtime_error (
-        "Cannot write a script file for the end-to-end tests");
-    }
-  return path;
+  return launcher.write_file (name, source);
 }
 
 /**

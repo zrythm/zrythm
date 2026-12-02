@@ -7,7 +7,13 @@
 
 #include <QtGlobal>
 
-namespace zrythm::frontends::gui::backend
+/**
+ * @addtogroup bootstrap
+ *
+ * @{
+ */
+
+namespace zrythm::bootstrap
 {
 
 /**
@@ -41,4 +47,8 @@ private:
   std::unique_ptr<Impl> pimpl_;
 };
 
-} // namespace zrythm::frontends::gui::backend
+} // namespace zrythm::bootstrap
+
+/**
+ * @}
+ */

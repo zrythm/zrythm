@@ -1,12 +1,18 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
+#include "zrythm-config.h"
+
+#include <cstdlib>
 
 #include "bootstrap/command_line.h"
 #include "utils/utf8_string.h"
 
 #include <QCommandLineParser>
+#include <QCoreApplication>
 #include <QDir>
 #include <QStringList>
+
+#include "helpers/scoped_qcoreapplication.h"
 
 #include <gtest/gtest.h>
 
@@ -273,6 +279,52 @@ TEST (CommandLineTest, ReadsTheScriptAndTheFlags)
   EXPECT_EQ (*request.user_data_dir, in_working_directory (u"data"_s));
   EXPECT_TRUE (request.dummy_engine);
   EXPECT_TRUE (request.quit_after_startup);
+}
+
+// parse() sets the identity that the --version output and the settings
+// use, and reads the arguments of the application
+TEST (CommandLineTest, ParseSetsTheIdentityAndReadsTheArguments)
+{
+  int                                  argc = 3;
+  char                                 arg0[] = "zrythm";
+  char                                 arg1[] = "--project";
+  char                                 arg2[] = "songs/song.zpj";
+  char *                               argv[] = { arg0, arg1, arg2, nullptr };
+  test_helpers::ScopedQCoreApplication app (argc, argv);
+
+  const auto request = parse (*QCoreApplication::instance ());
+
+  EXPECT_EQ (QCoreApplication::applicationName (), u"Zrythm"_s);
+  EXPECT_EQ (
+    QCoreApplication::applicationVersion (),
+    QString::fromUtf8 (PACKAGE_VERSION));
+  EXPECT_EQ (QCoreApplication::organizationName (), u"Zrythm.org"_s);
+  EXPECT_EQ (QCoreApplication::organizationDomain (), u"zrythm.org"_s);
+  ASSERT_TRUE (request.project_to_open.has_value ());
+  EXPECT_EQ (*request.project_to_open, in_working_directory (u"songs"_s));
+}
+
+// Without --verify-installation, run_installation_check() runs no
+// check
+TEST (CommandLineTest, InstallationCheckRunsNothingWithoutTheOption)
+{
+  int    argc = 1;
+  char   arg0[] = "zrythm";
+  char * argv[] = { arg0, nullptr };
+
+  EXPECT_EQ (run_installation_check (argc, argv), std::nullopt);
+}
+
+// With --verify-installation, run_installation_check() passes in a
+// complete build tree
+TEST (CommandLineTest, InstallationCheckPassesInACompleteBuildTree)
+{
+  int    argc = 2;
+  char   arg0[] = "zrythm";
+  char   arg1[] = "--verify-installation";
+  char * argv[] = { arg0, arg1, nullptr };
+
+  EXPECT_EQ (run_installation_check (argc, argv), EXIT_SUCCESS);
 }
 
 } // namespace zrythm::bootstrap::command_line

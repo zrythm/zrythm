@@ -2,16 +2,14 @@
 // <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include <iostream>
-#include <ranges>
+#include <cstdlib>
 
-#include "bootstrap/verify_installation.h"
+#include "bootstrap/command_line.h"
 #include "frontends/gui/backend/xdg_desktop_portal.h"
 #include "frontends/gui/backend/zrythm_application.h"
 #include "utils/logger.h"
 
-#include <QCommandLineParser>
-#include <QStringList>
+#include <QtGlobal>
 
 /**
  * Application entry point.
@@ -38,28 +36,11 @@ main (int argc, char ** argv)
 
   // handled before constructing the application: the checks verify data
   // the application constructor itself requires
-  QCommandLineParser verify_parser;
-  verify_parser.addOption (
-    { QStringLiteral ("verify-installation"),
-      QStringLiteral ("Verify that the installation is complete, then exit") });
-  QStringList args;
-  for (const auto i : std::views::iota (0, argc))
+  if (
+    const auto exit_status =
+      zrythm::bootstrap::command_line::run_installation_check (argc, argv))
     {
-      args << QString::fromUtf8 (argv[i]);
-    }
-  verify_parser.parse (args);
-  if (verify_parser.isSet ("verify-installation"))
-    {
-      const auto result = zrythm::bootstrap::verify_installation ();
-      if (!result)
-        {
-          std::cerr
-            << "installation check failed: " << result.error ().view ()
-            << std::endl;
-          return EXIT_FAILURE;
-        }
-      std::cout << "installation OK" << std::endl;
-      return EXIT_SUCCESS;
+      return *exit_status;
     }
 
   try

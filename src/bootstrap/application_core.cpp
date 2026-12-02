@@ -9,16 +9,20 @@
 
 #include "bootstrap/app_scope.h"
 #include "bootstrap/application_core.h"
+#include "bootstrap/juce_event_loop_bridge.h"
 #include "bootstrap/plugin_manager.h"
 #include "bootstrap/plugin_protocol_paths.h"
+#include "bootstrap/verify_installation.h"
 #include "dsp/metronome.h"
 #include "dsp/parameter.h"
 #include "frontends/scripting/script_service.h"
 #include "utils/app_settings.h"
 #include "utils/directory_manager.h"
 #include "utils/exceptions.h"
+#include "utils/expandable_tick_range.h"
 #include "utils/logger.h"
 #include "utils/qt.h"
+#include "utils/thread_safe_fftw.h"
 #include "utils/user_directories.h"
 #include "utils/utf8_string.h"
 
@@ -78,6 +82,12 @@ public:
   std::unique_ptr<juce::ScopedJuceInitialiser_GUI>
     juce_message_handler_initializer_;
 
+  /**
+   * Dispatches the JUCE events inside the event loop of the host. It
+   * dies before the JUCE message thread, as the bridge requires.
+   */
+  std::unique_ptr<JuceEventLoopBridge> juce_event_loop_bridge_;
+
   /** Directories of the settings, data and caches of this run. */
   utils::UserDirectories user_dirs_;
 
@@ -98,6 +108,17 @@ ApplicationCore::ApplicationCore (
   QObject *                                   parent)
     : QObject (parent), impl_ (std::make_unique<Impl> ())
 {
+  if (const auto verification = verify_installation (); !verification)
+    {
+      throw utils::ZrythmException (verification.error ().view ());
+    }
+
+  // Makes the FFTW planner thread safe (https://github.com/FFTW/fftw3/issues/16)
+  ThreadSafeFFTW ();
+
+  // Lets queued connections carry an ExpandableTickRange
+  qRegisterMetaType<utils::ExpandableTickRange> ();
+
   if (request.user_data_dir)
     {
       auto user_dirs =
@@ -150,6 +171,7 @@ ApplicationCore::ApplicationCore (
   // Initialize JUCE
   impl_->juce_message_handler_initializer_ =
     std::make_unique<juce::ScopedJuceInitialiser_GUI> ();
+  impl_->juce_event_loop_bridge_ = std::make_unique<JuceEventLoopBridge> ();
 
   impl_->script_service_ =
     std::make_unique<frontends::scripting::ScriptService> ();

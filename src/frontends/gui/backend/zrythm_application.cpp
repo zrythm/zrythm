@@ -14,7 +14,6 @@
 
 #include "bootstrap/application_core.h"
 #include "bootstrap/command_line.h"
-#include "bootstrap/verify_installation.h"
 #include "dsp/dummy_hardware_audio_interface.h"
 #include "dsp/juce_hardware_audio_interface.h"
 #include "frontends/gui/backend/offscreen_qml_scene.h"
@@ -27,12 +26,10 @@
 #include "utils/exceptions.h"
 #include "utils/format_juce.h"
 #include "utils/qt.h"
-#include "utils/thread_safe_fftw.h"
 #include "utils/tracy.h"
 #include "utils/utf8_string.h"
 #include "utils/version.h"
 
-#include <QCommandLineParser>
 #include <QEvent>
 #include <QFileOpenEvent>
 #include <QFontDatabase>
@@ -54,7 +51,6 @@
 
 // FIXME: temporarily disabled - engine-process not currently used
 // #include "engine-process/ipc_message.h"
-#include "frontends/gui/backend/juce_event_loop_bridge.h"
 
 #include "zrythm_application.h"
 #include <backward.hpp>
@@ -105,9 +101,6 @@ public:
   utils::QObjectUniquePtr<ChordPresetManager> chord_preset_manager_;
 
   utils::QObjectUniquePtr<QProcess> engine_process_;
-
-  std::unique_ptr<frontends::gui::backend::JuceEventLoopBridge>
-    juce_event_loop_bridge_;
 
   utils::QObjectUniquePtr<QQmlApplicationEngine> qml_engine_;
 
@@ -202,19 +195,13 @@ ZrythmApplication::ZrythmApplication (int &argc, char ** argv)
 void
 ZrythmApplication::initialize ()
 {
-  if (const auto verification = bootstrap::verify_installation (); !verification)
-    {
-      throw utils::ZrythmException (verification.error ().view ());
-    }
-
   // install signal handlers
   impl_->signal_handling_ = utils::Backtrace::init_signal_handlers ();
 
-  /* app info */
-  setApplicationName (u"Zrythm"_s);
-  setApplicationVersion (QString::fromUtf8 (PACKAGE_VERSION));
-  setOrganizationName (u"Zrythm.org"_s);
-  setOrganizationDomain (u"zrythm.org"_s);
+  // Parsed before anything below is created: --help, --version and an
+  // invalid command line exit here
+  const auto request = bootstrap::command_line::parse (*this);
+
   setApplicationDisplayName (u"Zrythm"_s);
 
   // Baked PNG sizes serve the sizes title bars and task bars request; the
@@ -230,32 +217,13 @@ ZrythmApplication::initialize ()
     QStringLiteral (":/qt/qml/Zrythm/icons/zrythm-dark/zrythm.svg"));
   setWindowIcon (app_icon);
 
-  // # https://github.com/FFTW/fftw3/issues/16
-  ThreadSafeFFTW ();
-
-  // Register meta-types
-  qRegisterMetaType<utils::ExpandableTickRange> ();
-
-  // Parsed before anything below is created: --help, --version and an
-  // invalid command line exit here
-  QCommandLineParser cmd_line_parser;
-  bootstrap::command_line::add_options (cmd_line_parser);
-  cmd_line_parser.process (*this);
-  const auto request = bootstrap::command_line::read (cmd_line_parser);
-  if (!request)
-    {
-      QCommandLineParser::showMessageAndExit (
-        QCommandLineParser::MessageType::Error,
-        applicationName () + ": " + request.error () + '\n', EXIT_FAILURE);
-    }
-
   zrythm::utils::start_tracy ();
   zrythm::utils::set_thread_name ("Main");
 
   ZoneScopedN ("App initialization");
 
   impl_->application_core_ = std::make_unique<bootstrap::ApplicationCore> (
-    *request,
+    request,
     [this] () -> engine::ControlRoom::RealtimeTracks {
       if (!impl_->project_manager_)
         {
@@ -269,15 +237,10 @@ ZrythmApplication::initialize ()
       return project_session->project ()->tracks_rt_;
     },
     nullptr);
-  apply_command_line (*request);
+  apply_command_line (request);
 
   impl_->chord_preset_manager_ =
     utils::make_qobject_unique<ChordPresetManager> (this);
-
-  // Dispatch JUCE events (JUCE messages and X11 events for JUCE-created
-  // windows) inside Qt's event loop (no-op outside GNU/Linux)
-  impl_->juce_event_loop_bridge_ =
-    std::make_unique<frontends::gui::backend::JuceEventLoopBridge> ();
 
   impl_->notification_center_ =
     utils::make_qobject_unique<NotificationCenter> (this);

@@ -1,14 +1,17 @@
 # SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-# Path of the application the tests start. A CI job can set this to a
-# packaged application.
+# Paths of the applications the tests start. A CI job can set these to
+# packaged applications.
 set(ZRYTHM_E2E_APP_PATH "$<TARGET_FILE:zrythm>" CACHE STRING
   "Application started by the end-to-end tests")
+set(ZRYTHM_E2E_HEADLESS_APP_PATH "$<TARGET_FILE:zrythm-headless>" CACHE STRING
+  "Headless application started by the end-to-end tests")
 
 add_executable(zrythm_e2e_tests
   e2e_test_main.cpp
   command_line_test.cpp
+  headless_test.cpp
   launcher_test.cpp
   startup_test.cpp
   new_project_test.cpp
@@ -35,6 +38,7 @@ target_link_libraries(zrythm_e2e_tests PRIVATE
 target_compile_definitions(zrythm_e2e_tests PRIVATE
   ZRYTHM_E2E_APP_PATH="${ZRYTHM_E2E_APP_PATH}"
   ZRYTHM_E2E_APP_VERSION="${PACKAGE_VERSION}"
+  ZRYTHM_E2E_HEADLESS_APP_PATH="${ZRYTHM_E2E_HEADLESS_APP_PATH}"
 )
 if(WIN32)
   # The build tree holds only the Windows platform plugin; the tests give
@@ -44,7 +48,7 @@ if(WIN32)
   )
 endif()
 
-add_dependencies(zrythm_e2e_tests zrythm)
+add_dependencies(zrythm_e2e_tests zrythm zrythm-headless)
 
 # Every test starts the application, so the tests take longer than unit
 # tests and must not run at the same time

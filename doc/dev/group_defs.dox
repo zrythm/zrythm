@@ -42,6 +42,11 @@
  */
 
 /**
+ * @defgroup headless Headless Host
+ * @brief The host that runs a project without a user interface.
+ */
+
+/**
  * @defgroup lv2 LV2
  * @brief LV2 plugin related code.
  */

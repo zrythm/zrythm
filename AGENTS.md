@@ -16,6 +16,9 @@ This document provides essential coding guidelines for AI agents working with th
 cmake --build conanbuild/Debug --config Debug
 
 # Binary location: conanbuild/Debug/products/bin/zrythm
+# The host without a display is zrythm-headless in the same directory. It
+# takes the project options of the GUI and needs one of them, and it quits
+# by --quit-after-startup, at the end of --script, or through app.quit
 ```
 
 ### Testing
@@ -143,7 +146,7 @@ Zrythm is a highly automated and intuitive digital audio workstation (DAW) writt
 zrythm/
 ├── src/                 # Main source code
 │   ├── main.cpp        # Application entry point
-│   ├── frontends/      # Frontends (gui/ holds the Qt/QML user interface; backend/gtk_widgets and backend/legacy_actions are legacy unused code kept for reference)
+│   ├── frontends/      # Frontends (gui/ holds the Qt/QML user interface; headless/ holds the host without a display; backend/gtk_widgets and backend/legacy_actions are legacy unused code kept for reference)
 │   ├── dsp/            # Digital signal processing
 │   ├── engine/         # Core audio engine
 │   ├── plugins/        # Audio plugin hosting-related code

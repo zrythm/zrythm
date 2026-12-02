@@ -23,6 +23,7 @@ target_sources(zrythm_dsp_lib
     cv_port.cpp
     ditherer.cpp
     dummy_hardware_audio_interface.cpp
+    dummy_hardware_midi_interface.cpp
     engine.cpp
     fader.cpp
     file_audio_source.cpp
@@ -98,6 +99,7 @@ target_sources(zrythm_dsp_lib
       ditherer.h
       dsp.h
       dummy_hardware_audio_interface.h
+      dummy_hardware_midi_interface.h
       engine.h
       fader.h
       file_audio_source.h

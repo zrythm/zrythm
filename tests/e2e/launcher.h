@@ -6,7 +6,8 @@
 
 /**
  * @file
- * Starts the application as a subprocess and reports how the run ended.
+ * Starts an application, with or without a display, as a subprocess and
+ * reports how the run ended.
  *
  * Every run gets a private user data directory, a private home directory
  * and a private working directory below one temporary tree, so a run does
@@ -204,6 +205,7 @@ public:
   /**
    * @brief Starts the application.
    *
+   * @param program The executable of the application.
    * @param environment The environment of the run.
    * @param working_directory The directory the application starts in.
    * @param standard_output_file The file the standard output goes to.
@@ -212,6 +214,7 @@ public:
    * name.
    */
   RunningApplication (
+    const QString             &program,
     const QProcessEnvironment &environment,
     const QString             &working_directory,
     const QString             &standard_output_file,
@@ -275,7 +278,19 @@ private:
 class ZrythmLauncher
 {
 public:
-  ZrythmLauncher ();
+  /** The executable a run starts. */
+  enum class Host
+  {
+    /** The application with the user interface. */
+    Gui,
+    /** The host without a display. */
+    Headless,
+  };
+
+  /**
+   * @brief Starts the application of @p host.
+   */
+  explicit ZrythmLauncher (Host host = Host::Gui);
   ZrythmLauncher (const ZrythmLauncher &) = delete;
   ZrythmLauncher &operator= (const ZrythmLauncher &) = delete;
 
@@ -318,6 +333,15 @@ public:
 
   /** Creates an empty file below the temporary tree. */
   [[nodiscard]] QString make_file (const QString &name) const;
+
+  /**
+   * @brief Creates the file @p name below the temporary tree with
+   * the UTF-8 encoding of @p contents.
+   *
+   * @return The absolute path of the file.
+   */
+  [[nodiscard]] QString
+  write_file (const QString &name, const QString &contents) const;
 
   /** Returns the private directory of the settings, data and caches. */
   [[nodiscard]] QString user_data_dir () const;
@@ -368,6 +392,7 @@ public:
   [[nodiscard]] static QStringList
   tree_entries (const QString &directory, const TreeEntryFilter &ignore = {});
 
+  Host          host_;
   QTemporaryDir temp_dir_;
   QString       user_data_dir_;
   QString       home_dir_;
@@ -376,8 +401,9 @@ public:
   mutable std::atomic<int> run_count_{ 0 };
 };
 
-inline ZrythmLauncher::ZrythmLauncher ()
-    : temp_dir_ (QDir::tempPath () + QStringLiteral ("/zrythm-e2e-XXXXXX"))
+inline ZrythmLauncher::ZrythmLauncher (Host host)
+    : host_ (host),
+      temp_dir_ (QDir::tempPath () + QStringLiteral ("/zrythm-e2e-XXXXXX"))
 {
   if (!temp_dir_.isValid ())
     {
@@ -414,6 +440,7 @@ inline ZrythmLauncher::ZrythmLauncher ()
 }
 
 inline RunningApplication::RunningApplication (
+  const QString             &program,
   const QProcessEnvironment &environment,
   const QString             &working_directory,
   const QString             &standard_output_file,
@@ -427,7 +454,7 @@ inline RunningApplication::RunningApplication (
   process_->setStandardErrorFile (standard_error_file);
   process_->setProcessEnvironment (environment);
   process_->setWorkingDirectory (working_directory);
-  process_->start (QString::fromUtf8 (ZRYTHM_E2E_APP_PATH), arguments);
+  process_->start (program, arguments);
   result_.started = process_->waitForStarted ();
   standard_output_file_.setFileName (standard_output_file);
   standard_error_file_.setFileName (standard_error_file);
@@ -531,9 +558,11 @@ ZrythmLauncher::start (QStringList arguments, RunOptions options) const
 
   auto run_environment = environment ();
   run_environment.insert (options.environment);
+  const auto program = QString::fromUtf8 (
+    host_ == Host::Gui ? ZRYTHM_E2E_APP_PATH : ZRYTHM_E2E_HEADLESS_APP_PATH);
   const auto run_number = run_count_++;
   return RunningApplication (
-    run_environment, working_dir_,
+    program, run_environment, working_dir_,
     temp_dir_.filePath (
       QStringLiteral ("run-%1-standard-output.log").arg (run_number)),
     temp_dir_.filePath (
@@ -583,6 +612,21 @@ ZrythmLauncher::make_file (const QString &name) const
     {
       throw std::runtime_error (
         "Cannot create a file in the temporary tree of the end-to-end tests");
+    }
+  return path;
+}
+
+inline QString
+ZrythmLauncher::write_file (const QString &name, const QString &contents) const
+{
+  const auto path = make_file (name);
+  QFile      file (path);
+  if (
+    !file.open (QIODevice::WriteOnly | QIODevice::Truncate)
+    || file.write (contents.toUtf8 ()) < 0)
+    {
+      throw std::runtime_error (
+        "Cannot write a file in the temporary tree of the end-to-end tests");
     }
   return path;
 }

@@ -56,6 +56,7 @@ qt_add_qml_module(zrythm_frontends_gui_lib
 set_target_properties(zrythm_frontends_gui_libplugin PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
 
 add_subdirectory(frontends/gui)
+add_subdirectory(frontends/headless)
 
 target_sources(zrythm_frontends_gui_lib PRIVATE globals.cpp)
 if(MSVC)
@@ -138,6 +139,7 @@ install(
   TARGETS
     zrythm
     plugin-scanner
+    zrythm-headless
   RUNTIME
     COMPONENT Runtime
     # put helper executables inside the main zrythm app bundle on MacOS
@@ -156,7 +158,7 @@ install(
 )
 
 if(MSVC)
-  set(_targets_to_install_pdb_for zrythm plugin-scanner)
+  set(_targets_to_install_pdb_for zrythm plugin-scanner zrythm-headless)
   foreach(_target ${_targets_to_install_pdb_for})
     install(
       FILES $<TARGET_PDB_FILE:${_target}>

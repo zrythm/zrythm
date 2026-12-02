@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include "frontends/gui/backend/juce_event_loop_bridge.h"
+#include "bootstrap/juce_event_loop_bridge.h"
 
 #ifdef __linux__
 
@@ -17,7 +17,7 @@
 
 #endif
 
-namespace zrythm::frontends::gui::backend
+namespace zrythm::bootstrap
 {
 
 #ifdef __linux__
@@ -92,4 +92,4 @@ JuceEventLoopBridge::JuceEventLoopBridge () : pimpl_ (std::make_unique<Impl> ())
 
 JuceEventLoopBridge::~JuceEventLoopBridge () = default;
 
-} // namespace zrythm::frontends::gui::backend
+} // namespace zrythm::bootstrap
