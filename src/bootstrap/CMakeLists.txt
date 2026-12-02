@@ -5,6 +5,7 @@ qt_add_library(zrythm_bootstrap_lib STATIC)
 
 target_sources(zrythm_bootstrap_lib
   PRIVATE
+    active_session_manager.cpp
     application_core.cpp
     command_line.cpp
     plugin_collections.cpp
@@ -16,6 +17,7 @@ target_sources(zrythm_bootstrap_lib
     FILE_SET HEADERS
     BASE_DIRS ".."
     FILES
+      active_session_manager.h
       app_scope.h
       application_core.h
       command_line.h

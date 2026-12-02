@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 add_executable(zrythm_bootstrap_unit_tests
+  active_session_manager_test.cpp
   command_line_test.cpp
   session_test.cpp
 )

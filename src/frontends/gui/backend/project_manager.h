@@ -6,12 +6,12 @@
 #include <filesystem>
 #include <functional>
 
+#include "bootstrap/active_session_manager.h"
 #include "controllers/clipboard.h"
 #include "frontends/gui/backend/project_session.h"
 #include "frontends/gui/backend/recent_projects_model.h"
 #include "frontends/gui/qquick/qfuture_qml_wrapper.h"
 
-#include <QFutureWatcher>
 #include <QtQmlIntegration/qqmlintegration.h>
 
 // DEPRECATED - do not use in new code
@@ -20,14 +20,14 @@
      ->activeSession () \
      ->project ())
 
-namespace zrythm::structure::project
-{
-class Project;
-}
-
 namespace zrythm::frontends::gui
 {
 
+/**
+ * @brief Opens and creates the projects of the GUI through a
+ * bootstrap::ActiveSessionManager, and exposes the active session, the
+ * templates and the recent projects to QML.
+ */
 class ProjectManager : public QObject
 {
   Q_OBJECT
@@ -67,8 +67,6 @@ public:
 
   using Template = std::filesystem::path;
   using TemplateList = std::vector<Template>;
-  using ProjectLoadResult =
-    std::variant<utils::QObjectUniquePtr<ProjectSession>, QString>;
 
   static ProjectManager * get_instance ();
 
@@ -207,18 +205,9 @@ Q_SIGNALS:
 
 private:
   /**
-   * @brief Collects the plugins of @p project whose instantiation
-   * failed and emits @ref pluginsFailedToLoad for them, if any.
-   */
-  void report_plugins_failed_to_load (structure::project::Project &project);
-
-  /**
    * Initializes the array of project templates.
    */
   void init_templates ();
-
-  /** Reports a stage of a project load or creation. */
-  using StageReporter = std::function<void (int value, const QString &text)>;
 
   /**
    * @brief Creates a session whose project lives in @p project_dir.
@@ -231,44 +220,6 @@ private:
   make_session (const std::filesystem::path &project_dir);
 
   /**
-   * @brief Makes @p session, which lives in @p project_dir, the active
-   * session.
-   *
-   * The session is prepared like a loaded project: the generic plugin
-   * UIs are attached, the audio graph is rebuilt and the engine is
-   * started before the session becomes active and projectLoaded is
-   * emitted.
-   *
-   * @param report_stage Reports the graph and engine stages when given.
-   * @return True when @p session became active. False when a project
-   * became active in the meantime: projectLoadingFailed is emitted and
-   * @p session is destroyed.
-   *
-   * A step of the preparation that throws destroys @p session before
-   * the exception propagates.
-   *
-   * Main thread only.
-   */
-  bool adopt_session (
-    utils::QObjectUniquePtr<ProjectSession> session,
-    const std::filesystem::path            &project_dir,
-    const StageReporter                    &report_stage);
-
-  /**
-   * @brief Creates a session with a blank project.
-   *
-   * Must be called from another thread than the main thread: the
-   * session is built on the main thread.
-   *
-   * @param project_dir Directory of the project to create.
-   * @param name The name/title of the project.
-   * @throw ZrythmException if an error occurred.
-   */
-  utils::QObjectUniquePtr<ProjectSession> create_default (
-    const std::filesystem::path &project_dir,
-    const utils::Utf8String     &name);
-
-  /**
    * @brief Creates a toplevel window for the given plugin
    *
    * This method can be used as a PluginHostWindowFactory.
@@ -279,26 +230,6 @@ private:
   std::unique_ptr<plugins::PluginHostWindow>
   create_window_for_plugin (plugins::Plugin &plugin) const;
 
-  /**
-   * @brief Whether a project load or creation is in progress.
-   *
-   * A request for a load or a creation is refused while one is in
-   * progress.
-   */
-  bool is_project_operation_in_progress () const
-  {
-    return !load_future_.isFinished () || !creation_future_.isFinished ();
-  }
-
-private:
-  /**
-   * @brief Emits projectWorkEnded() when no project work is in
-   * progress.
-   *
-   * Runs after a project creation, a project load or a save ended.
-   */
-  void report_project_work_may_have_ended ();
-
   utils::AppSettings &app_settings_;
 
   /** Project template directories. */
@@ -308,47 +239,15 @@ private:
 
   /** Application-wide object clipboard shared by all project sessions.
    *
-   * Must stay declared before any session member: members die in reverse
-   * declaration order, so sessions (whose operators hold a reference to
-   * the clipboard) are destroyed before the clipboard itself. */
+   * Must stay declared before the active session manager: members die
+   * in reverse declaration order, so its sessions (whose operators
+   * hold a reference to the clipboard) are destroyed before the
+   * clipboard itself. */
   utils::QObjectUniquePtr<controllers::Clipboard> clipboard_;
 
-  /**
-   * @brief Currently active project session.
-   */
-  utils::QObjectUniquePtr<ProjectSession> active_session_;
-
-  /**
-   * @brief Future watcher for when a project is loaded (or fails to load).
-   *
-   * This is used to notify the UI when the project is loaded.
-   */
-  QFutureWatcher<ProjectLoadResult> project_watcher_;
-
-  /**
-   * @brief Future of the project load currently in progress, if any.
-   *
-   * A load request is refused while this future is running.
-   */
-  QFuture<QString> load_future_;
-
-  /**
-   * @brief Future of the project creation currently in progress, if any.
-   *
-   * A load and a creation request are refused while this future or
-   * @ref load_future_ is in progress.
-   */
-  QFuture<void> creation_future_;
-
-  /**
-   * @brief Report the end of the creation and the load in progress.
-   *
-   * The last step of a future chain cannot see its own future as
-   * finished, so the end of the chain is read from the finished() of
-   * a watcher.
-   */
-  QFutureWatcher<void>    creation_watcher_;
-  QFutureWatcher<QString> load_watcher_;
+  /** Opens and creates the projects, and owns the active session. */
+  utils::QObjectUniquePtr<bootstrap::ActiveSessionManager>
+    active_session_manager_;
 };
 
 } /// namespace zrythm::frontends::gui
