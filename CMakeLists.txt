@@ -1399,7 +1399,7 @@ elseif(APPLE)
 else()
   # Distinguish x86_64 and aarch64 AppImages
   set(CPACK_SYSTEM_NAME "Linux-${CMAKE_SYSTEM_PROCESSOR}")
-  set(CPACK_PACKAGE_ICON "org.zrythm.Zrythm.svg")
+  set(CPACK_PACKAGE_ICON "org.zrythm.Zrythm.png")
 endif()
 
 # -- Generator-specific options --

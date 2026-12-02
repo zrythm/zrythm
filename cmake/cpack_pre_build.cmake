@@ -11,6 +11,12 @@ if(CPACK_GENERATOR STREQUAL "AppImage")
   file(REMOVE_RECURSE "${CPACK_TEMPORARY_DIRECTORY}/share/fish")
   file(WRITE "${CPACK_TEMPORARY_DIRECTORY}/AppRun"
     "#!/usr/bin/env bash\nset -e\nthis_dir=\"$(readlink -f \"$(dirname \"$0\")\")\"\nexec \"$this_dir/bin/zrythm\" \"$@\"\n")
+  # appimagetool requires the execute permission for every user of a
+  # program in the AppDir
+  file(CHMOD "${CPACK_TEMPORARY_DIRECTORY}/AppRun" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE
+    GROUP_READ GROUP_EXECUTE
+    WORLD_READ WORLD_EXECUTE)
 
   # Debug AppImages: strip DWARF from bundled third-party libraries to keep
   # the image under GitLab's artifact size cap. `bin/zrythm` is left untouched.

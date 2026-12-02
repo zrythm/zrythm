@@ -112,15 +112,6 @@ foreach(dir ${icon_dirs})
   endforeach()
 endforeach()
 
-if(OS_GNU)
-  # Install app icon
-  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/zrythm-dark/scalable/apps/zrythm.svg"
-    RENAME "org.zrythm.Zrythm.svg"
-    DESTINATION "share/icons/hicolor/scalable/apps"
-    COMPONENT Runtime
-  )
-endif()
-
 # font files
 set(font_filepaths
   ${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/NotoSans/NotoSans-VariableFont_wdth_wght.ttf
@@ -490,6 +481,20 @@ qt_add_resources(zrythm_frontends_gui_qml_lib "rendered_window_icons"
   PREFIX "/qt/qml/Zrythm"
   FILES ${_rendered_icon_files}
 )
+
+if(OS_GNU)
+  # Install the app icon as scalable artwork and as a 256 pixel raster
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/zrythm-dark/scalable/apps/zrythm.svg"
+    RENAME "org.zrythm.Zrythm.svg"
+    DESTINATION "share/icons/hicolor/scalable/apps"
+    COMPONENT Runtime
+  )
+  install(FILES "${_rendered_icon_dir}/zrythm-256.png"
+    RENAME "org.zrythm.Zrythm.png"
+    DESTINATION "share/icons/hicolor/256x256/apps"
+    COMPONENT Runtime
+  )
+endif()
 
 target_link_libraries(zrythm_frontends_gui_qml_lib
   PUBLIC
