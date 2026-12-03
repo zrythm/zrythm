@@ -4,10 +4,19 @@
 #pragma once
 
 #include <atomic>
+#include <optional>
+#include <span>
+#include <utility>
+#include <vector>
 
 #include "dsp/graph_node.h"
+#include "dsp/midi_event.h"
 #include "dsp/midi_event_buffer.h"
+#include "dsp/tempo_map.h"
+#include "structure/arrangement/audio_clip.h"
+#include "structure/arrangement/midi_clip.h"
 #include "structure/tracks/track_fwd.h"
+#include "utils/units.h"
 
 #include <farbot/RealtimeObject.hpp>
 #include <juce_audio_basics/juce_audio_basics.h>

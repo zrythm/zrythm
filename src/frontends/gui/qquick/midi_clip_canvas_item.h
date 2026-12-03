@@ -6,14 +6,10 @@
 #include <vector>
 
 #include "frontends/gui/qquick/clip_canvas_item_base.h"
+#include "structure/arrangement/midi_clip.h"
 
 #include <QColor>
 #include <QPointer>
-
-namespace zrythm::structure::arrangement
-{
-class MidiClip;
-}
 
 namespace zrythm::frontends::gui::qquick
 {

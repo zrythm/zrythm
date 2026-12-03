@@ -84,8 +84,10 @@ target_sources(zrythm_arrangement_lib
 # TODO: some issues with UuidIdentifiableObject-related usage
 # set_target_properties(zrythm_arrangement_lib PROPERTIES
   # UNITY_BUILD ${ZRYTHM_UNITY_BUILD}
-  # VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
 # )
+set_target_properties(zrythm_arrangement_lib PROPERTIES
+  VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
+)
 
 target_precompile_headers(zrythm_arrangement_lib PUBLIC
   $<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/arranger_object_factory.h>

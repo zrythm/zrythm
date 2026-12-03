@@ -13,17 +13,22 @@ target_link_libraries(zrythm_structure_scenes_lib
 )
 target_sources(zrythm_structure_scenes_lib
   PRIVATE
-    clip_launcher.h
     clip_launcher.cpp
-    clip_playback_service.h
     clip_playback_service.cpp
-    clip_slot.h
     clip_slot.cpp
-    scene.h
     scene.cpp
+  PUBLIC
+    FILE_SET HEADERS
+    BASE_DIRS "../.."
+    FILES
+      clip_launcher.h
+      clip_playback_service.h
+      clip_slot.h
+      scene.h
 )
 set_target_properties(zrythm_structure_scenes_lib PROPERTIES
   UNITY_BUILD ${ZRYTHM_UNITY_BUILD}
+  VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
 )
 
 target_precompile_headers(zrythm_structure_scenes_lib REUSE_FROM zrythm_structure_tracks_lib)

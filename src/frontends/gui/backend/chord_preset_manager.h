@@ -3,10 +3,14 @@
 
 #pragma once
 
+#include <filesystem>
+#include <vector>
+
 #include "dsp/chord_preset.h"
 #include "utils/qt.h"
 
 #include <QAbstractListModel>
+#include <QStringList>
 #include <QtQmlIntegration/qqmlintegration.h>
 
 /**

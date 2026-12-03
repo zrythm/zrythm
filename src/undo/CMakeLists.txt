@@ -5,13 +5,18 @@ qt_add_library(zrythm_undo_lib STATIC)
 
 target_sources(zrythm_undo_lib
   PRIVATE
+    undo_stack.cpp
+  PUBLIC
+    FILE_SET HEADERS
+    BASE_DIRS ".."
+    FILES
     journal.h
     undo_stack.h
-    undo_stack.cpp
 )
 
 set_target_properties(zrythm_undo_lib PROPERTIES
   UNITY_BUILD ${ZRYTHM_UNITY_BUILD}
+  VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
 )
 
 target_precompile_headers(zrythm_undo_lib REUSE_FROM zrythm_commands_lib)

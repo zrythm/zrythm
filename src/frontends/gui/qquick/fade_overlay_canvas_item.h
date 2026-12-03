@@ -5,14 +5,11 @@
 
 #include <vector>
 
+#include "structure/arrangement/audio_clip.h"
+
 #include <QColor>
 #include <QPointer>
 #include <QtCanvasPainter/qcanvaspainteritem.h>
-
-namespace zrythm::structure::arrangement
-{
-class AudioClip;
-}
 
 namespace zrythm::frontends::gui::qquick
 {

@@ -3,15 +3,12 @@
 
 #pragma once
 
+#include "dsp/tempo_map_qml_adapter.h"
+
 #include <QColor>
 #include <QFont>
 #include <QPointer>
 #include <QtCanvasPainter/qcanvaspainteritem.h>
-
-namespace zrythm::dsp
-{
-class TempoMapWrapper;
-}
 
 namespace zrythm::frontends::gui::qquick
 {

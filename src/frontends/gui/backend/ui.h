@@ -9,9 +9,11 @@
 
 #pragma once
 
+#include <string>
 #include <utility>
 
 #include "utils/color.h"
+#include "utils/enum_utils.h"
 #include "utils/format.h"
 
 /**

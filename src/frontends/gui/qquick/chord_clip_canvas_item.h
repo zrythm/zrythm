@@ -4,15 +4,11 @@
 #pragma once
 
 #include "frontends/gui/qquick/clip_canvas_item_base.h"
+#include "structure/arrangement/chord_clip.h"
 
 #include <QColor>
 #include <QFont>
 #include <QPointer>
-
-namespace zrythm::structure::arrangement
-{
-class ChordClip;
-}
 
 namespace zrythm::frontends::gui::qquick
 {

@@ -72,6 +72,7 @@ endif()
 set_target_properties(zrythm_frontends_gui_lib PROPERTIES
   OUTPUT_NAME zrythm_frontends_gui_lib
   UNITY_BUILD ${ZRYTHM_UNITY_BUILD}
+  VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
 )
 target_compile_definitions(zrythm_frontends_gui_lib PRIVATE $<$<BOOL:${ZRYTHM_DEBUG_QML}>:QT_QML_DEBUG>)
 target_link_libraries(zrythm_frontends_gui_lib

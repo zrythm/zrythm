@@ -5,7 +5,9 @@
 
 #include <memory>
 
+#include <QObject>
 #include <QVariantList>
+#include <QVariantMap>
 #include <QtQmlIntegration/qqmlintegration.h>
 
 namespace zrythm::structure::project

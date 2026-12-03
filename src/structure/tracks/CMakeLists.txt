@@ -85,6 +85,7 @@ target_sources(zrythm_structure_tracks_lib
 )
 set_target_properties(zrythm_structure_tracks_lib PROPERTIES
   UNITY_BUILD ${ZRYTHM_UNITY_BUILD}
+  VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
 )
 
 target_precompile_headers(zrythm_structure_tracks_lib
