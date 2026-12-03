@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include "controllers/project_saver.h"
 #include "project_json_serializer_test.h"
+#include "services/project_file.h"
 #include "structure/project/project_path_provider.h"
 #include "utils/qt.h"
 
 #include "helpers/qt_helpers.h"
 
-namespace zrythm::controllers
+namespace zrythm::services
 {
 
 class ProjectSaverTest : public ProjectSerializationTest
@@ -267,4 +267,4 @@ TEST_F (ProjectSaverTest, SaveTwiceToSameDirectory)
   EXPECT_TRUE (std::filesystem::exists (project_file_path));
 }
 
-} // namespace zrythm::controllers
+} // namespace zrythm::services

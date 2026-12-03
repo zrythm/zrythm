@@ -26,6 +26,7 @@
 #include "frontends/gui/qquick/generic_plugin_ui_controller.h"
 #include "frontends/gui/qquick/qfuture_qml_wrapper.h"
 #include "frontends/mcp/mcp_endpoint.h"
+#include "services/clipboard.h"
 #include "structure/project/project.h"
 #include "structure/project/project_ui_state.h"
 #include "undo/undo_stack.h"
@@ -34,7 +35,6 @@
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include "operations/operation_dispatcher.h"
-#include "services/clipboard.h"
 
 namespace zrythm::frontends::gui::old_dsp
 {

@@ -3,9 +3,8 @@
 
 #pragma once
 
-#include "utils/qt.h"
-
 #include "services/clipboard.h"
+#include "utils/qt.h"
 
 class QObject;
 

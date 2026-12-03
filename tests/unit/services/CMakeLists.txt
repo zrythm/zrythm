@@ -3,6 +3,11 @@
 
 add_executable(zrythm_services_unit_tests
   clipboard_test.cpp
+  project_json_serializer_roundtrip_test.cpp
+  project_json_serializer_structure_test.cpp
+  project_json_serializer_validation_test.cpp
+  project_loader_test.cpp
+  project_saver_test.cpp
 )
 
 set_target_properties(zrythm_services_unit_tests PROPERTIES
@@ -16,5 +21,7 @@ target_link_libraries(zrythm_services_unit_tests PRIVATE
   zrythm_test_helpers_lib
   zrythm_test_warning_suppressions_link_last
 )
+
+target_precompile_headers(zrythm_services_unit_tests REUSE_FROM zrythm_structure_project_unit_tests)
 
 zrythm_discover_tests(zrythm_services_unit_tests)

@@ -10,8 +10,8 @@
 #include <fmt/std.h>
 
 #include "bootstrap/session.h"
-#include "controllers/project_saver.h"
 #include "frontends/mcp/mcp_service.h"
+#include "services/project_file.h"
 #include "structure/project/project.h"
 #include "structure/project/project_directory.h"
 #include "structure/project/project_graph_builder.h"
@@ -206,7 +206,7 @@ public:
     QFuture<QString> future;
     try
       {
-        future = controllers::ProjectSaver::save (
+        future = services::ProjectSaver::save (
           *project_, *ui_state_, *undo_stack_, utils::get_app_version (),
           project_directory_, false);
       }
@@ -307,7 +307,7 @@ public:
     QFuture<QString> future;
     try
       {
-        future = controllers::ProjectSaver::save (
+        future = services::ProjectSaver::save (
           *project_, *ui_state_, *undo_stack_, utils::get_app_version (),
           new_path, false);
       }

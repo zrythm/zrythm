@@ -6,11 +6,15 @@ qt_add_library(zrythm_services_lib STATIC)
 target_sources(zrythm_services_lib
   PRIVATE
     clipboard.cpp
+    project_file.cpp
+    project_serialization.cpp
   PUBLIC
     FILE_SET HEADERS
     BASE_DIRS ".."
     FILES
       clipboard.h
+      project_file.h
+      project_serialization.h
 )
 
 set_target_properties(zrythm_services_lib PROPERTIES
@@ -27,4 +31,7 @@ target_link_libraries(zrythm_services_lib
     zrythm::include_dirs
     zrythm::all_compile_options
     Qt6::Core
+  PRIVATE
+    Qt6::Concurrent
+    zrythm_plugins_lib
 )

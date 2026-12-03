@@ -10,6 +10,7 @@
 #include "dsp/content_time_warp.h"
 #include "dsp/file_audio_source.h"
 #include "plugins/plugin_factory.h"
+#include "services/clipboard.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_list_model.h"
 #include "structure/arrangement/arranger_object_owner.h"
@@ -33,7 +34,6 @@
 #include "helpers/mock_plugin_host_window.h"
 #include "helpers/scoped_qcoreapplication.h"
 
-#include "services/clipboard.h"
 #include "unit/actions/arranger_object_selection_operator_test.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>

@@ -20,20 +20,18 @@ namespace zrythm::undo
 class UndoStack;
 }
 
-namespace zrythm::controllers
+namespace zrythm::services
 {
 
 using namespace std::string_view_literals;
 
 /**
- * @brief Handles serialization, deserialization, and validation of project JSON.
+ * @brief Serializes, deserializes and validates the JSON document of a
+ * project.
  *
- * This class coordinates the serialization of all project-related data:
- * - Core Project data (under "projectData" key)
- * - UI state like snap grids (under "uiState" key)
- * - Undo/redo history (under "undoHistory" key)
- *
- * The output follows the project schema (data/schemas/project.schema.json).
+ * The document holds the core project data (under "projectData"), the UI
+ * state (under "uiState") and the undo history (under "undoHistory"). Its
+ * layout follows the project schema (data/schemas/project.schema.json).
  */
 class ProjectJsonSerializer
 {

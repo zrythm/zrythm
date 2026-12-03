@@ -13,6 +13,7 @@
 #include "frontends/gui/backend/project_session.h"
 #include "frontends/gui/backend/script_runner.h"
 #include "frontends/scripting/script_service.h"
+#include "services/clipboard.h"
 #include "utils/io_utils.h"
 #include "utils/logger.h"
 #include "utils/object_registry.h"
@@ -25,7 +26,6 @@
 
 #include "helpers/project_fixture.h"
 
-#include "services/clipboard.h"
 #include <gtest/gtest.h>
 
 namespace zrythm::frontends::gui

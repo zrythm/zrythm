@@ -13,13 +13,12 @@
 
 #include "actions/plugin_importer.h"
 #include "actions/track_creator.h"
-#include "controllers/project_json_serializer.h"
-#include "controllers/project_loader.h"
-#include "controllers/project_saver.h"
 #include "plugins/faust/faust_registry.h"
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
 #include "plugins/plugin_descriptor.h"
+#include "services/project_file.h"
+#include "services/project_serialization.h"
 #include "structure/project/project_path_provider.h"
 #include "structure/project/project_ui_state.h"
 #include "utils/qt.h"
@@ -40,7 +39,7 @@
 #include <public.sdk/source/vst/utility/memoryibstream.h>
 #include <public.sdk/source/vst/vstpresetfile.h>
 
-namespace zrythm::controllers
+namespace zrythm::services
 {
 
 /**
@@ -1096,4 +1095,4 @@ INSTANTIATE_TEST_SUITE_P (
              : std::string ("Vst3");
   });
 
-} // namespace zrythm::controllers
+} // namespace zrythm::services

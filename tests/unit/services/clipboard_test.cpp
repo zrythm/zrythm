@@ -9,6 +9,7 @@
 #include <string_view>
 #include <utility>
 
+#include "services/clipboard.h"
 #include "structure/project/clipboard_payload.h"
 #include "utils/exceptions.h"
 #include "utils/serialization.h"
@@ -20,7 +21,6 @@
 
 #include "helpers/scoped_qcoreapplication.h"
 
-#include "services/clipboard.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>

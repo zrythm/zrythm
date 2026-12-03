@@ -5,9 +5,6 @@ qt_add_library(zrythm_controllers_lib STATIC)
 
 target_sources(zrythm_controllers_lib
   PRIVATE
-    project_json_serializer.cpp
-    project_loader.cpp
-    project_saver.cpp
     recording_coordinator.cpp
     recording_materializer.cpp
     recording_session.cpp
@@ -16,9 +13,6 @@ target_sources(zrythm_controllers_lib
     FILE_SET HEADERS
     BASE_DIRS ".."
     FILES
-      project_json_serializer.h
-      project_loader.h
-      project_saver.h
       recording_audio_packet.h
       recording_coordinator.h
       recording_materializer.h

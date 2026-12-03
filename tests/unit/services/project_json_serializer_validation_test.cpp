@@ -6,7 +6,7 @@
 
 #include <fmt/format.h>
 
-namespace zrythm::controllers
+namespace zrythm::services
 {
 
 // ============================================================================

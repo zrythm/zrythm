@@ -3,9 +3,8 @@
 
 #include <algorithm>
 
-#include "controllers/project_loader.h"
-#include "controllers/project_saver.h"
 #include "project_json_serializer_test.h"
+#include "services/project_file.h"
 #include "structure/project/project_path_provider.h"
 #include "utils/audio.h"
 #include "utils/qt.h"
@@ -13,7 +12,7 @@
 
 #include "helpers/qt_helpers.h"
 
-namespace zrythm::controllers
+namespace zrythm::services
 {
 
 class ProjectLoaderTest : public ProjectSerializationTest
@@ -358,4 +357,4 @@ TEST_F (ProjectLoaderTest, LoadsSourceWithUnknownBpm)
   EXPECT_EQ (loaded_clip.source_bpm ().in (units::bpm), 0.0);
 }
 
-} // namespace zrythm::controllers
+} // namespace zrythm::services

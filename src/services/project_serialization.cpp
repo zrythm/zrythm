@@ -1,17 +1,22 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include "controllers/project_json_serializer.h"
+#include <exception>
+
+#include "services/project_serialization.h"
 #include "structure/project/project.h"
 #include "structure/project/project_json_schema.h"
 #include "structure/project/project_ui_state.h"
 #include "undo/undo_stack.h"
 #include "utils/datetime.h"
+#include "utils/exceptions.h"
+#include "utils/logger.h"
 #include "utils/serialization.h"
 
+#include <fmt/format.h>
 #include <nlohmann/json-schema.hpp>
 
-namespace zrythm::controllers
+namespace zrythm::services
 {
 
 namespace

@@ -3,7 +3,7 @@
 
 #include "project_json_serializer_test.h"
 
-namespace zrythm::controllers
+namespace zrythm::services
 {
 
 // ============================================================================

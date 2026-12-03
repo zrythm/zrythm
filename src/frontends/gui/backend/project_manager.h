@@ -10,10 +10,9 @@
 #include "frontends/gui/backend/project_session.h"
 #include "frontends/gui/backend/recent_projects_model.h"
 #include "frontends/gui/qquick/qfuture_qml_wrapper.h"
+#include "services/clipboard.h"
 
 #include <QtQmlIntegration/qqmlintegration.h>
-
-#include "services/clipboard.h"
 
 // DEPRECATED - do not use in new code
 #define PROJECT \

@@ -10,7 +10,7 @@
 #include <string>
 #include <utility>
 
-#include "controllers/project_json_serializer.h"
+#include "services/project_serialization.h"
 #include "structure/project/project.h"
 #include "structure/project/project_ui_state.h"
 #include "undo/undo_stack.h"
@@ -28,7 +28,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <nlohmann/json.hpp>
 
-namespace zrythm::controllers
+namespace zrythm::services
 {
 
 // ============================================================================
@@ -292,4 +292,4 @@ protected:
   utils::QObjectUniquePtr<undo::UndoStack>                    undo_stack;
 };
 
-} // namespace zrythm::controllers
+} // namespace zrythm::services

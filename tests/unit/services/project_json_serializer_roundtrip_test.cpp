@@ -7,7 +7,7 @@
 #include "structure/tracks/channel.h"
 #include "utils/registry_utils.h"
 
-namespace zrythm::controllers
+namespace zrythm::services
 {
 
 using test_helpers::expect_registries_match;

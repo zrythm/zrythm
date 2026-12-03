@@ -7,6 +7,7 @@
 #include <ranges>
 #include <unordered_set>
 
+#include "services/clipboard.h"
 #include "structure/project/project_registry.h"
 #include "structure/tracks/singleton_tracks.h"
 #include "structure/tracks/track_collection.h"
@@ -15,8 +16,6 @@
 #include "utils/traits.h"
 
 #include <QtQmlIntegration/qqmlintegration.h>
-
-#include "services/clipboard.h"
 
 namespace zrythm::actions
 {

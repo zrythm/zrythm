@@ -6,11 +6,10 @@
 
 #include "utils/format_qt.h"
 
+#include "services/clipboard.h"
 #include "utils/exceptions.h"
 
 #include <QCryptographicHash>
-
-#include "services/clipboard.h"
 
 namespace zrythm::services
 {

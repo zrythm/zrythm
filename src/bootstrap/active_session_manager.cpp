@@ -11,11 +11,10 @@
 
 #include "bootstrap/active_session_manager.h"
 #include "bootstrap/session.h"
-#include "controllers/project_loader.h"
-#include "controllers/project_saver.h"
 #include "dsp/chord_descriptor.h"
 #include "dsp/musical_scale.h"
 #include "plugins/plugin.h"
+#include "services/project_file.h"
 #include "structure/project/project.h"
 #include "structure/project/project_directory.h"
 #include "structure/project/project_ui_state.h"
@@ -131,7 +130,7 @@ deserialize_session (
   const utils::Utf8String     &title,
   const std::filesystem::path &source_project_dir = {})
 {
-  controllers::ProjectLoader::deserialize (
+  services::ProjectLoader::deserialize (
     json, *session.project (), *session.ui_state (), *session.undo_stack (),
     source_project_dir);
   session.set_title (title.to_qstring ());
@@ -345,9 +344,8 @@ ActiveSessionManager::create_project (
           }
 
         // The new project is built from the template's project file
-        const auto json = controllers::ProjectLoader::parse_and_validate (
-          controllers::ProjectLoader::get_uncompressed_project_text (
-            template_dir));
+        const auto json = services::ProjectLoader::parse_and_validate (
+          services::ProjectLoader::get_uncompressed_project_text (template_dir));
 
         utils::QObjectUniquePtr<Session> project_session;
         run_on_main_thread_blocking ([&] {
@@ -362,7 +360,7 @@ ActiveSessionManager::create_project (
       .then (
         [this, project_dir_path] (utils::QObjectUniquePtr<Session> session)
           -> utils::QObjectUniquePtr<Session> {
-          auto future = controllers::ProjectSaver::save (
+          auto future = services::ProjectSaver::save (
             *session->project (), *session->ui_state (), *session->undo_stack (),
             utils::get_app_version (), project_dir_path, false);
           try
@@ -463,15 +461,15 @@ ActiveSessionManager::load_project (const std::filesystem::path &project_dir)
             kStageReadFile, tr ("Reading project file..."));
           if (promise.isCanceled ())
             return;
-          const auto json_str = controllers::ProjectLoader::
-            get_uncompressed_project_text (project_dir);
+          const auto json_str =
+            services::ProjectLoader::get_uncompressed_project_text (project_dir);
 
           promise.setProgressValueAndText (
             kStageParseJson, tr ("Parsing project data..."));
           if (promise.isCanceled ())
             return;
-          json = controllers::ProjectLoader::parse_and_validate (json_str);
-          title = controllers::ProjectLoader::extract_title (json);
+          json = services::ProjectLoader::parse_and_validate (json_str);
+          title = services::ProjectLoader::extract_title (json);
         }
       catch (const ZrythmException &e)
         {

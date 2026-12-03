@@ -11,6 +11,7 @@
 
 #include "commands/change_qobject_property_command.h"
 #include "commands/resize_arranger_objects_command.h"
+#include "services/clipboard.h"
 #include "structure/arrangement/arranger_object_factory.h"
 #include "structure/arrangement/arranger_object_fwd.h"
 #include "structure/arrangement/arranger_object_owner_variant.h"
@@ -21,8 +22,6 @@
 
 #include <QItemSelectionModel>
 #include <QtQmlIntegration/qqmlintegration.h>
-
-#include "services/clipboard.h"
 
 namespace zrythm::structure::tracks
 {

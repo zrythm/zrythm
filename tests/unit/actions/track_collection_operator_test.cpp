@@ -8,6 +8,7 @@
 #include "plugins/plugin_configuration.h"
 #include "plugins/plugin_descriptor.h"
 #include "plugins/plugin_factory.h"
+#include "services/clipboard.h"
 #include "structure/arrangement/arranger_object_factory.h"
 #include "structure/project/project_registry.h"
 #include "structure/tracks/audio_group_track.h"
@@ -28,7 +29,6 @@
 #include "helpers/mock_plugin_host_window.h"
 #include "helpers/scoped_qcoreapplication.h"
 
-#include "services/clipboard.h"
 #include "unit/actions/mock_undo_stack.h"
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>

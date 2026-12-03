@@ -11,6 +11,7 @@
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
 #include "plugins/plugin_configuration.h"
+#include "services/clipboard.h"
 #include "utils/object_registry.h"
 #include "utils/qt.h"
 #include "utils/registry_utils.h"
@@ -26,7 +27,6 @@
 #include "operations/operation.h"
 #include "operations/operation_registry.h"
 #include "operations/param_types.h"
-#include "services/clipboard.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 

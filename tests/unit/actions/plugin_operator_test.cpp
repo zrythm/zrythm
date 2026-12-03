@@ -9,6 +9,7 @@
 #include "plugins/plugin_descriptor.h"
 #include "plugins/plugin_factory.h"
 #include "plugins/plugin_group.h"
+#include "services/clipboard.h"
 #include "structure/arrangement/arranger_object_factory.h"
 #include "structure/project/port_connections_manager.h"
 #include "structure/project/project_registry.h"
@@ -26,7 +27,6 @@
 #include "helpers/mock_plugin_host_window.h"
 #include "helpers/scoped_qcoreapplication.h"
 
-#include "services/clipboard.h"
 #include "unit/actions/mock_undo_stack.h"
 #include "unit/structure/tracks/mock_track.h"
 #include <gtest/gtest.h>

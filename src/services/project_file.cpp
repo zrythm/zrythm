@@ -1,15 +1,23 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <cassert>
+#include <cstddef>
+#include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <memory>
+#include <string>
+#include <utility>
 
 #include "utils/format_qt.h"
 #include <fmt/std.h>
 
-#include "controllers/project_json_serializer.h"
-#include "controllers/project_saver.h"
 #include "dsp/audio_pool.h"
+#include "dsp/engine.h"
+#include "plugins/plugin_instantiation_wait.h"
+#include "services/project_file.h"
+#include "services/project_serialization.h"
 #include "structure/project/project.h"
 #include "structure/project/project_path_provider.h"
 #include "structure/project/project_ui_state.h"
@@ -17,13 +25,23 @@
 #include "utils/exceptions.h"
 #include "utils/format.h"
 #include "utils/io_utils.h"
-#include "utils/views.h"
+#include "utils/logger.h"
+#include "utils/utf8_string.h"
 
+#include <QByteArray>
+#include <QElapsedTimer>
+#include <QFuture>
+#include <QMetaObject>
+#include <QObject>
+#include <QPromise>
+#include <QString>
 #include <QtConcurrentRun>
 
+#include <fmt/format.h>
+#include <nlohmann/json.hpp>
 #include <zstd.h>
 
-namespace zrythm::controllers
+namespace zrythm::services
 {
 
 void
@@ -120,43 +138,6 @@ ProjectSaver::compress_or_decompress (
   *_dest_size = dest_size;
 }
 
-void
-ProjectSaver::set_and_create_next_available_backup_dir ()
-{
-// TODO
-#if 0
-  auto backups_dir = get_path (ProjectPath::BACKUPS, false);
-
-  int i = 0;
-  do
-    {
-      if (i > 0)
-        {
-          std::string bak_title = fmt::format ("{}.bak{}", title_, i);
-          backup_dir_ = backups_dir / bak_title;
-        }
-      else
-        {
-          std::string bak_title = fmt::format ("{}.bak", title_);
-          backup_dir_ = backups_dir / bak_title;
-        }
-      i++;
-    }
-  while (
-    backup_dir_.has_value () && utils::io::path_exists (backup_dir_.value ()));
-
-  try
-    {
-      utils::io::mkdir (*backup_dir_);
-    }
-  catch (ZrythmException &e)
-    {
-      throw ZrythmException (format_qstr (
-        QObject::tr ("Failed to create backup directory {}"), backup_dir_));
-    }
-#endif
-}
-
 std::string
 ProjectSaver::get_existing_uncompressed_text (
   const std::filesystem::path &project_dir)
@@ -202,110 +183,6 @@ ProjectSaver::get_existing_uncompressed_text (
   return ret;
 }
 
-int
-ProjectSaver::autosave_cb (void * data)
-{
-#if 0
-  if (
-    !PROJECT || !PROJECT->loaded_ || PROJECT->dir_.empty ()
-    || PROJECT->datetime_str_.empty () || !MAIN_WINDOW || !MAIN_WINDOW->setup)
-    return G_SOURCE_CONTINUE;
-
-  unsigned int autosave_interval_mins =
-    g_settings_get_uint (S_P_PROJECTS_GENERAL, "autosave-interval");
-
-  /* return if autosave disabled */
-  if (autosave_interval_mins <= 0)
-    return G_SOURCE_CONTINUE;
-
-  auto &out_ports =
-    PROJECT->tracklist_->master_track_->channel ()->stereo_out_;
-  auto cur_time = SteadyClock::now ();
-  /* subtract 4 seconds because the time this gets called is not exact (this is
-   * an old comment and I don't remember why this is done) */
-  auto autosave_interval =
-    std::chrono::minutes (autosave_interval_mins) - std::chrono::seconds (4);
-
-  /* skip if semaphore busy */
-  SemaphoreRAII sem (PROJECT->save_sem_);
-  if (!sem.is_acquired ())
-    {
-      z_debug ("can't acquire project lock - skipping autosave");
-      return G_SOURCE_CONTINUE;
-    }
-
-  auto * last_action = PROJECT->undo_manager_->get_last_action ();
-
-  /* skip if bad time to save or rolling */
-  if (cur_time - PROJECT->last_successful_autosave_time_ < autosave_interval || TRANSPORT->is_rolling() || (TRANSPORT->play_state_ == Transport::PlayState::RollRequested && (TRANSPORT->preroll_frames_remaining_ > 0 || TRANSPORT->countin_frames_remaining_ > 0)))
-    {
-      return G_SOURCE_CONTINUE;
-    }
-
-  /* skip if sound is playing */
-  if (
-    out_ports->get_l ().get_peak () >= 0.0001f
-    || out_ports->get_r ().get_peak () >= 0.0001f)
-    {
-      z_debug ("sound is playing, skipping autosave");
-      return G_SOURCE_CONTINUE;
-    }
-
-  /* skip if currently performing action */
-  if (arranger_widget_any_doing_action ())
-    {
-      z_debug ("in the middle of an action, skipping autosave");
-      return G_SOURCE_CONTINUE;
-    }
-
-  if (PROJECT->last_action_in_last_successful_autosave_ == last_action)
-    {
-      z_debug ("last action is same as previous backup - skipping autosave");
-      return G_SOURCE_CONTINUE;
-    }
-
-  /* skip if any modal window is open */
-  if (ZRYTHM_HAVE_UI)
-    {
-      auto toplevels = gtk_window_get_toplevels ();
-      auto num_toplevels = g_list_model_get_n_items (toplevels);
-      for (guint i = 0; i < num_toplevels; i++)
-        {
-          auto window = GTK_WINDOW (g_list_model_get_item (toplevels, i));
-          if (
-            gtk_widget_get_visible (GTK_WIDGET (window))
-            && (gtk_window_get_modal (window) || gtk_window_get_transient_for (window) == GTK_WINDOW (MAIN_WINDOW)))
-            {
-              z_debug ("modal/transient windows exist - skipping autosave");
-              z_gtk_widget_print_hierarchy (GTK_WIDGET (window));
-              return G_SOURCE_CONTINUE;
-            }
-        }
-    }
-
-  /* ok to save */
-  try
-    {
-      PROJECT->save (PROJECT->dir_, true, true, true);
-      PROJECT->last_successful_autosave_time_ = cur_time;
-    }
-  catch (const ZrythmException &e)
-    {
-      if (ZRYTHM_HAVE_UI)
-        {
-          e.handle (QObject::tr ("Failed to save the project"));
-        }
-      else
-        {
-          z_warning ("{}", e.what ());
-        }
-    }
-
-  return G_SOURCE_CONTINUE;
-#endif
-  return 0;
-}
-
 QFuture<QString>
 ProjectSaver::save (
   structure::project::Project              &project,
@@ -340,11 +217,7 @@ ProjectSaver::save (
     }
 
   /* Subtask lambdas */
-  const auto create_dirs_task = [is_backup, path] () {
-    if (is_backup)
-      {
-        set_and_create_next_available_backup_dir ();
-      }
+  const auto create_dirs_task = [path] () {
     utils::io::mkdir (path);
     make_project_dirs (path);
   };
@@ -569,4 +442,127 @@ ProjectSaver::save (
         }
     });
 }
+
+std::string
+ProjectLoader::get_uncompressed_project_text (
+  const std::filesystem::path &project_dir)
+{
+  return ProjectSaver::get_existing_uncompressed_text (project_dir);
+}
+
+nlohmann::json
+ProjectLoader::parse_and_validate (const std::string &json_str)
+{
+  nlohmann::json j;
+  try
+    {
+      j = nlohmann::json::parse (json_str);
+    }
+  catch (const nlohmann::json::parse_error &e)
+    {
+      throw ZrythmException (
+        fmt::format ("Failed to parse project JSON: {}", e.what ()));
+    }
+
+  // Validate against schema
+  ProjectJsonSerializer::validate_json (j);
+
+  return j;
+}
+
+utils::Utf8String
+ProjectLoader::extract_title (const nlohmann::json &j)
+{
+  if (j.contains (ProjectJsonSerializer::kTitle))
+    {
+      return utils::Utf8String::from_utf8_encoded_string (
+        j[ProjectJsonSerializer::kTitle].get<std::string> ());
+    }
+  return utils::Utf8String::from_utf8_encoded_string ("Untitled");
+}
+
+QFuture<ProjectLoader::LoadResult>
+ProjectLoader::load_from_directory (const std::filesystem::path &project_dir)
+{
+  z_info ("Loading project from {}", project_dir);
+
+  return QtConcurrent::run ([project_dir] (QPromise<LoadResult> &promise) {
+    promise.setProgressRange (0, 4);
+
+    // 1. Verify directory exists
+    promise.setProgressValueAndText (0, QObject::tr ("Verifying directory..."));
+    promise.suspendIfRequested ();
+    if (promise.isCanceled ())
+      return;
+
+    if (!std::filesystem::is_directory (project_dir))
+      {
+        throw ZrythmException (
+          fmt::format ("Project directory does not exist: {}", project_dir));
+      }
+
+    // 2. Read and decompress
+    promise.setProgressValueAndText (1, QObject::tr ("Reading project file..."));
+    promise.suspendIfRequested ();
+    if (promise.isCanceled ())
+      return;
+
+    auto json_str = get_uncompressed_project_text (project_dir);
+
+    // 3. Parse and validate
+    promise.setProgressValueAndText (2, QObject::tr ("Parsing project data..."));
+    promise.suspendIfRequested ();
+    if (promise.isCanceled ())
+      return;
+
+    auto j = parse_and_validate (json_str);
+
+    // 4. Extract metadata
+    promise.setProgressValueAndText (3, QObject::tr ("Extracting metadata..."));
+    promise.suspendIfRequested ();
+    if (promise.isCanceled ())
+      return;
+
+    auto title = extract_title (j);
+
+    promise.setProgressValueAndText (4, QObject::tr ("Load complete"));
+
+    promise.addResult (
+      LoadResult{
+        .json = std::move (j),
+        .title = std::move (title),
+        .project_directory = project_dir });
+  });
+}
+
+void
+ProjectLoader::deserialize (
+  const nlohmann::json               &j,
+  structure::project::Project        &project,
+  structure::project::ProjectUiState &ui_state,
+  undo::UndoStack                    &undo_stack,
+  const std::filesystem::path        &source_project_dir)
+{
+  ProjectJsonSerializer::deserialize (j, project, ui_state, undo_stack);
+
+  if (!source_project_dir.empty ())
+    {
+      const auto source_pool_dir =
+        source_project_dir
+        / structure::project::ProjectPathProvider::get_path (
+          structure::project::ProjectPathProvider::ProjectPath::AudioFilePoolDir);
+      project.pool_->import_referenced_blocks_from (
+        dsp::AudioPool::blocks_directory_of (source_pool_dir));
+    }
+
+  // Load audio files for each FileAudioSource
+  project.pool_->init_loaded ();
+
+  // Wait for all asynchronously-instantiating plugins to finish.
+  // JUCE (VST3/AU) plugins instantiate asynchronously — deserialization
+  // triggers the init but returns before it completes. If we don't wait,
+  // the engine can start processing before buffers are allocated.
+  plugins::wait_for_plugin_instantiations (project.get_registry ());
+}
+
 }

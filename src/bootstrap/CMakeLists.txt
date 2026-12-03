@@ -56,7 +56,7 @@ target_link_libraries(zrythm_bootstrap_lib
     zrythm::include_dirs
     zrythm::all_compile_options
   PRIVATE
-    zrythm_controllers_lib
+    zrythm_services_lib
     zrythm_structure_project_lib
     zrythm_structure_tracks_lib
     zrythm_undo_lib

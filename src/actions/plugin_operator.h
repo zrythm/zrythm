@@ -6,14 +6,13 @@
 #include <functional>
 
 #include "plugins/plugin_all.h"
+#include "services/clipboard.h"
 #include "structure/project/port_connections_manager.h"
 #include "structure/project/project_registry.h"
 #include "structure/tracks/track_all.h"
 #include "undo/undo_stack.h"
 
 #include <QtQmlIntegration/qqmlintegration.h>
-
-#include "services/clipboard.h"
 
 namespace zrythm::actions
 {
