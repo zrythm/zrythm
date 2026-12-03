@@ -334,14 +334,14 @@ ProjectSession::ProjectSession (
     });
 
   auto get_lane_info =
-    [project_ptr = QPointer<structure::project::Project> (project ())] (
+    [project_guard = QPointer<structure::project::Project> (project ())] (
       structure::tracks::TrackUuid track_id, units::sample_t start_position,
       size_t lane_index)
     -> std::optional<
       std::tuple<structure::tracks::Track *, size_t, units::precise_tick_t>> {
-    if (project_ptr.isNull ())
+    if (project_guard.isNull ())
       return std::nullopt;
-    auto * track = project_ptr->tracklist ()->get_track (track_id);
+    auto * track = project_guard->tracklist ()->get_track (track_id);
     if (track == nullptr)
       return std::nullopt;
     if (track->lanes () == nullptr)
@@ -353,7 +353,7 @@ ProjectSession::ProjectSession (
     const auto actual_lane_idx =
       std::max (lane_index, track->lanes ()->lanes ().size () - 1);
     track->lanes ()->create_missing_lanes (actual_lane_idx);
-    const auto start_ticks = project_ptr->tempo_map ().samples_to_tick (
+    const auto start_ticks = project_guard->tempo_map ().samples_to_tick (
       units::precise_sample_t (start_position));
     return std::tuple{ track, actual_lane_idx, start_ticks.asQuantity () };
   };
@@ -407,12 +407,12 @@ ProjectSession::ProjectSession (
       .chord_clip =
         [creator_ptr = QPointer<actions::ArrangerObjectCreator> (
            arranger_object_creator_.get ()),
-         project_ptr = QPointer<structure::project::Project> (project ())] (
+         project_guard = QPointer<structure::project::Project> (project ())] (
           structure::tracks::TrackUuid track_id, units::sample_t start_position)
         -> controllers::RecordingMaterializer::ClipCreationResult {
-        if (creator_ptr.isNull () || project_ptr.isNull ())
+        if (creator_ptr.isNull () || project_guard.isNull ())
           return std::nullopt;
-        auto * track = project_ptr->tracklist ()->get_track (track_id);
+        auto * track = project_guard->tracklist ()->get_track (track_id);
         if (
           track == nullptr
           || track->type () != structure::tracks::Track::Type::Chord)
@@ -421,7 +421,7 @@ ProjectSession::ProjectSession (
           qobject_cast<structure::tracks::ChordTrack *> (track);
         if (chord_track == nullptr)
           return std::nullopt;
-        const auto start_ticks = project_ptr->tempo_map ().samples_to_tick (
+        const auto start_ticks = project_guard->tempo_map ().samples_to_tick (
           units::precise_sample_t (start_position));
         auto clip_ref = creator_ptr->add_chord_clip_for_recording (
           *chord_track, start_ticks.asQuantity ());
@@ -432,14 +432,14 @@ ProjectSession::ProjectSession (
       .midi_note =
         [creator_ptr = QPointer<actions::ArrangerObjectCreator> (
            arranger_object_creator_.get ()),
-         project_ptr = QPointer<structure::project::Project> (project ())] (
+         project_guard = QPointer<structure::project::Project> (project ())] (
           structure::arrangement::MidiClip &clip, units::sample_t start_position,
           units::sample_t end_position, int pitch, int velocity, int channel) {
-          if (creator_ptr.isNull () || project_ptr.isNull ())
+          if (creator_ptr.isNull () || project_guard.isNull ())
             return;
-          const auto start_ticks = project_ptr->tempo_map ().samples_to_tick (
+          const auto start_ticks = project_guard->tempo_map ().samples_to_tick (
             units::precise_sample_t (start_position));
-          const auto end_ticks = project_ptr->tempo_map ().samples_to_tick (
+          const auto end_ticks = project_guard->tempo_map ().samples_to_tick (
             units::precise_sample_t (end_position));
           auto * note =
             creator_ptr->addMidiNote (&clip, start_ticks.asDouble (), pitch);
@@ -454,13 +454,13 @@ ProjectSession::ProjectSession (
       .midi_control_event =
         [creator_ptr = QPointer<actions::ArrangerObjectCreator> (
            arranger_object_creator_.get ()),
-         project_ptr = QPointer<structure::project::Project> (project ())] (
+         project_guard = QPointer<structure::project::Project> (project ())] (
           structure::arrangement::MidiClip &clip, units::sample_t position,
           structure::arrangement::MidiControlEvent::EventType type, int channel,
           int controller, int value) {
-          if (creator_ptr.isNull () || project_ptr.isNull ())
+          if (creator_ptr.isNull () || project_guard.isNull ())
             return;
-          const auto ticks = project_ptr->tempo_map ().samples_to_tick (
+          const auto ticks = project_guard->tempo_map ().samples_to_tick (
             units::precise_sample_t (position));
           creator_ptr->add_midi_control_event (
             clip, ticks.asQuantity (), type, channel, controller, value);
@@ -468,29 +468,29 @@ ProjectSession::ProjectSession (
       .chord_object =
         [creator_ptr = QPointer<actions::ArrangerObjectCreator> (
            arranger_object_creator_.get ()),
-         project_ptr = QPointer<structure::project::Project> (project ()),
+         project_guard = QPointer<structure::project::Project> (project ()),
          pad_bank_ptr = QPointer<structure::project::ChordPadBank> (
            ui_state ()->chordPadBank ())] (
           structure::arrangement::ChordClip &clip,
           units::sample_t start_position, int note_number) {
           if (
-            creator_ptr.isNull () || project_ptr.isNull ()
+            creator_ptr.isNull () || project_guard.isNull ()
             || pad_bank_ptr.isNull ())
             return;
           auto * descriptor = pad_bank_ptr->chord_for_note (
             static_cast<midi_byte_t> (note_number));
           if (descriptor == nullptr)
             return;
-          const auto ticks = project_ptr->tempo_map ().samples_to_tick (
+          const auto ticks = project_guard->tempo_map ().samples_to_tick (
             units::precise_sample_t (start_position));
           creator_ptr->addChordObjectFromDescriptor (
             &clip, ticks.asDouble (), descriptor);
         },
     },
-    [settings = &app_settings ()] () {
+    [app_settings_ptr = &app_settings ()] () {
       using controllers::recording::RecordingMode;
       return static_cast<RecordingMode> (std::clamp (
-        settings->recordingMode (), 0,
+        app_settings_ptr->recordingMode (), 0,
         static_cast<int> (RecordingMode::TakesMuted)));
     },
     this);
