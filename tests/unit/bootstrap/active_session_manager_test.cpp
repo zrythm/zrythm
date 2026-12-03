@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <memory>
 
 #include "bootstrap/active_session_manager.h"
 #include "bootstrap/session.h"
@@ -91,7 +92,11 @@ protected:
     return utils::future_outcome (future);
   }
 
-  /** Runs after a manager built a session, when a test sets it. */
+  /**
+   * Runs after a manager built a session, when a test sets it.
+   *
+   * A hook captures by value: the fixture keeps it for the whole test.
+   */
   std::function<void ()> on_session_built_;
 
   int prepare_count_{ 0 };
@@ -301,10 +306,11 @@ TEST_F (ActiveSessionManagerTest, DiscardsAProjectWhenAnotherSessionBecameActive
   create_and_wait (*manager, parent, "Prepared");
   manager->set_active_session (nullptr);
 
-  Session * other_session = nullptr;
-  on_session_built_ = [&] {
-    other_session = make_session ().release ();
-    manager->set_active_session (other_session);
+  // The session the hook makes active, shared by the hook and the test
+  auto other_session = std::make_shared<Session *> (nullptr);
+  on_session_built_ = [this, manager_ptr = manager.get (), other_session] {
+    *other_session = make_session ().release ();
+    manager_ptr->set_active_session (*other_session);
   };
   auto result = manager->load_project (project_dir);
   ASSERT_TRUE (result);
@@ -316,8 +322,8 @@ TEST_F (ActiveSessionManagerTest, DiscardsAProjectWhenAnotherSessionBecameActive
   EXPECT_EQ (loaded_spy.count (), 1);
   EXPECT_EQ (failed_spy.count (), 1);
   EXPECT_EQ (prepare_count_, 1);
-  ASSERT_NE (other_session, nullptr);
-  EXPECT_EQ (manager->active_session (), other_session);
+  ASSERT_NE (*other_session, nullptr);
+  EXPECT_EQ (manager->active_session (), *other_session);
 }
 
 // The callback of call_when_project_work_ends() runs at once when no
