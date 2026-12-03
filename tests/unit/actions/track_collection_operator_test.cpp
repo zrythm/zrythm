@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "actions/track_collection_operator.h"
-#include "controllers/clipboard.h"
 #include "dsp/file_audio_source.h"
 #include "plugins/faust/faust_plugin.h"
 #include "plugins/juce_plugin.h"
@@ -29,6 +28,7 @@
 #include "helpers/mock_plugin_host_window.h"
 #include "helpers/scoped_qcoreapplication.h"
 
+#include "services/clipboard.h"
 #include "unit/actions/mock_undo_stack.h"
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
@@ -1007,11 +1007,9 @@ protected:
   // Declared before the operators so destruction (reverse order) destroys
   // them while the registry and clipboard they reference still exist
   structure::project::ProjectRegistry registry_;
-  controllers::Clipboard              clipboard_{
-    [] () { return QString (); }, [] (const QString &) { }
-  };
-  structure::tracks::TrackRouting    track_routing_{ registry_ };
-  structure::tracks::SingletonTracks singleton_tracks_;
+  services::Clipboard                 clipboard_;
+  structure::tracks::TrackRouting     track_routing_{ registry_ };
+  structure::tracks::SingletonTracks  singleton_tracks_;
 
   dsp::TempoMap        tempo_map_{ units::sample_rate (44100.0) };
   dsp::TempoMapWrapper tempo_map_wrapper_{ tempo_map_ };
@@ -1089,7 +1087,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, CopyRefusesNonCopyableSelection)
   EXPECT_FALSE (track_collection_operator_->copyTracks (
     track_list ({ audio, chord_track })));
   EXPECT_EQ (refused_spy.count (), 1);
-  EXPECT_FALSE (clipboard_.hasTracks ());
+  EXPECT_FALSE (clipboard_.has_tracks ());
 }
 
 TEST_F (TrackCollectionOperatorClipboardTest, CutRemovesInOneUndoStep)
@@ -1102,7 +1100,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, CutRemovesInOneUndoStep)
   EXPECT_EQ (track_collection_->track_count (), 1);
   EXPECT_EQ (track_name_at (0), "B");
   EXPECT_EQ (undo_stack_->count (), 1);
-  EXPECT_TRUE (clipboard_.hasTracks ());
+  EXPECT_TRUE (clipboard_.has_tracks ());
 
   undo_stack_->undo ();
   EXPECT_EQ (track_collection_->track_count (), 2);
@@ -1479,7 +1477,7 @@ TEST_F (
     registry_, structure::project::ClipboardPayload::Type::Tracks,
     { type_safe::get (source.id ()) }, QString ("other-project-id"),
     std::move (metadata));
-  clipboard_.setPayload (std::move (payload));
+  clipboard_.set_payload (std::move (payload));
 
   const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
   ASSERT_EQ (pasted_ids.size (), 1);
@@ -1536,7 +1534,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, TypeMismatchRefusesPaste)
   auto payload = structure::project::ClipboardPayload::create (
     registry_, structure::project::ClipboardPayload::Type::ArrangerObjects, {},
     QString ("test-project-id"));
-  clipboard_.setPayload (std::move (payload));
+  clipboard_.set_payload (std::move (payload));
 
   QSignalSpy refused_spy (
     track_collection_operator_.get (),
@@ -1743,7 +1741,7 @@ TEST_F (
     registry_, structure::project::ClipboardPayload::Type::Tracks,
     { type_safe::get (track_a.id ()), type_safe::get (track_b.id ()) },
     QString ("test-project-id"), std::move (metadata));
-  clipboard_.setPayload (std::move (payload));
+  clipboard_.set_payload (std::move (payload));
 
   QSignalSpy refused_spy (
     track_collection_operator_.get (),
@@ -1792,7 +1790,7 @@ TEST_F (
     registry_, structure::project::ClipboardPayload::Type::Tracks,
     { type_safe::get (source.id ()) }, QString ("test-project-id"),
     std::move (metadata));
-  clipboard_.setPayload (std::move (payload));
+  clipboard_.set_payload (std::move (payload));
 
   const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
   ASSERT_EQ (pasted_ids.size (), 1);

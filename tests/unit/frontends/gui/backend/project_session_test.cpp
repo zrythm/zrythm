@@ -3,7 +3,6 @@
 
 #include <string_view>
 
-#include "controllers/clipboard.h"
 #include "dsp/parameter.h"
 #include "frontends/gui/backend/notification_center.h"
 #include "frontends/gui/backend/project_session.h"
@@ -27,6 +26,7 @@
 #include "operations/operation.h"
 #include "operations/operation_registry.h"
 #include "operations/param_types.h"
+#include "services/clipboard.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
@@ -47,7 +47,7 @@ protected:
    * requests. */
   utils::QObjectUniquePtr<ProjectSession> make_session ()
   {
-    clipboard_ = utils::make_qobject_unique<controllers::Clipboard> ();
+    clipboard_ = utils::make_qobject_unique<services::Clipboard> ();
     auto project = create_minimal_project_without_recording_callback ();
     utils::QObjectUniquePtr<structure::project::Project> project_ptr (
       project.release ());
@@ -61,9 +61,9 @@ protected:
   int quit_request_count_ = 0;
 
   // declared before any session so that they outlive it
-  utils::ObjectRegistry                           app_registry_;
-  utils::QObjectUniquePtr<controllers::Clipboard> clipboard_;
-  utils::QObjectUniquePtr<NotificationCenter>     center_;
+  utils::ObjectRegistry                        app_registry_;
+  utils::QObjectUniquePtr<services::Clipboard> clipboard_;
+  utils::QObjectUniquePtr<NotificationCenter>  center_;
 };
 
 namespace
@@ -163,10 +163,7 @@ TEST_F (ProjectSessionOperationsTest, SessionDispatchesOperations)
 // save records the position at the start of the save
 TEST_F (ProjectSessionOperationsTest, SessionTracksUnsavedChanges)
 {
-  // The provider constructor never touches the OS clipboard, which this
-  // test environment does not provide
-  auto clipboard = utils::make_qobject_unique<controllers::Clipboard> (
-    [] () -> QString { return {}; }, [] (const QString &) { });
+  auto clipboard = utils::make_qobject_unique<services::Clipboard> ();
   auto project = create_minimal_project_without_recording_callback ();
   utils::QObjectUniquePtr<structure::project::Project> project_ptr (
     project.release ());
@@ -214,10 +211,7 @@ TEST_F (ProjectSessionOperationsTest, SessionTracksUnsavedChanges)
 // savingChanged reports both moments
 TEST_F (ProjectSessionOperationsTest, SessionReportsASaveInFlight)
 {
-  // The provider constructor never touches the OS clipboard, which this
-  // test environment does not provide
-  auto clipboard = utils::make_qobject_unique<controllers::Clipboard> (
-    [] () -> QString { return {}; }, [] (const QString &) { });
+  auto clipboard = utils::make_qobject_unique<services::Clipboard> ();
   auto project = create_minimal_project_without_recording_callback ();
   utils::QObjectUniquePtr<structure::project::Project> project_ptr (
     project.release ());
@@ -389,10 +383,7 @@ protected:
   /** Creates the session. Its endpoint follows the MCP settings. */
   void make_session ()
   {
-    // The provider constructor never touches the OS clipboard, which
-    // this test environment does not provide
-    clipboard_ = utils::make_qobject_unique<controllers::Clipboard> (
-      [] () -> QString { return {}; }, [] (const QString &) { });
+    clipboard_ = utils::make_qobject_unique<services::Clipboard> ();
     auto project = create_minimal_project_without_recording_callback ();
     utils::QObjectUniquePtr<structure::project::Project> project_ptr (
       project.release ());
@@ -405,9 +396,9 @@ protected:
   test_helpers::ScopedEnvVar token_guard_{ "ZRYTHM_MCP_TOKEN" };
   test_helpers::ScopedEnvVar port_guard_{ "ZRYTHM_MCP_PORT" };
   utils::ObjectRegistry      app_registry_;
-  utils::QObjectUniquePtr<controllers::Clipboard> clipboard_;
-  utils::QObjectUniquePtr<NotificationCenter>     center_;
-  utils::QObjectUniquePtr<ProjectSession>         session_;
+  utils::QObjectUniquePtr<services::Clipboard> clipboard_;
+  utils::QObjectUniquePtr<NotificationCenter>  center_;
+  utils::QObjectUniquePtr<ProjectSession>      session_;
 };
 
 // The session exposes its endpoint, and the endpoint follows the MCP

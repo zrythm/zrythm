@@ -11,6 +11,7 @@ add_subdirectory(structure)
 add_subdirectory(commands)
 add_subdirectory(undo)
 add_subdirectory(engine)
+add_subdirectory(services)
 add_subdirectory(controllers)
 add_subdirectory(operations)
 add_subdirectory(actions)
@@ -84,6 +85,7 @@ target_link_libraries(zrythm_frontends_gui_lib
     zrythm_frontends_mcp_lib
     zrythm_frontends_scripting_lib
     zrythm_operations_lib
+    zrythm_services_lib
     zrythm::include_dirs
     zrythm::all_compile_options
     Qt6::Core

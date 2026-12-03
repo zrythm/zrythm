@@ -1,18 +1,18 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <cassert>
+#include <utility>
+
 #include "utils/format_qt.h"
 
-#include "controllers/clipboard.h"
 #include "utils/exceptions.h"
 
-#include <QClipboard>
 #include <QCryptographicHash>
-#include <QGuiApplication>
-#include <QMimeData>
-#include <QTimer>
 
-namespace zrythm::controllers
+#include "services/clipboard.h"
+
+namespace zrythm::services
 {
 
 namespace
@@ -25,29 +25,17 @@ struct ReentrancyGuard
 };
 } // namespace
 
-Clipboard::Clipboard (QObject * parent) : QObject (parent)
+Clipboard::Clipboard (TextSource text_source, QObject * parent)
+    : QObject (parent), text_source_ (std::move (text_source))
 {
-  QObject::connect (
-    QGuiApplication::clipboard (), &QClipboard::dataChanged, this,
-    &Clipboard::reloadFromSystemClipboard);
-
-  // Adopt a payload that was copied before this session started. Deferred
-  // to the event loop: fetching the text can spin a nested event loop,
-  // which must not run while the application is still constructing
-  QTimer::singleShot (0, this, &Clipboard::reloadFromSystemClipboard);
-}
-
-Clipboard::Clipboard (
-  ClipboardTextProvider text_provider,
-  ClipboardTextWriter   text_writer,
-  QObject *             parent)
-    : QObject (parent), text_provider_ (std::move (text_provider)),
-      text_writer_ (std::move (text_writer))
-{
+  assert (
+    static_cast<bool> (text_source_.read_text)
+      == static_cast<bool> (text_source_.write_text)
+    && "A TextSource has both functions or neither");
 }
 
 bool
-Clipboard::hasArrangerObjects () const
+Clipboard::has_arranger_objects () const
 {
   return payload_.has_value ()
          && payload_->type ()
@@ -55,21 +43,21 @@ Clipboard::hasArrangerObjects () const
 }
 
 bool
-Clipboard::hasTracks () const
+Clipboard::has_tracks () const
 {
   return payload_.has_value ()
          && payload_->type () == structure::project::ClipboardPayload::Type::Tracks;
 }
 
 bool
-Clipboard::hasPlugins () const
+Clipboard::has_plugins () const
 {
   return payload_.has_value ()
          && payload_->type () == structure::project::ClipboardPayload::Type::Plugins;
 }
 
 void
-Clipboard::setPayload (structure::project::ClipboardPayload payload)
+Clipboard::set_payload (structure::project::ClipboardPayload payload)
 {
   // Encode first: if it throws, the clipboard keeps its previous payload
   // and listeners are not told about a payload that never landed
@@ -92,13 +80,9 @@ Clipboard::setPayload (structure::project::ClipboardPayload payload)
   payload_ = std::move (payload);
   ++payload_generation_;
   remember_text (text);
-  if (text_writer_ != nullptr)
+  if (text_source_.write_text)
     {
-      text_writer_ (text);
-    }
-  else
-    {
-      QGuiApplication::clipboard ()->setText (text);
+      text_source_.write_text (text);
     }
 
   Q_EMIT payloadChanged ();
@@ -121,30 +105,25 @@ Clipboard::remember_text (const QString &text)
 }
 
 void
-Clipboard::reloadFromSystemClipboard ()
+Clipboard::reload_from_text_source ()
 {
-  // Fetching the text can spin a nested event loop (X11/Wayland IPC with
-  // the clipboard owner), which re-enters dataChanged: ignore nested
-  // calls so a stale reload cannot overwrite a newer payload
+  if (!text_source_.read_text)
+    return;
+
+  // A text source may run a nested event loop before it returns (a
+  // window system transfers the text from the clipboard owner), which
+  // re-enters this function: ignore nested calls so a stale read cannot
+  // overwrite a newer payload
   if (reloading_)
     return;
   ReentrancyGuard reentrancy_guard{ reloading_ };
 
-  const auto generation_before_fetch = payload_generation_;
-  const auto text = [this] () -> QString {
-    if (text_provider_ != nullptr)
-      return text_provider_ ();
-    // Fetching the text transfers the whole payload from the clipboard
-    // owner: probe first so non-text clipboards cost no transfer
-    const auto * mime = QGuiApplication::clipboard ()->mimeData ();
-    if (mime == nullptr || !mime->hasText ())
-      return {};
-    return QGuiApplication::clipboard ()->text ();
-  }();
-  // The fetch can spin a nested event loop, during which a new payload may
-  // have been stored: the fetched text is stale then and must not
-  // overwrite the newer payload
-  if (payload_generation_ != generation_before_fetch)
+  const auto generation_before_read = payload_generation_;
+  const auto text = text_source_.read_text ();
+  // The read can run a nested event loop, during which a new payload may
+  // have been stored: the text read is stale then and must not overwrite
+  // the newer payload
+  if (payload_generation_ != generation_before_read)
     return;
   if (text_is_known (text))
     return;
@@ -156,7 +135,7 @@ Clipboard::reloadFromSystemClipboard ()
       // Decoding is deterministic: remember prefixed texts that failed
       // so the decompress+parse+validate cost is paid once per distinct
       // text. Oversized texts are rejected on size alone and skip the
-      // hashing (a hash of them would cost a full UI-thread pass).
+      // hashing (a hash of them would cost a full pass over the text).
       if (
         text.size ()
           <= structure::project::ClipboardPayload::kMaxClipboardTextLength
@@ -175,4 +154,4 @@ Clipboard::reloadFromSystemClipboard ()
   Q_EMIT payloadChanged ();
 }
 
-} // namespace zrythm::controllers
+} // namespace zrythm::services

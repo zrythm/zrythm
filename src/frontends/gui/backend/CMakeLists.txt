@@ -15,6 +15,7 @@ target_sources(zrythm_frontends_gui_lib
     notification_center.cpp
     notification_model.cpp
     offscreen_qml_scene.cpp
+    os_clipboard.cpp
     project_exporter.cpp
     project_info.cpp
     project_manager.cpp
@@ -54,6 +55,7 @@ target_sources(zrythm_frontends_gui_lib
       notification_center.h
       notification_model.h
       offscreen_qml_scene.h
+      os_clipboard.h
       preset_popup_controller.h
       project_exporter.h
       project_info.h

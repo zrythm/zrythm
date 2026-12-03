@@ -5,7 +5,6 @@
 
 #include <functional>
 
-#include "controllers/clipboard.h"
 #include "plugins/plugin_all.h"
 #include "structure/project/port_connections_manager.h"
 #include "structure/project/project_registry.h"
@@ -13,6 +12,8 @@
 #include "undo/undo_stack.h"
 
 #include <QtQmlIntegration/qqmlintegration.h>
+
+#include "services/clipboard.h"
 
 namespace zrythm::actions
 {
@@ -30,7 +31,7 @@ public:
     undo::UndoStack                            &undo_stack,
     structure::project::ProjectRegistry        &project_registry,
     structure::project::PortConnectionsManager &port_connections_manager,
-    controllers::Clipboard                     &clipboard,
+    services::Clipboard                        &clipboard,
     std::function<QString ()>                   project_id_provider,
     QObject *                                   parent = nullptr)
       : QObject (parent), project_registry_ (project_registry),
@@ -39,12 +40,12 @@ public:
         project_id_provider_ (std::move (project_id_provider))
   {
     QObject::connect (
-      &clipboard_, &controllers::Clipboard::payloadChanged, this,
+      &clipboard_, &services::Clipboard::payloadChanged, this,
       [this] () { Q_EMIT canPastePluginsChanged (); });
   }
 
   /** Whether the clipboard holds a pasteable plugin payload. */
-  bool canPastePlugins () const { return clipboard_.hasPlugins (); }
+  bool canPastePlugins () const { return clipboard_.has_plugins (); }
 
   /**
    * @brief Moves one or more plugins between PluginGroups.
@@ -192,7 +193,7 @@ private:
   structure::project::ProjectRegistry        &project_registry_;
   structure::project::PortConnectionsManager &port_connections_manager_;
   undo::UndoStack                            &undo_stack_;
-  controllers::Clipboard                     &clipboard_;
+  services::Clipboard                        &clipboard_;
   std::function<QString ()>                   project_id_provider_;
 };
 

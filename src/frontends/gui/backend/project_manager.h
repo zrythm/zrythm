@@ -7,12 +7,13 @@
 #include <functional>
 
 #include "bootstrap/active_session_manager.h"
-#include "controllers/clipboard.h"
 #include "frontends/gui/backend/project_session.h"
 #include "frontends/gui/backend/recent_projects_model.h"
 #include "frontends/gui/qquick/qfuture_qml_wrapper.h"
 
 #include <QtQmlIntegration/qqmlintegration.h>
+
+#include "services/clipboard.h"
 
 // DEPRECATED - do not use in new code
 #define PROJECT \
@@ -38,8 +39,6 @@ class ProjectManager : public QObject
   Q_PROPERTY (
     zrythm::frontends::gui::ProjectSession * activeSession READ activeSession
       WRITE setActiveSession NOTIFY activeSessionChanged)
-  Q_PROPERTY (
-    zrythm::controllers::Clipboard * clipboard READ clipboard CONSTANT FINAL)
   QML_UNCREATABLE ("")
 
 public:
@@ -156,12 +155,6 @@ public:
   void setActiveSession (ProjectSession * project);
 
   /**
-   * @brief Returns the application-wide object clipboard shared by all
-   * project sessions.
-   */
-  controllers::Clipboard * clipboard () const;
-
-  /**
    * @brief Whether a project creation, a project load or a save of the
    * active project is in progress.
    */
@@ -243,7 +236,7 @@ private:
    * in reverse declaration order, so its sessions (whose operators
    * hold a reference to the clipboard) are destroyed before the
    * clipboard itself. */
-  utils::QObjectUniquePtr<controllers::Clipboard> clipboard_;
+  utils::QObjectUniquePtr<services::Clipboard> clipboard_;
 
   /** Opens and creates the projects, and owns the active session. */
   utils::QObjectUniquePtr<bootstrap::ActiveSessionManager>

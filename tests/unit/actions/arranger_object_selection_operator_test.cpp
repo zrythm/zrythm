@@ -6,7 +6,6 @@
 #include "actions/arranger_object_selection_operator.h"
 #include "commands/move_arranger_objects_command.h"
 #include "commands/remove_arranger_object_command.h"
-#include "controllers/clipboard.h"
 #include "dsp/audio_pool.h"
 #include "dsp/content_time_warp.h"
 #include "dsp/file_audio_source.h"
@@ -34,6 +33,7 @@
 #include "helpers/mock_plugin_host_window.h"
 #include "helpers/scoped_qcoreapplication.h"
 
+#include "services/clipboard.h"
 #include "unit/actions/arranger_object_selection_operator_test.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -435,9 +435,7 @@ protected:
   bool                             engine_pause_requested_{ false };
   // Declared before operator_ so destruction (reverse order) destroys
   // the operator while the clipboard it references still exists
-  controllers::Clipboard clipboard_{
-    [] () { return QString (); }, [] (const QString &) { }
-  };
+  services::Clipboard                              clipboard_;
   std::unique_ptr<ArrangerObjectSelectionOperator> operator_;
   structure::arrangement::ArrangerObjectListModel  list_model_{ test_objects_ };
   std::unique_ptr<QItemSelectionModel>             selection_model_;
@@ -492,7 +490,7 @@ protected:
       const structure::arrangement::ArrangerObjectFactory::BpmProvider
                                          &bpm_provider,
       utils::MainThreadClosureDispatcher &main_thread_dispatcher,
-      controllers::Clipboard             &clipboard,
+      services::Clipboard                &clipboard,
       const QString                      &project_id)
         : registry (),
           arranger_factory (
@@ -3512,7 +3510,7 @@ TEST_F (
   nlohmann::json j = payload;
   j["metadata"][structure::project::ClipboardPayload::kAnchorTicksMetadataKey] =
     1000000.0;
-  clipboard_.setPayload (j.get<structure::project::ClipboardPayload> ());
+  clipboard_.set_payload (j.get<structure::project::ClipboardPayload> ());
 
   const auto before = count_arranger_objects ();
 
@@ -3548,7 +3546,7 @@ TEST_F (
   const auto tempo_mgr_ref = utils::create_object<
     structure::arrangement::TempoObjectManager> (registry_, registry_);
 
-  clipboard_.setPayload (
+  clipboard_.set_payload (
     structure::project::ClipboardPayload::create (
       registry_, structure::project::ClipboardPayload::Type::Tracks, {},
       current_project_id_));
@@ -3568,7 +3566,7 @@ TEST_F (
   const auto tempo_mgr_ref = utils::create_object<
     structure::arrangement::TempoObjectManager> (registry_, registry_);
 
-  clipboard_.setPayload (
+  clipboard_.set_payload (
     structure::project::ClipboardPayload::create (
       registry_, structure::project::ClipboardPayload::Type::Plugins, {},
       current_project_id_));
@@ -3602,7 +3600,7 @@ TEST_F (
     type_safe::get (track_ref.id ()), track_json);
   j["registry"][structure::project::ProjectRegistry::kTracksKey].push_back (
     std::move (track_json));
-  clipboard_.setPayload (j.get<structure::project::ClipboardPayload> ());
+  clipboard_.set_payload (j.get<structure::project::ClipboardPayload> ());
 
   EXPECT_TRUE (
     operator_
@@ -3635,7 +3633,7 @@ TEST_F (
     type_safe::get (marker_ref.id ()), surplus_json);
   j["registry"][structure::project::ProjectRegistry::kArrangerObjectsKey]
     .push_back (std::move (surplus_json));
-  clipboard_.setPayload (j.get<structure::project::ClipboardPayload> ());
+  clipboard_.set_payload (j.get<structure::project::ClipboardPayload> ());
 
   const auto pasted = operator_->pasteObjectsOnTimeline (
     nullptr, nullptr, nullptr, tempo_mgr_ref.get (), kBarTicks);
@@ -4018,7 +4016,7 @@ TEST_F (
   nlohmann::json j = payload;
   j["metadata"][structure::project::ClipboardPayload::kAnchorTicksMetadataKey] =
     4000.0;
-  clipboard_.setPayload (j.get<structure::project::ClipboardPayload> ());
+  clipboard_.set_payload (j.get<structure::project::ClipboardPayload> ());
 
   const auto before = count_arranger_objects ();
 

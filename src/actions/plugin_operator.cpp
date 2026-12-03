@@ -97,7 +97,7 @@ PluginOperator::copyPlugins (QList<plugins::Plugin *> plugins)
 
   try
     {
-      clipboard_.setPayload (std::move (*payload));
+      clipboard_.set_payload (std::move (*payload));
     }
   catch (const std::exception &e)
     {

@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+# SPDX-License-Identifier: LicenseRef-ZrythmLicense
+
+qt_add_library(zrythm_services_lib STATIC)
+
+target_sources(zrythm_services_lib
+  PRIVATE
+    clipboard.cpp
+  PUBLIC
+    FILE_SET HEADERS
+    BASE_DIRS ".."
+    FILES
+      clipboard.h
+)
+
+set_target_properties(zrythm_services_lib PROPERTIES
+  UNITY_BUILD ${ZRYTHM_UNITY_BUILD}
+  VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
+)
+
+target_precompile_headers(zrythm_services_lib REUSE_FROM zrythm_undo_lib)
+
+target_link_libraries(zrythm_services_lib
+  PUBLIC
+    ${zrythm_link_libs}
+    zrythm_undo_lib
+    zrythm::include_dirs
+    zrythm::all_compile_options
+    Qt6::Core
+)

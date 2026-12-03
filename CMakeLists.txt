@@ -1172,6 +1172,7 @@ set(ZRYTHM_NON_GUI_LIBRARIES
   zrythm_commands_lib
   zrythm_undo_lib
   zrythm_engine_lib
+  zrythm_services_lib
   zrythm_controllers_lib
   zrythm_operations_lib
   zrythm_actions_lib
@@ -1222,6 +1223,9 @@ foreach(_target IN LISTS ZRYTHM_NON_GUI_LIBRARIES)
 endforeach()
 if(TARGET zrythm_bootstrap_unit_tests)
   zrythm_assert_no_gui_links(zrythm_bootstrap_unit_tests)
+endif()
+if(TARGET zrythm_services_unit_tests)
+  zrythm_assert_no_gui_links(zrythm_services_unit_tests)
 endif()
 unset(_target)
 

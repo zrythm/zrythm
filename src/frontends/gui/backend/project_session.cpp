@@ -41,7 +41,7 @@ make_status_message_sink (NotificationCenter &center)
 
 ProjectSession::ProjectSession (
   utils::AppSettings                                    &settings,
-  controllers::Clipboard                                &clipboard,
+  services::Clipboard                                   &clipboard,
   utils::IObjectRegistry                                &app_registry,
   utils::QObjectUniquePtr<structure::project::Project> &&project_ptr,
   NotificationCenter                                    &notification_center,

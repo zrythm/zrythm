@@ -7,7 +7,6 @@
 #include <ranges>
 #include <unordered_set>
 
-#include "controllers/clipboard.h"
 #include "structure/project/project_registry.h"
 #include "structure/tracks/singleton_tracks.h"
 #include "structure/tracks/track_collection.h"
@@ -16,6 +15,8 @@
 #include "utils/traits.h"
 
 #include <QtQmlIntegration/qqmlintegration.h>
+
+#include "services/clipboard.h"
 
 namespace zrythm::actions
 {
@@ -56,7 +57,7 @@ public:
   explicit TrackCollectionOperator (
     undo::UndoStack                     &undo_stack,
     structure::project::ProjectRegistry &project_registry,
-    controllers::Clipboard              &clipboard,
+    services::Clipboard                 &clipboard,
     structure::tracks::TrackCollection  &collection,
     structure::tracks::TrackRouting     &track_routing,
     structure::tracks::SingletonTracks  &singleton_tracks,
@@ -200,7 +201,7 @@ public:
   /** Whether the clipboard holds a pasteable track payload. */
   bool canPasteTracks () const
   {
-    return clipboard_ != nullptr && clipboard_->hasTracks ();
+    return clipboard_ != nullptr && clipboard_->has_tracks ();
   }
 
 Q_SIGNALS:
@@ -337,7 +338,7 @@ private:
 
   /** Clipboard-operation dependencies (set by the full constructor). */
   structure::project::ProjectRegistry * project_registry_{};
-  controllers::Clipboard *              clipboard_{};
+  services::Clipboard *                 clipboard_{};
   structure::tracks::TrackRouting *     track_routing_{};
   structure::tracks::SingletonTracks *  singleton_tracks_{};
   std::function<QString ()>             project_id_provider_;

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "actions/plugin_operator.h"
-#include "controllers/clipboard.h"
 #include "plugins/faust/faust_plugin.h"
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
@@ -27,6 +26,7 @@
 #include "helpers/mock_plugin_host_window.h"
 #include "helpers/scoped_qcoreapplication.h"
 
+#include "services/clipboard.h"
 #include "unit/actions/mock_undo_stack.h"
 #include "unit/structure/tracks/mock_track.h"
 #include <gtest/gtest.h>
@@ -162,9 +162,7 @@ protected:
 
   // Declared before plugin_operator_ so destruction (reverse order)
   // destroys the operator while the clipboard it references still exists
-  controllers::Clipboard clipboard_{
-    [] () { return QString (); }, [] (const QString &) { }
-  };
+  services::Clipboard clipboard_;
 
   std::unique_ptr<undo::UndoStack>           undo_stack_;
   std::unique_ptr<PluginOperator>            plugin_operator_;
@@ -618,7 +616,7 @@ TEST_F (PluginOperatorTest, CopyEmptySelectionRefused)
 
   plugins::Plugin * null_plugin = nullptr;
   EXPECT_FALSE (plugin_operator_->copyPlugins ({ null_plugin }));
-  EXPECT_FALSE (clipboard_.hasPlugins ());
+  EXPECT_FALSE (clipboard_.has_plugins ());
 }
 
 TEST_F (PluginOperatorTest, PasteWithNoClipboardPayloadReturnsNothing)
@@ -639,7 +637,7 @@ TEST_F (PluginOperatorTest, CopyAndPasteRoundTrip)
     plugins::PluginUuidReference (pl->get_uuid (), registry_));
 
   ASSERT_TRUE (plugin_operator_->copyPlugins ({ pl }));
-  EXPECT_TRUE (clipboard_.hasPlugins ());
+  EXPECT_TRUE (clipboard_.has_plugins ());
 
   const auto pasted = plugin_operator_->pastePlugins (target_group_.get ());
   ASSERT_EQ (pasted.size (), 1);
@@ -718,7 +716,7 @@ TEST_F (PluginOperatorTest, CutRemovesAndPasteRestores)
   ASSERT_TRUE (
     plugin_operator_->cutPlugins ({ pl }, source_group_.get (), nullptr));
   EXPECT_EQ (source_group_->rowCount (), 0);
-  EXPECT_TRUE (clipboard_.hasPlugins ());
+  EXPECT_TRUE (clipboard_.has_plugins ());
 
   const auto pasted = plugin_operator_->pastePlugins (target_group_.get ());
   ASSERT_EQ (pasted.size (), 1);

@@ -15,7 +15,6 @@
 #include "actions/track_creator.h"
 #include "actions/uuid_property_operator.h"
 #include "bootstrap/session.h"
-#include "controllers/clipboard.h"
 #include "controllers/recording_coordinator.h"
 #include "controllers/recording_materializer.h"
 #include "controllers/transport_controller.h"
@@ -35,6 +34,7 @@
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include "operations/operation_dispatcher.h"
+#include "services/clipboard.h"
 
 namespace zrythm::frontends::gui::old_dsp
 {
@@ -125,8 +125,6 @@ class ProjectSession : public bootstrap::Session
     QString projectDirectory READ projectDirectory WRITE setProjectDirectory
       NOTIFY projectDirectoryChanged FINAL)
   Q_PROPERTY (
-    zrythm::controllers::Clipboard * clipboard READ clipboard CONSTANT FINAL)
-  Q_PROPERTY (
     zrythm::frontends::mcp::McpEndpoint * mcpEndpoint READ mcpEndpoint CONSTANT
       FINAL)
   Q_PROPERTY (
@@ -144,7 +142,7 @@ public:
    */
   ProjectSession (
     utils::AppSettings                                    &app_settings,
-    controllers::Clipboard                                &clipboard,
+    services::Clipboard                                   &clipboard,
     utils::IObjectRegistry                                &app_registry,
     utils::QObjectUniquePtr<structure::project::Project> &&project,
     NotificationCenter                                    &notification_center,
@@ -197,11 +195,6 @@ public:
   actions::UuidPropertyOperator *       uuidPropertyOperator () const;
   controllers::TransportController *    transportController () const;
   controllers::RecordingCoordinator *   recordingCoordinator () const;
-
-  /**
-   * @brief Returns the application-wide object clipboard.
-   */
-  controllers::Clipboard * clipboard () const { return &clipboard_; }
 
   /** The MCP endpoint of the session. */
   mcp::McpEndpoint * mcpEndpoint () const { return Session::mcp_endpoint (); }
@@ -256,7 +249,7 @@ public:
 
 private:
   // Application-wide object clipboard (shared across project sessions)
-  controllers::Clipboard &clipboard_;
+  services::Clipboard &clipboard_;
 
   // Unified arranger object models (timeline-wide and open-clip)
   utils::QObjectUniquePtr<TimelineArrangerObjectsModel>

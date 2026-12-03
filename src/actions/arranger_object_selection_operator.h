@@ -11,7 +11,6 @@
 
 #include "commands/change_qobject_property_command.h"
 #include "commands/resize_arranger_objects_command.h"
-#include "controllers/clipboard.h"
 #include "structure/arrangement/arranger_object_factory.h"
 #include "structure/arrangement/arranger_object_fwd.h"
 #include "structure/arrangement/arranger_object_owner_variant.h"
@@ -22,6 +21,8 @@
 
 #include <QItemSelectionModel>
 #include <QtQmlIntegration/qqmlintegration.h>
+
+#include "services/clipboard.h"
 
 namespace zrythm::structure::tracks
 {
@@ -89,7 +90,7 @@ public:
     TrackForObjectProvider                         trackForObjectProvider,
     structure::arrangement::ArrangerObjectFactory &objectFactory,
     structure::project::ProjectRegistry           &projectRegistry,
-    controllers::Clipboard                        &clipboard,
+    services::Clipboard                           &clipboard,
     ProjectIdProvider                              projectIdProvider,
     TimelineObjectsEnumerator                      timelineObjectsEnumerator,
     QObject *                                      parent = nullptr);
@@ -113,7 +114,7 @@ Q_SIGNALS:
 
 public:
   /** Whether the clipboard holds a pasteable arranger-object payload. */
-  bool canPasteObjects () const { return clipboard_.hasArrangerObjects (); }
+  bool canPasteObjects () const { return clipboard_.has_arranger_objects (); }
 
   Q_INVOKABLE bool
   moveByTicks (QItemSelectionModel * selectionModel, double tick_delta);
@@ -750,7 +751,7 @@ private:
   TrackForObjectProvider                         track_for_object_provider_;
   structure::arrangement::ArrangerObjectFactory &object_factory_;
   structure::project::ProjectRegistry           &project_registry_;
-  controllers::Clipboard                        &clipboard_;
+  services::Clipboard                           &clipboard_;
   ProjectIdProvider                              project_id_provider_;
   TimelineObjectsEnumerator                      timeline_objects_enumerator_;
 };

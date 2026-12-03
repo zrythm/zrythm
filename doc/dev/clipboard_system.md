@@ -23,8 +23,10 @@ selection operator implementing copy/cut/paste/duplicate:
   `PluginOperator`
 
 All operators share one application-wide
-[`Clipboard`](../../src/controllers/clipboard.h) instance. It holds
-the in-process payload and bridges it to the OS clipboard as
+[`Clipboard`](../../src/services/clipboard.h) instance, a service
+that holds the in-process payload. The GUI gives it a text source:
+the [`os_clipboard`](../../src/frontends/gui/backend/os_clipboard.h)
+bridge to the OS clipboard. Each payload is published there as
 compressed text, which is what makes paste work across projects and
 across Zrythm instances. When the system clipboard changes and
 holds a valid payload written by another instance, it is adopted
@@ -38,11 +40,13 @@ flowchart LR
         TCO["TrackCollectionOperator"]
         PO["PluginOperator"]
     end
-    CLIP["Clipboard<br/>(application-wide)"]
+    CLIP["Clipboard<br/>(service, application-wide)"]
+    BRIDGE["os_clipboard bridge<br/>(GUI backend)"]
     OS["OS clipboard<br/>(compressed text)"]
 
     operators --> CLIP
-    CLIP <-->|"adopt / publish"| OS
+    CLIP <-->|"text source"| BRIDGE
+    BRIDGE <-->|"adopt / publish"| OS
 ```
 
 ## Payload format
@@ -116,14 +120,18 @@ sequenceDiagram
     participant OP as Selection operator
     participant CP as ClipboardPayload::create()
     participant CL as Clipboard
+    participant BR as os_clipboard bridge
     participant OS as OS clipboard
 
     U->>OP: copy/cut
     OP->>CP: roots, type, project id, metadata
     CP-->>OP: payload (closure of roots)
-    OP->>CL: setPayload (cut: then delete roots undoably)
-    CL->>OS: publish compressed text
-    OS-->>CL: dataChanged (other instance adopts)
+    OP->>CL: set_payload (cut: then delete roots undoably)
+    CL->>BR: write_text (compressed payload)
+    BR->>OS: set the text
+    OS-->>BR: dataChanged
+    BR->>CL: reload_from_text_source
+    Note over CL: adopts a payload written by another instance
 ```
 
 ## Paste
@@ -269,7 +277,7 @@ the full contract.
 
 | Suite | Covers |
 |---|---|
-| `tests/unit/controllers/clipboard_test.cpp` | clipboard service, OS bridge, adoption |
+| `tests/unit/services/clipboard_test.cpp` | clipboard service: payload storage, text source, adoption |
 | `tests/unit/structure/project/clipboard_payload_test.cpp` | payload format, closure, remap, import, filtering |
 | `tests/unit/actions/arranger_object_selection_operator_test.cpp` | arranger object copy/cut/paste/duplicate |
 | `tests/unit/actions/track_collection_operator_test.cpp` | track paste incl. lane clip content, instantiation wait |

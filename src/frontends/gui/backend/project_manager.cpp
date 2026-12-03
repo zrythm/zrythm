@@ -11,6 +11,7 @@
 #include <fmt/std.h>
 
 #include "bootstrap/app_scope.h"
+#include "frontends/gui/backend/os_clipboard.h"
 #include "frontends/gui/backend/project_manager.h"
 #include "frontends/gui/backend/project_session.h"
 #include "frontends/gui/backend/qt_plugin_host_window.h"
@@ -107,7 +108,7 @@ ProjectManager::ProjectManager (
   QObject *           parent)
     : QObject (parent), app_settings_ (app_settings),
       recent_projects_model_ (new RecentProjectsModel (app_settings, this)),
-      clipboard_ (utils::make_qobject_unique<controllers::Clipboard> (this)),
+      clipboard_ (make_clipboard_bridged_to_os (this)),
       active_session_manager_ (
         utils::make_qobject_unique<bootstrap::ActiveSessionManager> (
           bootstrap::ActiveSessionManager::HostHooks{
@@ -396,12 +397,6 @@ ProjectManager::activeSession () const
 {
   return static_cast<ProjectSession *> (
     active_session_manager_->active_session ());
-}
-
-controllers::Clipboard *
-ProjectManager::clipboard () const
-{
-  return clipboard_.get ();
 }
 
 void

@@ -73,7 +73,7 @@ clear_track_parameter_on_all_tracks (
 TrackCollectionOperator::TrackCollectionOperator (
   undo::UndoStack                     &undo_stack,
   structure::project::ProjectRegistry &project_registry,
-  controllers::Clipboard              &clipboard,
+  services::Clipboard                 &clipboard,
   structure::tracks::TrackCollection  &collection,
   structure::tracks::TrackRouting     &track_routing,
   structure::tracks::SingletonTracks  &singleton_tracks,
@@ -85,7 +85,7 @@ TrackCollectionOperator::TrackCollectionOperator (
       project_id_provider_ (std::move (project_id_provider))
 {
   QObject::connect (
-    clipboard_, &controllers::Clipboard::payloadChanged, this,
+    clipboard_, &services::Clipboard::payloadChanged, this,
     [this] () { Q_EMIT canPasteTracksChanged (); });
 }
 
@@ -262,7 +262,7 @@ TrackCollectionOperator::copyTracks (
 
   try
     {
-      clipboard_->setPayload (std::move (copy->payload));
+      clipboard_->set_payload (std::move (copy->payload));
     }
   catch (const std::exception &e)
     {
@@ -299,7 +299,7 @@ TrackCollectionOperator::cutTracks (
 
   try
     {
-      clipboard_->setPayload (std::move (copy->payload));
+      clipboard_->set_payload (std::move (copy->payload));
     }
   catch (const std::exception &e)
     {

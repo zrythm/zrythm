@@ -145,7 +145,7 @@ ArrangerObjectSelectionOperator::ArrangerObjectSelectionOperator (
   TrackForObjectProvider                         trackForObjectProvider,
   structure::arrangement::ArrangerObjectFactory &objectFactory,
   structure::project::ProjectRegistry           &projectRegistry,
-  controllers::Clipboard                        &clipboard,
+  services::Clipboard                           &clipboard,
   ProjectIdProvider                              projectIdProvider,
   TimelineObjectsEnumerator                      timelineObjectsEnumerator,
   QObject *                                      parent)
@@ -158,7 +158,7 @@ ArrangerObjectSelectionOperator::ArrangerObjectSelectionOperator (
       timeline_objects_enumerator_ (std::move (timelineObjectsEnumerator))
 {
   QObject::connect (
-    &clipboard_, &controllers::Clipboard::payloadChanged, this,
+    &clipboard_, &services::Clipboard::payloadChanged, this,
     [this] () { Q_EMIT canPasteObjectsChanged (); });
 }
 
@@ -1700,7 +1700,7 @@ ArrangerObjectSelectionOperator::copy_objects (
 
   try
     {
-      clipboard_.setPayload (
+      clipboard_.set_payload (
         structure::project::ClipboardPayload::create (
           project_registry_,
           structure::project::ClipboardPayload::Type::ArrangerObjects, roots,
