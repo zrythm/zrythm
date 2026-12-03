@@ -117,7 +117,7 @@ ProjectManager::ProjectManager (
                 return make_session (project_dir);
               },
             .session_preparer =
-              [this] (bootstrap::Session &session) {
+              [] (bootstrap::Session &session) {
                 register_plugin_uis (static_cast<ProjectSession &> (session));
               } },
           this))
