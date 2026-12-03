@@ -116,10 +116,10 @@ cmake --build conanbuild/Debug --target all_qmllint
 cmake --build conanbuild/Debug --target zrythm_style_qmllint
 ```
 
-**Checking QML changes against CI:** the `all_qmllint` build target exits nonzero whenever it prints findings; the pass/fail gate is `tools/check_qmllint.py`, which filters known false positives and enforces warning/error thresholds that only go down. Run exactly what CI runs (`.gitlab-ci.yml` `check:qmllint` job):
+**Checking QML changes against CI:** the `all_qmllint` build target exits nonzero whenever it prints findings; the pass/fail gate is `tools/check_qmllint.py`, which filters known false positives and enforces warning/error thresholds that only go down. The target prints the findings of every module. Write the output to a file and search the file; printing it in full is long, and `head` or `tail` drops findings. Run exactly what CI runs (`.gitlab-ci.yml` `check:qmllint` job):
 
 ```bash
-(cmake --build conanbuild/Debug --config Debug --target all_qmllint 2>&1 || true) | tee /tmp/qmllint_output.txt
+(cmake --build conanbuild/Debug --config Debug --target all_qmllint 2>&1 || true) > /tmp/qmllint_output.txt
 python3 tools/check_qmllint.py /tmp/qmllint_output.txt   # exit 1 = over threshold
 ```
 
@@ -228,7 +228,7 @@ Use the `glab` CLI tool to interact with the self-hosted GitLab instance. Always
 # IMPORTANT: job traces are re-downloaded on every fetch. When analyzing a trace,
 # save it to a local file ONCE (e.g. `glab ci trace <job-id> ... > /tmp/trace.log`)
 # and grep/read that file afterwards - do not re-run trace for each search.
-glab ci trace <job-id> -R https://gitlab.zrythm.org/zrythm/zrythm  # Get job logs (use | tail -N for large outputs)
+glab ci trace <job-id> -R https://gitlab.zrythm.org/zrythm/zrythm  # Get job logs (write to a file for large outputs, see above)
 glab ci list -R https://gitlab.zrythm.org/zrythm/zrythm            # List recent pipelines
 glab ci get -b <branch> -R https://gitlab.zrythm.org/zrythm/zrythm # Get pipeline details (SHA, jobs) for a branch
 glab ci get -p <pipeline-id> -R https://gitlab.zrythm.org/zrythm/zrythm  # Get pipeline details by ID
@@ -504,4 +504,4 @@ Some arranger objects are [loopable](src/structure/arrangement/loopable_object.h
 
 ---
 
-*This document is maintained by the Zrythm development team. Last updated: 2026-11-28*
+*This document is maintained by the Zrythm development team. Last updated: 2026-12-03*
