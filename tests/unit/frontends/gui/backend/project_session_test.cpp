@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <expected>
+#include <filesystem>
 #include <string_view>
 
 #include "dsp/parameter.h"
@@ -17,8 +19,10 @@
 #include "utils/registry_utils.h"
 #include "utils/utf8_string.h"
 
+#include <QDeadlineTimer>
 #include <QItemSelectionModel>
 #include <QSignalSpy>
+#include <QTest>
 
 #include "helpers/project_fixture.h"
 #include "helpers/qt_helpers.h"
@@ -44,7 +48,7 @@ protected:
 
   /** A session over a new project, which shows status messages through
    * the notification center of the fixture and counts its quit
-   * requests. */
+   * requests and its load requests. */
   utils::QObjectUniquePtr<ProjectSession> make_session ()
   {
     clipboard_ = utils::make_qobject_unique<services::Clipboard> ();
@@ -53,12 +57,42 @@ protected:
       project.release ());
     return utils::make_qobject_unique<ProjectSession> (
       *app_settings_, *clipboard_, app_registry_, std::move (project_ptr),
-      *center_, [this] { ++quit_request_count_; });
+      *center_, [this] { ++quit_request_count_; },
+      [this] (const std::filesystem::path &project_dir)
+        -> std::expected<void, QString> {
+        ++load_request_count_;
+        loaded_dir_ = project_dir;
+        return {};
+      });
+  }
+
+  /**
+   * Saves @p session to @p directory and waits for the end of the
+   * save.
+   */
+  void
+  save_and_wait (ProjectSession &session, const std::filesystem::path &directory)
+  {
+    session.setProjectDirectory (
+      utils::Utf8String::from_path (directory).to_qstring ());
+    const std::unique_ptr<qquick::QFutureQmlWrapper> wrapper (session.save ());
+    QSignalSpy saved (wrapper.get (), &qquick::QFutureQmlWrapper::succeeded);
+    EXPECT_TRUE (saved.wait (test_helpers::kFutureWaitTimeout));
+    // The session applies the outcome on a pass of the event loop
+    EXPECT_TRUE (
+      QTest::qWaitFor (
+        [&] { return !session.isSaving (); },
+        QDeadlineTimer (test_helpers::kFutureWaitTimeout)));
   }
 
   /** Number of times the sessions of the fixture asked the host to
    * quit. */
   int quit_request_count_ = 0;
+
+  /** Number of times the sessions of the fixture asked the host to
+   * open another project, and the directory of the last request. */
+  int                   load_request_count_ = 0;
+  std::filesystem::path loaded_dir_;
 
   // declared before any session so that they outlive it
   utils::ObjectRegistry                        app_registry_;
@@ -171,7 +205,7 @@ TEST_F (ProjectSessionOperationsTest, SessionTracksUnsavedChanges)
   auto center = utils::make_qobject_unique<NotificationCenter> ();
   auto session = utils::make_qobject_unique<ProjectSession> (
     *app_settings_, *clipboard, app_registry, std::move (project_ptr), *center,
-    operations::QuitRequest{});
+    operations::QuitRequest{}, bootstrap::Session::ProjectLoadRequest{});
   session->project ()->add_default_tracks ();
 
   QSignalSpy changed (session.get (), &ProjectSession::hasUnsavedChangesChanged);
@@ -218,7 +252,7 @@ TEST_F (ProjectSessionOperationsTest, SessionReportsASaveInFlight)
   auto center = utils::make_qobject_unique<NotificationCenter> ();
   auto session = utils::make_qobject_unique<ProjectSession> (
     *app_settings_, *clipboard, app_registry_, std::move (project_ptr), *center,
-    operations::QuitRequest{});
+    operations::QuitRequest{}, bootstrap::Session::ProjectLoadRequest{});
   session->setProjectDirectory (
     utils::Utf8String::from_path (project_dir_).to_qstring ());
   QSignalSpy saving (session.get (), &ProjectSession::savingChanged);
@@ -351,6 +385,28 @@ TEST_F (ProjectSessionOperationsTest, SessionAsksItsHostToQuit)
   EXPECT_EQ (report.revision_after, report.revision_before);
 }
 
+// project.load of the session reaches the host of the session with
+// the directory of the project
+TEST_F (ProjectSessionOperationsTest, SessionAsksItsHostToOpenAnotherProject)
+{
+  auto session = make_session ();
+  // The save puts the project file into the directory
+  save_and_wait (*session, project_dir_);
+
+  const auto report = dispatch (
+    *session,
+    {
+      "project", "load"
+  },
+    { { "path", utils::Utf8String::from_path (project_dir_).str () },
+      { "discard_unsaved_changes", true } });
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (load_request_count_, 1);
+  EXPECT_EQ (loaded_dir_, project_dir_);
+  EXPECT_EQ (report.revision_after, report.revision_before);
+}
+
 // A status message that comes after the notification center is
 // destroyed is dropped
 TEST_F (
@@ -390,7 +446,8 @@ protected:
     center_ = utils::make_qobject_unique<NotificationCenter> ();
     session_ = utils::make_qobject_unique<ProjectSession> (
       *app_settings_, *clipboard_, app_registry_, std::move (project_ptr),
-      *center_, operations::QuitRequest{});
+      *center_, operations::QuitRequest{},
+      bootstrap::Session::ProjectLoadRequest{});
   }
 
   test_helpers::ScopedEnvVar token_guard_{ "ZRYTHM_MCP_TOKEN" };

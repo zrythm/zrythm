@@ -3,6 +3,10 @@
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <optional>
 #include <ranges>
 #include <set>
 #include <string>
@@ -13,6 +17,8 @@
 #include "dsp/parameter.h"
 #include "dsp/transport.h"
 #include "structure/project/port_connections_manager.h"
+#include "structure/project/project_directory.h"
+#include "structure/project/project_path_provider.h"
 #include "structure/tracks/audio_group_track.h"
 #include "structure/tracks/channel_send_routing.h"
 #include "structure/tracks/midi_group_track.h"
@@ -23,6 +29,7 @@
 #include "structure/tracks/tracklist.h"
 #include "undo/undo_stack.h"
 #include "utils/composite_object_registry.h"
+#include "utils/io_utils.h"
 #include "utils/logger.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
@@ -30,8 +37,11 @@
 #include "utils/uuid_reference.h"
 
 #include <QByteArray>
+#include <QDir>
+#include <QTemporaryDir>
 
 #include "helpers/scoped_qcoreapplication.h"
+#include "helpers/scoped_working_directory.h"
 #include "helpers/sidechain_test_plugin.h"
 
 #include "operations/builtin_operations.h"
@@ -40,12 +50,46 @@
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
 #include "operations/port_connection_operations.h"
+#include "operations/project_operations.h"
 #include "operations/track_operations.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
 namespace zrythm::operations
 {
+
+namespace
+{
+
+/**
+ * A temporary directory, with an empty project file in it unless a
+ * test asks for none.
+ */
+struct ProjectDirectory
+{
+  explicit ProjectDirectory (bool with_project_file = true)
+      : dir (utils::io::make_tmp_dir ()),
+        path (utils::Utf8String::from_qstring (dir->path ()).to_path ())
+  {
+    if (with_project_file)
+      {
+        std::ofstream file (project_file ());
+      }
+  }
+
+  /** The path of the project file of the directory. */
+  [[nodiscard]] std::filesystem::path project_file () const
+  {
+    return path
+           / structure::project::ProjectPathProvider::get_path (
+             structure::project::ProjectPathProvider::ProjectPath::ProjectFile);
+  }
+
+  std::unique_ptr<QTemporaryDir> dir;
+  std::filesystem::path          path;
+};
+
+} // namespace
 
 class OperationsTest
     : public ::testing::Test,
@@ -133,6 +177,41 @@ protected:
             notified_messages_.push_back (message);
           },
         .quit_request = [this] { ++quit_request_count_; },
+        .save_request =
+          [this] () -> std::expected<utils::Utf8String, utils::RefusalReason> {
+          ++save_request_count_;
+          if (save_refusal_)
+            {
+              return std::unexpected (*save_refusal_);
+            }
+          return utils::Utf8String::from_utf8_encoded_string ("/projects/saved");
+        },
+        .save_as_request =
+          [this] (
+            const std::filesystem::path &directory, bool overwrite_existing_project)
+          -> std::expected<void, utils::RefusalReason> {
+          ++save_as_request_count_;
+          save_as_directory_ = directory;
+          overwrite_existing_ = overwrite_existing_project;
+          if (save_as_refusal_)
+            {
+              return std::unexpected (*save_as_refusal_);
+            }
+          return {};
+        },
+        .load_request =
+          [this] (
+            const std::filesystem::path &project_dir, bool discard_unsaved_changes)
+          -> std::expected<void, utils::RefusalReason> {
+          ++load_request_count_;
+          loaded_dir_ = project_dir;
+          discard_unsaved_changes_ = discard_unsaved_changes;
+          if (load_refusal_)
+            {
+              return std::unexpected (*load_refusal_);
+            }
+          return {};
+        },
       });
 
     register_builtin_operations (operation_registry_);
@@ -267,6 +346,33 @@ protected:
   /** Number of times the fixture's host was asked to quit. */
   int quit_request_count_ = 0;
 
+  /** Number of times the fixture's session was asked to save. */
+  int save_request_count_ = 0;
+
+  /** The refusal the save request answers, when a test sets it. */
+  std::optional<utils::RefusalReason> save_refusal_;
+
+  /** Number of times the fixture's session was asked to save to
+   * another directory. */
+  int save_as_request_count_ = 0;
+
+  /** The directory and the flag of the last Save As request. */
+  std::filesystem::path save_as_directory_;
+  bool                  overwrite_existing_ = false;
+
+  /** The refusal the Save As request answers, when a test sets it. */
+  std::optional<utils::RefusalReason> save_as_refusal_;
+
+  /** Number of times the fixture's session was asked to load. */
+  int load_request_count_ = 0;
+
+  /** The directory and the flag of the last load request. */
+  std::filesystem::path loaded_dir_;
+  bool                  discard_unsaved_changes_ = false;
+
+  /** The refusal the load request answers, when a test sets it. */
+  std::optional<utils::RefusalReason> load_refusal_;
+
   /**
    * The fixture's undo stack drops engine requests from this request
    * number onward (1 drops every request); 0 accepts every request.
@@ -312,6 +418,9 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "app",       "notify"                    },
     { "app",       "quit"                      },
     { "selection", "get"                       },
+    { "project",   "save"                      },
+    { "project",   "save_as"                   },
+    { "project",   "load"                      },
   };
   for (const auto &id : expected)
     {
@@ -2201,6 +2310,334 @@ TEST_F (OperationsTest, AppQuitRefusesInASessionWhoseHostCannotQuit)
 
   ASSERT_TRUE (report.refused ());
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+}
+
+// ============================================================================
+// project.save / project.save_as / project.load
+// ============================================================================
+
+TEST_F (OperationsTest, ProjectOperationsAreControlsThatNeedNoRevision)
+{
+  for (
+    const OperationId id : {
+      OperationId{ "project", "save"    },
+      OperationId{ "project", "save_as" },
+      OperationId{ "project", "load"    }
+  })
+    {
+      const auto * op = operation_registry_.find (id);
+      ASSERT_NE (op, nullptr);
+      EXPECT_EQ (op->kind (), OperationKind::Control);
+      EXPECT_FALSE (op->requires_expected_revision ());
+    }
+}
+
+TEST_F (OperationsTest, ProjectSaveStartsASaveAndReportsTheDirectory)
+{
+  const auto report = dispatch (OperationId{ "project", "save" });
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (save_request_count_, 1);
+  EXPECT_EQ (report.result.at ("path").get<std::string> (), "/projects/saved");
+  EXPECT_TRUE (report.command_texts.empty ());
+  EXPECT_EQ (report.revision_after, report.revision_before);
+}
+
+TEST_F (OperationsTest, ProjectSaveRefusesInASessionThatCannotSave)
+{
+  use_environment_without_session_hooks ();
+
+  const auto report = dispatch (OperationId{ "project", "save" });
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+  EXPECT_EQ (save_request_count_, 0);
+}
+
+// The refusal of the session passes through the report
+TEST_F (OperationsTest, ProjectSaveRefusesWithTheReasonOfTheSession)
+{
+  save_refusal_ = utils::RefusalReason{
+    .kind = utils::RefusalKind::InvalidState,
+    .text = utils::Utf8String::from_utf8_encoded_string (
+      "a save of the project is already running")
+  };
+
+  const auto report = dispatch (OperationId{ "project", "save" });
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_EQ (report.message, "a save of the project is already running");
+}
+
+// project.save_as passes the directory of the copy and the flag to the
+// session; the path may name the directory, the project file in it, or
+// a path relative to the working directory
+TEST_F (OperationsTest, ProjectSaveAsPassesTheDirectoryAndTheFlagToTheSession)
+{
+  const ProjectDirectory parent (false);
+  const auto save_as = [&] (const std::filesystem::path &path, bool overwrite) {
+    return dispatch (
+      OperationId{
+        "project", "save_as"
+    },
+      { { "path", utils::Utf8String::from_path (path).str () },
+        { "overwrite", overwrite } });
+  };
+  const auto copy = parent.path / "Copy";
+
+  const auto by_directory = save_as (copy, true);
+  ASSERT_TRUE (by_directory.applied ()) << by_directory.message;
+  EXPECT_EQ (save_as_request_count_, 1);
+  EXPECT_EQ (save_as_directory_, copy);
+  EXPECT_TRUE (overwrite_existing_);
+  // The report names the directory, whatever the caller gave
+  EXPECT_EQ (
+    by_directory.result.at ("path").get<std::string> (),
+    utils::Utf8String::from_path (copy).str ());
+  EXPECT_EQ (by_directory.revision_after, by_directory.revision_before);
+  EXPECT_TRUE (by_directory.command_texts.empty ());
+
+  const auto with_separator = save_as (copy / "", false);
+  ASSERT_TRUE (with_separator.applied ()) << with_separator.message;
+  EXPECT_EQ (save_as_directory_, copy);
+
+  const auto by_file = save_as (
+    copy
+      / structure::project::ProjectPathProvider::get_path (
+        structure::project::ProjectPathProvider::ProjectPath::ProjectFile),
+    false);
+  ASSERT_TRUE (by_file.applied ()) << by_file.message;
+  EXPECT_EQ (save_as_request_count_, 3);
+  EXPECT_EQ (save_as_directory_, copy);
+  EXPECT_FALSE (overwrite_existing_);
+
+  // A relative path is taken from the working directory as the system
+  // reports it
+  const test_helpers::ScopedWorkingDirectory working_directory (parent.path);
+  const auto relative = save_as ("Relative", false);
+  ASSERT_TRUE (relative.applied ()) << relative.message;
+  EXPECT_EQ (
+    save_as_directory_,
+    utils::Utf8String::from_qstring (QDir::currentPath ()).to_path ()
+      / "Relative");
+}
+
+// project.save_as refuses a path that is an existing file with another
+// name than a project file, before the session is asked
+TEST_F (OperationsTest, ProjectSaveAsRefusesAFileWithAnotherName)
+{
+  const ProjectDirectory parent (false);
+  const auto             file = parent.path / "notes.txt";
+  {
+    std::ofstream stream (file);
+  }
+
+  const auto report = dispatch (
+    OperationId{
+      "project", "save_as"
+  },
+    { { "path", utils::Utf8String::from_path (file).str () },
+      { "overwrite", true } });
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_EQ (save_as_request_count_, 0);
+}
+
+TEST_F (OperationsTest, ProjectSaveAsRefusesAMissingOrOversizedParameter)
+{
+  const auto no_path = dispatch (
+    OperationId{
+      "project", "save_as"
+  },
+    { { "overwrite", true } });
+  ASSERT_TRUE (no_path.refused ());
+  EXPECT_EQ (no_path.refusal_kind, utils::RefusalKind::MissingParameter);
+
+  const auto no_flag = dispatch (
+    OperationId{
+      "project", "save_as"
+  },
+    { { "path", "/projects/copy" } });
+  ASSERT_TRUE (no_flag.refused ());
+  EXPECT_EQ (no_flag.refusal_kind, utils::RefusalKind::MissingParameter);
+
+  const auto oversized = dispatch (
+    OperationId{
+      "project", "save_as"
+  },
+    { { "path", std::string (kMaxProjectPathBytes + 1, 'a') },
+      { "overwrite", true } });
+  ASSERT_TRUE (oversized.refused ());
+  EXPECT_EQ (oversized.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  EXPECT_EQ (save_as_request_count_, 0);
+}
+
+TEST_F (
+  OperationsTest,
+  ProjectSaveAsRefusesInASessionThatCannotSaveUnderAnotherDirectory)
+{
+  use_environment_without_session_hooks ();
+
+  const auto report = dispatch (
+    OperationId{
+      "project", "save_as"
+  },
+    { { "path", "/projects/copy" }, { "overwrite", false } });
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+  EXPECT_EQ (save_as_request_count_, 0);
+}
+
+// The refusal of the session passes through the report
+TEST_F (OperationsTest, ProjectSaveAsRefusesWithTheReasonOfTheSession)
+{
+  save_as_refusal_ = utils::RefusalReason{
+    .kind = utils::RefusalKind::AlreadyExists,
+    .text = utils::Utf8String::from_utf8_encoded_string (
+      "a project already exists at '/projects/copy'")
+  };
+
+  const auto report = dispatch (
+    OperationId{
+      "project", "save_as"
+  },
+    { { "path", "/projects/copy" }, { "overwrite", false } });
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (save_as_request_count_, 1);
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::AlreadyExists);
+  EXPECT_EQ (report.message, "a project already exists at '/projects/copy'");
+}
+
+TEST_F (OperationsTest, ProjectLoadPassesTheDirectoryAndTheFlagToTheHost)
+{
+  const ProjectDirectory project;
+  const auto load = [&] (const std::filesystem::path &path, bool discard) {
+    return dispatch (
+      OperationId{
+        "project", "load"
+    },
+      { { "path", utils::Utf8String::from_path (path).str () },
+        { "discard_unsaved_changes", discard } });
+  };
+
+  const auto by_file = load (project.project_file (), true);
+  ASSERT_TRUE (by_file.applied ()) << by_file.message;
+  EXPECT_EQ (load_request_count_, 1);
+  EXPECT_EQ (loaded_dir_, project.path);
+  EXPECT_TRUE (discard_unsaved_changes_);
+  // The report names the project directory, whatever the caller gave
+  EXPECT_EQ (
+    by_file.result.at ("path").get<std::string> (),
+    utils::Utf8String::from_path (project.path).str ());
+  EXPECT_EQ (by_file.revision_after, by_file.revision_before);
+
+  const auto by_directory = load (project.path, false);
+  ASSERT_TRUE (by_directory.applied ()) << by_directory.message;
+  EXPECT_EQ (load_request_count_, 2);
+  EXPECT_FALSE (discard_unsaved_changes_);
+}
+
+// A path that names no project is refused before the host is asked
+TEST_F (OperationsTest, ProjectLoadRefusesAPathThatNamesNoProject)
+{
+  const ProjectDirectory empty (false);
+  const ProjectDirectory other_files (false);
+  {
+    std::ofstream file (other_files.path / "notes.txt");
+  }
+
+  const auto refused = [&] (const std::filesystem::path &path) {
+    const auto report = dispatch (
+      OperationId{
+        "project", "load"
+    },
+      { { "path", utils::Utf8String::from_path (path).str () },
+        { "discard_unsaved_changes", false } });
+    EXPECT_TRUE (report.refused ()) << path << ": " << report.message;
+    EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound) << path;
+  };
+  refused (empty.path);
+  refused (other_files.path);
+  refused (other_files.path / "missing");
+  refused (other_files.path / "notes.txt");
+
+  EXPECT_EQ (load_request_count_, 0);
+}
+
+TEST_F (OperationsTest, ProjectLoadRefusesAMissingOrOversizedParameter)
+{
+  const ProjectDirectory project;
+
+  const auto no_path = dispatch (
+    OperationId{
+      "project", "load"
+  },
+    { { "discard_unsaved_changes", true } });
+  ASSERT_TRUE (no_path.refused ());
+  EXPECT_EQ (no_path.refusal_kind, utils::RefusalKind::MissingParameter);
+
+  const auto no_flag = dispatch (
+    OperationId{
+      "project", "load"
+  },
+    { { "path", utils::Utf8String::from_path (project.path).str () } });
+  ASSERT_TRUE (no_flag.refused ());
+  EXPECT_EQ (no_flag.refusal_kind, utils::RefusalKind::MissingParameter);
+
+  const auto oversized = dispatch (
+    OperationId{
+      "project", "load"
+  },
+    { { "path", std::string (kMaxProjectPathBytes + 1, 'a') },
+      { "discard_unsaved_changes", true } });
+  ASSERT_TRUE (oversized.refused ());
+  EXPECT_EQ (oversized.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  EXPECT_EQ (load_request_count_, 0);
+}
+
+TEST_F (OperationsTest, ProjectLoadRefusesInASessionWhoseHostCannotOpenOne)
+{
+  use_environment_without_session_hooks ();
+  const ProjectDirectory project;
+
+  const auto report = dispatch (
+    OperationId{
+      "project", "load"
+  },
+    { { "path", utils::Utf8String::from_path (project.path).str () },
+      { "discard_unsaved_changes", false } });
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+}
+
+// The refusal of the host passes through the report
+TEST_F (OperationsTest, ProjectLoadRefusesWithTheReasonOfTheHost)
+{
+  const ProjectDirectory project;
+  load_refusal_ = utils::RefusalReason{
+    .kind = utils::RefusalKind::InvalidState,
+    .text = utils::Utf8String::from_utf8_encoded_string (
+      "another project is already being opened")
+  };
+
+  const auto report = dispatch (
+    OperationId{
+      "project", "load"
+  },
+    { { "path", utils::Utf8String::from_path (project.path).str () },
+      { "discard_unsaved_changes", false } });
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (load_request_count_, 1);
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_EQ (report.message, "another project is already being opened");
 }
 
 // ============================================================================

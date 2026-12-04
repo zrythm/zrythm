@@ -188,6 +188,24 @@ OperationEnvironment::quit_request () const
   return hooks_.quit_request;
 }
 
+const SaveRequest &
+OperationEnvironment::save_request () const
+{
+  return hooks_.save_request;
+}
+
+const SaveAsRequest &
+OperationEnvironment::save_as_request () const
+{
+  return hooks_.save_as_request;
+}
+
+const LoadRequest &
+OperationEnvironment::load_request () const
+{
+  return hooks_.load_request;
+}
+
 std::optional<utils::RefusalReason>
 OperationEnvironment::send_destination_refusal_reason (
   const structure::tracks::ChannelSend &send,

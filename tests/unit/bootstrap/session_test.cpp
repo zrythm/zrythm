@@ -1,16 +1,22 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <filesystem>
 #include <fstream>
+#include <optional>
 
 #include "bootstrap/session.h"
 #include "frontends/mcp/mcp_endpoint.h"
+#include "structure/project/project_directory.h"
+#include "structure/project/project_path_provider.h"
 #include "utils/object_registry.h"
 #include "utils/qfuture_outcome.h"
 #include "utils/qt.h"
 #include "utils/utf8_string.h"
 
+#include <QDeadlineTimer>
 #include <QSignalSpy>
+#include <QTest>
 
 #include "helpers/project_fixture.h"
 #include "helpers/qt_helpers.h"
@@ -49,7 +55,17 @@ protected:
           [this] (const utils::Utf8String &message) {
             status_messages_.emplace_back (message.view ());
           },
-        .quit_request = [this] { ++quit_request_count_; } });
+        .quit_request = [this] { ++quit_request_count_; },
+        .load_request = [this] (const std::filesystem::path &project_dir)
+          -> std::expected<void, QString> {
+          ++load_request_count_;
+          loaded_dir_ = project_dir;
+          if (load_refusal_)
+            {
+              return std::unexpected (*load_refusal_);
+            }
+          return {};
+        } });
   }
 
   /** Creates a session over a new project with @p hooks. */
@@ -81,6 +97,66 @@ protected:
     return test_helpers::waitForFutureWithEvents (future);
   }
 
+  /** Waits for the save @p future and for @p session to see the end
+   * of the save. */
+  void wait_for_save (Session &session, QFuture<QString> &future)
+  {
+    ASSERT_TRUE (wait_for_end (future));
+    ASSERT_TRUE (
+      QTest::qWaitFor (
+        [&session] { return !session.is_saving (); },
+        QDeadlineTimer (test_helpers::kFutureWaitTimeout)));
+  }
+
+  /** Saves @p session to @p directory and waits for the end of the
+   * save. */
+  void save_and_wait (Session &session, const std::filesystem::path &directory)
+  {
+    session.set_project_directory (
+      utils::Utf8String::from_path (directory).to_qstring ());
+    auto future = session.start_save ();
+    EXPECT_TRUE (session.is_saving ());
+    wait_for_save (session, future);
+  }
+
+  /** Renames the first track of @p session, which makes the project
+   * unsaved. */
+  void rename_first_track (Session &session, const char * name)
+  {
+    const auto tracks =
+      dispatch (session, { "track", "list" }, nlohmann::json::object ());
+    ASSERT_TRUE (tracks.applied ()) << tracks.message;
+    const auto uuid =
+      tracks.result.at ("items").at (0).at ("uuid").get<std::string> ();
+    const auto renamed = dispatch (
+      session,
+      {
+        "track", "set_name"
+    },
+      { { "track", uuid }, { "new_name", name } });
+    ASSERT_TRUE (renamed.applied ()) << renamed.message;
+  }
+
+  /** The arguments of project.load for @p directory. */
+  static nlohmann::json
+  load_args (const std::filesystem::path &directory, bool discard_unsaved_changes)
+  {
+    return {
+      { "path",                    utils::Utf8String::from_path (directory).str () },
+      { "discard_unsaved_changes", discard_unsaved_changes                         }
+    };
+  }
+
+  /** The arguments of project.save_as for @p path. */
+  static nlohmann::json
+  save_as_args (const std::filesystem::path &path, bool overwrite)
+  {
+    return {
+      { "path",      utils::Utf8String::from_path (path).str () },
+      { "overwrite", overwrite                                  }
+    };
+  }
+
   test_helpers::ScopedEnvVar token_guard_{ "ZRYTHM_MCP_TOKEN" };
   test_helpers::ScopedEnvVar port_guard_{ "ZRYTHM_MCP_PORT" };
   // declared before any session so that they outlive it
@@ -88,6 +164,14 @@ protected:
   int                                quit_request_count_{};
   std::vector<std::string>           status_messages_;
   std::vector<operations::ObjectRef> selected_;
+
+  /** Number of times the host of the sessions was asked to load. */
+  int load_request_count_{};
+  /** The directory of the last load request. */
+  std::filesystem::path loaded_dir_;
+  /** The refusal the host answers a load request with, when a test
+   * sets it. */
+  std::optional<QString> load_refusal_;
 };
 
 // An edit of an operation goes through the undo stack of the session
@@ -367,6 +451,333 @@ TEST_F (SessionTest, SessionRefusesASaveAsItCannotRun)
   EXPECT_FALSE (session->is_saving ());
   EXPECT_EQ (title.size (), 0);
   EXPECT_TRUE (session->project_directory ().isEmpty ());
+}
+
+// project.save starts a save of the session to its directory; the
+// report carries the directory, and the session reports the end of
+// the save
+TEST_F (SessionTest, SessionSavesTheProjectThroughTheOperation)
+{
+  auto session = make_session ();
+  session->project ()->add_default_tracks ();
+  session->set_project_directory (
+    utils::Utf8String::from_path (project_dir_).to_qstring ());
+  rename_first_track (*session, "Unsaved Rename");
+  ASSERT_TRUE (session->has_unsaved_changes ());
+  QSignalSpy saving (session.get (), &Session::savingChanged);
+  QSignalSpy failed (session.get (), &Session::saveFailed);
+
+  const auto report =
+    dispatch (*session, { "project", "save" }, nlohmann::json::object ());
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (
+    report.result.at ("path").get<std::string> (),
+    utils::Utf8String::from_path (project_dir_).str ());
+  EXPECT_TRUE (session->is_saving ());
+  EXPECT_EQ (saving.size (), 1);
+  EXPECT_EQ (report.revision_after, report.revision_before);
+  ASSERT_TRUE (
+    QTest::qWaitFor (
+      [&] { return saving.size () == 2; },
+      QDeadlineTimer (test_helpers::kFutureWaitTimeout)));
+  EXPECT_FALSE (session->is_saving ());
+  EXPECT_FALSE (session->has_unsaved_changes ());
+  EXPECT_EQ (failed.size (), 0);
+}
+
+// project.save refuses with no project directory and while another
+// save runs
+TEST_F (SessionTest, SessionRefusesASaveOperationItCannotRun)
+{
+  auto       session = make_session ();
+  const auto save_now = [&] {
+    return dispatch (*session, { "project", "save" }, nlohmann::json::object ());
+  };
+
+  auto refused = save_now ();
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidState);
+
+  save_and_wait (*session, project_dir_);
+  auto future = session->start_save ();
+  refused = save_now ();
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_NE (refused.message.find ("already running"), std::string::npos);
+  wait_for_save (*session, future);
+}
+
+// A save that fails in the background reports its error through
+// saveFailed
+TEST_F (SessionTest, SessionReportsAFailedSave)
+{
+  auto session = make_session ();
+  // A regular file in the path of the project directory makes the
+  // directory creation of the save fail
+  const auto blocker = project_dir_ / "blocker";
+  {
+    std::ofstream file (blocker);
+    file << "x";
+  }
+  session->set_project_directory (
+    utils::Utf8String::from_path (blocker / "Project").to_qstring ());
+  QSignalSpy failed (session.get (), &Session::saveFailed);
+
+  const auto report =
+    dispatch (*session, { "project", "save" }, nlohmann::json::object ());
+
+  // The save started; it fails in the background
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (
+    QTest::qWaitFor (
+      [&failed] { return failed.size () == 1; },
+      QDeadlineTimer (test_helpers::kFutureWaitTimeout)));
+  EXPECT_FALSE (failed.at (0).at (0).toString ().isEmpty ());
+  EXPECT_FALSE (session->is_saving ());
+}
+
+// project.save_as saves the project to the directory the caller
+// names; once the save ended, the session moved to the copy
+TEST_F (SessionTest, SessionSavesTheProjectToAnotherDirectoryThroughTheOperation)
+{
+  auto session = make_session ();
+  session->project ()->add_default_tracks ();
+  save_and_wait (*session, project_dir_);
+  rename_first_track (*session, "Saved Copy Rename");
+  ASSERT_TRUE (session->has_unsaved_changes ());
+  QSignalSpy title (session.get (), &Session::titleChanged);
+  QSignalSpy failed (session.get (), &Session::saveFailed);
+  const auto copy = project_dir_ / "Copy";
+
+  const auto report =
+    dispatch (*session, { "project", "save_as" }, save_as_args (copy, false));
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (
+    report.result.at ("path").get<std::string> (),
+    utils::Utf8String::from_path (copy).str ());
+  EXPECT_EQ (report.revision_after, report.revision_before);
+  EXPECT_TRUE (session->is_saving ());
+  ASSERT_TRUE (
+    QTest::qWaitFor (
+      [&] { return !session->is_saving (); },
+      QDeadlineTimer (test_helpers::kFutureWaitTimeout)));
+  // The save reports its outcome before the session reports its end
+  EXPECT_EQ (title.size (), 1);
+  EXPECT_EQ (session->title (), QString ("Copy"));
+  EXPECT_EQ (
+    utils::Utf8String::from_qstring (session->project_directory ()).to_path (),
+    copy);
+  EXPECT_FALSE (session->has_unsaved_changes ());
+  EXPECT_EQ (failed.size (), 0);
+  // The copy holds the project file
+  EXPECT_TRUE (
+    std::filesystem::exists (
+      copy
+      / structure::project::ProjectPathProvider::get_path (
+        structure::project::ProjectPathProvider::ProjectPath::ProjectFile)));
+}
+
+// project.save_as refuses a target that cannot hold the project, with
+// the kind of what is wrong
+TEST_F (SessionTest, SessionRefusesASaveAsToATargetThatCannotHoldTheProject)
+{
+  auto session = make_session ();
+  save_and_wait (*session, project_dir_);
+  QSignalSpy title (session.get (), &Session::titleChanged);
+  const auto save_as =
+    [&] (const std::filesystem::path &path, bool overwrite = false) {
+      return dispatch (
+        *session, { "project", "save_as" }, save_as_args (path, overwrite));
+    };
+
+  // a directory whose name is not a file name
+  auto refused = save_as (project_dir_ / "a:b");
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  // a parent directory that does not exist
+  refused = save_as (project_dir_ / "Missing" / "Copy");
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::NotFound);
+  EXPECT_NE (refused.message.find ("does not exist"), std::string::npos);
+
+  // a parent directory that is a file
+  {
+    std::ofstream file (project_dir_ / "blocker");
+  }
+  refused = save_as (project_dir_ / "blocker" / "Copy");
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::NotFound);
+  EXPECT_NE (refused.message.find ("is not a directory"), std::string::npos);
+
+  // a directory that holds unrelated files
+  const auto other = project_dir_ / "Other";
+  std::filesystem::create_directory (other);
+  {
+    std::ofstream file (other / "notes.txt");
+  }
+  refused = save_as (other);
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  // the directory of the open project, whatever the flag is: saving
+  // the project is what project.save does
+  refused = save_as (project_dir_, false);
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidParameter);
+  refused = save_as (project_dir_, true);
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  EXPECT_FALSE (session->is_saving ());
+  EXPECT_EQ (title.size (), 0);
+}
+
+// project.save_as replaces the project at the target when the caller
+// allows it
+TEST_F (SessionTest, SessionReplacesTheProjectAtTheTargetOnSaveAs)
+{
+  auto session = make_session ();
+  session->project ()->add_default_tracks ();
+  save_and_wait (*session, project_dir_);
+  const auto save_as_and_wait =
+    [&] (const std::filesystem::path &path, bool overwrite) {
+      const auto report = dispatch (
+        *session, { "project", "save_as" }, save_as_args (path, overwrite));
+      EXPECT_TRUE (
+        QTest::qWaitFor (
+          [&] { return !session->is_saving (); },
+          QDeadlineTimer (test_helpers::kFutureWaitTimeout)));
+      return report;
+    };
+
+  // The first Save As moves the session to the copy
+  const auto first = save_as_and_wait (project_dir_ / "Copy", false);
+  ASSERT_TRUE (first.applied ()) << first.message;
+  // The directory the session left holds a project, and the edit made
+  // the open project unsaved
+  rename_first_track (*session, "Second Rename");
+  ASSERT_TRUE (session->has_unsaved_changes ());
+  const auto refused = save_as_and_wait (project_dir_, false);
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::AlreadyExists);
+
+  const auto replaced = save_as_and_wait (project_dir_, true);
+  ASSERT_TRUE (replaced.applied ()) << replaced.message;
+  EXPECT_EQ (
+    utils::Utf8String::from_qstring (session->project_directory ()).to_path (),
+    project_dir_);
+  EXPECT_FALSE (session->has_unsaved_changes ());
+}
+
+// Session::start_save and Session::start_save_as refuse while any save
+// runs: the first with a failed future, the second with an empty path
+TEST_F (SessionTest, SessionRefusesADirectSaveWhileASaveRuns)
+{
+  auto session = make_session ();
+  save_and_wait (*session, project_dir_);
+
+  auto first = session->start_save ();
+  EXPECT_TRUE (session->is_saving ());
+  auto second = session->start_save ();
+  EXPECT_EQ (utils::future_outcome (second).end, utils::FutureEnd::Failed);
+  const auto save_as = session->start_save_as (
+    project_dir_, utils::Utf8String::from_utf8_encoded_string ("Copy"), false);
+  EXPECT_TRUE (save_as.isFinished ());
+  EXPECT_TRUE (save_as.result ().isEmpty ());
+  wait_for_save (*session, first);
+}
+
+// project.save_as and project.save refuse while any save runs
+TEST_F (SessionTest, SessionRefusesASaveWhileASaveRuns)
+{
+  auto session = make_session ();
+  save_and_wait (*session, project_dir_);
+  const auto copy = project_dir_ / "Copy";
+
+  auto future = session->start_save ();
+  auto refused =
+    dispatch (*session, { "project", "save_as" }, save_as_args (copy, false));
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_NE (refused.message.find ("already running"), std::string::npos);
+  wait_for_save (*session, future);
+
+  const auto save_as =
+    dispatch (*session, { "project", "save_as" }, save_as_args (copy, false));
+  ASSERT_TRUE (save_as.applied ()) << save_as.message;
+  refused =
+    dispatch (*session, { "project", "save" }, nlohmann::json::object ());
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidState);
+  ASSERT_TRUE (
+    QTest::qWaitFor (
+      [&] { return !session->is_saving (); },
+      QDeadlineTimer (test_helpers::kFutureWaitTimeout)));
+}
+
+// project.load refuses while the project has unsaved changes unless
+// the caller discards them; then it asks the host for the directory
+TEST_F (SessionTest, SessionRefusesALoadWithUnsavedChangesUnlessDiscarded)
+{
+  auto session = make_session ();
+  session->project ()->add_default_tracks ();
+  save_and_wait (*session, project_dir_);
+  rename_first_track (*session, "Unsaved Rename");
+  ASSERT_TRUE (session->has_unsaved_changes ());
+
+  auto refused =
+    dispatch (*session, { "project", "load" }, load_args (project_dir_, false));
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_EQ (load_request_count_, 0);
+  EXPECT_TRUE (session->has_unsaved_changes ());
+
+  const auto accepted =
+    dispatch (*session, { "project", "load" }, load_args (project_dir_, true));
+  ASSERT_TRUE (accepted.applied ()) << accepted.message;
+  EXPECT_EQ (load_request_count_, 1);
+  EXPECT_EQ (
+    loaded_dir_, structure::project::resolve_project_directory (project_dir_));
+  EXPECT_EQ (
+    accepted.result.at ("path").get<std::string> (),
+    utils::Utf8String::from_path (loaded_dir_).str ());
+  EXPECT_EQ (accepted.revision_after, accepted.revision_before);
+}
+
+// project.load refuses while a save runs and with the refusal of the
+// host; a session whose host cannot open another project refuses
+// with Unavailable
+TEST_F (SessionTest, SessionRefusesALoadItCannotRun)
+{
+  auto session = make_session ();
+  save_and_wait (*session, project_dir_);
+
+  auto future = session->start_save ();
+  auto refused =
+    dispatch (*session, { "project", "load" }, load_args (project_dir_, true));
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_EQ (load_request_count_, 0);
+  wait_for_save (*session, future);
+
+  load_refusal_ = QStringLiteral ("Another project is already being opened");
+  refused =
+    dispatch (*session, { "project", "load" }, load_args (project_dir_, true));
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_EQ (refused.message, "Another project is already being opened");
+
+  auto       hostless = make_session_with_hooks (Session::HostHooks{});
+  const auto other_dir = project_dir_ / "No Host";
+  save_and_wait (*hostless, other_dir);
+  refused =
+    dispatch (*hostless, { "project", "load" }, load_args (other_dir, true));
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::Unavailable);
+  EXPECT_EQ (load_request_count_, 1);
 }
 
 } // namespace zrythm::bootstrap

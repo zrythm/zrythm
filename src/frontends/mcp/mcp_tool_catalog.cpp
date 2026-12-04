@@ -4,6 +4,7 @@
 #include "frontends/mcp/mcp_tool_catalog.h"
 
 #include "operations/app_operations.h"
+#include "operations/project_operations.h"
 #include <fmt/format.h>
 
 namespace zrythm::frontends::mcp
@@ -15,15 +16,20 @@ namespace
 /**
  * The grant a call of the operation @p id of kind @p kind needs.
  *
- * An operation needs the grant of its kind, except app.quit: it ends the
- * application for every caller, so only the full grant may ask for it.
+ * An operation needs the grant of its kind, except app.quit,
+ * project.load and project.save_as, which need the full grant: the
+ * first two end the work of every caller in the application, and the
+ * last one writes to a directory the caller names and can replace
+ * the project there.
  */
 McpGrant
 required_grant_of (
   const operations::OperationId &id,
   operations::OperationKind      kind)
 {
-  if (id == operations::kAppQuitId)
+  if (
+    id == operations::kAppQuitId || id == operations::kProjectLoadId
+    || id == operations::kProjectSaveAsId)
     {
       return McpGrant::Full;
     }

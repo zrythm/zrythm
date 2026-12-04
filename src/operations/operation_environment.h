@@ -5,6 +5,7 @@
 
 #include <array>
 #include <expected>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -13,6 +14,7 @@
 
 #include "utils/composite_object_registry.h"
 #include "utils/refusal.h"
+#include "utils/utf8_string.h"
 
 #include <QObject>
 #include <QUuid>
@@ -50,7 +52,6 @@ class UndoStack;
 namespace zrythm::utils
 {
 class IObjectRegistry;
-class Utf8String;
 } // namespace zrythm::utils
 
 namespace zrythm::operations
@@ -139,6 +140,39 @@ using StatusMessageSink = std::function<void (const utils::Utf8String &message)>
 using QuitRequest = std::function<void ()>;
 
 /**
+ * Starts a save of the session's project to its directory.
+ *
+ * Returns the directory the save writes to, or the reason when the
+ * save could not start. The save runs on after the hook returned.
+ */
+using SaveRequest =
+  std::function<std::expected<utils::Utf8String, utils::RefusalReason> ()>;
+
+/**
+ * Starts a save of the session's project to the given directory,
+ * which then is the directory of the project.
+ *
+ * The second argument states whether a project in the directory may
+ * be replaced. The hook returns no value when the save started, or
+ * the reason it could not start. The save runs on after the hook
+ * returned.
+ */
+using SaveAsRequest = std::function<std::expected<void, utils::RefusalReason> (
+  const std::filesystem::path &directory,
+  bool                         overwrite_existing_project)>;
+
+/**
+ * Asks the host to open the project in the given directory in place
+ * of the open one.
+ *
+ * The second argument states whether the open project may end with
+ * unsaved changes. The hook returns before the open session ends.
+ */
+using LoadRequest = std::function<std::expected<void, utils::RefusalReason> (
+  const std::filesystem::path &project_dir,
+  bool                         discard_unsaved_changes)>;
+
+/**
  * The callouts a session gives its operations.
  *
  * A session fills in the ones it has; each use states what an empty
@@ -153,6 +187,9 @@ struct SessionHooks
   SelectionProvider     selection_provider{};
   StatusMessageSink     status_message_sink{};
   QuitRequest           quit_request{};
+  SaveRequest           save_request{};
+  SaveAsRequest         save_as_request{};
+  LoadRequest           load_request{};
 };
 
 /**
@@ -213,6 +250,18 @@ public:
 
   /** The session's way to end the application, or an empty function. */
   const QuitRequest &quit_request () const;
+
+  /** The session's way to start a save of its project, or an empty
+   * function. */
+  const SaveRequest &save_request () const;
+
+  /** The session's way to start a save of its project to another
+   * directory, or an empty function. */
+  const SaveAsRequest &save_as_request () const;
+
+  /** The session's way to open another project in place of its own,
+   * or an empty function. */
+  const LoadRequest &load_request () const;
 
   /**
    * The session transport, or null in hosts that run without one.

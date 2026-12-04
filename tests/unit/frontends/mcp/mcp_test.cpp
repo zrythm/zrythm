@@ -36,6 +36,7 @@
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
+#include "operations/project_operations.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
@@ -615,16 +616,20 @@ TEST_F (McpFrontendTest, ToolCatalogRefusesAToolNameOverTheLimit)
   EXPECT_NE (catalog.error ().find (mcp_tool_name (long_id)), std::string::npos);
 }
 
-// A tool needs the grant of its operation's kind, and app.quit needs the
-// full grant
+// A tool needs the grant of its operation's kind; app.quit,
+// project.load and project.save_as need the full grant
 TEST_F (McpFrontendTest, ToolCatalogNamesTheGrantEachToolNeeds)
 {
   const auto catalog = make_tool_catalog (operation_registry_);
   ASSERT_TRUE (catalog.has_value ()) << catalog.error ();
   for (const auto &operation : operation_registry_.operations ())
     {
-      const auto expected =
+      const bool needs_the_full_grant =
         operation.id () == operations::kAppQuitId
+        || operation.id () == operations::kProjectLoadId
+        || operation.id () == operations::kProjectSaveAsId;
+      const auto expected =
+        needs_the_full_grant
           ? McpGrant::Full
           : grant_required_by (operation.kind ());
       EXPECT_EQ (
@@ -634,6 +639,14 @@ TEST_F (McpFrontendTest, ToolCatalogNamesTheGrantEachToolNeeds)
     }
   ASSERT_NE (operation_registry_.find (operations::kAppQuitId), nullptr);
   EXPECT_EQ (catalog->by_name.at ("app_quit").required_grant, McpGrant::Full);
+  ASSERT_NE (operation_registry_.find (operations::kProjectLoadId), nullptr);
+  EXPECT_EQ (
+    catalog->by_name.at ("project_load").required_grant, McpGrant::Full);
+  ASSERT_NE (operation_registry_.find (operations::kProjectSaveAsId), nullptr);
+  EXPECT_EQ (
+    catalog->by_name.at ("project_save_as").required_grant, McpGrant::Full);
+  EXPECT_EQ (
+    catalog->by_name.at ("project_save").required_grant, McpGrant::Control);
 }
 
 TEST_F (McpFrontendTest, GrantsCoverTheGrantsBelowThem)
@@ -1216,9 +1229,10 @@ TEST_F (McpFrontendTest, StatelessRevisionChecksTheGrantOfControlTools)
     std::string::npos);
 }
 
-// app.quit ends the application, so only the full grant may call it:
-// the query and control grants are refused before the operation runs
-TEST_F (McpFrontendTest, AppQuitIsRefusedToEveryGrantButFull)
+// app.quit, project.load and project.save_as need the full grant: the
+// query and control grants are refused before the operation runs, and
+// the full grant leaves the decision to the operation
+TEST_F (McpFrontendTest, ToolsThatNeedTheFullGrantRefuseTheOtherGrants)
 {
   const auto port = http_test::McpHttpClient::pick_free_port ();
   start_service (
@@ -1232,26 +1246,59 @@ TEST_F (McpFrontendTest, AppQuitIsRefusedToEveryGrantButFull)
         QStringLiteral ("full"), McpGrant::Full, QStringLiteral ("full-secret")) },
     port);
 
+  const nlohmann::json no_arguments = nlohmann::json::object ();
+  const nlohmann::json load_arguments{
+    { "path",                    "/no-such-directory-7f3a9c" },
+    { "discard_unsaved_changes", true                        }
+  };
+  const nlohmann::json save_as_arguments{
+    { "path",      "/no-such-directory-7f3a9c/copy" },
+    { "overwrite", false                            }
+  };
+  struct Tool
+  {
+    std::string_view      name;
+    const nlohmann::json &arguments;
+    /** The refusal of the operation once the grant let the call through. */
+    std::string_view refusal_of_the_operation;
+  };
+  const Tool tools[]{
+    { "app_quit",        no_arguments,      "unavailable" },
+    { "project_load",    load_arguments,    "not_found"   },
+    { "project_save_as", save_as_arguments, "unavailable" }
+  };
+
   http_test::McpHttpClient client (port);
   for (
     const auto &secret :
     { QByteArray ("query-secret"), QByteArray ("control-secret") })
     {
-      const auto refused = stateless_call (client, secret, 1, "app_quit");
-      EXPECT_TRUE (refused.at ("isError").get<bool> ()) << secret.toStdString ();
-      EXPECT_NE (
-        refused.at ("content").at (0).at ("text").get<std::string> ().find (
-          "grant"),
-        std::string::npos)
-        << secret.toStdString ();
+      for (const auto &tool : tools)
+        {
+          const auto refused =
+            stateless_call (client, secret, 1, tool.name, tool.arguments);
+          EXPECT_TRUE (refused.at ("isError").get<bool> ())
+            << secret.toStdString () << ' ' << tool.name;
+          EXPECT_NE (
+            refused.at ("content").at (0).at ("text").get<std::string> ().find (
+              "grant"),
+            std::string::npos)
+            << secret.toStdString () << ' ' << tool.name;
+        }
     }
 
-  // the full grant passes the grant check; this session has no way to
-  // quit, so the operation refuses
-  const auto full =
-    stateless_call (client, QByteArray ("full-secret"), 2, "app_quit");
-  EXPECT_TRUE (full.at ("isError").get<bool> ());
-  EXPECT_EQ (report_of (full).at ("refusal_kind"), "unavailable");
+  // the full grant passes the grant check: this session has no way to
+  // quit or to save its project under another directory, and the path
+  // of the load names no project
+  for (const auto &tool : tools)
+    {
+      const auto full = stateless_call (
+        client, QByteArray ("full-secret"), 2, tool.name, tool.arguments);
+      EXPECT_TRUE (full.at ("isError").get<bool> ()) << tool.name;
+      EXPECT_EQ (
+        report_of (full).at ("refusal_kind"), tool.refusal_of_the_operation)
+        << tool.name;
+    }
 }
 
 // ============================================================================

@@ -158,6 +158,16 @@ transport. `SessionHooks` holds what a session may lack, as callables:
 - The status message sink, which shows a message to the user.
 - The quit request, which asks the host to end the application. The
   hook returns before the application ends.
+- The save request, which starts a save of the project to its
+  directory and returns the directory, or the reason the save could
+  not start. The save runs on after the hook returned.
+- The Save As request, which starts a save of the project to a
+  directory the caller names, which then holds the project. It takes
+  whether a project there may be replaced, and returns the reason the
+  save could not start. The save runs on after the hook returned.
+- The project load request, which asks the host to open another
+  project in place of the open one. The hook returns before the open
+  session ends.
 
 An operation that needs a hook the session did not provide refuses
 with `unavailable`. A unit test that sets no status message sink can

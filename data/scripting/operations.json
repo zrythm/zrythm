@@ -678,6 +678,65 @@
       ],
       "requires_expected_revision": false,
       "summary": "Return the objects the user selected in a view"
+    },
+    {
+      "id": "project.save",
+      "kind": "control",
+      "parameters": [],
+      "requires_expected_revision": false,
+      "summary": "Start saving the project to its directory"
+    },
+    {
+      "id": "project.save_as",
+      "kind": "control",
+      "parameters": [
+        {
+          "name": "path",
+          "required": true,
+          "schema": {
+            "description": "Directory of the saved copy, or the project file in it",
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "overwrite",
+          "required": true,
+          "schema": {
+            "description": "Whether to replace a project that exists at the path",
+            "type": "boolean"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Start saving the project to another directory, which becomes the directory of the project"
+    },
+    {
+      "id": "project.load",
+      "kind": "control",
+      "parameters": [
+        {
+          "name": "path",
+          "required": true,
+          "schema": {
+            "description": "Project directory or project file",
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "discard_unsaved_changes",
+          "required": true,
+          "schema": {
+            "description": "Whether the open project may end with unsaved changes",
+            "type": "boolean"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Ask the host to open the project at the path in place of this one"
     }
   ]
 }

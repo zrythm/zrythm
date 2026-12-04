@@ -449,6 +449,24 @@ ZrythmApplication::quit_request () const
   };
 }
 
+bootstrap::Session::ProjectLoadRequest
+ZrythmApplication::load_request ()
+{
+  return
+    [this] (const std::filesystem::path &project_dir)
+      -> std::expected<void, QString> {
+      // The request is queued: the hook returns before the open project
+      // ends
+      QTimer::singleShot (
+        0, this,
+        [this,
+         directory = utils::Utf8String::from_path (project_dir).to_qstring ()] {
+          setPendingProjectFile (directory);
+        });
+      return {};
+    };
+}
+
 void
 ZrythmApplication::setup_device_manager ()
 {

@@ -45,7 +45,8 @@ ProjectSession::ProjectSession (
   utils::IObjectRegistry                                &app_registry,
   utils::QObjectUniquePtr<structure::project::Project> &&project_ptr,
   NotificationCenter                                    &notification_center,
-  operations::QuitRequest                                quit_request)
+  operations::QuitRequest                                quit_request,
+  bootstrap::Session::ProjectLoadRequest                 load_request)
     : bootstrap::Session (
         settings,
         app_registry,
@@ -56,7 +57,8 @@ ProjectSession::ProjectSession (
               return selection_source_->selected_items (scope);
             },
           .status_message_sink = make_status_message_sink (notification_center),
-          .quit_request = std::move (quit_request) }),
+          .quit_request = std::move (quit_request),
+          .load_request = std::move (load_request) }),
       clipboard_ (clipboard),
       quantize_opts_editor_ (
         std::make_unique<old_dsp::QuantizeOptions> (

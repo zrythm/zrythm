@@ -72,7 +72,8 @@ target_sources(zrythm_test_helpers_lib
       helpers/scoped_env_var.h
       helpers/scoped_qcoreapplication.h
       helpers/scoped_juce_qapplication.h
-)
+      helpers/scoped_working_directory.h
+    )
 target_link_libraries(zrythm_test_helpers_lib
   PUBLIC
     GTest::gmock_main

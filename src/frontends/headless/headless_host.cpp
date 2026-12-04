@@ -4,6 +4,7 @@
 #include <cassert>
 #include <chrono>
 #include <cstdlib>
+#include <expected>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -104,8 +105,9 @@ public:
 
   /**
    * EXIT_FAILURE when the requested project failed to load or to be
-   * created, startup did not end in time, or the script requested with
-   * --script did not run to its end.
+   * created, a save of the project failed, startup did not end in
+   * time, or the script requested with --script did not run to its
+   * end.
    */
   int exit_status_{};
 
@@ -276,13 +278,23 @@ HeadlessHost::make_session (const std::filesystem::path &project_dir)
       const dsp::ITransport &, const dsp::MidiEventBuffer *,
       std::optional<structure::tracks::TrackProcessor::ConstStereoPortPair>,
       units::sample_u32_t) { });
-  return utils::make_qobject_unique<bootstrap::Session> (
+  auto session = utils::make_qobject_unique<bootstrap::Session> (
     core.app_settings (), core.app_scope ().registry (), std::move (project),
     bootstrap::Session::HostHooks{
       .selection_provider = nullptr,
       .status_message_sink =
         [] (const utils::Utf8String &message) { z_info ("{}", message); },
-      .quit_request = quit_request () });
+      .quit_request = quit_request (),
+      .load_request = [this] (const std::filesystem::path &replacement_dir)
+        -> std::expected<void, QString> {
+        return impl_->active_session_manager_->replace_active_session (
+          replacement_dir);
+      } });
+  // A save that fails ends the run with a failure
+  QObject::connect (
+    session.get (), &bootstrap::Session::saveFailed, this,
+    [this] (const QString &) { impl_->exit_status_ = EXIT_FAILURE; });
+  return session;
 }
 
 void

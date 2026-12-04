@@ -44,12 +44,14 @@ namespace zrythm::frontends::headless
  * once it is open, and serves the MCP endpoint of the session. The run
  * ends a fixed delay after startup with --quit-after-startup, when the
  * requested script ended, or when an operation asks the host to quit
- * through app.quit.
+ * through app.quit. An operation asks the host to open another project
+ * in place of the open one through project.load.
  *
  * The exit status is EXIT_FAILURE when the requested project fails to
- * load or to be created, when startup does not end within
- * command_line::kStartupTimeLimit (the limit applies to every run), or
- * when the script did not run to its end.
+ * load or to be created, when a save of the project fails, when
+ * startup does not end within command_line::kStartupTimeLimit (the
+ * limit applies to every run), or when the script did not run to its
+ * end.
  *
  * The host needs the QCoreApplication of the process: create the host
  * after the application object and destroy it before that object.
@@ -100,7 +102,8 @@ private:
    * @brief Builds a session whose project lives in @p project_dir.
    *
    * The project runs on the dummy audio and MIDI hardware, opens no
-   * plugin window and records nothing.
+   * plugin window and records nothing. The session asks the host to
+   * quit and to open another project in place of its own.
    *
    * Main thread only.
    */

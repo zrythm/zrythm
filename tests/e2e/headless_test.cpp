@@ -13,7 +13,9 @@
 
 #include <QDir>
 #include <QFile>
+#include <QIODevice>
 #include <QProcessEnvironment>
+#include <QRegularExpression>
 #include <QStringList>
 
 #include "launcher.h"
@@ -45,6 +47,32 @@ QString
 created_project_dir (const QString &parent_dir)
 {
   return parent_dir + QStringLiteral ("/Untitled Project");
+}
+
+/** Returns @p path with forward slashes, as a string literal of a
+ * script holds it on every platform. */
+QString
+script_path_text (const QString &path)
+{
+  QString text = path;
+  text.replace (QChar (u'\\'), QChar (u'/'));
+  return text;
+}
+
+/** The ports that the log lines in @p output name as listening ports
+ * of an endpoint, in order. */
+QList<quint16>
+listening_ports_in (const QString &output)
+{
+  static const QRegularExpression pattern (
+    QStringLiteral ("MCP endpoint listening on 127\\.0\\.0\\.1:(\\d+)"));
+  QList<quint16> ports;
+  auto           matches = pattern.globalMatch (output);
+  while (matches.hasNext ())
+    {
+      ports.append (matches.next ().captured (1).toUShort ());
+    }
+  return ports;
 }
 
 } // namespace
@@ -269,6 +297,187 @@ TEST_F (HeadlessTest, ScriptThatThrowsEndsTheRunWithFailure)
     << result.describe ();
 }
 
+// A script that asks for another project ends the open one and opens
+// the other; the run ends with success once the other project is open
+TEST_F (HeadlessTest, ScriptLoadsAnotherProject)
+{
+  const auto other_parent =
+    launcher_.make_directory (QStringLiteral ("other-projects"));
+  ASSERT_NO_FATAL_FAILURE (expect_exit_code (
+    launcher_.run (new_project_arguments (other_parent), kQuitAfterStartup),
+    EXIT_SUCCESS));
+  const auto script = launcher_.write_file (
+    QStringLiteral ("load_another_project.js"),
+    QStringLiteral (R"js(
+const loaded = zrythm.project.load ({
+  path: "%1", discard_unsaved_changes: true });
+if (loaded.status !== "applied")
+  throw new Error ("the load was refused: " + loaded.message);
+)js")
+      .arg (script_path_text (created_project_dir (other_parent))));
+
+  const auto result = launcher_.run (
+    {
+      QStringLiteral ("--new-project"),
+      launcher_.make_directory (QStringLiteral ("projects")),
+      QStringLiteral ("--script"),
+      script,
+    },
+    kQuitAfterStartup);
+
+  expect_exit_code (result, EXIT_SUCCESS);
+  EXPECT_FALSE (has_error_lines (result.standard_output)) << result.describe ();
+  // The run creates its own project, then the script loads the other
+  // one: a load is the only step that reports itself this way
+  EXPECT_EQ (
+    count_lines_holding (
+      result.standard_output, QStringLiteral ("Loading project from")),
+    1)
+    << result.describe ();
+  EXPECT_EQ (
+    count_lines_holding (
+      result.standard_output, QStringLiteral ("ran to its end")),
+    1)
+    << result.describe ();
+  EXPECT_EQ (
+    count_lines_holding (
+      result.standard_output, QStringLiteral ("Quitting with exit status 0")),
+    1)
+    << result.describe ();
+}
+
+// A script that edits the project and saves it ends a run with
+// success after the save, and a later run on the saved project sees
+// the edit
+TEST_F (HeadlessTest, ScriptSavesTheProjectForALaterRun)
+{
+  const auto parent_dir = launcher_.make_directory (QStringLiteral ("projects"));
+  const auto edit_and_save = launcher_.write_file (
+    QStringLiteral ("edit_and_save.js"), QStringLiteral (R"js(
+const tracks = zrythm.track.list ();
+const renamed = zrythm.track.set_name (
+  { track: tracks.result.items[0].uuid, new_name: "Saved By Script" },
+  tracks.revision_after);
+if (renamed.status !== "applied")
+  throw new Error ("the edit was refused: " + renamed.message);
+const saved = zrythm.project.save ();
+if (saved.status !== "applied")
+  throw new Error ("the save was refused: " + saved.message);
+)js"));
+  const auto list_first_track = launcher_.write_file (
+    QStringLiteral ("list_first_track.js"), QStringLiteral (R"js(
+const tracks = zrythm.track.list ();
+zrythm.app.log ({ message: "first track: " + tracks.result.items[0].name });
+)js"));
+  const auto project_dir = created_project_dir (parent_dir);
+
+  const auto saved = launcher_.run (
+    {
+      QStringLiteral ("--new-project"),
+      parent_dir,
+      QStringLiteral ("--script"),
+      edit_and_save,
+    },
+    kQuitAfterStartup);
+
+  expect_exit_code (saved, EXIT_SUCCESS);
+  EXPECT_FALSE (has_error_lines (saved.standard_output)) << saved.describe ();
+  EXPECT_EQ (
+    count_lines_holding (
+      saved.standard_output, QStringLiteral ("ran to its end")),
+    1)
+    << saved.describe ();
+
+  const auto reopened = launcher_.run (
+    {
+      QStringLiteral ("--project"),
+      project_dir,
+      QStringLiteral ("--script"),
+      list_first_track,
+    },
+    kQuitAfterStartup);
+
+  expect_exit_code (reopened, EXIT_SUCCESS);
+  EXPECT_EQ (
+    count_lines_holding (
+      reopened.standard_output,
+      QStringLiteral ("[app.log] first track: Saved By Script")),
+    1)
+    << reopened.describe ();
+}
+
+// A script that saves the project to another directory writes a copy
+// that a later run opens with the edits of the first run; in that run
+// a Save As onto the open project is refused
+TEST_F (HeadlessTest, ScriptSavesTheProjectToAnotherDirectory)
+{
+  const auto parent_dir = launcher_.make_directory (QStringLiteral ("projects"));
+  const auto copy_dir = parent_dir + QStringLiteral ("/Saved Copy");
+  const auto edit_and_save_as = launcher_.write_file (
+    QStringLiteral ("edit_and_save_as.js"),
+    QStringLiteral (R"js(
+const tracks = zrythm.track.list ();
+const renamed = zrythm.track.set_name (
+  { track: tracks.result.items[0].uuid, new_name: "Saved Elsewhere" },
+  tracks.revision_after);
+if (renamed.status !== "applied")
+  throw new Error ("the edit was refused: " + renamed.message);
+const saved = zrythm.project.save_as ({ path: "%1", overwrite: false });
+if (saved.status !== "applied")
+  throw new Error ("the save was refused: " + saved.message);
+)js")
+      .arg (script_path_text (copy_dir)));
+  const auto check_the_copy = launcher_.write_file (
+    QStringLiteral ("check_the_copy.js"),
+    QStringLiteral (R"js(
+const tracks = zrythm.track.list ();
+zrythm.app.log ({ message: "first track: " + tracks.result.items[0].name });
+const onto_the_open_project = zrythm.project.save_as ({
+  path: "%1", overwrite: false });
+if (onto_the_open_project.refusal_kind !== "invalid_parameter")
+  throw new Error ("expected invalid_parameter, got: "
+    + onto_the_open_project.status + " " + onto_the_open_project.message);
+)js")
+      .arg (script_path_text (copy_dir)));
+
+  const auto saved = launcher_.run (
+    {
+      QStringLiteral ("--new-project"),
+      parent_dir,
+      QStringLiteral ("--script"),
+      edit_and_save_as,
+    },
+    kQuitAfterStartup);
+
+  expect_exit_code (saved, EXIT_SUCCESS);
+  EXPECT_FALSE (has_error_lines (saved.standard_output)) << saved.describe ();
+
+  const auto reopened = launcher_.run (
+    {
+      QStringLiteral ("--project"),
+      copy_dir,
+      QStringLiteral ("--script"),
+      check_the_copy,
+    },
+    kQuitAfterStartup);
+
+  expect_exit_code (reopened, EXIT_SUCCESS);
+  EXPECT_FALSE (has_error_lines (reopened.standard_output))
+    << reopened.describe ();
+  // The copy holds the edit, and its directory is the project of the run
+  EXPECT_EQ (
+    count_lines_holding (
+      reopened.standard_output,
+      QStringLiteral ("[app.log] first track: Saved Elsewhere")),
+    1)
+    << reopened.describe ();
+  EXPECT_EQ (
+    count_lines_holding (
+      reopened.standard_output, QStringLiteral ("ran to its end")),
+    1)
+    << reopened.describe ();
+}
+
 // A run with the MCP endpoint keeps running until the quit tool ends
 // it with success
 TEST_F (HeadlessTest, QuitToolEndsAnMcpRun)
@@ -304,6 +513,142 @@ TEST_F (HeadlessTest, QuitToolEndsAnMcpRun)
     count_lines_holding (
       without_color_codes (result.standard_output + result.standard_error),
       QStringLiteral ("Quitting with exit status 0")),
+    1)
+    << result.describe ();
+}
+
+// The reply of a project_load call reaches the client before the open
+// project ends, and the project that was opened is served by an
+// endpoint of its own
+TEST_F (HeadlessTest, ProjectLoadToolRepliesAndTheNewProjectServesOn)
+{
+  const auto other_parent =
+    launcher_.make_directory (QStringLiteral ("other-projects"));
+  ASSERT_NO_FATAL_FAILURE (expect_exit_code (
+    launcher_.run (new_project_arguments (other_parent), kQuitAfterStartup),
+    EXIT_SUCCESS));
+  auto run = launcher_.start (
+    {
+      QStringLiteral ("--new-project"),
+      launcher_.make_directory (QStringLiteral ("projects")),
+    },
+    RunOptions{ .environment = mcp_environment () });
+  // Waits for the log of the run to name @p count listening ports and
+  // returns the last one
+  const auto wait_for_port = [&] (qsizetype count) {
+    const auto deadline = std::chrono::steady_clock::now () + kQuitAfterStartup;
+    while (run.is_running () && std::chrono::steady_clock::now () < deadline)
+      {
+        const auto ports =
+          listening_ports_in (run.standard_output () + run.standard_error ());
+        if (ports.size () >= count)
+          {
+            return std::optional<quint16>{ ports.last () };
+          }
+        run.wait_for_output (kMcpCallInterval);
+      }
+    return std::optional<quint16>{};
+  };
+  const auto first_port = wait_for_port (1);
+  ASSERT_TRUE (first_port.has_value ())
+    << "the endpoint did not start\n"
+    << to_utf8 (run.standard_output () + run.standard_error ());
+
+  // The endpoint answers before the project of the run is open, and
+  // the load is refused until it is. The call that applies must get
+  // its reply.
+  const auto load = [&] {
+    return call_tool (
+      *first_port, QByteArray (kFullSecret), QByteArray ("project_load"),
+      QJsonObject{
+        { "path",                    created_project_dir (other_parent) },
+        { "discard_unsaved_changes", true                               }
+    });
+  };
+  auto       loaded = load ();
+  const auto deadline = std::chrono::steady_clock::now () + kQuitAfterStartup;
+  while (
+    loaded.report.value ("status").toString () != QStringLiteral ("applied")
+    && run.is_running () && std::chrono::steady_clock::now () < deadline)
+    {
+      run.wait_for_output (kMcpCallInterval);
+      loaded = load ();
+    }
+  EXPECT_EQ (
+    loaded.report.value ("status").toString (), QStringLiteral ("applied"))
+    << loaded.describe ();
+
+  const auto second_port = wait_for_port (2);
+  ASSERT_TRUE (second_port.has_value ())
+    << "the endpoint of the opened project did not start\n"
+    << to_utf8 (run.standard_output () + run.standard_error ());
+  const auto tracks = call_tool (
+    *second_port, QByteArray (kFullSecret), QByteArray (kTrackListTool));
+  EXPECT_EQ (
+    tracks.report.value ("status").toString (), QStringLiteral ("applied"))
+    << tracks.describe ();
+  const auto quit =
+    call_tool (*second_port, QByteArray (kFullSecret), kAppQuitTool);
+  ASSERT_TRUE (quit.ok ()) << quit.describe ();
+
+  const auto result = run.wait_for_exit (kQuitAfterStartup);
+  expect_exit_code (result, EXIT_SUCCESS);
+  EXPECT_FALSE (has_error_lines (result.standard_output + result.standard_error))
+    << result.describe ();
+}
+
+// A save that fails in the host ends the run with a failure
+TEST_F (HeadlessTest, ScriptWhoseSaveFailsEndsTheRunWithFailure)
+{
+  const auto parent_dir = launcher_.make_directory (QStringLiteral ("projects"));
+  const auto read_only = launcher_.make_directory (QStringLiteral ("read-only"));
+  // Gives the permissions back for the removal of the directory of the run
+  struct Permissions
+  {
+    QString path;
+    ~Permissions ()
+    {
+      QFile::setPermissions (
+        path,
+        QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    }
+  } permissions{ read_only };
+  EXPECT_TRUE (
+    QFile::setPermissions (
+      read_only, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+  // A user that may write anyway cannot make the save fail this way
+  if (
+    QFile probe (read_only + QStringLiteral ("/probe"));
+    probe.open (QIODevice::WriteOnly))
+    {
+      GTEST_SKIP ()
+        << "this user writes to a directory without write "
+           "permission";
+    }
+  const auto script = launcher_.write_file (
+    QStringLiteral ("save_into_read_only.js"),
+    QStringLiteral (R"js(
+const saved = zrythm.project.save_as ({
+  path: "%1", overwrite: false });
+if (saved.status !== "applied")
+  throw new Error ("the save was refused: " + saved.message);
+)js")
+      .arg (script_path_text (read_only + QStringLiteral ("/Copy"))));
+
+  const auto result = launcher_.run (
+    {
+      QStringLiteral ("--new-project"),
+      parent_dir,
+      QStringLiteral ("--script"),
+      script,
+    },
+    kQuitAfterStartup);
+
+  expect_exit_code (result, EXIT_FAILURE);
+  EXPECT_EQ (
+    count_lines_holding (
+      without_color_codes (result.standard_output + result.standard_error),
+      QStringLiteral ("Quitting with exit status 1")),
     1)
     << result.describe ();
 }

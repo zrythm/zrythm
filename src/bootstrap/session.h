@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 
 #include <QFuture>
@@ -58,9 +60,10 @@ namespace zrythm::bootstrap
  * The session owns the project with its UI state, the undo history,
  * the operation environment with its registry and dispatcher, and the
  * MCP frontend. It follows the saved state of the project in the undo
- * history and runs the saves. The operations of the session resolve
- * the project registry and the application registry; the two
- * connectivity queries inspect the processing graph of the project.
+ * history and runs the saves; a save that fails reports its error
+ * through saveFailed(). The operations of the session resolve the
+ * project registry and the application registry; the two connectivity
+ * queries inspect the processing graph of the project.
  *
  * When the session is destroyed, the engine stops before any object
  * of the session is destroyed. A host must keep the session alive
@@ -73,18 +76,30 @@ class Session : public QObject
 
 public:
   /**
+   * Asks the host to open the project in @p project_dir in place of
+   * the one of the session.
+   *
+   * Returns no value when the host accepted the request, or the
+   * message for the user when it refused it. The hook returns before
+   * the session ends.
+   */
+  using ProjectLoadRequest = std::function<std::expected<void, QString> (
+    const std::filesystem::path &project_dir)>;
+
+  /**
    * The hooks a host gives its session.
    *
    * The operations refuse with Unavailable when the hook they need
    * is empty: selection.get without a selection provider, app.notify
-   * without a status message sink, and app.quit without a quit
-   * request.
+   * without a status message sink, app.quit without a quit request,
+   * and project.load without a project load request.
    */
   struct HostHooks
   {
     operations::SelectionProvider selection_provider;
     operations::StatusMessageSink status_message_sink;
     operations::QuitRequest       quit_request;
+    ProjectLoadRequest            load_request;
   };
 
   /**
@@ -134,10 +149,12 @@ public:
   /**
    * Whether a save of the project is running.
    *
-   * is_saving() is true from the call of start_save() or
-   * start_save_as() until the save ends. savingChanged() reports each
-   * change. A save that cannot start does not run: the future ends
-   * with the error and is_saving() stays false.
+   * is_saving() is true from the call of start_save(), start_save_as()
+   * or one of the save operations (project.save and project.save_as)
+   * until the save ends. savingChanged() reports each change. One save
+   * runs at a time: a call while one runs is refused and does not
+   * count. A save that cannot start does not run either: the future
+   * ends with the error and is_saving() stays false.
    */
   [[nodiscard]] bool is_saving () const;
 
@@ -166,8 +183,9 @@ public:
    * the next edit.
    *
    * @return A future that resolves to the saved project path. A save
-   * that is canceled leaves the future canceled, and a save that
-   * fails or cannot start stores its error in the future.
+   * that is canceled leaves the future canceled, and a save that is
+   * refused because another one runs, that fails, or that cannot start
+   * stores its error in the future.
    * @pre project_directory() is not empty.
    */
   [[nodiscard]] QFuture<QString> start_save ();
@@ -188,9 +206,10 @@ public:
    *   overwritten; its other files stay on disk.
    * @return A future that resolves to the saved project path, or to
    *   an empty string when the call was refused. The call is refused
-   *   when the name is invalid, the parent is not an absolute path,
-   *   the target holds unrelated files, the target cannot be
-   *   inspected, or the target holds a project and
+   *   when another save runs, the name is invalid, the parent is not
+   *   an absolute path, the parent directory does not exist or is not
+   *   a directory, the target holds unrelated files, the target cannot
+   *   be inspected, or the target holds a project and
    *   @p overwrite_existing_project is false. A save that is canceled
    *   leaves the future canceled, and a save that fails or cannot
    *   start stores its error in the future.
@@ -206,6 +225,8 @@ Q_SIGNALS:
   void hasUnsavedChangesChanged ();
   /** is_saving() changed. */
   void savingChanged ();
+  /** A save of the project ended with @p error. */
+  void saveFailed (const QString &error);
 
 protected:
   /** The settings of the application. */

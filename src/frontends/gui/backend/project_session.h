@@ -3,6 +3,10 @@
 
 #pragma once
 
+#include <expected>
+#include <filesystem>
+#include <functional>
+
 #include "actions/arranger_object_creator.h"
 #include "actions/arranger_object_selection_operator.h"
 #include "actions/clip_operator.h"
@@ -139,6 +143,8 @@ public:
    * session's operations. The session keeps no ownership of it.
    * @param quit_request Ends the application when a session operation
    * asks for it.
+   * @param load_request Opens another project in place of this one
+   * when a session operation asks for it.
    */
   ProjectSession (
     utils::AppSettings                                    &app_settings,
@@ -146,7 +152,8 @@ public:
     utils::IObjectRegistry                                &app_registry,
     utils::QObjectUniquePtr<structure::project::Project> &&project,
     NotificationCenter                                    &notification_center,
-    operations::QuitRequest                                quit_request);
+    operations::QuitRequest                                quit_request,
+    bootstrap::Session::ProjectLoadRequest                 load_request);
 
   ~ProjectSession () override;
 

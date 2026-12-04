@@ -10,10 +10,12 @@
 #include "bootstrap/session.h"
 #include "structure/project/project.h"
 #include "structure/project/project_directory.h"
+#include "structure/project/project_path_provider.h"
 #include "utils/qfuture_outcome.h"
 #include "utils/qt.h"
 #include "utils/utf8_string.h"
 
+#include <QPointer>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -90,6 +92,32 @@ protected:
   {
     EXPECT_TRUE (test_helpers::waitForFutureWithEvents (future));
     return utils::future_outcome (future);
+  }
+
+  /** Loads the saved project in @p project_dir and waits until it is
+   * the active session of @p manager. */
+  void load_and_wait (
+    ActiveSessionManager        &manager,
+    const std::filesystem::path &project_dir)
+  {
+    auto result = manager.load_project (project_dir);
+    ASSERT_TRUE (result)
+      << utils::Utf8String::from_qstring (result.error ()).view ();
+    auto future = std::move (*result);
+    EXPECT_EQ (wait_for_end (future).end, utils::FutureEnd::Succeeded);
+    ASSERT_NE (manager.active_session (), nullptr);
+  }
+
+  /** Waits until the active session of @p manager is titled @p title. */
+  static bool
+  wait_for_active_title (ActiveSessionManager &manager, const char * title)
+  {
+    return QTest::qWaitFor (
+      [&manager, title = QString::fromUtf8 (title)] {
+        return manager.active_session () != nullptr
+               && manager.active_session ()->title () == title;
+      },
+      test_helpers::kFutureWaitTimeout);
   }
 
   /**
@@ -354,6 +382,158 @@ TEST_F (ActiveSessionManagerTest, CallsBackWhenTheProjectWorkEnds)
       [&] { return callback_calls == 2; }, test_helpers::kFutureWaitTimeout));
   EXPECT_EQ (callback_calls, 2);
   EXPECT_FALSE (manager->is_project_work_in_progress ());
+}
+
+// A replacement ends the active session and makes the other project
+// the active session; the project work is in progress from the
+// request until the load ended
+TEST_F (ActiveSessionManagerTest, ReplacesTheActiveSessionWithAnotherProject)
+{
+  auto       manager = make_manager ();
+  QSignalSpy loaded_spy (manager.get (), &ActiveSessionManager::projectLoaded);
+  QSignalSpy failed_spy (
+    manager.get (), &ActiveSessionManager::projectLoadingFailed);
+  const auto parent = make_projects_dir ();
+  create_and_wait (*manager, parent, "First");
+  manager->set_active_session (nullptr);
+  create_and_wait (*manager, parent, "Second");
+  manager->set_active_session (nullptr);
+  load_and_wait (*manager, parent / "First");
+  QPointer<Session> first (manager->active_session ());
+  int               callback_calls = 0;
+  QObject           context;
+
+  auto result = manager->replace_active_session (parent / "Second");
+  ASSERT_TRUE (result)
+    << utils::Utf8String::from_qstring (result.error ()).view ();
+  // The request holds the project work at once, so a quit that waits
+  // for it waits for the replacement
+  EXPECT_TRUE (manager->is_project_work_in_progress ());
+  manager->call_when_project_work_ends (&context, [&] { ++callback_calls; });
+  EXPECT_EQ (callback_calls, 0);
+  EXPECT_EQ (manager->active_session (), first);
+  EXPECT_EQ (loaded_spy.count (), 3);
+
+  EXPECT_TRUE (wait_for_active_title (*manager, "Second"));
+  EXPECT_EQ (loaded_spy.count (), 4);
+  EXPECT_EQ (failed_spy.count (), 0);
+  EXPECT_EQ (prepare_count_, 4);
+  EXPECT_EQ (first, nullptr);
+  ASSERT_NE (manager->active_session (), nullptr);
+  EXPECT_EQ (
+    manager->active_session ()->project_directory (),
+    utils::Utf8String::from_path (parent / "Second").to_qstring ());
+  EXPECT_FALSE (manager->is_project_work_in_progress ());
+  EXPECT_TRUE (
+    QTest::qWaitFor (
+      [&] { return callback_calls == 1; }, test_helpers::kFutureWaitTimeout));
+  EXPECT_EQ (callback_calls, 1);
+}
+
+// A replacement is refused with no project open, while another one is
+// pending, and for a directory that holds no project; a refusal leaves
+// the open project as it is
+TEST_F (ActiveSessionManagerTest, RefusesAReplacementItCannotRun)
+{
+  auto       manager = make_manager ();
+  QSignalSpy failed_spy (
+    manager.get (), &ActiveSessionManager::projectLoadingFailed);
+  const auto parent = make_projects_dir ();
+  create_and_wait (*manager, parent, "Open");
+  manager->set_active_session (nullptr);
+  create_and_wait (*manager, parent, "Other");
+  manager->set_active_session (nullptr);
+  const auto empty = parent / "Empty";
+  std::filesystem::create_directories (empty);
+
+  auto refused = manager->replace_active_session (parent / "Other");
+  ASSERT_FALSE (refused);
+  EXPECT_FALSE (refused.error ().isEmpty ());
+  EXPECT_FALSE (manager->is_project_work_in_progress ());
+
+  load_and_wait (*manager, parent / "Open");
+  QPointer<Session> open (manager->active_session ());
+  for (const auto &project_dir : { parent / "Missing", empty })
+    {
+      refused = manager->replace_active_session (project_dir);
+      ASSERT_FALSE (refused);
+      EXPECT_FALSE (refused.error ().isEmpty ());
+      EXPECT_EQ (manager->active_session (), open);
+      EXPECT_FALSE (manager->is_project_work_in_progress ());
+    }
+
+  auto accepted = manager->replace_active_session (parent / "Other");
+  ASSERT_TRUE (accepted);
+  refused = manager->replace_active_session (parent / "Open");
+  ASSERT_FALSE (refused);
+  EXPECT_FALSE (refused.error ().isEmpty ());
+
+  EXPECT_TRUE (wait_for_active_title (*manager, "Other"));
+  EXPECT_EQ (failed_spy.count (), 0);
+  EXPECT_FALSE (manager->is_project_work_in_progress ());
+}
+
+// A replacement whose load fails ends the open project and reports
+// the failure; no project is open afterwards
+TEST_F (ActiveSessionManagerTest, ReportsAFailedReplacement)
+{
+  auto       manager = make_manager ();
+  QSignalSpy loaded_spy (manager.get (), &ActiveSessionManager::projectLoaded);
+  QSignalSpy failed_spy (
+    manager.get (), &ActiveSessionManager::projectLoadingFailed);
+  const auto parent = make_projects_dir ();
+  create_and_wait (*manager, parent, "First");
+  manager->set_active_session (nullptr);
+  load_and_wait (*manager, parent / "First");
+  QPointer<Session> first (manager->active_session ());
+  // A project file that holds nothing passes the check of the target
+  const auto broken = parent / "Broken";
+  std::filesystem::create_directories (broken);
+  {
+    std::ofstream file (
+      broken
+      / structure::project::ProjectPathProvider::get_path (
+        structure::project::ProjectPathProvider::ProjectPath::ProjectFile));
+  }
+  const auto loaded_before = loaded_spy.count ();
+
+  auto result = manager->replace_active_session (broken);
+
+  ASSERT_TRUE (result)
+    << utils::Utf8String::from_qstring (result.error ()).view ();
+  ASSERT_TRUE (
+    QTest::qWaitFor (
+      [&] { return failed_spy.count () == 1; },
+      test_helpers::kFutureWaitTimeout));
+  // The failed load makes no session active
+  EXPECT_EQ (loaded_spy.count (), loaded_before);
+  EXPECT_EQ (first, nullptr);
+  EXPECT_EQ (manager->active_session (), nullptr);
+  EXPECT_FALSE (manager->is_project_work_in_progress ());
+}
+
+// A replacement waits for the saves of the active session, and the
+// session ends after they ended
+TEST_F (ActiveSessionManagerTest, StartsTheReplacementAfterTheSavesOfTheSession)
+{
+  auto       manager = make_manager ();
+  const auto parent = make_projects_dir ();
+  create_and_wait (*manager, parent, "First");
+  manager->set_active_session (nullptr);
+  create_and_wait (*manager, parent, "Second");
+  manager->set_active_session (nullptr);
+  load_and_wait (*manager, parent / "First");
+  QPointer<Session> first (manager->active_session ());
+  auto              future = first->start_save ();
+  ASSERT_TRUE (first->is_saving ());
+
+  auto result = manager->replace_active_session (parent / "Second");
+  ASSERT_TRUE (result)
+    << utils::Utf8String::from_qstring (result.error ()).view ();
+  EXPECT_EQ (wait_for_end (future).end, utils::FutureEnd::Succeeded);
+
+  EXPECT_TRUE (wait_for_active_title (*manager, "Second"));
+  EXPECT_EQ (first, nullptr);
 }
 
 } // namespace zrythm::bootstrap

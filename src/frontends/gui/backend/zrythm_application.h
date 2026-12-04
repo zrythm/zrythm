@@ -6,6 +6,7 @@
 #include <filesystem>
 
 #include "bootstrap/plugin_manager.h"
+#include "bootstrap/session.h"
 #include "engine/control_room.h"
 #include "frontends/gui/backend/chord_preset_manager.h"
 #include "frontends/gui/backend/device_manager.h"
@@ -119,6 +120,17 @@ public:
    * the reply of the request that asked for it.
    */
   [[nodiscard]] zrythm::operations::QuitRequest quit_request () const;
+
+  /**
+   * @brief The hook that asks the application to open another project
+   * in place of the open one when a session operation asks for it.
+   *
+   * The hook returns before the open project ends: the request is
+   * queued, and the greeter handles it like a request of the user,
+   * which asks about unsaved changes before it closes the project
+   * window.
+   */
+  [[nodiscard]] bootstrap::Session::ProjectLoadRequest load_request ();
 
   engine::ControlRoom * controlRoom () const;
 

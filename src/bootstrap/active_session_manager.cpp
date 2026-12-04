@@ -432,6 +432,13 @@ ActiveSessionManager::load_project (const std::filesystem::path &project_dir)
         "to finish."));
     }
 
+  start_load (project_dir);
+  return load_future_;
+}
+
+void
+ActiveSessionManager::start_load (const std::filesystem::path &project_dir)
+{
   z_debug ("Loading project from {}", project_dir);
 
   auto future =
@@ -564,8 +571,87 @@ ActiveSessionManager::load_project (const std::filesystem::path &project_dir)
     z_debug ("Project load cancelled");
     return QString{};
   });
+}
 
-  return future;
+std::expected<void, QString>
+ActiveSessionManager::replace_active_session (
+  const std::filesystem::path &project_dir)
+{
+  if (active_session_ == nullptr)
+    {
+      z_warning (
+        "No project is open; ignoring request to replace it with another "
+        "one");
+      return std::unexpected (tr ("No project is open."));
+    }
+  if (is_project_operation_in_progress ())
+    {
+      z_warning (
+        "A project load, creation or replacement is already in progress; "
+        "ignoring request to replace the open project");
+      return std::unexpected (tr (
+        "Another project is already being opened or created. Wait for it "
+        "to finish."));
+    }
+
+  // The open project ends for the new one, so the new one must be
+  // there first
+  QString problem;
+  using structure::project::DirectoryContent;
+  switch (structure::project::classify_directory (project_dir))
+    {
+    case DirectoryContent::ContainsProjectFile:
+      break;
+    case DirectoryContent::NonExistent:
+      problem = tr ("'%1' does not exist. The open project stays open.");
+      break;
+    case DirectoryContent::Unknown:
+      problem = tr ("'%1' could not be checked. The open project stays open.");
+      break;
+    case DirectoryContent::Empty:
+    case DirectoryContent::OtherContent:
+      problem = tr ("'%1' holds no project file. The open project stays open.");
+      break;
+    }
+  if (!problem.isEmpty ())
+    {
+      z_warning (
+        "The project at '{}' cannot be opened; the open project stays",
+        project_dir);
+      return std::unexpected (
+        problem.arg (utils::Utf8String::from_path (project_dir).to_qstring ()));
+    }
+
+  pending_project_dir_ = project_dir;
+  // A save that starts later queues the slot again when it ends
+  QObject::connect (
+    active_session_.get (), &Session::savingChanged, this,
+    &ActiveSessionManager::loadPendingProject, Qt::QueuedConnection);
+  // Both calls are queued. The slot ends the session whose
+  // savingChanged() it handles, so it must not run inside that
+  // signal, and the request returns before the session ends
+  QMetaObject::invokeMethod (
+    this, &ActiveSessionManager::loadPendingProject, Qt::QueuedConnection);
+  return {};
+}
+
+void
+ActiveSessionManager::loadPendingProject ()
+{
+  if (
+    !pending_project_dir_.has_value ()
+    || (active_session_ != nullptr && active_session_->is_saving ()))
+    return;
+
+  const auto project_dir = *pending_project_dir_;
+  // The pending project still counts as project work in progress, so
+  // ending the session emits no projectWorkEnded()
+  if (active_session_ != nullptr)
+    {
+      set_active_session (nullptr);
+    }
+  start_load (project_dir);
+  pending_project_dir_.reset ();
 }
 
 void
@@ -636,7 +722,8 @@ ActiveSessionManager::is_project_work_in_progress () const
 bool
 ActiveSessionManager::is_project_operation_in_progress () const
 {
-  return !load_future_.isFinished () || !creation_future_.isFinished ();
+  return pending_project_dir_.has_value () || !load_future_.isFinished ()
+         || !creation_future_.isFinished ();
 }
 
 void

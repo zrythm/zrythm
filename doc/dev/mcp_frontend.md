@@ -73,6 +73,54 @@ endpoint time to send the reply of the call. The quit waits for a
 project creation, a project load or a save that is in progress, up to
 30 s.
 
+`project_save` starts a save of the project to its directory. It is a
+Control operation with no parameters, and it needs the `control`
+grant. The call is applied when the save started and reports the
+directory in `result.path`. The save runs on after the call: its
+outcome reaches the user through the session (`savingChanged`,
+`hasUnsavedChangesChanged` and `saveFailed`), not through the report.
+The call is refused with `invalid_state` when the project has no
+directory or a save is already running, and with `unavailable` when
+the save cannot start.
+
+`project_save_as` starts a save of the project to `path`, which then
+is the directory of the project; the title of the project and its
+audio pool move with it. It is a Control operation with `path` (the
+directory of the copy, or the project file in it) and `overwrite`
+(whether to replace a project that exists there), and it needs the
+`full` grant, because it writes to a directory the caller names and
+can replace the project there. The call is applied when the save
+started and reports the new directory in `result.path`; the outcome
+of the save reaches the user through the session, as with
+`project_save`. The call is refused with `invalid_parameter` when
+`path` is the directory of the open project (which `project_save`
+saves), when it is an existing file with another name than a project
+file, when the name of the directory is not a file name, or when the
+target holds unrelated files; with `not_found` when the parent
+directory does not exist or is not a directory; with `unavailable`
+when the target cannot be inspected or the save cannot start; with
+`already_exists` when a project exists there and `overwrite` is
+false; and with `invalid_state` while a save runs.
+
+`project_load` asks the host to open the project at `path` in place of
+the open one. It is a Control operation with `path` (a project
+directory or a project file) and `discard_unsaved_changes` (whether
+the open project may end with unsaved changes), and it needs the
+`full` grant, because it ends the open project of every caller. The
+call is refused with `not_found` when the path names no project; with
+`unavailable` when the path cannot be inspected or the host of the
+session cannot open another project; and with `invalid_state` when
+the open project has unsaved changes and `discard_unsaved_changes` is
+false, while a save runs, or when the host refuses the request: no
+project is open, or a project creation, load or replacement is in
+progress. The call is applied when the host accepted the request; the
+host reports the outcome of the load. The endpoint belongs to the
+session, so the connection of the client ends with the open project,
+and the new session listens on the port of its own configuration. In
+the host with a display, the request goes through the greeter, which
+asks the user about unsaved changes before it closes the project
+window, also when `discard_unsaved_changes` is true.
+
 ## Tokens and grants
 
 | Grant | Allows |
@@ -86,11 +134,11 @@ as its name, its grant and the SHA-256 of its secret. A request with
 no token, or with a secret the endpoint does not know, gets 401 before
 the protocol sees it.
 
-A tool needs the grant of its operation's kind, and the catalog names
-the grant each tool needs. The worker refuses a call when the grant of
-the token does not cover the grant of the tool. The refusal is an error
-result that names the grant and the tool, and the operation does not
-run.
+A tool needs the grant of its operation's kind, except `app_quit`,
+`project_load` and `project_save_as`, and the catalog names the grant
+each tool needs. The worker refuses a call when the grant of the token
+does not cover the grant of the tool. The refusal is an error result
+that names the grant and the tool, and the operation does not run.
 
 ## Configuration
 

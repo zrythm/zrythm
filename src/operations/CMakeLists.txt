@@ -13,6 +13,7 @@ target_sources(zrythm_operations_lib
     operation_report_json.cpp
     parameter_operations.cpp
     port_connection_operations.cpp
+    project_operations.cpp
     registry_dump.cpp
     selection_operations.cpp
     track_operations.cpp
@@ -34,6 +35,7 @@ target_sources(zrythm_operations_lib
       param_types.h
       parameter_operations.h
       port_connection_operations.h
+      project_operations.h
       registry_dump.h
       selection_operations.h
       track_operations.h

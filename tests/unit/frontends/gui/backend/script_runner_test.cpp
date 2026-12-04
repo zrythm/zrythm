@@ -47,7 +47,8 @@ protected:
     runner_ = utils::make_qobject_unique<ScriptRunner> (*service_, *center_);
     session_ = utils::make_qobject_unique<ProjectSession> (
       *app_settings_, *clipboard_, app_registry_, std::move (project_ptr),
-      *center_, operations::QuitRequest{});
+      *center_, operations::QuitRequest{},
+      bootstrap::Session::ProjectLoadRequest{});
   }
 
   /**

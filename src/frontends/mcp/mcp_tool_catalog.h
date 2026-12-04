@@ -52,7 +52,8 @@ struct McpCatalogTool
  * worker thread can read it without synchronization. Tools map one-to-one
  * to operations. A tool is named by mcp_tool_name(), and its definition
  * is the one the registry builds for that name. A tool needs the grant
- * its operation's kind needs, except that app.quit needs the full grant.
+ * its operation's kind needs, except that app.quit, project.load and
+ * project.save_as need the full grant.
  */
 struct McpToolCatalog
 {

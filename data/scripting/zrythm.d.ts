@@ -218,6 +218,22 @@ interface ZrythmSelectionGetArgs {
   scope: "timeline" | "midi_editor" | "automation_editor" | "chord_editor" | "audio_editor" | "track" | "plugin";
 }
 
+/** The arguments of `project.save_as`. */
+interface ZrythmProjectSaveAsArgs {
+  /** Directory of the saved copy, or the project file in it */
+  path: string;
+  /** Whether to replace a project that exists at the path */
+  overwrite: boolean;
+}
+
+/** The arguments of `project.load`. */
+interface ZrythmProjectLoadArgs {
+  /** Project directory or project file */
+  path: string;
+  /** Whether the open project may end with unsaved changes */
+  discard_unsaved_changes: boolean;
+}
+
 /**
  * The operations of the session, one method per operation. A method of
  * an operation with parameters takes `args`. A method of an operation
@@ -256,6 +272,15 @@ declare const zrythm: {
     set_connection_multiplier (args: ZrythmPortSetConnectionMultiplierArgs, expectedRevision: number): ZrythmOperationReport;
     /** Enable or disable a port connection. Kind: edit. */
     set_connection_enabled (args: ZrythmPortSetConnectionEnabledArgs, expectedRevision: number): ZrythmOperationReport;
+  };
+
+  project: {
+    /** Start saving the project to its directory. Kind: control. */
+    save (): ZrythmOperationReport;
+    /** Start saving the project to another directory, which becomes the directory of the project. Kind: control. */
+    save_as (args: ZrythmProjectSaveAsArgs): ZrythmOperationReport;
+    /** Ask the host to open the project at the path in place of this one. Kind: control. */
+    load (args: ZrythmProjectLoadArgs): ZrythmOperationReport;
   };
 
   selection: {

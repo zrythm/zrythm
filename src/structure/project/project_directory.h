@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <expected>
 #include <filesystem>
 
 #include "utils/utf8_string.h"
@@ -29,6 +30,19 @@ enum class DirectoryContent
   /** The path could not be inspected, for example because of a missing
    * permission. */
   Unknown,
+};
+
+/** @brief Why a path does not name the project a caller asked for. */
+enum class ProjectPathProblem
+{
+  /** The path does not exist. */
+  Missing,
+  /** The path cannot be inspected. */
+  CannotInspect,
+  /** The path is a file whose name is not the one of a project file. */
+  NotADirectoryOrProjectFile,
+  /** The directory holds no project file. */
+  HoldsNoProjectFile,
 };
 
 /**
@@ -67,5 +81,36 @@ classify_save_target (
  */
 [[nodiscard]] std::filesystem::path
 resolve_project_directory (const std::filesystem::path &path);
+
+/**
+ * @brief Returns the directory of the project that @p path names, when
+ * a project can be opened from it.
+ *
+ * @p path names the directory of the project or the project file in
+ * it. The file system compares the file names: a file is the project
+ * file when the project file of its directory is that file. A
+ * relative path is taken from the working directory, and the result
+ * is absolute.
+ *
+ * @return The project directory, or the problem of the path.
+ */
+[[nodiscard]] std::expected<std::filesystem::path, ProjectPathProblem>
+find_project_directory (const std::filesystem::path &path);
+
+/**
+ * @brief Returns the directory that @p path names as the target of a
+ * save.
+ *
+ * An existing directory is the target. A path named like a project
+ * file names the directory that holds it, also when it does not
+ * exist. Any other path is the directory of the saved copy. A
+ * relative path is taken from the working directory, and the result
+ * is absolute.
+ *
+ * @return The target directory, or NotADirectoryOrProjectFile when
+ * @p path is an existing file with another name.
+ */
+[[nodiscard]] std::expected<std::filesystem::path, ProjectPathProblem>
+resolve_save_target (const std::filesystem::path &path);
 
 } // namespace zrythm::structure::project
