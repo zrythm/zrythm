@@ -268,14 +268,14 @@ public:
               .status_message_sink = std::move (hooks.status_message_sink),
               .quit_request = std::move (hooks.quit_request),
               .save_request = [this] ()
-                -> std::expected<utils::Utf8String, utils::RefusalReason> {
+                -> std::expected<operations::SaveStart, utils::RefusalReason> {
                 return start_save_request ();
               },
               .save_as_request =
                 [this] (
                   const std::filesystem::path &directory,
                   bool                         overwrite_existing_project)
-                -> std::expected<void, utils::RefusalReason> {
+                -> std::expected<operations::SaveStart, utils::RefusalReason> {
                 return start_save_as_request (
                   directory, overwrite_existing_project);
               },
@@ -456,11 +456,12 @@ public:
    * Starts a save of the project to its directory for the save request
    * of the operations.
    *
-   * @return The directory the save writes to, or the reason when the
-   * project has no directory, a save is already running, or the save
-   * could not start.
+   * @return The save that started, or the reason when the project has
+   * no directory, a save is already running, or the save could not
+   * start.
    */
-  std::expected<utils::Utf8String, utils::RefusalReason> start_save_request ()
+  std::expected<operations::SaveStart, utils::RefusalReason>
+  start_save_request ()
   {
     if (project_directory_.empty ())
       {
@@ -475,7 +476,9 @@ public:
       {
         return std::unexpected (started.error ());
       }
-    return utils::Utf8String::from_path (project_directory_);
+    return operations::SaveStart{
+      .directory = project_directory_, .end = std::move (*started)
+    };
   }
 
   /**
@@ -580,11 +583,12 @@ public:
    *
    * @param overwrite_existing_project Whether a project in @p
    * directory may be replaced.
-   * @return No value when the save started, or the reason when @p
+   * @return The save that started, or the reason when @p
    * directory is the directory of the open project, cannot hold the
    * project, a save is already running, or the save could not start.
    */
-  std::expected<void, utils::RefusalReason> start_save_as_request (
+  std::expected<operations::SaveStart, utils::RefusalReason>
+  start_save_as_request (
     const std::filesystem::path &directory,
     bool                         overwrite_existing_project)
   {
@@ -617,7 +621,9 @@ public:
       {
         return std::unexpected (started.error ());
       }
-    return {};
+    return operations::SaveStart{
+      .directory = directory, .end = std::move (*started)
+    };
   }
 
   /**

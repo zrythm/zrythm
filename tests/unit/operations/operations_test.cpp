@@ -3,15 +3,18 @@
 
 #include <algorithm>
 #include <array>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "commands/add_track_command.h"
 #include "dsp/cv_port.h"
 #include "dsp/midi_port.h"
 #include "dsp/parameter.h"
@@ -38,17 +41,23 @@
 
 #include <QByteArray>
 #include <QDir>
+#include <QPromise>
+#include <QString>
 #include <QTemporaryDir>
 
+#include "helpers/job_helpers.h"
 #include "helpers/scoped_qcoreapplication.h"
 #include "helpers/scoped_working_directory.h"
 #include "helpers/sidechain_test_plugin.h"
 
 #include "operations/builtin_operations.h"
+#include "operations/job.h"
+#include "operations/job_operations.h"
 #include "operations/operation.h"
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
+#include "operations/operation_report_json.h"
 #include "operations/port_connection_operations.h"
 #include "operations/project_operations.h"
 #include "operations/track_operations.h"
@@ -98,6 +107,7 @@ class OperationsTest
 protected:
   void SetUp () override
   {
+    save_promise_.start ();
     singleton_tracks_ = std::make_unique<structure::tracks::SingletonTracks> ();
     track_collection_ =
       std::make_unique<structure::tracks::TrackCollection> (registry_);
@@ -178,18 +188,20 @@ protected:
           },
         .quit_request = [this] { ++quit_request_count_; },
         .save_request =
-          [this] () -> std::expected<utils::Utf8String, utils::RefusalReason> {
+          [this] () -> std::expected<SaveStart, utils::RefusalReason> {
           ++save_request_count_;
           if (save_refusal_)
             {
               return std::unexpected (*save_refusal_);
             }
-          return utils::Utf8String::from_utf8_encoded_string ("/projects/saved");
+          return SaveStart{
+            .directory = "/projects/saved", .end = save_promise_.future ()
+          };
         },
         .save_as_request =
           [this] (
             const std::filesystem::path &directory, bool overwrite_existing_project)
-          -> std::expected<void, utils::RefusalReason> {
+          -> std::expected<SaveStart, utils::RefusalReason> {
           ++save_as_request_count_;
           save_as_directory_ = directory;
           overwrite_existing_ = overwrite_existing_project;
@@ -197,7 +209,9 @@ protected:
             {
               return std::unexpected (*save_as_refusal_);
             }
-          return {};
+          return SaveStart{
+            .directory = directory, .end = save_promise_.future ()
+          };
         },
         .load_request =
           [this] (
@@ -352,6 +366,12 @@ protected:
   /** The refusal the save request answers, when a test sets it. */
   std::optional<utils::RefusalReason> save_refusal_;
 
+  /**
+   * The work of the saves the fixture starts: it runs until a test
+   * ends it.
+   */
+  QPromise<QString> save_promise_;
+
   /** Number of times the fixture's session was asked to save to
    * another directory. */
   int save_as_request_count_ = 0;
@@ -421,6 +441,8 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "project",   "save"                      },
     { "project",   "save_as"                   },
     { "project",   "load"                      },
+    { "job",       "get"                       },
+    { "job",       "list"                      },
   };
   for (const auto &id : expected)
     {
@@ -2332,7 +2354,9 @@ TEST_F (OperationsTest, ProjectOperationsAreControlsThatNeedNoRevision)
     }
 }
 
-TEST_F (OperationsTest, ProjectSaveStartsASaveAndReportsTheDirectory)
+// project.save starts a save and reports the directory and the save
+// as a running job
+TEST_F (OperationsTest, ProjectSaveStartsASaveAndReportsTheDirectoryAndTheJob)
 {
   const auto report = dispatch (OperationId{ "project", "save" });
 
@@ -2341,8 +2365,13 @@ TEST_F (OperationsTest, ProjectSaveStartsASaveAndReportsTheDirectory)
   EXPECT_EQ (report.result.at ("path").get<std::string> (), "/projects/saved");
   EXPECT_TRUE (report.command_texts.empty ());
   EXPECT_EQ (report.revision_after, report.revision_before);
+  ASSERT_TRUE (report.job.has_value ());
+  EXPECT_EQ (report.job->kind, "project.save");
+  EXPECT_EQ (report.job->state, JobState::Running);
+  EXPECT_EQ (report_to_json (report).at ("job"), job_to_json (*report.job));
 }
 
+// A session that cannot save refuses, and the refusal starts no job
 TEST_F (OperationsTest, ProjectSaveRefusesInASessionThatCannotSave)
 {
   use_environment_without_session_hooks ();
@@ -2352,9 +2381,12 @@ TEST_F (OperationsTest, ProjectSaveRefusesInASessionThatCannotSave)
   ASSERT_TRUE (report.refused ());
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
   EXPECT_EQ (save_request_count_, 0);
+  EXPECT_FALSE (report.job.has_value ());
+  EXPECT_EQ (environment_->jobs ().job_count (), 0u);
 }
 
-// The refusal of the session passes through the report
+// The refusal of the session passes through the report; the refused
+// call starts no job
 TEST_F (OperationsTest, ProjectSaveRefusesWithTheReasonOfTheSession)
 {
   save_refusal_ = utils::RefusalReason{
@@ -2368,6 +2400,7 @@ TEST_F (OperationsTest, ProjectSaveRefusesWithTheReasonOfTheSession)
   ASSERT_TRUE (report.refused ());
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
   EXPECT_EQ (report.message, "a save of the project is already running");
+  EXPECT_FALSE (report.job.has_value ());
 }
 
 // project.save_as passes the directory of the copy and the flag to the
@@ -2411,6 +2444,8 @@ TEST_F (OperationsTest, ProjectSaveAsPassesTheDirectoryAndTheFlagToTheSession)
   EXPECT_EQ (save_as_request_count_, 3);
   EXPECT_EQ (save_as_directory_, copy);
   EXPECT_FALSE (overwrite_existing_);
+  ASSERT_TRUE (by_file.job.has_value ());
+  EXPECT_EQ (by_file.job->kind, "project.save_as");
 
   // A relative path is taken from the working directory as the system
   // reports it
@@ -2511,6 +2546,253 @@ TEST_F (OperationsTest, ProjectSaveAsRefusesWithTheReasonOfTheSession)
   EXPECT_EQ (save_as_request_count_, 1);
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::AlreadyExists);
   EXPECT_EQ (report.message, "a project already exists at '/projects/copy'");
+  EXPECT_FALSE (report.job.has_value ());
+}
+
+// ============================================================================
+// job.get / job.list
+// ============================================================================
+
+TEST_F (OperationsTest, TheEnvironmentOwnsOneJobTracker)
+{
+  EXPECT_EQ (&environment_->jobs (), &environment_->jobs ());
+  EXPECT_EQ (environment_->jobs ().job_count (), 0u);
+}
+
+TEST_F (OperationsTest, JobQueriesNeedNoRevision)
+{
+  for (const OperationId id : { kJobGetId, kJobListId })
+    {
+      const auto * op = operation_registry_.find (id);
+      ASSERT_NE (op, nullptr);
+      EXPECT_EQ (op->kind (), OperationKind::Query);
+      EXPECT_FALSE (op->requires_expected_revision ());
+    }
+}
+
+// project.save carries its save as a job. job.get returns the report
+// of the call as it is now: applied while the save runs and after it
+// succeeded, with the job in its current state. The start and the end
+// of the job are reported
+TEST_F (OperationsTest, ProjectSaveCarriesItsSaveAsAJobThatJobGetFollows)
+{
+  std::vector<std::string> changed_ids;
+  QObject                  listener;
+  QObject::connect (
+    &environment_->jobs (), &JobTracker::jobChanged, &listener,
+    [&changed_ids] (const QString &id) {
+      changed_ids.push_back (utils::Utf8String::from_qstring (id).str ());
+    });
+
+  const auto report = dispatch (OperationId{ "project", "save" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+  const auto &id = report.job->id;
+
+  const auto job_of = [&] {
+    return dispatch (
+      OperationId{
+        "job", "get"
+    },
+      { { "id", id } });
+  };
+  const auto running = job_of ();
+  ASSERT_TRUE (running.applied ()) << running.message;
+  ASSERT_TRUE (running.job.has_value ());
+  EXPECT_EQ (running.job->id, id);
+  EXPECT_EQ (running.job->state, JobState::Running);
+  EXPECT_EQ (running.result.at ("status"), "applied");
+  EXPECT_EQ (
+    running.result.at ("result").at ("path").get<std::string> (),
+    "/projects/saved");
+  EXPECT_EQ (running.revision_after, running.revision_before);
+
+  save_promise_.addResult (QStringLiteral ("/projects/saved/project.zrythm"));
+  save_promise_.finish ();
+  ASSERT_TRUE (test_helpers::wait_for_job_end (environment_->jobs (), id));
+
+  const auto succeeded = job_of ();
+  ASSERT_TRUE (succeeded.applied ()) << succeeded.message;
+  ASSERT_TRUE (succeeded.job.has_value ());
+  EXPECT_EQ (succeeded.job->state, JobState::Succeeded);
+  EXPECT_EQ (succeeded.result.at ("status"), "applied");
+  EXPECT_EQ (succeeded.result.at ("job").at ("state"), "succeeded");
+  EXPECT_EQ (changed_ids, (std::vector<std::string>{ id, id }));
+}
+
+// A save that fails makes its job a failed job, and job.get returns
+// an error report with the error as the message and no result
+TEST_F (OperationsTest, ProjectSaveCarriesAFailedSaveAsAFailedJob)
+{
+  const auto report = dispatch (OperationId{ "project", "save" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+
+  save_promise_.setException (
+    std::make_exception_ptr (std::runtime_error ("No space left on device")));
+  save_promise_.finish ();
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (environment_->jobs (), report.job->id));
+
+  const auto failed = dispatch (
+    OperationId{
+      "job", "get"
+  },
+    { { "id", report.job->id } });
+  ASSERT_TRUE (failed.applied ()) << failed.message;
+  ASSERT_TRUE (failed.job.has_value ());
+  EXPECT_EQ (failed.job->state, JobState::Failed);
+  EXPECT_EQ (failed.job->error, "No space left on device");
+  EXPECT_EQ (failed.result.at ("status"), "error");
+  EXPECT_EQ (failed.result.at ("message"), "No space left on device");
+  EXPECT_FALSE (failed.result.contains ("result"));
+}
+
+// project.save_as carries its save as a job of its own kind
+TEST_F (OperationsTest, ProjectSaveAsCarriesItsSaveAsAJob)
+{
+  const auto report = dispatch (
+    OperationId{
+      "project", "save_as"
+  },
+    { { "path", "/projects/copy" }, { "overwrite", false } });
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+  EXPECT_EQ (report.job->kind, "project.save_as");
+  EXPECT_EQ (report.job->state, JobState::Running);
+  EXPECT_EQ (report_to_json (report).at ("job"), job_to_json (*report.job));
+}
+
+// A handler that started asynchronous work and pushed a command the
+// stack refused gives an error report that carries the job: the work
+// runs, so the session tracks it
+TEST_F (OperationsTest, AJobIsAttachedToTheErrorReportOfRefusedPushes)
+{
+  QPromise<QString> promise;
+  promise.start ();
+  const OperationId id{ "track", "add_and_bounce" };
+  operation_registry_.register_operation (Operation (TypedOperation (
+    OperationKind::Edit, id, "Add a track and start a bounce",
+    std::array<ParamSpec, 0>{},
+    [work = promise.future ()] (OperationContext &ctx) -> OperationReport {
+      auto &env = ctx.environment ();
+      auto  track_ref = env.track_factory ().create_empty_track (
+        structure::tracks::Track::Type::Audio);
+      ctx.push_command (
+        std::make_unique<commands::AddEmptyTrackCommand> (
+          env.track_collection (), track_ref));
+      return ctx.job_started (work);
+    })));
+  // the stack refuses every command of the next dispatch
+  drop_push_requests_from_ = 1;
+  const auto count_before = track_collection_->track_count ();
+
+  const auto report = dispatch (id);
+
+  ASSERT_TRUE (report.failed ());
+  ASSERT_TRUE (report.job.has_value ());
+  EXPECT_EQ (report.job->kind, "track.add_and_bounce");
+  EXPECT_EQ (environment_->jobs ().job_count (), 1u);
+  EXPECT_EQ (track_collection_->track_count (), count_before);
+  const auto started = environment_->jobs ().report_of (report.job->id);
+  ASSERT_TRUE (started.has_value ());
+  EXPECT_TRUE (started->failed ());
+  EXPECT_EQ (started->job->state, JobState::Running);
+}
+
+// job.get refuses an id that is not a UUID, a missing id and an id
+// that names no job
+TEST_F (OperationsTest, JobGetRefusesAnIdThatIsNoUUIDAndAnUnknownJob)
+{
+  const auto not_a_uuid = dispatch (
+    OperationId{
+      "job", "get"
+  },
+    { { "id", "not-a-uuid" } });
+  ASSERT_TRUE (not_a_uuid.refused ());
+  EXPECT_EQ (not_a_uuid.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  const auto missing = dispatch (OperationId{ "job", "get" });
+  ASSERT_TRUE (missing.refused ());
+  EXPECT_EQ (missing.refusal_kind, utils::RefusalKind::MissingParameter);
+
+  const auto unknown = dispatch (
+    OperationId{
+      "job", "get"
+  },
+    { { "id", "00000000-0000-0000-0000-000000000001" } });
+  ASSERT_TRUE (unknown.refused ());
+  EXPECT_EQ (unknown.refusal_kind, utils::RefusalKind::NotFound);
+}
+
+// job.list lists the jobs in start order, one page at a time, and
+// states whether the jobs changed since the cursor was made
+TEST_F (OperationsTest, JobListListsTheJobsInStartOrderOnePageAtATime)
+{
+  const auto first = dispatch (OperationId{ "project", "save" });
+  const auto second = dispatch (
+    OperationId{
+      "project", "save_as"
+  },
+    { { "path", "/projects/copy" }, { "overwrite", false } });
+  const auto third = dispatch (OperationId{ "project", "save" });
+  ASSERT_TRUE (first.applied ()) << first.message;
+  ASSERT_TRUE (second.applied ()) << second.message;
+  ASSERT_TRUE (third.applied ()) << third.message;
+  ASSERT_TRUE (first.job.has_value ());
+  ASSERT_TRUE (second.job.has_value ());
+  ASSERT_TRUE (third.job.has_value ());
+
+  const auto all = dispatch (OperationId{ "job", "list" });
+  ASSERT_TRUE (all.applied ()) << all.message;
+  EXPECT_EQ (
+    all.result.at ("items"),
+    nlohmann::json::array (
+      { job_to_json (*first.job), job_to_json (*second.job),
+        job_to_json (*third.job) }));
+  EXPECT_EQ (all.result.at ("total_count"), 3);
+  // a page covering the whole list carries no cursor
+  EXPECT_TRUE (all.result.at ("next_cursor").is_null ());
+  EXPECT_FALSE (all.result.at ("revision_changed").get<bool> ());
+
+  const auto page = dispatch (
+    OperationId{
+      "job", "list"
+  },
+    { { "limit", 2 } });
+  ASSERT_TRUE (page.applied ()) << page.message;
+  EXPECT_EQ (page.result.at ("items").size (), 2u);
+  EXPECT_EQ (page.result.at ("total_count"), 3);
+  ASSERT_FALSE (page.result.at ("next_cursor").is_null ());
+  EXPECT_FALSE (page.result.at ("revision_changed").get<bool> ());
+
+  // the saves end before the next page is read
+  save_promise_.addResult (QStringLiteral ("/projects/saved"));
+  save_promise_.finish ();
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (environment_->jobs (), first.job->id));
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (environment_->jobs (), second.job->id));
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (environment_->jobs (), third.job->id));
+  const auto rest = dispatch (
+    OperationId{
+      "job", "list"
+  },
+    { { "limit", 2 },
+      { "cursor", page.result.at ("next_cursor").get<std::string> () } });
+  ASSERT_TRUE (rest.applied ()) << rest.message;
+  // the page shows the job as it is now
+  const auto third_now = environment_->jobs ().find (third.job->id);
+  ASSERT_TRUE (third_now.has_value ());
+  EXPECT_EQ (third_now->state, JobState::Succeeded);
+  EXPECT_EQ (
+    rest.result.at ("items"),
+    nlohmann::json::array ({ job_to_json (*third_now) }));
+  EXPECT_TRUE (rest.result.at ("next_cursor").is_null ());
+  EXPECT_EQ (rest.result.at ("total_count"), 3);
+  EXPECT_TRUE (rest.result.at ("revision_changed").get<bool> ());
 }
 
 TEST_F (OperationsTest, ProjectLoadPassesTheDirectoryAndTheFlagToTheHost)

@@ -28,7 +28,7 @@ flowchart LR
 
     DISP["OperationDispatcher"]
     REG["OperationRegistry"]
-    ENV["OperationEnvironment<br/>undo stack, registries, session hooks"]
+    ENV["OperationEnvironment<br/>undo stack, registries, session hooks, job tracker"]
 
     GUI -->|"invoke with typed values"| DISP
     SCRIPT -->|"dispatch by id"| DISP
@@ -94,11 +94,15 @@ does:
   text for the report.
 - `undo_last` and `redo_next` move the history one step.
 - `note_affected` records an object the operation changed.
+- `job_started` builds the applied report of a handler that started
+  asynchronous work.
 - `applied` and `refused` build the report.
 
 The dispatcher merges what the context collected into the report: the
-texts of the commands the stack accepted and the affected objects. A
-command the stack refused turns the report into an error report.
+texts of the commands the stack accepted, the affected objects and the
+job of the asynchronous work the handler started. A command the stack
+refused turns the report into an error report. The job stays on the
+error report, because the work runs.
 
 ## Reports
 
@@ -113,15 +117,84 @@ Every call returns an `OperationReport`.
 | `command_texts` | The texts of the commands the stack accepted, in order |
 | `affected_objects` | The changed objects, each as a UUID and a kind name |
 | `revision_before`, `revision_after` | The project revision before and after the call |
+| `job` | The job the report refers to: the asynchronous work the call started, or the job a query was asked about |
 
 A refusal is a normal outcome. The operation validated its input or
 the state of the session, changed nothing, and says why. An error
 report means that the operation could not run or ran only partly.
-`command_texts` then lists what ran, and the caller must not assume
-that a retry is safe.
+`command_texts` then lists what ran, the report has no `result`, and
+the caller must not assume that a retry is safe.
 
 `report_to_json` renders the report as JSON. The MCP frontend and the
 scripting frontend return that object to their callers.
+
+## Jobs
+
+Some work is asynchronous: it ends after the call that started it
+returned its report. `project.save` starts a save and returns at once,
+and the save takes a while. The report of the call carries the
+asynchronous work as a job. The caller reads the job later to learn
+the outcome.
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant D as Dispatcher
+    participant H as Handler
+    participant T as JobTracker
+    participant W as Work
+    C->>D: project.save
+    D->>H: run the handler
+    H->>W: start the work
+    H-->>D: job_started (future, result)
+    D->>T: start (report, future)
+    D-->>C: report with job (running)
+    W-->>T: the future ended
+    T->>T: the job gets its end state
+    C->>D: job.get
+    D-->>C: the report of the job as it is now
+```
+
+A job is plain data:
+
+| Field | Content |
+|---|---|
+| `id` | A UUID |
+| `kind` | The id of the operation that started the job |
+| `state` | `running`, `succeeded`, `failed` or `canceled` |
+| `error` | Why the job failed; present only then |
+
+A handler that starts asynchronous work calls `job_started`. It takes
+the future of the work and the result of the call, and returns the
+report the handler returns. When the handler returns, the dispatcher
+registers the work with the job tracker of the session and puts the
+job on the report. One invocation starts at most one job.
+
+`JobTracker` holds the jobs of a session, and `jobs()` of the
+environment returns it. The tracker watches the future of each job.
+When the future ends, the job gets its end state and the tracker emits
+`jobChanged` with the id of the job. The tracker keeps the running
+jobs and the last 100 ended jobs, and drops the oldest ended job after
+that.
+
+Two queries read the jobs:
+
+- `job.get` takes the id of a job and returns in `result` the report
+  of the call that started it, as it is now. While the job runs, the
+  report is the one the call returned. After the job failed, the report
+  is an error report with the error as the message. After the job was
+  canceled, it is an error report that says so. The report of the query
+  carries the job in its current state, so a client reads `job.state`
+  at the top level of every report that refers to a job. The query
+  refuses with `not_found` when the session holds no job with the id.
+- `job.list` returns one page of the jobs in start order. It takes
+  `limit` and `cursor` like every list query. `revision_changed` states
+  whether the jobs changed since the cursor was made.
+
+An operation that ends the session of its caller starts no
+asynchronous work, because no caller could read its job: `project.load`
+and `app.quit`. A save that the GUI starts directly starts no job
+either, because no call asks for it.
 
 ## The Expected Revision
 
@@ -148,8 +221,9 @@ and calls again with that revision.
 ## The Environment and the Session
 
 `OperationEnvironment` holds what every session has: the undo stack,
-the object registries, the track collection, the track factory and the
-transport. `SessionHooks` holds what a session may lack, as callables:
+the object registries, the track collection, the track factory, the
+transport and the job tracker. `SessionHooks` holds what a session may
+lack, as callables:
 
 - The queries that tell whether a send or a port connection is
   allowed.
@@ -159,12 +233,15 @@ transport. `SessionHooks` holds what a session may lack, as callables:
 - The quit request, which asks the host to end the application. The
   hook returns before the application ends.
 - The save request, which starts a save of the project to its
-  directory and returns the directory, or the reason the save could
-  not start. The save runs on after the hook returned.
+  directory. It returns the save that started: the directory and the
+  future of the save. Or it returns the reason the save could not
+  start. The save is asynchronous work: it ends after the hook
+  returned.
 - The Save As request, which starts a save of the project to a
   directory the caller names, which then holds the project. It takes
-  whether a project there may be replaced, and returns the reason the
-  save could not start. The save runs on after the hook returned.
+  whether a project there may be replaced, and returns the save that
+  started or the reason it could not start. The save is asynchronous
+  work: it ends after the hook returned.
 - The project load request, which asks the host to open another
   project in place of the open one. The hook returns before the open
   session ends.
@@ -205,3 +282,5 @@ with one selection. A scope with no open view returns no items.
 | `operation_context.h` | What a handler receives |
 | `operation_environment.h` | The environment, the session hooks, the selection scopes |
 | `builtin_operations.h` | `register_builtin_operations()` |
+| `job.h` | The job tracker |
+| `job_operations.h` | `job.get` and `job.list` |

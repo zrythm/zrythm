@@ -13,13 +13,16 @@
 #include <vector>
 
 #include "utils/composite_object_registry.h"
+#include "utils/qt.h"
 #include "utils/refusal.h"
 #include "utils/utf8_string.h"
 
+#include <QFuture>
 #include <QObject>
 #include <QUuid>
 #include <QtQmlIntegration/qqmlintegration.h>
 
+#include "operations/job.h"
 #include "operations/operation.h"
 
 namespace zrythm::dsp
@@ -140,26 +143,39 @@ using StatusMessageSink = std::function<void (const utils::Utf8String &message)>
 using QuitRequest = std::function<void ()>;
 
 /**
+ * A save of the project that started.
+ */
+struct SaveStart
+{
+  /** The directory the save writes to. */
+  std::filesystem::path directory;
+  /** The future of the save; it ends when the save ended. */
+  QFuture<QString> end;
+};
+
+/**
  * Starts a save of the session's project to its directory.
  *
- * Returns the directory the save writes to, or the reason when the
- * save could not start. The save runs on after the hook returned.
+ * Returns the save that started, or the reason when the save could
+ * not start. The save is asynchronous work: it ends after the hook
+ * returned.
  */
 using SaveRequest =
-  std::function<std::expected<utils::Utf8String, utils::RefusalReason> ()>;
+  std::function<std::expected<SaveStart, utils::RefusalReason> ()>;
 
 /**
  * Starts a save of the session's project to the given directory,
  * which then is the directory of the project.
  *
  * The second argument states whether a project in the directory may
- * be replaced. The hook returns no value when the save started, or
- * the reason it could not start. The save runs on after the hook
- * returned.
+ * be replaced. The hook returns the save that started, or the reason
+ * it could not start. The save is asynchronous work: it ends after
+ * the hook returned.
  */
-using SaveAsRequest = std::function<std::expected<void, utils::RefusalReason> (
-  const std::filesystem::path &directory,
-  bool                         overwrite_existing_project)>;
+using SaveAsRequest =
+  std::function<std::expected<SaveStart, utils::RefusalReason> (
+    const std::filesystem::path &directory,
+    bool                         overwrite_existing_project)>;
 
 /**
  * Asks the host to open the project in the given directory in place
@@ -235,6 +251,10 @@ public:
   structure::tracks::SingletonTracks         &singleton_tracks () const;
   structure::project::PortConnectionsManager &port_connections_manager () const;
 
+  /** The jobs of the session: the asynchronous work its operations
+   * started. */
+  JobTracker &jobs () const;
+
   /**
    * Returns the objects the user selected in @p scope, in view order.
    *
@@ -307,6 +327,7 @@ private:
   structure::project::PortConnectionsManager &port_connections_manager_;
   dsp::Transport *                            transport_;
   SessionHooks                                hooks_;
+  utils::QObjectUniquePtr<JobTracker>         jobs_;
 };
 
 } // namespace zrythm::operations

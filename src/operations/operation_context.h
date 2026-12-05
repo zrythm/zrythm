@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <cassert>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -11,8 +13,10 @@
 #include "undo/undo_stack.h"
 #include "utils/utf8_string.h"
 
+#include <QFuture>
 #include <QUuid>
 
+#include "operations/job.h"
 #include "operations/operation.h"
 #include "operations/operation_environment.h"
 #include <fmt/format.h>
@@ -26,12 +30,16 @@ namespace zrythm::operations
  * Handlers never touch the undo stack or the models directly: they push
  * commands, move the history and record affected objects through the
  * context, and build their report from it. The dispatcher merges what
- * the context collected into the report the handler returns.
+ * the context collected into the report the handler returns, and puts
+ * the job of the asynchronous work the handler started on it.
  */
 class OperationContext
 {
 public:
-  explicit OperationContext (OperationEnvironment &env) : env_ (&env) { }
+  explicit OperationContext (OperationEnvironment &env, OperationId id)
+      : env_ (&env), id_ (id)
+  {
+  }
 
   OperationEnvironment &environment () const { return *env_; }
 
@@ -84,6 +92,28 @@ public:
   {
     pending_affected_.push_back (
       ObjectRef{ std::move (uuid), std::move (kind) });
+  }
+
+  /**
+   * Builds the applied report of a handler that started asynchronous
+   * work.
+   *
+   * The report carries @p result. After the handler returned, the
+   * dispatcher registers @p work as a job of the operation and puts
+   * the job on the report. An invocation starts at most one job.
+   */
+  template <typename T>
+  [[nodiscard]] OperationReport
+  job_started (QFuture<T> work, nlohmann::json result = nullptr)
+  {
+    assert (!start_job_);
+    // the id holds string views with static storage duration
+    start_job_ =
+      [id = id_, work = std::move (work)] (
+        JobTracker &jobs, const OperationReport &started) {
+        return jobs.start (id, started, work);
+      };
+    return applied (std::move (result));
   }
 
   /** Builds an applied report with an optional result payload. */
@@ -178,6 +208,26 @@ public:
     return std::move (pending_affected_);
   }
 
+  /**
+   * Puts the job of the asynchronous work the handler started on @p
+   * report.
+   *
+   * Registers the work with @p jobs as a job of the operation and sets
+   * the job member of @p report. Does nothing when the handler started
+   * no asynchronous work.
+   *
+   * @pre @p report is not refused when the handler started asynchronous
+   * work: the work runs, so the report states that it started.
+   */
+  void attach_started_job (JobTracker &jobs, OperationReport &report) const
+  {
+    if (start_job_)
+      {
+        assert (!report.refused ());
+        report.job = start_job_ (jobs, report);
+      }
+  }
+
 private:
   /**
    * Moves the undo history one step in the direction @p undoing names
@@ -222,9 +272,15 @@ private:
   }
 
   OperationEnvironment *   env_;
+  OperationId              id_;
   std::vector<std::string> pending_command_texts_;
   std::vector<ObjectRef>   pending_affected_;
   int                      failed_push_count_ = 0;
+  /**
+   * Registers the asynchronous work the handler started; empty when it
+   * started none.
+   */
+  std::function<Job (JobTracker &, const OperationReport &)> start_job_;
 };
 
 } // namespace zrythm::operations

@@ -91,8 +91,11 @@ The sandbox surface of a script is the registry.
   script builds at run time.
 - A call returns the operation report as plain data: `status`,
   `message`, `refusal_kind`, `result`, `command_texts`,
-  `affected_objects`, `revision_before` and `revision_after`. The
-  report is the same object an MCP client receives.
+  `affected_objects`, `revision_before`, `revision_after` and `job`.
+  The report is the same object an MCP client receives. `job` is
+  present when the call started asynchronous work. A script cannot
+  wait for that work: a job ends on a turn of the event loop, which
+  runs after the script returned.
 - A refused or failed operation returns its report. Only a misuse of
   the bridge throws: an id not written as `group.function`,
   arguments that are not an object or hold something other than plain

@@ -36,6 +36,22 @@ constexpr std::string_view kHead =
   "// zrythm-operation-dump writes this file from the operation registry.\n"
   "\n";
 
+/** The interface of the job of a report. */
+constexpr std::string_view kJob =
+  R"ts(/** Asynchronous work an operation started. The call returned when the work started, and the work ends later. */
+interface ZrythmJob {
+  /** The id of the job, a UUID. */
+  id: string;
+  /** The id of the operation that started the job, "group.function". */
+  kind: string;
+  /** "running", "succeeded", "failed" or "canceled". */
+  state: "running" | "succeeded" | "failed" | "canceled";
+  /** Why the job failed. Present when the state is "failed". */
+  error?: string;
+}
+
+)ts";
+
 /** The interface of the report of an operation call. */
 constexpr std::string_view kReport = R"ts(/** The report of an operation call. */
 interface ZrythmOperationReport {
@@ -54,6 +70,9 @@ interface ZrythmOperationReport {
   /** The project revision before and after the call. */
   revision_before: number;
   revision_after: number;
+  /** The job the report refers to: the asynchronous work the call
+   * started, or the job a query was asked about. */
+  job?: ZrythmJob;
 }
 
 )ts";
@@ -305,6 +324,7 @@ make_typescript_definitions (const nlohmann::json &registry_dump)
     }
 
   std::string text (kHead);
+  text += kJob;
   text += kReport;
   for (const auto &operation : registry_dump.at ("operations"))
     {

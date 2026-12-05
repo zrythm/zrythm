@@ -163,7 +163,7 @@ public:
   /** UUID of the last entry served by the page that minted it. */
   const std::string &uuid () const { return uuid_; }
 
-  /** Project revision at the time the cursor was minted. */
+  /** The revision at the time the cursor was minted. */
   std::uint64_t revision () const { return revision_; }
 
 private:
@@ -181,15 +181,16 @@ private:
  * The handler feeds the query's entries in stable sort order via
  * consider(); finish() returns the response envelope with items,
  * next_cursor (null after the last page), total_count and
- * revision_changed.
+ * revision_changed. The revision the constructor takes names the
+ * state of the listed data.
  *
  * A page resumes strictly after the cursor's (sort key, UUID) pair.
  * Entries inserted before the cursor position can be served twice and
  * entries removed can be skipped, so pagination is best-effort under
  * concurrent modification: the cursor records the revision it was
- * minted at, revision_changed reports whether the project revision
- * moved since, and a client that needs a consistent view restarts
- * from the first page.
+ * minted at, revision_changed reports whether that revision moved
+ * since, and a client that needs a consistent view restarts from the
+ * first page.
  */
 class PageBuilder
 {

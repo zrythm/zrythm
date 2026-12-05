@@ -14,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+#include "utils/format_qt.h"
+
 #include "dsp/parameter.h"
 #include "dsp/port.h"
 #include "structure/tracks/channel_send.h"
@@ -29,6 +31,7 @@
 
 #include "operations/operation.h"
 #include "operations/operation_environment.h"
+#include <fmt/format.h>
 #include <nlohmann/json.hpp>
 #include <type_safe/strong_typedef.hpp>
 
@@ -84,9 +87,27 @@ is_valid_utf8 (std::string_view bytes)
 inline std::string
 uuid_to_string (const QUuid &uuid)
 {
-  return std::string (
-    utils::Utf8String::from_qstring (uuid.toString (QUuid::WithoutBraces))
-      .view ());
+  return fmt::format ("{}", uuid);
+}
+
+/**
+ * Parses @p text as a UUID, in any of its string forms.
+ *
+ * Refuses with InvalidParameter a text that is not a UUID.
+ */
+[[nodiscard]] inline std::expected<QUuid, Refusal>
+parse_uuid (std::string_view text)
+{
+  const auto uuid =
+    QUuid (utils::Utf8String::from_utf8_encoded_string (text).to_qstring ());
+  if (uuid.isNull ())
+    {
+      return std::unexpected (
+        Refusal{
+          utils::RefusalKind::InvalidParameter,
+          fmt::format ("'{}' is not a UUID", text) });
+    }
+  return uuid;
 }
 
 /**
@@ -103,16 +124,12 @@ resolve_registry_object (
   std::string_view              uuid_string,
   std::string_view              type_label)
 {
-  const auto uuid = QUuid (
-    utils::Utf8String::from_utf8_encoded_string (uuid_string).to_qstring ());
-  if (uuid.isNull ())
+  const auto uuid = parse_uuid (uuid_string);
+  if (!uuid.has_value ())
     {
-      return std::unexpected (
-        Refusal{
-          utils::RefusalKind::InvalidParameter,
-          fmt::format ("'{}' is not a UUID", uuid_string) });
+      return std::unexpected (uuid.error ());
     }
-  auto * object = qobject_cast<T *> (registry.find_by_raw_uuid (uuid));
+  auto * object = qobject_cast<T *> (registry.find_by_raw_uuid (*uuid));
   if (object == nullptr)
     {
       return std::unexpected (
@@ -187,6 +204,67 @@ private:
   explicit StringParam (utils::Utf8String value)
       : value_ (std::move (value)) { }
   utils::Utf8String value_;
+};
+
+/**
+ * A required parameter holding a UUID, given in any of its string
+ * forms.
+ */
+class UuidParam
+{
+public:
+  using ValueType = QUuid;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    return {
+      { "type",   "string" },
+      { "format", "uuid"   },
+    };
+  }
+
+  static std::expected<UuidParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    if (!value.is_string ())
+      {
+        return std::unexpected (
+          Refusal{ utils::RefusalKind::InvalidParameter, "expected a UUID" });
+      }
+    const auto text = value.get<std::string> ();
+    const auto uuid = parse_uuid (text);
+    if (!uuid.has_value ())
+      {
+        return std::unexpected (uuid.error ());
+      }
+    return from_value (*uuid);
+  }
+
+  /** Rejects the null UUID. */
+  static std::expected<UuidParam, Refusal> from_value (QUuid value)
+  {
+    if (value.isNull ())
+      {
+        return std::unexpected (
+          Refusal{ utils::RefusalKind::InvalidParameter, "not a UUID" });
+      }
+    return UuidParam{ std::move (value) };
+  }
+
+  /** The UUID in the string form of reports: lowercase, without braces. */
+  const std::string &uuid_string () const { return string_; }
+
+private:
+  explicit UuidParam (QUuid value) : string_ (uuid_to_string (value)) { }
+  std::string string_;
 };
 
 /**
@@ -880,16 +958,12 @@ public:
             "expected the track UUID as a string" });
       }
     const auto str = value.get<std::string> ();
-    const auto uuid =
-      QUuid (utils::Utf8String::from_utf8_encoded_string (str).to_qstring ());
-    if (uuid.isNull ())
+    const auto uuid = parse_uuid (str);
+    if (!uuid.has_value ())
       {
-        return std::unexpected (
-          Refusal{
-            utils::RefusalKind::InvalidParameter,
-            fmt::format ("'{}' is not a UUID", str) });
+        return std::unexpected (uuid.error ());
       }
-    auto * track = env.find_track (uuid);
+    auto * track = env.find_track (*uuid);
     if (track == nullptr)
       {
         return std::unexpected (

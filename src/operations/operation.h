@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "utils/refusal.h"
@@ -149,6 +150,57 @@ struct ObjectRef
   bool operator== (const ObjectRef &) const = default;
 };
 
+/** Whether a job still runs, or how it ended. */
+enum class JobState
+{
+  /** The work runs. */
+  Running,
+  /** The work ended without an error. */
+  Succeeded,
+  /** The work ended with an error. */
+  Failed,
+  /** The work was canceled before it ended. */
+  Canceled,
+};
+
+/** The name of @p state in a report. */
+[[nodiscard]] constexpr std::string_view
+to_string (JobState state)
+{
+  switch (state)
+    {
+    case JobState::Running:
+      return "running";
+    case JobState::Succeeded:
+      return "succeeded";
+    case JobState::Failed:
+      return "failed";
+    case JobState::Canceled:
+      return "canceled";
+    }
+  std::unreachable ();
+}
+
+/**
+ * The asynchronous work an operation started, as plain data.
+ *
+ * The operation returned its report when the work started. The work
+ * ends later.
+ */
+struct Job
+{
+  /** The UUID of the job, without braces. */
+  std::string id;
+  /** The id of the operation that started the job, "group.function". */
+  std::string kind;
+  JobState    state{ JobState::Running };
+  /** The error of a failed job; empty in the other states. */
+  std::string error;
+
+  /** Whether the job ended, with or without an error. */
+  bool ended () const { return state != JobState::Running; }
+};
+
 /**
  * The outcome of one operation invocation.
  *
@@ -188,6 +240,14 @@ struct OperationReport
    */
   std::uint64_t revision_before = 0;
   std::uint64_t revision_after = 0;
+
+  /**
+   * The job the report refers to, when it refers to one: the
+   * asynchronous work the invocation started, or the job a query was
+   * asked about. The job carries its state at the time the report was
+   * made.
+   */
+  std::optional<Job> job;
 
   bool applied () const { return status == OperationStatus::Applied; }
   bool refused () const { return status == OperationStatus::Refused; }

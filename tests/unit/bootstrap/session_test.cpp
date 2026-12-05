@@ -18,10 +18,12 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include "helpers/job_helpers.h"
 #include "helpers/project_fixture.h"
 #include "helpers/qt_helpers.h"
 #include "helpers/scoped_env_var.h"
 
+#include "operations/job.h"
 #include "operations/operation.h"
 #include "operations/operation_registry.h"
 #include <gtest/gtest.h>
@@ -454,8 +456,8 @@ TEST_F (SessionTest, SessionRefusesASaveAsItCannotRun)
 }
 
 // project.save starts a save of the session to its directory; the
-// report carries the directory, and the session reports the end of
-// the save
+// report carries the directory and the job of the save, the session
+// reports the end of the save, and job.get gives the outcome
 TEST_F (SessionTest, SessionSavesTheProjectThroughTheOperation)
 {
   auto session = make_session ();
@@ -484,6 +486,21 @@ TEST_F (SessionTest, SessionSavesTheProjectThroughTheOperation)
   EXPECT_FALSE (session->is_saving ());
   EXPECT_FALSE (session->has_unsaved_changes ());
   EXPECT_EQ (failed.size (), 0);
+
+  ASSERT_TRUE (report.job.has_value ());
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (
+      session->operation_environment ()->jobs (), report.job->id));
+  const auto outcome = dispatch (
+    *session,
+    {
+      "job", "get"
+  },
+    { { "id", report.job->id } });
+  ASSERT_TRUE (outcome.applied ()) << outcome.message;
+  ASSERT_TRUE (outcome.job.has_value ());
+  EXPECT_EQ (outcome.job->state, operations::JobState::Succeeded);
+  EXPECT_EQ (outcome.result.at ("status"), "applied");
 }
 
 // project.save refuses with no project directory and while another
@@ -535,6 +552,26 @@ TEST_F (SessionTest, SessionReportsAFailedSave)
       QDeadlineTimer (test_helpers::kFutureWaitTimeout)));
   EXPECT_FALSE (failed.at (0).at (0).toString ().isEmpty ());
   EXPECT_FALSE (session->is_saving ());
+
+  // The job of the save failed with the error of the save
+  ASSERT_TRUE (report.job.has_value ());
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (
+      session->operation_environment ()->jobs (), report.job->id));
+  const auto outcome = dispatch (
+    *session,
+    {
+      "job", "get"
+  },
+    { { "id", report.job->id } });
+  ASSERT_TRUE (outcome.applied ()) << outcome.message;
+  ASSERT_TRUE (outcome.job.has_value ());
+  EXPECT_EQ (outcome.job->state, operations::JobState::Failed);
+  EXPECT_EQ (outcome.result.at ("status"), "error");
+  EXPECT_FALSE (outcome.result.contains ("result"));
+  EXPECT_EQ (
+    outcome.result.at ("message").get<std::string> (),
+    utils::to_std_string (failed.at (0).at (0).toString ()));
 }
 
 // project.save_as saves the project to the directory the caller
@@ -577,6 +614,49 @@ TEST_F (SessionTest, SessionSavesTheProjectToAnotherDirectoryThroughTheOperation
       copy
       / structure::project::ProjectPathProvider::get_path (
         structure::project::ProjectPathProvider::ProjectPath::ProjectFile)));
+}
+
+// The session applies the outcome of a save before the job of the
+// save reports its end: when the job reports the end, the save no
+// longer runs and the session moved to the copy. A future delivers
+// its end to its watchers in the order they subscribed, and the
+// session subscribes its watcher before the hook returns the future
+TEST_F (SessionTest, SessionAppliesTheOutcomeOfASaveBeforeItsJobReportsItsEnd)
+{
+  auto session = make_session ();
+  session->project ()->add_default_tracks ();
+  save_and_wait (*session, project_dir_);
+  rename_first_track (*session, "Job Outcome Rename");
+  ASSERT_TRUE (session->has_unsaved_changes ());
+  const auto copy = project_dir_ / "Copy";
+  auto       saving_when_reported = std::vector<bool>{};
+  auto       unsaved_when_reported = std::vector<bool>{};
+  auto       directory_when_reported = std::vector<std::string>{};
+  QObject::connect (
+    &session->operation_environment ()->jobs (),
+    &operations::JobTracker::jobChanged, session.get (), [&] (const QString &) {
+      saving_when_reported.push_back (session->is_saving ());
+      unsaved_when_reported.push_back (session->has_unsaved_changes ());
+      directory_when_reported.push_back (
+        utils::Utf8String::from_qstring (session->project_directory ()).str ());
+    });
+
+  const auto report =
+    dispatch (*session, { "project", "save_as" }, save_as_args (copy, false));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (
+      session->operation_environment ()->jobs (), report.job->id));
+
+  // The first report is the start of the job, the second its end
+  EXPECT_EQ (saving_when_reported, (std::vector<bool>{ true, false }));
+  EXPECT_EQ (unsaved_when_reported, (std::vector<bool>{ true, false }));
+  EXPECT_EQ (
+    directory_when_reported,
+    (std::vector<std::string>{
+      utils::Utf8String::from_path (project_dir_).str (),
+      utils::Utf8String::from_path (copy).str () }));
 }
 
 // project.save_as refuses a target that cannot hold the project, with
@@ -745,6 +825,8 @@ TEST_F (SessionTest, SessionRefusesALoadWithUnsavedChangesUnlessDiscarded)
     accepted.result.at ("path").get<std::string> (),
     utils::Utf8String::from_path (loaded_dir_).str ());
   EXPECT_EQ (accepted.revision_after, accepted.revision_before);
+  // The load ends the session of the caller, so it starts no job
+  EXPECT_FALSE (accepted.job.has_value ());
 }
 
 // project.load refuses while a save runs and with the refusal of the

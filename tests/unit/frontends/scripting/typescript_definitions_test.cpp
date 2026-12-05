@@ -286,6 +286,8 @@ TEST (TypeScriptDefinitionsTest, DeclaresTheReportTheGlobalObjectAndCall)
     "Identifier: LicenseRef-ZrythmLicense\n"))
     << text;
   expect_holds (text, "interface ZrythmOperationReport {\n");
+  expect_holds (text, "interface ZrythmJob {\n");
+  expect_holds (text, "  job?: ZrythmJob;\n");
   expect_holds (text, "declare const zrythm: {\n");
   EXPECT_TRUE (text.ends_with (R"ts(  call (
     id: string,

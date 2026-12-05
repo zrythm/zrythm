@@ -8,6 +8,8 @@ target_sources(zrythm_operations_lib
     app_operations.cpp
     builtin_operations.cpp
     history_operations.cpp
+    job.cpp
+    job_operations.cpp
     operation_dispatcher.cpp
     operation_environment.cpp
     operation_report_json.cpp
@@ -25,6 +27,8 @@ target_sources(zrythm_operations_lib
       app_operations.h
       builtin_operations.h
       history_operations.h
+      job.h
+      job_operations.h
       operation.h
       operation_context.h
       operation_dispatcher.h

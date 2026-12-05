@@ -58,7 +58,8 @@ namespace zrythm::operations
  * between the specs and the signature is a compile error.
  *
  * Handlers return an OperationReport built from the context (applied or
- * refused); the dispatcher fills in pushed commands and affected objects.
+ * refused); the dispatcher fills in pushed commands, affected objects and
+ * the job of the asynchronous work the handler started.
  *
  * @p revision_requirement states whether a dispatch must carry the
  * expected revision when the kind alone does not demand it.
@@ -127,7 +128,7 @@ public:
   invoke (const nlohmann::json &args, OperationEnvironment &env) const
   {
     const auto       revision_before = env.undo_stack ().revision ();
-    OperationContext ctx (env);
+    OperationContext ctx (env, id_);
     OperationReport  report =
       invoke_with (args, ctx, std::make_index_sequence<NumParams>{});
     return finish_invocation (ctx, env, revision_before, std::move (report));
@@ -148,7 +149,7 @@ public:
       sizeof...(Values) == NumParams,
       "the handler takes exactly one value per parameter spec");
     const auto       revision_before = env.undo_stack ().revision ();
-    OperationContext ctx (env);
+    OperationContext ctx (env, id_);
     OperationReport  report = invoke_typed_with (
       ctx, std::index_sequence_for<Values...>{},
       std::forward<Values> (values)...);
@@ -318,7 +319,8 @@ private:
 
   /**
    * Fills the report with what the invocation did to the history and
-   * turns failed pushes into an error report.
+   * the asynchronous work it started, and turns failed pushes into an
+   * error report.
    */
   OperationReport finish_invocation (
     OperationContext     &ctx,
@@ -353,6 +355,7 @@ private:
             report.affected_objects.clear ();
           }
       }
+    ctx.attach_started_job (env.jobs (), report);
     return report;
   }
 

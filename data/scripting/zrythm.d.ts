@@ -5,6 +5,18 @@
 // object `zrythm` with one method per operation, and `zrythm.call`.
 // zrythm-operation-dump writes this file from the operation registry.
 
+/** Asynchronous work an operation started. The call returned when the work started, and the work ends later. */
+interface ZrythmJob {
+  /** The id of the job, a UUID. */
+  id: string;
+  /** The id of the operation that started the job, "group.function". */
+  kind: string;
+  /** "running", "succeeded", "failed" or "canceled". */
+  state: "running" | "succeeded" | "failed" | "canceled";
+  /** Why the job failed. Present when the state is "failed". */
+  error?: string;
+}
+
 /** The report of an operation call. */
 interface ZrythmOperationReport {
   /** "applied", "refused" or "error". */
@@ -22,6 +34,9 @@ interface ZrythmOperationReport {
   /** The project revision before and after the call. */
   revision_before: number;
   revision_after: number;
+  /** The job the report refers to: the asynchronous work the call
+   * started, or the job a query was asked about. */
+  job?: ZrythmJob;
 }
 
 /** The arguments of `track.set_name`. */
@@ -234,6 +249,20 @@ interface ZrythmProjectLoadArgs {
   discard_unsaved_changes: boolean;
 }
 
+/** The arguments of `job.get`. */
+interface ZrythmJobGetArgs {
+  /** UUID of the job */
+  id: string;
+}
+
+/** The arguments of `job.list`. */
+interface ZrythmJobListArgs {
+  /** Maximum number of jobs to return */
+  limit?: number;
+  /** Opaque pagination cursor from a previous response's next_cursor */
+  cursor?: string;
+}
+
 /**
  * The operations of the session, one method per operation. A method of
  * an operation with parameters takes `args`. A method of an operation
@@ -254,6 +283,13 @@ declare const zrythm: {
     undo (expectedRevision: number): ZrythmOperationReport;
     /** Redo the edit that was undone last. Kind: control. */
     redo (expectedRevision: number): ZrythmOperationReport;
+  };
+
+  job: {
+    /** Return the report of the call that started a job, as it is now. Kind: query. */
+    get (args: ZrythmJobGetArgs): ZrythmOperationReport;
+    /** List the jobs of the session. Kind: query. */
+    list (args?: ZrythmJobListArgs): ZrythmOperationReport;
   };
 
   parameter: {

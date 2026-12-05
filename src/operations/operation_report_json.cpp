@@ -60,6 +60,25 @@ report_to_json (const OperationReport &report)
   json["affected_objects"] = std::move (refs);
   json["revision_before"] = report.revision_before;
   json["revision_after"] = report.revision_after;
+  if (report.job.has_value ())
+    {
+      json["job"] = job_to_json (*report.job);
+    }
+  return json;
+}
+
+nlohmann::json
+job_to_json (const Job &job)
+{
+  nlohmann::json json{
+    { "id",    job.id                              },
+    { "kind",  job.kind                            },
+    { "state", std::string (to_string (job.state)) },
+  };
+  if (job.state == JobState::Failed)
+    {
+      json["error"] = job.error;
+    }
   return json;
 }
 

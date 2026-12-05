@@ -95,7 +95,8 @@ OperationEnvironment::OperationEnvironment (
       channel_send_routing_ (channel_send_routing),
       singleton_tracks_ (singleton_tracks),
       port_connections_manager_ (port_connections_manager),
-      transport_ (transport), hooks_ (std::move (hooks))
+      transport_ (transport), hooks_ (std::move (hooks)),
+      jobs_ (utils::make_qobject_unique<JobTracker> ())
 {
 }
 
@@ -151,6 +152,12 @@ structure::project::PortConnectionsManager &
 OperationEnvironment::port_connections_manager () const
 {
   return port_connections_manager_;
+}
+
+JobTracker &
+OperationEnvironment::jobs () const
+{
+  return *jobs_;
 }
 
 dsp::Transport *

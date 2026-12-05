@@ -16,6 +16,8 @@
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 
+#include <QUuid>
+
 #include "operations/operation_environment.h"
 #include "operations/param_types.h"
 #include <gtest/gtest.h>
@@ -342,6 +344,48 @@ TEST_F (ParamTypesTest, TrackParamRefusesUuidNotInCollection)
   ASSERT_FALSE (parsed.has_value ());
   EXPECT_NE (
     parsed.error ().reason.find ("no track with UUID"), std::string::npos);
+}
+
+// UuidParam takes a UUID in any of its string forms and gives it back
+// in the form of reports
+TEST_F (ParamTypesTest, UuidParamTakesAUUIDInAnyOfStringForms)
+{
+  const auto plain = UuidParam::parse (
+    nlohmann::json ("123e4567-e89b-12d3-a456-426614174000"), environment_);
+  ASSERT_TRUE (plain.has_value ());
+  EXPECT_EQ (plain->uuid_string (), "123e4567-e89b-12d3-a456-426614174000");
+
+  const auto braced = UuidParam::parse (
+    nlohmann::json ("{123E4567-E89B-12D3-A456-426614174000}"), environment_);
+  ASSERT_TRUE (braced.has_value ());
+  EXPECT_EQ (braced->uuid_string (), "123e4567-e89b-12d3-a456-426614174000");
+}
+
+TEST_F (ParamTypesTest, UuidParamRefusesAValueThatIsNoUUID)
+{
+  const auto not_a_uuid =
+    UuidParam::parse (nlohmann::json ("not-a-uuid"), environment_);
+  ASSERT_FALSE (not_a_uuid.has_value ());
+  EXPECT_EQ (not_a_uuid.error ().kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (not_a_uuid.error ().reason.find ("not a UUID"), std::string::npos);
+
+  const auto absent = UuidParam::parse (nlohmann::json{}, environment_);
+  ASSERT_FALSE (absent.has_value ());
+  EXPECT_EQ (absent.error ().kind, utils::RefusalKind::MissingParameter);
+
+  const auto number = UuidParam::parse (nlohmann::json (5), environment_);
+  ASSERT_FALSE (number.has_value ());
+  EXPECT_EQ (number.error ().kind, utils::RefusalKind::InvalidParameter);
+
+  EXPECT_FALSE (UuidParam::from_value (QUuid{}).has_value ());
+}
+
+TEST_F (ParamTypesTest, UuidParamDescribesARequiredUUIDString)
+{
+  const auto schema = UuidParam::describe ();
+  EXPECT_EQ (schema.at ("type"), "string");
+  EXPECT_EQ (schema.at ("format"), "uuid");
+  EXPECT_TRUE (UuidParam::is_required ());
 }
 
 TEST_F (ParamTypesTest, SelectionScopeParamAcceptsTheWireNames)

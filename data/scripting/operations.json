@@ -737,6 +737,52 @@
       ],
       "requires_expected_revision": false,
       "summary": "Ask the host to open the project at the path in place of this one"
+    },
+    {
+      "id": "job.get",
+      "kind": "query",
+      "parameters": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "description": "UUID of the job",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Return the report of the call that started a job, as it is now"
+    },
+    {
+      "id": "job.list",
+      "kind": "query",
+      "parameters": [
+        {
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "default": 1000,
+            "description": "Maximum number of jobs to return",
+            "maximum": 5000,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "cursor",
+          "required": false,
+          "schema": {
+            "default": "",
+            "description": "Opaque pagination cursor from a previous response's next_cursor",
+            "maxLength": 256,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "List the jobs of the session"
     }
   ]
 }

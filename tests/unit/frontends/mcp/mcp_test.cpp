@@ -33,6 +33,7 @@
 
 #include "operations/app_operations.h"
 #include "operations/builtin_operations.h"
+#include "operations/job_operations.h"
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
@@ -645,6 +646,10 @@ TEST_F (McpFrontendTest, ToolCatalogNamesTheGrantEachToolNeeds)
   ASSERT_NE (operation_registry_.find (operations::kProjectSaveAsId), nullptr);
   EXPECT_EQ (
     catalog->by_name.at ("project_save_as").required_grant, McpGrant::Full);
+  ASSERT_NE (operation_registry_.find (operations::kJobGetId), nullptr);
+  EXPECT_EQ (catalog->by_name.at ("job_get").required_grant, McpGrant::Query);
+  ASSERT_NE (operation_registry_.find (operations::kJobListId), nullptr);
+  EXPECT_EQ (catalog->by_name.at ("job_list").required_grant, McpGrant::Query);
   EXPECT_EQ (
     catalog->by_name.at ("project_save").required_grant, McpGrant::Control);
 }

@@ -76,12 +76,12 @@ project creation, a project load or a save that is in progress, up to
 `project_save` starts a save of the project to its directory. It is a
 Control operation with no parameters, and it needs the `control`
 grant. The call is applied when the save started and reports the
-directory in `result.path`. The save runs on after the call: its
-outcome reaches the user through the session (`savingChanged`,
-`hasUnsavedChangesChanged` and `saveFailed`), not through the report.
-The call is refused with `invalid_state` when the project has no
-directory or a save is already running, and with `unavailable` when
-the save cannot start.
+directory in `result.path` and the save in `job`. The save is
+asynchronous work: the session reports its outcome to the user
+(`savingChanged`, `hasUnsavedChangesChanged` and `saveFailed`), and
+`job_get` reports it to the client. The call is refused with
+`invalid_state` when the project has no directory or a save is already
+running, and with `unavailable` when the save cannot start.
 
 `project_save_as` starts a save of the project to `path`, which then
 is the directory of the project; the title of the project and its
@@ -90,17 +90,29 @@ directory of the copy, or the project file in it) and `overwrite`
 (whether to replace a project that exists there), and it needs the
 `full` grant, because it writes to a directory the caller names and
 can replace the project there. The call is applied when the save
-started and reports the new directory in `result.path`; the outcome
-of the save reaches the user through the session, as with
-`project_save`. The call is refused with `invalid_parameter` when
-`path` is the directory of the open project (which `project_save`
-saves), when it is an existing file with another name than a project
-file, when the name of the directory is not a file name, or when the
-target holds unrelated files; with `not_found` when the parent
-directory does not exist or is not a directory; with `unavailable`
-when the target cannot be inspected or the save cannot start; with
-`already_exists` when a project exists there and `overwrite` is
-false; and with `invalid_state` while a save runs.
+started, reports the new directory in `result.path` and carries the
+save in `job`, as with `project_save`. The call is refused with
+`invalid_parameter` when `path` is the directory of the open project
+(which `project_save` saves), when it is an existing file with another
+name than a project file, when the name of the directory is not a file
+name, or when the target holds unrelated files; with `not_found` when
+the parent directory does not exist or is not a directory; with
+`unavailable` when the target cannot be inspected or the save cannot
+start; with `already_exists` when a project exists there and
+`overwrite` is false; and with `invalid_state` while a save runs.
+
+`job_get` returns the report of the call that started a job, as it is
+now. It is a Query operation with `id` (the UUID of the job, which the
+`job` member of a report holds) and it needs the `query` grant. The
+result holds the report of the call: `applied` while the job runs and
+after it succeeded, and `error` with the reason after the job failed
+or was canceled. The call is refused with `not_found` when the session
+holds no job with the UUID. `job_list` lists the jobs of the session in
+start order, one page at a time. It is a Query operation with the
+optional `limit` and `cursor`, and it needs the `query` grant. Both
+tools return the reports of every job of the session, also the jobs of
+operations that need the `control` or the `full` grant: today the
+directory of a save and the error of a failed save.
 
 `project_load` asks the host to open the project at `path` in place of
 the open one. It is a Control operation with `path` (a project

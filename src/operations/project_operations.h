@@ -29,9 +29,10 @@ inline constexpr OperationId kProjectLoadId{ "project", "load" };
 /**
  * Starts a save of the project to its directory. Control; takes
  * nothing. The report is applied when the save started and carries
- * the directory in result.path; the session reports the outcome of
- * the save. Refuses with Unavailable in a session that cannot start
- * a save, and with the reason of the session otherwise.
+ * the directory in result.path and the save as a job: job.get
+ * returns the outcome of the save once it ended. Refuses with
+ * Unavailable in a session that cannot start a save, and with the
+ * reason of the session otherwise.
  */
 inline const auto &
 project_save_operation ()
@@ -52,9 +53,10 @@ project_save_operation ()
         {
           return ctx.refused (started.error ());
         }
-      return ctx.applied (
+      return ctx.job_started (
+        started->end,
         {
-          { "path", started->str () }
+          { "path", utils::Utf8String::from_path (started->directory).str () }
       });
     });
   return operation;
@@ -65,11 +67,11 @@ project_save_operation ()
  * then is the directory of the project. Control; takes the directory
  * of the saved copy or the project file in it, and whether a project
  * at the path may be replaced. The report is applied when the save
- * started and carries the new directory in result.path; the session
- * reports the outcome of the save. Refuses with InvalidParameter when
- * the path is an existing file with another name, with Unavailable in
- * a session that cannot start the save, and with the reason of the
- * session otherwise.
+ * started, carries the new directory in result.path and the save as a
+ * job: job.get returns the outcome of the save once it ended. Refuses
+ * with InvalidParameter when the path is an existing file with another
+ * name than a project file, with Unavailable in a session that cannot
+ * start the save, and with the reason of the session otherwise.
  */
 inline const auto &
 project_save_as_operation ()
@@ -108,9 +110,10 @@ project_save_as_operation ()
         {
           return ctx.refused (started.error ());
         }
-      return ctx.applied (
+      return ctx.job_started (
+        started->end,
         {
-          { "path", utils::Utf8String::from_path (*directory).str () }
+          { "path", utils::Utf8String::from_path (started->directory).str () }
       });
     });
   return operation;
