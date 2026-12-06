@@ -6,7 +6,8 @@
 /**
  * @file
  * Drives the MCP endpoint of a running application: lists and calls
- * tools, and reads the undo history journal.
+ * tools, and reads the resources of the endpoint: the undo history
+ * journal and the jobs of the session.
  *
  * A run gets its endpoint through the environment variables
  * ZRYTHM_MCP_TOKEN and ZRYTHM_MCP_PORT, which the application reads in
@@ -59,8 +60,20 @@ inline constexpr auto kTrackSetNameTool = "track_set_name";
 /** The MCP name of the operation that asks the application to quit. */
 inline constexpr auto kAppQuitTool = "app_quit";
 
+/** The MCP name of the operation that saves the project to its
+ * directory. */
+inline constexpr auto kProjectSaveTool = "project_save";
+
+/** The MCP name of the operation that returns the report of a job, as
+ * it is now. */
+inline constexpr auto kJobGetTool = "job_get";
+
 /** The URI of the undo history journal resource of the endpoint. */
 inline constexpr auto kJournalUri = "zrythm://journal";
+
+/** The URI of the resource that holds the jobs of the session with
+ * their state, in start order. */
+inline constexpr auto kJobsUri = "zrythm://jobs";
 
 /**
  * The environment variables that give a run its endpoint: a full token
@@ -369,6 +382,35 @@ call_tool (
       { "arguments", std::move (arguments)    }
   },
     tool));
+}
+
+/**
+ * @brief Reads the resource @p uri on the endpoint on @p port.
+ *
+ * @param token The secret of the token the request carries. Every
+ * token of the endpoint can read a resource.
+ *
+ * @return The text of the resource, or no value when the endpoint did
+ * not answer a successful read.
+ */
+[[nodiscard]] inline std::optional<QString>
+read_resource (quint16 port, const QByteArray &token, const QByteArray &uri)
+{
+  const QJsonObject params{
+    { "uri", QString::fromUtf8 (uri) }
+  };
+  const auto answer = answer_of (post_request (
+    port, token, QByteArrayLiteral ("resources/read"), params, uri));
+  if (!answer.ok ())
+    {
+      return std::nullopt;
+    }
+  const auto contents = answer.result.value ("contents").toArray ();
+  if (contents.isEmpty ())
+    {
+      return std::nullopt;
+    }
+  return contents.first ().toObject ().value ("text").toString ();
 }
 
 /**

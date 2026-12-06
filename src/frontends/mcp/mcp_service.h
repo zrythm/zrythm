@@ -70,8 +70,8 @@ struct McpServiceConfig
  *
  * Lives on the main thread. It owns the worker thread the server and its
  * HTTP transport run on, marshals every tool call to the main thread for
- * dispatch through the operation dispatcher, and forwards undo stack
- * journal entries to the connected clients.
+ * dispatch through the operation dispatcher, and publishes the undo
+ * journal and the jobs of the session as resources of the endpoint.
  *
  * It reports the state of the endpoint: the state is Failed, with the
  * reason in errorText, when the endpoint could not start.
@@ -121,6 +121,12 @@ private:
    * unchanged. */
   void stop ();
   void run_dispatch (const McpDispatchRequest &request);
+  /**
+   * Sends the jobs of the session to the worker, which replaces the
+   * content of the jobs resource. Does nothing while the endpoint is
+   * off.
+   */
+  void publish_jobs ();
   /** Sets the error text for @p error, sets the state to Failed, and
    * emits error_occurred with @p message. */
   void fail (McpStartError error, const QString &message);

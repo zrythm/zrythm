@@ -10,8 +10,8 @@ This document describes the frontend in
 operations of a project session over the Model Context Protocol (MCP).
 The MCP server library serves the protocol, see
 [mcp_server.md](mcp_server.md). The frontend owns the life cycle of the
-endpoint, the access tokens, and the route from a tool call to an
-operation.
+endpoint, the access tokens, the route from a tool call to an
+operation, and the resources the endpoint serves.
 
 ## Layers
 
@@ -37,6 +37,7 @@ flowchart TB
     SRV -->|"authenticated requests"| CTRL
     CTRL -->|"allowed calls"| SVC
     DISP -->|"undo journal entries"| CTRL
+    DISP -->|"jobs"| CTRL
 ```
 
 - **`McpEndpoint`** is the state of the endpoint that the GUI shows:
@@ -46,12 +47,14 @@ flowchart TB
 - **`McpService`** is the endpoint of one project session. It lives on
   the main thread. It applies a configuration, which starts, restarts
   or stops the endpoint. It runs every tool call through the operation
-  dispatcher, and it forwards the entries of the undo journal to the
-  clients as the resource `zrythm://journal`.
+  dispatcher, and it publishes the entries of the undo journal and the
+  jobs of the session as the resources `zrythm://journal` and
+  `zrythm://jobs`.
 - **`McpWorkerController`** runs the server and its transport on the
   worker thread. It authenticates each request against the token
   hashes, checks the grant of a call, hands an allowed call to the
   service, and fulfills the call when the service returns the report.
+  It holds the two resources and answers the reads of the clients.
 - **`McpToolCatalog`** is the snapshot of the operations as tools,
   taken at each start of the endpoint. The worker thread reads it
   without synchronization.
@@ -78,8 +81,9 @@ Control operation with no parameters, and it needs the `control`
 grant. The call is applied when the save started and reports the
 directory in `result.path` and the save in `job`. The save is
 asynchronous work: the session reports its outcome to the user
-(`savingChanged`, `hasUnsavedChangesChanged` and `saveFailed`), and
-`job_get` reports it to the client. The call is refused with
+(`savingChanged`, `hasUnsavedChangesChanged` and `saveFailed`), and the
+client reads it from `job_get` or from the
+[jobs resource](#resources). The call is refused with
 `invalid_state` when the project has no directory or a save is already
 running, and with `unavailable` when the save cannot start.
 
@@ -112,7 +116,9 @@ start order, one page at a time. It is a Query operation with the
 optional `limit` and `cursor`, and it needs the `query` grant. Both
 tools return the reports of every job of the session, also the jobs of
 operations that need the `control` or the `full` grant: today the
-directory of a save and the error of a failed save.
+directory of a save and the error of a failed save. The
+[jobs resource](#resources) changes when a job starts or ends, so a
+client can wait for the end of a job instead of asking again.
 
 `project_load` asks the host to open the project at `path` in place of
 the open one. It is a Control operation with `path` (a project
@@ -132,6 +138,39 @@ and the new session listens on the port of its own configuration. In
 the host with a display, the request goes through the greeter, which
 asks the user about unsaved changes before it closes the project
 window, also when `discard_unsaved_changes` is true.
+
+## Resources
+
+The endpoint serves two resources. The text of each is JSON, with the
+mime type `application/json`.
+
+| URI | Content |
+|---|---|
+| `zrythm://journal` | The last 256 entries of the undo history journal, oldest first |
+| `zrythm://jobs` | The jobs of the session, in start order |
+
+The journal is an object with one member, `entries`. Each entry has
+`revision`, `kind` (`push`, `undo`, `redo` or `abort`) and
+`command_texts`. Each mutation of the undo stack adds an entry.
+
+The jobs are an object with one member, `jobs`. Each job has `id`,
+`kind` and `state` (`running`, `succeeded`, `failed` or `canceled`),
+and `error` after it failed. The resource holds the jobs that the
+session keeps: the running jobs and the last 100 that ended (see
+[Jobs](operations_api.md#jobs)).
+
+A client that wants to know when a resource changes subscribes to its
+URI; [mcp_server.md](mcp_server.md) describes how each protocol
+revision does it. The endpoint then sends
+`notifications/resources/updated` for the URI on each change. The
+notification names the URI, and the client reads the resource for the
+new content. The resource holds the new content before the
+notification goes out, so a read that follows a notification returns
+the content that the notification is about.
+
+Every authenticated token can list, read and subscribe to the
+resources, whatever its grant is. The instructions of the server name
+both resources.
 
 ## Tokens and grants
 

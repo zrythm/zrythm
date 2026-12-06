@@ -193,6 +193,10 @@ Two queries read the jobs:
   `limit` and `cursor` like every list query. `revision_changed` states
   whether the jobs changed since the cursor was made.
 
+The [MCP frontend](mcp_frontend.md#resources) also publishes the jobs as
+a resource. It changes when a job starts or ends, so a client learns
+the end of a job without asking again.
+
 An operation that ends the session of its caller starts no
 asynchronous work, because no caller could read its job: `project.load`
 and `app.quit`. A save that the GUI starts directly starts no job

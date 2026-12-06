@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "frontends/mcp/mcp_grant.h"
 #include "frontends/mcp/mcp_tool_catalog.h"
@@ -73,7 +74,8 @@ enum class McpStartError
  * its bearer token. A tool call whose required grant the token's grant
  * covers is handed to the dispatch function, which marshals it to the
  * main thread; the result is marshaled back and fulfills the call's
- * future on this thread.
+ * future on this thread. The worker also serves the two resources of
+ * the endpoint: the undo history journal and the jobs of the session.
  *
  * Calls still awaiting a result when the worker is destroyed are
  * abandoned: their futures never resolve, which is safe because the
@@ -118,6 +120,17 @@ public:
    */
   void push_journal_entry (nlohmann::json entry);
 
+  /**
+   * @brief Replaces the jobs of the jobs resource with @p jobs.
+   *
+   * @p jobs holds one record per job of the session, in start order.
+   * A record has the id, kind and state of the job and, when the job
+   * failed, its error. The subscribers of the resource are told that
+   * it changed. Jobs that arrive before the server exists are kept
+   * for when it starts.
+   */
+  void set_jobs (std::vector<nlohmann::json> jobs);
+
 Q_SIGNALS:
   /**
    * The endpoint listens on @p port: the configured port, or the port
@@ -132,12 +145,15 @@ private:
 
   /** The undo history journal as the resource zrythm://journal. */
   class JournalResource;
+  /** The jobs of the session as the resource zrythm://jobs. */
+  class JobsResource;
 
   McpDispatchFn dispatch_fn_;
   Config        config_;
 
   /** Declared before the server, so that the server is destroyed first. */
   std::unique_ptr<JournalResource> journal_;
+  std::unique_ptr<JobsResource>    jobs_;
   std::unique_ptr<Server>          server_;
 };
 

@@ -28,9 +28,13 @@ namespace
 {
 
 constexpr std::string_view kJournalResourceUri = "zrythm://journal";
+constexpr std::string_view kJobsResourceUri = "zrythm://jobs";
 
 /** Entries kept in the journal resource, oldest dropped first. */
 constexpr std::size_t kJournalTailLength = 256;
+
+/** The mime type of the resources whose text is JSON. */
+constexpr std::string_view kJsonMimeType = "application/json";
 
 /**
  * Largest whole number that a double holds exactly.
@@ -45,14 +49,6 @@ QFuture<zrythm::mcp::CallToolResult>
 finished_with (zrythm::mcp::CallToolResult result)
 {
   return QtFuture::makeReadyValueFuture (std::move (result));
-}
-
-/** The URI of the journal resource. */
-zrythm::mcp::ResourceUri
-journal_uri ()
-{
-  // The constant is not empty, so parse() returns a value.
-  return *zrythm::mcp::ResourceUri::parse (kJournalResourceUri);
 }
 
 /**
@@ -102,37 +98,78 @@ start_error_reason (const zrythm::mcp::ListenError &error)
 } // namespace
 
 /**
+ * A resource whose text is the JSON that json() returns.
+ *
+ * The resource has the mime type application/json. The server calls
+ * resources() and read() on the thread that owns the server.
+ */
+class JsonResource : public zrythm::mcp::ResourceProvider
+{
+public:
+  [[nodiscard]] auto
+  resources () const -> std::vector<zrythm::mcp::Resource> override
+  {
+    return {
+      zrythm::mcp::Resource{
+                            .uri = uri_,
+                            .name = name_,
+                            .description = description_,
+                            .mime_type = std::string (kJsonMimeType),
+                            .size = std::nullopt }
+    };
+  }
+
+  [[nodiscard]] auto read (const zrythm::mcp::ResourceUri &uri)
+    -> QFuture<zrythm::mcp::ResourceContents> override
+  {
+    // The server reads only the URIs that resources() lists.
+    z_return_val_if_fail (uri == uri_, QFuture<zrythm::mcp::ResourceContents>{});
+    return QtFuture::makeReadyValueFuture (
+      zrythm::mcp::ResourceContents{
+        zrythm::mcp::TextResourceContents{
+                                          .uri = uri_,
+                                          .text = json ().dump (),
+                                          .mime_type = std::string (kJsonMimeType) }
+    });
+  }
+
+protected:
+  /** A resource with the URI @p uri, named @p name and described by
+   * @p description. @p uri is never empty. */
+  JsonResource (std::string_view uri, std::string name, std::string description)
+      // The URI is never empty, so parse() returns a value.
+      : uri_ (*zrythm::mcp::ResourceUri::parse (uri)), name_ (std::move (name)),
+        description_ (std::move (description))
+  {
+  }
+
+  /** Tells the subscribers that the text of the resource changed. */
+  auto changed () -> void { Q_EMIT resource_updated (uri_); }
+
+private:
+  /** The text of the resource, as JSON. */
+  [[nodiscard]] virtual auto json () const -> nlohmann::json = 0;
+
+  zrythm::mcp::ResourceUri uri_;
+  std::string              name_;
+  std::string              description_;
+};
+
+/**
  * The undo history journal as one MCP resource.
  *
  * The text of the resource is a JSON object with one member "entries":
  * the last entries, oldest first.
  */
-class McpWorkerController::JournalResource final
-    : public zrythm::mcp::ResourceProvider
+class McpWorkerController::JournalResource final : public JsonResource
 {
 public:
-  JournalResource () = default;
-
-  auto resources () const -> std::vector<zrythm::mcp::Resource> override
+  JournalResource ()
+      : JsonResource (
+          kJournalResourceUri,
+          "journal",
+          "Undo history journal, newest entry last")
   {
-    return {
-      zrythm::mcp::Resource{
-                            journal_uri (), "journal", "Undo history journal, newest entry last",
-                            "application/json", std::nullopt }
-    };
-  }
-
-  auto read (const zrythm::mcp::ResourceUri &uri)
-    -> QFuture<zrythm::mcp::ResourceContents> override
-  {
-    // The server reads only the URIs that resources() lists.
-    z_return_val_if_fail (
-      uri == journal_uri (), QFuture<zrythm::mcp::ResourceContents>{});
-    return QtFuture::makeReadyValueFuture (
-      zrythm::mcp::ResourceContents{
-        zrythm::mcp::TextResourceContents{
-                                          journal_uri (), text (), "application/json" }
-    });
   }
 
   /** Appends @p entry, drops the entries past the tail length, and reports the
@@ -146,22 +183,59 @@ public:
           entries_.begin (),
           std::ranges::prev (entries_.end (), kJournalTailLength));
       }
-    Q_EMIT resource_updated (journal_uri ());
+    changed ();
   }
 
 private:
-  auto text () const -> std::string
+  [[nodiscard]] auto json () const -> nlohmann::json override
   {
     return nlohmann::json{
       { "entries", entries_ }
-    }.dump ();
+    };
   }
 
   std::vector<nlohmann::json> entries_;
 };
 
+/**
+ * The jobs of the session as one MCP resource.
+ *
+ * The text of the resource is a JSON object with one member "jobs": the
+ * jobs in start order, each with its id, kind and state, and with its
+ * error when it failed.
+ */
+class McpWorkerController::JobsResource final : public JsonResource
+{
+public:
+  JobsResource ()
+      : JsonResource (kJobsResourceUri, "jobs", "Jobs of the session, in start order")
+  {
+  }
+
+  /** Replaces the jobs with @p jobs, in start order, and reports the
+   * change. */
+  auto set_jobs (std::vector<nlohmann::json> jobs) -> void
+  {
+    jobs_ = std::move (jobs);
+    changed ();
+  }
+
+private:
+  [[nodiscard]] auto json () const -> nlohmann::json override
+  {
+    return nlohmann::json{
+      { "jobs", jobs_ }
+    };
+  }
+
+  /** The jobs in start order. */
+  std::vector<nlohmann::json> jobs_;
+};
+
 McpWorkerController::McpWorkerController (McpDispatchFn dispatch_fn)
-    : dispatch_fn_ (std::move (dispatch_fn))
+    : dispatch_fn_ (std::move (dispatch_fn)),
+      journal_ (std::make_unique<JournalResource> ()),
+      jobs_ (std::make_unique<JobsResource> ())
 {
   // server_error crosses a thread boundary, so its reason must be a metatype.
   qRegisterMetaType<McpStartError> ();
@@ -173,11 +247,6 @@ void
 McpWorkerController::start_server (Config config)
 {
   config_ = std::move (config);
-  // The journal keeps the entries that arrived while no server existed.
-  if (journal_ == nullptr)
-    {
-      journal_ = std::make_unique<JournalResource> ();
-    }
 
   if (config_.token_hashes.isEmpty ())
     {
@@ -193,7 +262,7 @@ McpWorkerController::start_server (Config config)
   options.server = {
     "zrythm", std::string (utils::get_app_version_string (false).view ())
   };
-  options.instructions =
+  options.instructions = fmt::format (
     "Zrythm operations. Tools map one-to-one to operations. Every tool "
     "call returns a JSON report with the project revision before and "
     "after. Tools whose input schema lists 'expected_revision' as "
@@ -201,7 +270,11 @@ McpWorkerController::start_server (Config config)
     "or does not match the current revision the call is refused and the "
     "report carries the current revision; re-read the state and send the "
     "call again with that value. Journal entries are published as "
-    "updates of the zrythm://journal resource.";
+    "updates of the {} resource. A report whose job member "
+    "is set started asynchronous work: the {} resource holds "
+    "the jobs with their state and changes when a job starts or ends, "
+    "and job_get returns the report of a job as it is now.",
+    kJournalResourceUri, kJobsResourceUri);
   auto server = std::make_unique<Server> (std::move (options));
 
   server->set_authenticator (
@@ -291,6 +364,7 @@ McpWorkerController::start_server (Config config)
         }
     }
   server->add_resource_provider (*journal_);
+  server->add_resource_provider (*jobs_);
 
   const auto listening =
     server->listen (QHostAddress (QHostAddress::LocalHost), config_.port);
@@ -322,10 +396,13 @@ McpWorkerController::fulfill_call (
 void
 McpWorkerController::push_journal_entry (nlohmann::json entry)
 {
-  // Entries can queue before the server exists; they stay in the
-  // resource and are served once a client reads it.
-  z_return_if_fail (journal_ != nullptr);
   journal_->push (std::move (entry));
+}
+
+void
+McpWorkerController::set_jobs (std::vector<nlohmann::json> jobs)
+{
+  jobs_->set_jobs (std::move (jobs));
 }
 
 } // namespace zrythm::frontends::mcp

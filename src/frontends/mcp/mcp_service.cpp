@@ -5,6 +5,7 @@
 #include <array>
 #include <cassert>
 #include <ranges>
+#include <vector>
 
 #include "frontends/mcp/mcp_service.h"
 #include "frontends/mcp/mcp_tool_catalog.h"
@@ -21,6 +22,7 @@
 #include <QSet>
 #include <QThread>
 
+#include "operations/job.h"
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_registry.h"
 #include "operations/operation_report_json.h"
@@ -318,6 +320,11 @@ McpService::McpService (
     : McpEndpoint (parent), registry_ (registry), dispatcher_ (dispatcher),
       undo_stack_ (undo_stack)
 {
+  // The tracker and this service live on the main thread, so the jobs
+  // are read there.
+  QObject::connect (
+    &dispatcher_.environment ().jobs (), &operations::JobTracker::jobChanged,
+    this, &McpService::publish_jobs);
 }
 
 McpService::~McpService ()
@@ -476,7 +483,33 @@ McpService::start ()
       Qt::QueuedConnection);
   });
 
+  // The jobs reach the worker before its thread starts, so the resource
+  // holds them when the server exists.
+  publish_jobs ();
   thread_->start ();
+}
+
+void
+McpService::publish_jobs ()
+{
+  // The worker exists while the endpoint runs. A change while it is off
+  // reaches the resource through the publication at the next start.
+  if (worker_ == nullptr)
+    {
+      return;
+    }
+  auto jobs =
+    dispatcher_.environment ().jobs ().jobs ()
+    | std::views::transform ([] (const operations::JobEntry &entry) {
+        return operations::job_to_json (entry.job);
+      })
+    | std::ranges::to<std::vector> ();
+  QMetaObject::invokeMethod (
+    worker_,
+    [worker = worker_, jobs = std::move (jobs)] () mutable {
+      worker->set_jobs (std::move (jobs));
+    },
+    Qt::QueuedConnection);
 }
 
 void

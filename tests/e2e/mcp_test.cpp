@@ -4,11 +4,14 @@
 /**
  * @file
  * End-to-end tests of the MCP endpoint of the running application: the
- * life cycle of the endpoint with a full and a query token, and the
- * official MCP Inspector as a client.
+ * life cycle of the endpoint with a full and a query token, a client
+ * that follows a job of a save, and the official MCP Inspector as a
+ * client.
  */
 
+#include <chrono>
 #include <cstdlib>
+#include <optional>
 #include <string>
 
 #include <QByteArray>
@@ -91,6 +94,31 @@ private:
 text_of (const QJsonObject &object, const char * name)
 {
   return object.value (name).toString ();
+}
+
+/**
+ * The job with the id @p id in @p resource, the text of the jobs
+ * resource, or an empty object when the resource holds no such job.
+ */
+[[nodiscard]] QJsonObject
+job_with_id (const QString &resource, const QString &id)
+{
+  const auto document = QJsonDocument::fromJson (resource.toUtf8 ());
+  // A resource that holds no JSON object holds no job.
+  if (!document.isObject ())
+    {
+      return {};
+    }
+  const auto jobs = document.object ().value ("jobs").toArray ();
+  for (const auto &job : jobs)
+    {
+      const auto object = job.toObject ();
+      if (object.value ("id").toString () == id)
+        {
+          return object;
+        }
+    }
+  return {};
 }
 
 /** The result object in the JSON that the Inspector CLI printed. */
@@ -244,6 +272,92 @@ TEST_F (McpEndToEndTest, EndpointChecksRevisionsAndGrantsAndEndsByTheQuitTool)
       without_color_codes (run.standard_output + run.standard_error),
       QStringLiteral ("Quitting with exit status 0")),
     1);
+}
+
+// The report of project_save carries a job, the jobs resource shows the
+// end of the save, and job_get agrees with the resource
+TEST_F (McpEndToEndTest, AClientReadsTheJobOfASave)
+{
+  McpApplication application (launcher_);
+  const auto     port = application.wait_for_endpoint (kQuitAfterStartup);
+  ASSERT_GT (port, 0)
+    << "the endpoint did not start\n"
+    << to_utf8 (tail_of (application.output (), kLogTailLines));
+  const QByteArray full_token (kFullSecret);
+  const QByteArray query_token (kQuerySecret);
+
+  // The full token starts a save, and the report carries the job. The
+  // endpoint answers before the project of the run is open, and the
+  // save is refused until it is, so the call goes on until it applies.
+  const auto save = [&] {
+    return call_tool (port, full_token, kProjectSaveTool);
+  };
+  auto       saved = save ();
+  const auto open_deadline =
+    std::chrono::steady_clock::now () + kQuitAfterStartup;
+  while (
+    !saved.ok () && application.run ().is_running ()
+    && std::chrono::steady_clock::now () < open_deadline)
+    {
+      application.run ().wait_for_output (kMcpCallInterval);
+      saved = save ();
+    }
+  ASSERT_TRUE (saved.ok ())
+    << saved.describe () << "\n"
+    << to_utf8 (tail_of (application.output (), kLogTailLines));
+  const auto job = saved.report.value ("job").toObject ();
+  const auto job_id = job.value ("id").toString ();
+  ASSERT_FALSE (job_id.isEmpty ()) << saved.describe ();
+  EXPECT_EQ (text_of (job, "kind"), "project.save");
+  EXPECT_EQ (text_of (job, "state"), "running");
+
+  // The query token reads the jobs resource until the job ended. The
+  // reads go on until the resource shows the end or the bound passes.
+  const auto  deadline = std::chrono::steady_clock::now () + kMcpAnswerTimeout;
+  QString     resource;
+  QJsonObject ended;
+  while (
+    application.run ().is_running () && ended.isEmpty ()
+    && std::chrono::steady_clock::now () < deadline)
+    {
+      const auto text = read_resource (port, query_token, kJobsUri);
+      ASSERT_TRUE (text.has_value ())
+        << "the endpoint did not read the jobs resource\n"
+        << to_utf8 (tail_of (application.output (), kLogTailLines));
+      resource = *text;
+      const auto current = job_with_id (resource, job_id);
+      if (!current.isEmpty () && text_of (current, "state") != "running")
+        {
+          ended = current;
+        }
+      else
+        {
+          application.run ().wait_for_output (kMcpCallInterval);
+        }
+    }
+  EXPECT_EQ (text_of (ended, "state"), "succeeded")
+    << "the jobs resource holds:\n"
+    << to_utf8 (resource) << "\n"
+    << to_utf8 (tail_of (application.output (), kLogTailLines));
+
+  // job_get agrees with the resource
+  const QJsonObject arguments{
+    { "id", job_id }
+  };
+  const auto report = call_tool (port, query_token, kJobGetTool, arguments);
+  ASSERT_TRUE (report.ok ())
+    << report.describe () << "\n"
+    << to_utf8 (tail_of (application.output (), kLogTailLines));
+  EXPECT_EQ (text_of (report.report, "status"), "applied") << report.describe ();
+  EXPECT_EQ (
+    text_of (report.report.value ("job").toObject (), "state"), "succeeded")
+    << report.describe ();
+
+  // The run ends through the tool, as in the life cycle test
+  const auto quit = call_tool (port, full_token, kAppQuitTool);
+  ASSERT_TRUE (quit.ok ()) << quit.describe ();
+  expect_exit_code (
+    application.run ().wait_for_exit (kQuitAfterStartup), EXIT_SUCCESS);
 }
 
 // The CLI of the official MCP Inspector lists the tools and calls a

@@ -3,9 +3,12 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <ranges>
 #include <regex>
 #include <set>
+#include <stdexcept>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -23,16 +26,20 @@
 #include "utils/object_registry.h"
 #include "utils/utf8_string.h"
 
+#include <QFuture>
 #include <QHostAddress>
+#include <QPromise>
 #include <QSignalSpy>
 #include <QTcpServer>
 
+#include "helpers/job_helpers.h"
 #include "helpers/mcp_http_test_client.h"
 #include "helpers/scoped_env_var.h"
 #include "helpers/scoped_qcoreapplication.h"
 
 #include "operations/app_operations.h"
 #include "operations/builtin_operations.h"
+#include "operations/job.h"
 #include "operations/job_operations.h"
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_environment.h"
@@ -181,6 +188,151 @@ protected:
     auto * track = ref.get ();
     track_collection_->add_track (ref);
     return track;
+  }
+
+  /**
+   * Starts a job of a project save whose work runs until @p promise
+   * ends, and returns the job as the tracker holds it after the start.
+   */
+  operations::Job start_job (QPromise<QString> &promise)
+  {
+    promise.start ();
+    return environment_->jobs ().start (
+      operations::OperationId{ "project", "save" },
+      operations::OperationReport{}, promise.future ());
+  }
+
+  /** The record of @p job in the state @p state, as the jobs resource
+   * holds it. */
+  static nlohmann::json
+  record_of (const operations::Job &job, std::string_view state)
+  {
+    return nlohmann::json{
+      { "id",    job.id   },
+      { "kind",  job.kind },
+      { "state", state    }
+    };
+  }
+
+  /**
+   * Reads the resource @p uri in the stateless revision and returns
+   * the JSON object in its text. Records a failure and returns null
+   * when the endpoint did not answer a read. The value is discarded
+   * when the text is not JSON.
+   */
+  static nlohmann::json read_resource (
+    http_test::McpHttpClient &client,
+    const QByteArray         &token,
+    const std::string_view    uri)
+  {
+    const auto response = client.send (
+      http_test::McpHttpClient::Request{
+    }
+        .json_body (
+          http_test::rpc_request (
+            1, "resources/read",
+            http_test::stateless_params ({ { "uri", std::string (uri) } })))
+        .stateless ("resources/read", uri)
+        .bearer (token));
+    EXPECT_EQ (response.status, 200) << response.body.toStdString ();
+    const auto envelope = response.json ();
+    if (!envelope.is_object () || !envelope.contains ("result"))
+      {
+        ADD_FAILURE ()
+          << "the read of " << uri
+          << " failed: " << response.body.toStdString ();
+        return nlohmann::json ();
+      }
+    const auto contents =
+      envelope.at ("result").value ("contents", nlohmann::json ());
+    if (!contents.is_array () || contents.empty ())
+      {
+        ADD_FAILURE ()
+          << "the endpoint returned no contents for " << uri << ":\n"
+          << response.body.toStdString ();
+        return nlohmann::json ();
+      }
+    const auto text = contents.at (0).at ("text").get<std::string> ();
+    const auto object = nlohmann::json::parse (text, nullptr, false);
+    EXPECT_FALSE (object.is_discarded ()) << text;
+    return object;
+  }
+
+  /**
+   * Starts a session in the legacy revision on the endpoint that @p
+   * client reaches. The requests carry @p token. Returns the id of the
+   * session. Records a failure and returns an empty id when the
+   * endpoint opened no session.
+   */
+  static QByteArray
+  open_legacy_session (http_test::McpHttpClient &client, const QByteArray &token)
+  {
+    const nlohmann::json params{
+      { "protocolVersion", "2025-11-25"                               },
+      { "capabilities",    nlohmann::json::object ()                  },
+      { "clientInfo",      { { "name", "test" }, { "version", "1" } } }
+    };
+    const auto initialize = client.send (
+      http_test::McpHttpClient::Request{}
+        .json_body (http_test::rpc_request (1, "initialize", params))
+        .bearer (token));
+    const auto session_id = initialize.header ("Mcp-Session-Id");
+    if (initialize.status != 200 || session_id.isEmpty ())
+      {
+        ADD_FAILURE ()
+          << "the endpoint opened no legacy session:\n"
+          << initialize.body.toStdString ();
+        return {};
+      }
+
+    const auto initialized = client.send (
+      http_test::McpHttpClient::Request{}
+        .json_body (http_test::rpc_notification ("notifications/initialized"))
+        .session (session_id)
+        .bearer (token));
+    EXPECT_EQ (initialized.status, 202);
+    return session_id;
+  }
+
+  /**
+   * Subscribes the legacy session @p session_id to the resource @p uri
+   * on a stream of its own, and returns the stream. Records a failure
+   * and returns null when the subscription failed.
+   */
+  static std::unique_ptr<http_test::McpHttpClient::Stream>
+  open_legacy_subscription (
+    http_test::McpHttpClient &client,
+    const QByteArray         &token,
+    const QByteArray         &session_id,
+    std::string_view          uri)
+  {
+    auto stream = client.open_stream (
+      http_test::McpHttpClient::Request{ .method = "GET" }
+        .accept ("text/event-stream")
+        .session (session_id)
+        .bearer (token));
+    EXPECT_EQ (stream->response ().status, 200);
+
+    const nlohmann::json params{
+      { "uri", std::string (uri) }
+    };
+    const auto subscribe = client.send (
+      http_test::McpHttpClient::Request{}
+        .json_body (http_test::rpc_request (2, "resources/subscribe", params))
+        .session (session_id)
+        .bearer (token));
+    const auto answer = subscribe.json ();
+    // A JSON-RPC error travels in a 200 answer in this revision.
+    if (
+      subscribe.status != 200 || !answer.is_object ()
+      || answer.contains ("error"))
+      {
+        ADD_FAILURE ()
+          << "the subscription to " << uri << " failed:\n"
+          << subscribe.body.toStdString ();
+        return nullptr;
+      }
+    return stream;
   }
 
   /**
@@ -732,6 +884,42 @@ TEST_F (McpFrontendTest, WorkerRefusesTokenlessStartAndKeepsJournalEntries)
   ASSERT_EQ (entries.size (), 2);
   EXPECT_EQ (entries.at (0).at ("revision"), 1);
   EXPECT_EQ (entries.at (1).at ("kind"), "undo");
+}
+
+// The worker keeps the jobs it gets while no server exists and serves
+// them once the server runs
+TEST_F (McpFrontendTest, WorkerKeepsTheJobsItGetsBeforeTheServerExists)
+{
+  McpWorkerController worker ([] (const McpDispatchRequest &) { });
+  QSignalSpy          started (&worker, &McpWorkerController::server_started);
+
+  const nlohmann::json job{
+    { "id",    "6f1c0b7a-3d8e-4f2a-9b1c-0d5e7a9c2b41" },
+    { "kind",  "project.save"                         },
+    { "state", "succeeded"                            }
+  };
+  worker.set_jobs ({ job });
+
+  McpWorkerController::Config config;
+  config.port = http_test::McpHttpClient::pick_free_port ();
+  config.token_hashes.insert (
+    McpToken::from_secret (
+      QStringLiteral ("full"), McpGrant::Full, QStringLiteral ("full-secret"))
+      .sha256_hex,
+    McpGrant::Full);
+  config.catalog = std::move (*make_tool_catalog (operation_registry_));
+  worker.start_server (std::move (config));
+  ASSERT_EQ (started.size (), 1);
+
+  // The jobs are served once the server runs.
+  http_test::McpHttpClient client (started.at (0).at (0).value<quint16> ());
+  const auto resource = read_resource (client, "full-secret", "zrythm://jobs");
+  ASSERT_TRUE (resource.is_object ())
+    << "the endpoint returned no jobs resource";
+  const nlohmann::json expected{
+    { "jobs", nlohmann::json::array ({ job }) }
+  };
+  EXPECT_EQ (resource, expected);
 }
 
 TEST_F (McpFrontendTest, WorkerReportsAPortThatIsInUse)
@@ -1321,46 +1509,11 @@ TEST_F (McpFrontendTest, LegacyRevisionForwardsJournalEntries)
   http_test::McpHttpClient client (port);
   const QByteArray         token ("full-secret");
 
-  // Legacy initialize handshake.
-  const auto initialize = client.send (
-    http_test::McpHttpClient::Request{
-  }
-      .json_body (
-        http_test::rpc_request (
-          1, "initialize",
-          nlohmann::json{
-            { "protocolVersion", "2025-11-25" },
-            { "capabilities", nlohmann::json::object () },
-            { "clientInfo", { { "name", "test" }, { "version", "1" } } } }))
-      .bearer (token));
-  ASSERT_EQ (initialize.status, 200) << initialize.body.toStdString ();
-  const auto session_id = initialize.header ("Mcp-Session-Id");
+  const auto session_id = open_legacy_session (client, token);
   ASSERT_FALSE (session_id.isEmpty ());
-
-  const auto initialized = client.send (
-    http_test::McpHttpClient::Request{}
-      .json_body (http_test::rpc_notification ("notifications/initialized"))
-      .session (session_id)
-      .bearer (token));
-  EXPECT_EQ (initialized.status, 202);
-
-  // Subscribe to the journal resource on its own stream.
-  auto stream = client.open_stream (
-    http_test::McpHttpClient::Request{ .method = "GET" }
-      .accept ("text/event-stream")
-      .session (session_id)
-      .bearer (token));
-  ASSERT_EQ (stream->response ().status, 200);
-  const auto subscribe = client.send (
-    http_test::McpHttpClient::Request{
-  }
-      .json_body (
-        http_test::rpc_request (
-          2, "resources/subscribe",
-          nlohmann::json{ { "uri", "zrythm://journal" } }))
-      .session (session_id)
-      .bearer (token));
-  ASSERT_EQ (subscribe.status, 200) << subscribe.body.toStdString ();
+  auto stream =
+    open_legacy_subscription (client, token, session_id, "zrythm://journal");
+  ASSERT_NE (stream, nullptr);
 
   // A real edit through the operation registry pushes onto the real undo
   // stack; its journal entry must reach the subscribed client.
@@ -1405,6 +1558,137 @@ TEST_F (McpFrontendTest, LegacyRevisionForwardsJournalEntries)
   EXPECT_EQ (entries.at (0).at ("kind"), "push");
   EXPECT_EQ (
     entries.at (0).at ("revision").get<std::uint64_t> (), report.revision_after);
+}
+
+// ============================================================================
+// Endpoint: the jobs resource
+// ============================================================================
+
+// The endpoint lists the jobs resource next to the journal, and the
+// resource holds a job that started before the endpoint did
+TEST_F (McpFrontendTest, EndpointListsTheJobsThatExistWhenItStarts)
+{
+  QPromise<QString> promise;
+  const auto        job = start_job (promise);
+
+  const auto port = http_test::McpHttpClient::pick_free_port ();
+  start_service (
+    { McpToken::from_secret (
+      QStringLiteral ("full"), McpGrant::Full, QStringLiteral ("full-secret")) },
+    port);
+  http_test::McpHttpClient client (port);
+  const QByteArray         token ("full-secret");
+
+  const auto list = client.send (
+    http_test::McpHttpClient::Request{}
+      .json_body (
+        http_test::rpc_request (
+          1, "resources/list",
+          http_test::stateless_params (nlohmann::json::object ())))
+      .stateless ("resources/list")
+      .bearer (token));
+  ASSERT_EQ (list.status, 200) << list.body.toStdString ();
+  const auto  listed = list.json ();
+  const auto &resources = listed.at ("result").at ("resources");
+  const auto  uris =
+    resources | std::views::transform ([] (const nlohmann::json &resource) {
+      return resource.at ("uri").get<std::string> ();
+    })
+    | std::ranges::to<std::vector> ();
+  EXPECT_EQ (
+    uris, (std::vector<std::string>{ "zrythm://journal", "zrythm://jobs" }));
+  ASSERT_EQ (resources.size (), 2);
+  EXPECT_EQ (resources.at (1).at ("name"), "jobs");
+  EXPECT_EQ (resources.at (1).at ("mimeType"), "application/json");
+  EXPECT_FALSE (
+    resources.at (1).at ("description").get<std::string> ().empty ());
+
+  // The job that started before the endpoint is in the resource, with
+  // the fields of its state.
+  const auto resource = read_resource (client, token, "zrythm://jobs");
+  ASSERT_TRUE (resource.is_object ())
+    << "the endpoint returned no jobs resource";
+  EXPECT_EQ (
+    resource.at ("jobs"),
+    nlohmann::json::array ({ record_of (job, "running") }));
+}
+
+// A job that failed carries its error in the jobs resource
+TEST_F (McpFrontendTest, FailedJobCarriesItsErrorInTheJobsResource)
+{
+  QPromise<QString> promise;
+  const auto        job = start_job (promise);
+  promise.setException (
+    std::make_exception_ptr (std::runtime_error ("No space left on device")));
+  promise.finish ();
+  ASSERT_TRUE (test_helpers::wait_for_job_end (environment_->jobs (), job.id));
+
+  const auto port = http_test::McpHttpClient::pick_free_port ();
+  start_service (
+    { McpToken::from_secret (
+      QStringLiteral ("full"), McpGrant::Full, QStringLiteral ("full-secret")) },
+    port);
+  http_test::McpHttpClient client (port);
+
+  const auto resource = read_resource (client, "full-secret", "zrythm://jobs");
+  ASSERT_TRUE (resource.is_object ())
+    << "the endpoint returned no jobs resource";
+  const nlohmann::json failed{
+    { "id",    job.id                    },
+    { "kind",  "project.save"            },
+    { "state", "failed"                  },
+    { "error", "No space left on device" }
+  };
+  EXPECT_EQ (resource.at ("jobs"), nlohmann::json::array ({ failed }));
+}
+
+// A client that subscribed to the jobs resource is told when a job
+// starts and when it ends, and the resource holds the state of the job
+TEST_F (McpFrontendTest, SubscriberHearsWhenAJobStartsAndEnds)
+{
+  const auto port = http_test::McpHttpClient::pick_free_port ();
+  start_service (
+    { McpToken::from_secret (
+      QStringLiteral ("full"), McpGrant::Full, QStringLiteral ("full-secret")) },
+    port);
+
+  http_test::McpHttpClient client (port);
+  const QByteArray         token ("full-secret");
+
+  const auto session_id = open_legacy_session (client, token);
+  ASSERT_FALSE (session_id.isEmpty ());
+  auto stream =
+    open_legacy_subscription (client, token, session_id, "zrythm://jobs");
+  ASSERT_NE (stream, nullptr);
+
+  // A job starts: the subscriber is told, and the resource reports the
+  // job running.
+  QPromise<QString> promise;
+  const auto        job = start_job (promise);
+  const auto        started = stream->next_event ();
+  ASSERT_TRUE (started.has_value ())
+    << "no notification of the job start arrived";
+  EXPECT_EQ (started->json ().at ("method"), "notifications/resources/updated");
+  EXPECT_EQ (started->json ().at ("params").at ("uri"), "zrythm://jobs");
+  const auto running = read_resource (client, token, "zrythm://jobs");
+  ASSERT_TRUE (running.is_object ()) << "the endpoint returned no jobs resource";
+  EXPECT_EQ (
+    running.at ("jobs"), nlohmann::json::array ({ record_of (job, "running") }));
+
+  // The job succeeds: the subscriber is told again, and the resource
+  // reports the job succeeded, without an error.
+  promise.addResult (QStringLiteral ("/projects/saved"));
+  promise.finish ();
+  const auto ended = stream->next_event ();
+  ASSERT_TRUE (ended.has_value ()) << "no notification of the job end arrived";
+  EXPECT_EQ (ended->json ().at ("method"), "notifications/resources/updated");
+  EXPECT_EQ (ended->json ().at ("params").at ("uri"), "zrythm://jobs");
+  const auto succeeded = read_resource (client, token, "zrythm://jobs");
+  ASSERT_TRUE (succeeded.is_object ())
+    << "the endpoint returned no jobs resource";
+  EXPECT_EQ (
+    succeeded.at ("jobs"),
+    nlohmann::json::array ({ record_of (job, "succeeded") }));
 }
 
 } // namespace zrythm::frontends::mcp
