@@ -125,8 +125,6 @@ python3 tools/check_qmllint.py /tmp/qmllint_output.txt   # exit 1 = over thresho
 
 Judge your own changes by grepping the captured output for your file paths — the target's exit code and raw warning counts are not the gate (some findings are known false positives the script excludes). When a change fixes findings, lower the thresholds in `tools/check_qmllint.py`; raising them requires an explicit justification in the changeset.
 
-**Only run clang-format on C++ files** (`.cpp`/`.h`/`.hpp`). Never run it on QML, CMake, Python, or other non-C++ files — clang-format does not understand their syntax and mangles them beyond repair.
-
 QML module resolution for `qmllint`/`qmlls` is wired in the root `CMakeLists.txt`: the Qt CanvasPainter module ships without QML type info, so a supplemental module description lives under `src/frontends/gui/qml/typeinfo/CanvasPainter/` and is copied into the build's `qml/` import root, which is registered as an additional Qt package prefix. `.qmlls.ini` files are generated next to each QML module (gitignored) so the QML language server resolves project types from the build directory.
 
 ---
@@ -299,7 +297,6 @@ When editing or creating [developer documentation](doc/dev/), focus on high leve
 
 ### General
 
-- **Never use the Write tool on existing files.** Always use the Edit tool to make targeted changes, preserving all existing comments, blank lines, and formatting. The Write tool may only be used for new files that don't exist yet.
 - **Never assume our own code is immutable.** This is our codebase — we can and should modify any part of it (including base classes, utility types, build config, existing APIs) when it leads to a better design. When a constraint in existing code blocks the ideal solution, propose changing the code rather than working around it. Do not rationalize why a workaround is necessary; offer to fix the root cause instead.
 - **Fail fast, noisily, and at the source.** Validate external input (plugin callbacks, file data, user actions) at the boundary where it enters our code, and reject invalid conditions with a   visible error (warning log + refusal of the operation, or an assertion for contract violations). Do not clamp, coerce, or otherwise silently "fix" bad values deeper in the system — that masks bugs and makes them surface far from their cause.
 - Use assertions for catching programmer bugs, and exceptions (or error/warning logs + refusals/early returns) for catching unsupported runtime input
@@ -406,10 +403,6 @@ Zrythm makes extensive use of modern C++ features:
 - We mostly follow [Apple's Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/) for UI/UX decisions
 - Use title-style capitalization in menus (e.g., "Show Experimental Translations", not "Show experimental translations")
 
-### External Documentation
-
-When you need to search external library/framework documentation (Qt, JUCE, etc.), use the `context7` tools (`resolve-library-id` then `query-docs`) rather than web search.
-
 ---
 
 ## Key Classes
@@ -455,7 +448,6 @@ Some arranger objects are [loopable](src/structure/arrangement/loopable_object.h
 
 - Use gtest and gmock
 - Use QTest for Qt utilities
-- For bugfixes, write a failing repro test first (TDD) when the bug is deterministically reproducible through contract-level APIs; do not force it when reproduction would require destabilizing the test process (e.g., resource exhaustion) or adding production-code seams solely for testability — inspection and review suffice there
 - Unit tests go under `tests/unit/` with a structure corresponding to the source file path (example: `tests/unit/dsp/tempo_map_test.cpp`)
 - Test filenames end in `_test.cpp`
 - If a header is needed (to make qmoc happy for example when defining test QObjects), put it in `_test.h`
@@ -464,10 +456,7 @@ Some arranger objects are [loopable](src/structure/arrangement/loopable_object.h
 
 ### Flaky Test Prevention
 
-- Use condition variables, latches, `QSignalSpy::wait()`, or `QTest::qWaitFor()` for synchronization — never `sleep()` or timed waits such as `QTest::qWait()`
 - Make temp directories unique per test (e.g., prepend test name) and clean them up in teardown — prefer [make_tmp_dir()](src/utils/io_utils.h), which is unique and auto-deleting
-- Avoid depending on real-time clocks, network, or filesystem state in unit tests; mock or abstract these away
-- Use deterministic seeds for any randomized test inputs (e.g., pass a fixed seed to `std::mt19937`)
 - In end-to-end tests, wait on process events (`QProcess::waitForReadyRead()`, `waitForFinished()`) until the condition holds, and give every wait a generous bound that only decides when a failure is reported. The wait for the event is the synchronization; a delay only bounds the failure. The outcome of a test must not depend on a delay in production code.
 
 ### Test Utilities
@@ -483,10 +472,7 @@ Some arranger objects are [loopable](src/structure/arrangement/loopable_object.h
 
 ## Common Practices
 
-- Always read the current state of a file before attempting changes
-- Follow existing patterns for similar functionality when adding new features
 - Ensure proper licensing headers (SPDX) on all new files
-- Run formatting and linting before committing
 
 ---
 
@@ -504,4 +490,4 @@ Some arranger objects are [loopable](src/structure/arrangement/loopable_object.h
 
 ---
 
-*This document is maintained by the Zrythm development team. Last updated: 2026-12-03*
+*This document is maintained by the Zrythm development team. Last updated: 2026-12-06*
