@@ -21,12 +21,12 @@
 #include "bootstrap/session.h"
 #include "controllers/recording_coordinator.h"
 #include "controllers/recording_materializer.h"
-#include "controllers/transport_controller.h"
 #include "frontends/gui/backend/editor_arranger_objects_model.h"
 #include "frontends/gui/backend/editor_function_registry.h"
 #include "frontends/gui/backend/modular_project_model.h"
 #include "frontends/gui/backend/selection_source.h"
 #include "frontends/gui/backend/timeline_arranger_objects_model.h"
+#include "frontends/gui/backend/transport_controller.h"
 #include "frontends/gui/qquick/generic_plugin_ui_controller.h"
 #include "frontends/gui/qquick/qfuture_qml_wrapper.h"
 #include "frontends/mcp/mcp_endpoint.h"
@@ -123,7 +123,7 @@ class ProjectSession : public bootstrap::Session
     zrythm::actions::UuidPropertyOperator * uuidPropertyOperator READ
       uuidPropertyOperator CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::controllers::TransportController * transportController READ
+    zrythm::frontends::gui::TransportController * transportController READ
       transportController CONSTANT FINAL)
   Q_PROPERTY (
     QString projectDirectory READ projectDirectory WRITE setProjectDirectory
@@ -200,7 +200,7 @@ public:
   ModularProjectModel *                 modularProjectModel () const;
   actions::FileImporter *               fileImporter () const;
   actions::UuidPropertyOperator *       uuidPropertyOperator () const;
-  controllers::TransportController *    transportController () const;
+  TransportController *                 transportController () const;
   controllers::RecordingCoordinator *   recordingCoordinator () const;
 
   /** The MCP endpoint of the session. */
@@ -288,7 +288,7 @@ private:
                                                  port_connection_operator_;
   utils::QObjectUniquePtr<actions::FileImporter> file_importer_;
   utils::QObjectUniquePtr<actions::UuidPropertyOperator> uuid_property_operator_;
-  utils::QObjectUniquePtr<controllers::TransportController> transport_controller_;
+  utils::QObjectUniquePtr<TransportController> transport_controller_;
   utils::QObjectUniquePtr<controllers::RecordingCoordinator>
     recording_coordinator_;
   utils::QObjectUniquePtr<controllers::RecordingMaterializer>

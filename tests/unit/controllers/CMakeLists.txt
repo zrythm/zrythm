@@ -5,7 +5,6 @@ add_executable(zrythm_controllers_unit_tests
   recording_coordinator_test.cpp
   recording_materializer_test.cpp
   recording_session_test.cpp
-  transport_controller_test.cpp
 )
 
 set_target_properties(zrythm_controllers_unit_tests PROPERTIES

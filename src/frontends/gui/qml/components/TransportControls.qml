@@ -5,7 +5,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Zrythm
-import ZrythmControllers
 import ZrythmStyle
 
 RowLayout {

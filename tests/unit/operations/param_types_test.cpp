@@ -1,8 +1,11 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <concepts>
+
 #include "dsp/cv_port.h"
 #include "dsp/midi_port.h"
+#include "dsp/tick_types.h"
 #include "structure/project/port_connections_manager.h"
 #include "structure/tracks/channel_send.h"
 #include "structure/tracks/channel_send_routing.h"
@@ -15,6 +18,7 @@
 #include "utils/composite_object_registry.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
+#include "utils/units.h"
 
 #include <QUuid>
 
@@ -245,6 +249,80 @@ TEST_F (ParamTypesTest, BoundedFloatParamValidatesRange)
   EXPECT_EQ (schema.at ("type").get<std::string> (), "number");
   EXPECT_DOUBLE_EQ (schema.at ("minimum").get<double> (), -2.0);
   EXPECT_DOUBLE_EQ (schema.at ("maximum").get<double> (), 2.0);
+}
+
+TEST_F (ParamTypesTest, TickParamAcceptsWholeAndFractionalTicks)
+{
+  using Ticks = TickParam<dsp::TimelineTick, 0.0, 1e12>;
+
+  const auto zero = Ticks::parse (nlohmann::json (0), environment_);
+  ASSERT_TRUE (zero.has_value ());
+  EXPECT_DOUBLE_EQ (zero->value ().asDouble (), 0.0);
+
+  const auto fractional = Ticks::parse (nlohmann::json (12.5), environment_);
+  ASSERT_TRUE (fractional.has_value ());
+  EXPECT_DOUBLE_EQ (fractional->value ().asDouble (), 12.5);
+
+  const auto upper_bound = Ticks::parse (nlohmann::json (1e12), environment_);
+  EXPECT_TRUE (upper_bound.has_value ());
+  EXPECT_TRUE ((
+    Ticks::from_value (dsp::TimelineTick{ units::ticks (960.0) }).has_value ()));
+
+  EXPECT_TRUE (Ticks::is_required ());
+  const auto schema = Ticks::describe ();
+  EXPECT_EQ (schema.at ("type").get<std::string> (), "number");
+  EXPECT_DOUBLE_EQ (schema.at ("minimum").get<double> (), 0.0);
+  EXPECT_DOUBLE_EQ (schema.at ("maximum").get<double> (), 1e12);
+}
+
+TEST_F (ParamTypesTest, TickParamRefusesValuesOutsideItsRange)
+{
+  using Ticks = TickParam<dsp::TimelineTick, 0.0, 1e12>;
+
+  const auto absent = Ticks::parse (nlohmann::json{}, environment_);
+  ASSERT_FALSE (absent.has_value ());
+  EXPECT_EQ (absent.error ().kind, utils::RefusalKind::MissingParameter);
+
+  const auto text = Ticks::parse (nlohmann::json ("960"), environment_);
+  ASSERT_FALSE (text.has_value ());
+  EXPECT_EQ (text.error ().kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (text.error ().reason.find ("number of ticks"), std::string::npos);
+
+  const auto negative = Ticks::parse (nlohmann::json (-1), environment_);
+  ASSERT_FALSE (negative.has_value ());
+  EXPECT_EQ (negative.error ().kind, utils::RefusalKind::OutOfRange);
+
+  // the range end plus 1 is exactly representable as a double
+  const auto too_large = Ticks::parse (nlohmann::json (1e12 + 1), environment_);
+  ASSERT_FALSE (too_large.has_value ());
+  EXPECT_EQ (too_large.error ().kind, utils::RefusalKind::OutOfRange);
+
+  EXPECT_FALSE ((
+    Ticks::from_value (dsp::TimelineTick{ units::ticks (-0.5) }).has_value ()));
+  EXPECT_FALSE ((
+    Ticks::from_value (dsp::TimelineTick{ units::ticks (1e12 + 1) })
+      .has_value ()));
+}
+
+// The tick space and the range of a TickParam are its template
+// arguments
+TEST_F (ParamTypesTest, TickParamTakesItsSpaceAndRangeAsTemplateArguments)
+{
+  using ClipTicks = TickParam<dsp::ContentTick, -960.0, 960.0>;
+
+  static_assert (std::same_as<ClipTicks::ValueType, dsp::ContentTick>);
+
+  const auto negative = ClipTicks::parse (nlohmann::json (-480), environment_);
+  ASSERT_TRUE (negative.has_value ());
+  EXPECT_DOUBLE_EQ (negative->value ().asDouble (), -480.0);
+
+  const auto below = ClipTicks::parse (nlohmann::json (-961), environment_);
+  ASSERT_FALSE (below.has_value ());
+  EXPECT_EQ (below.error ().kind, utils::RefusalKind::OutOfRange);
+
+  const auto schema = ClipTicks::describe ();
+  EXPECT_DOUBLE_EQ (schema.at ("minimum").get<double> (), -960.0);
+  EXPECT_DOUBLE_EQ (schema.at ("maximum").get<double> (), 960.0);
 }
 
 TEST_F (ParamTypesTest, HexColorParamAcceptsSixAndEightDigitHex)

@@ -7,7 +7,6 @@ import QtQuick
 import QtQuick.Controls
 import Qt.labs.synchronizer
 import Zrythm
-import ZrythmControllers
 import ZrythmStyle
 
 SplitButton {

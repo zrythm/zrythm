@@ -403,6 +403,12 @@ public:
   void set_play_state_rt_safe (PlayState state) noexcept [[clang::nonblocking]];
 
   /**
+   * Returns whether the user can currently move the playhead
+   * (eg, via the UI or via scripts).
+   */
+  bool can_user_move_playhead () const;
+
+  /**
    * Moves playhead to given pos.
    *
    * This is only for moves other than while playing and for looping while
@@ -560,12 +566,6 @@ private:
   static constexpr auto kPunchOutPosKey = "punchOutPosition"sv;
   friend void           to_json (nlohmann::json &j, const Transport &transport);
   friend void from_json (const nlohmann::json &j, Transport &transport);
-
-  /**
-   * Returns whether the user can currently move the playhead
-   * (eg, via the UI or via scripts).
-   */
-  bool can_user_move_playhead () const;
 
   /**
    * @brief Emits @ref recordingActiveChanged if the derived flag flipped.

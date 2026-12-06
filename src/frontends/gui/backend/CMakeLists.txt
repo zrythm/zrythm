@@ -28,6 +28,7 @@ target_sources(zrythm_frontends_gui_lib
     selection_source.cpp
     resource_manager.cpp
     translation_manager.cpp
+    transport_controller.cpp
     ui.cpp
     xdg_desktop_portal.cpp
     unified_proxy_model.cpp
@@ -68,6 +69,7 @@ target_sources(zrythm_frontends_gui_lib
       selection_source.h
       resource_manager.h
       translation_manager.h
+      transport_controller.h
       ui.h
       xdg_desktop_portal.h
       unified_proxy_model.h

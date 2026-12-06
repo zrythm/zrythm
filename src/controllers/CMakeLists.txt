@@ -8,7 +8,6 @@ target_sources(zrythm_controllers_lib
     recording_coordinator.cpp
     recording_materializer.cpp
     recording_session.cpp
-    transport_controller.cpp
   PUBLIC
     FILE_SET HEADERS
     BASE_DIRS ".."
@@ -19,7 +18,6 @@ target_sources(zrythm_controllers_lib
       recording_midi_packet.h
       recording_mode.h
       recording_session.h
-      transport_controller.h
 )
 
 target_include_directories(zrythm_controllers_lib

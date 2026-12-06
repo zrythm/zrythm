@@ -163,6 +163,14 @@ interface ZrythmTransportSetPlayStateArgs {
   state: "RollRequested" | "Rolling" | "PauseRequested" | "Paused";
 }
 
+/** The arguments of `transport.set_playhead_position`. */
+interface ZrythmTransportSetPlayheadPositionArgs {
+  /** Target position in ticks; 960 ticks per quarter note */
+  ticks: number;
+  /** Whether the cue point moves with the playhead */
+  set_cue_point: boolean;
+}
+
 /** The arguments of `port.connect`. */
 interface ZrythmPortConnectArgs {
   /** UUID of the source (output) port */
@@ -360,6 +368,8 @@ declare const zrythm: {
   transport: {
     /** Set the transport play state (rolling, pause requested, ...). Kind: control. */
     set_play_state (args: ZrythmTransportSetPlayStateArgs): ZrythmOperationReport;
+    /** Move the playhead to a position in ticks. Kind: control. */
+    set_playhead_position (args: ZrythmTransportSetPlayheadPositionArgs): ZrythmOperationReport;
   };
 
   /**

@@ -214,8 +214,8 @@ ProjectSession::ProjectSession (
           project ()->get_registry (),
           this)),
       transport_controller_ (
-        utils::make_qobject_unique<controllers::TransportController> (
-          *project ()->transport_,
+        utils::make_qobject_unique<TransportController> (
+          *operation_dispatcher (),
           *ui_state ()->snapGridTimeline (),
           this)),
       selection_source_ (utils::make_qobject_unique<SelectionSource> (this))
@@ -597,7 +597,7 @@ ProjectSession::uuidPropertyOperator () const
   return uuid_property_operator_.get ();
 }
 
-controllers::TransportController *
+TransportController *
 ProjectSession::transportController () const
 {
   return transport_controller_.get ();

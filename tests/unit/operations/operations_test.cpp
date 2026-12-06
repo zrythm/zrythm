@@ -36,6 +36,7 @@
 #include "utils/logger.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
+#include "utils/units.h"
 #include "utils/utf8_string.h"
 #include "utils/uuid_reference.h"
 
@@ -310,6 +311,17 @@ protected:
   }
 
   /**
+   * Replaces the environment with one without a transport.
+   */
+  void use_environment_without_transport ()
+  {
+    environment_ = std::make_unique<OperationEnvironment> (
+      composite_registry_, registry_, *undo_stack_, *track_collection_,
+      *track_factory_, *track_routing_, *channel_send_routing_,
+      *singleton_tracks_, *port_connections_manager_);
+  }
+
+  /**
    * Dispatches @p id. An operation that requires an expected revision
    * gets the current one when @p options carries none.
    */
@@ -426,6 +438,7 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "track",     "add"                       },
     { "track",     "list"                      },
     { "transport", "set_play_state"            },
+    { "transport", "set_playhead_position"     },
     { "port",      "connect"                   },
     { "port",      "disconnect"                },
     { "port",      "set_connection_multiplier" },
@@ -1895,6 +1908,137 @@ TEST_F (OperationsTest, TransportSetPlayStateRefusesUnknownState)
     { { "state", "Faster" } });
 
   ASSERT_TRUE (report.refused ());
+}
+
+// ============================================================================
+// transport.set_playhead_position
+// ============================================================================
+
+TEST_F (OperationsTest, TransportSetPlayheadPositionMovesPlayheadAndCue)
+{
+  auto report = dispatch (
+    OperationId{
+      "transport", "set_playhead_position"
+  },
+    { { "ticks", 3840 }, { "set_cue_point", true } });
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  // the playhead position is stored in samples, so it carries a sub-tick
+  // error
+  EXPECT_NEAR (transport_->playhead ()->ticks (), 3840.0, 0.5);
+  EXPECT_DOUBLE_EQ (transport_->cuePosition ()->ticks (), 3840.0);
+  EXPECT_TRUE (report.command_texts.empty ());
+  EXPECT_EQ (undo_stack_->count (), 0);
+  EXPECT_EQ (report.revision_after, report.revision_before);
+}
+
+TEST_F (OperationsTest, TransportSetPlayheadPositionLeavesTheCuePointInPlace)
+{
+  auto report = dispatch (
+    OperationId{
+      "transport", "set_playhead_position"
+  },
+    { { "ticks", 1920 }, { "set_cue_point", false } });
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_NEAR (transport_->playhead ()->ticks (), 1920.0, 0.5);
+  EXPECT_DOUBLE_EQ (transport_->cuePosition ()->ticks (), 0.0);
+}
+
+TEST_F (OperationsTest, TransportSetPlayheadPositionRefusesNegativeTicks)
+{
+  auto report = dispatch (
+    OperationId{
+      "transport", "set_playhead_position"
+  },
+    { { "ticks", -1 }, { "set_cue_point", true } });
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_DOUBLE_EQ (transport_->playhead ()->ticks (), 0.0);
+}
+
+TEST_F (OperationsTest, TransportSetPlayheadPositionRefusesAMissingParameter)
+{
+  auto report = dispatch (
+    OperationId{
+      "transport", "set_playhead_position"
+  },
+    { { "set_cue_point", true } });
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::MissingParameter);
+  EXPECT_NE (report.message.find ("ticks"), std::string::npos);
+
+  report = dispatch (
+    OperationId{
+      "transport", "set_playhead_position"
+  },
+    { { "ticks", 3840 } });
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::MissingParameter);
+  EXPECT_NE (report.message.find ("set_cue_point"), std::string::npos);
+  EXPECT_DOUBLE_EQ (transport_->playhead ()->ticks (), 0.0);
+}
+
+TEST_F (
+  OperationsTest,
+  TransportSetPlayheadPositionRefusesInASessionWithoutATransport)
+{
+  use_environment_without_transport ();
+
+  auto report = dispatch (
+    OperationId{
+      "transport", "set_playhead_position"
+  },
+    { { "ticks", 3840 }, { "set_cue_point", true } });
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+  EXPECT_EQ (report.message, "this session has no transport");
+}
+
+// A recording transport keeps its playhead where it is
+TEST_F (OperationsTest, TransportSetPlayheadPositionRefusesWhileRecording)
+{
+  transport_->move_playhead (units::ticks (1920.0), false);
+  transport_->setRecordEnabled (true);
+  transport_->setPlayState (dsp::Transport::PlayState::Rolling);
+  ASSERT_TRUE (transport_->isRecordingActive ());
+
+  auto report = dispatch (
+    OperationId{
+      "transport", "set_playhead_position"
+  },
+    { { "ticks", 3840 }, { "set_cue_point", true } });
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_EQ (report.message, "the transport is recording");
+  EXPECT_NEAR (transport_->playhead ()->ticks (), 1920.0, 0.5);
+  EXPECT_DOUBLE_EQ (transport_->cuePosition ()->ticks (), 0.0);
+}
+
+TEST_F (OperationsTest, TransportSetPlayheadPositionNeedsNoExpectedRevision)
+{
+  // an expected revision of 99 does not make the control refuse
+  auto report = dispatch (
+    OperationId{
+      "transport", "set_playhead_position"
+  },
+    { { "ticks", 960 }, { "set_cue_point", false } },
+    DispatchOptions{ .expected_revision = 99 });
+  EXPECT_TRUE (report.applied ()) << report.message;
+
+  // the control also applies without an expected revision
+  report = operation_registry_.dispatch (
+    OperationId{
+      "transport", "set_playhead_position"
+  },
+    { { "ticks", 1920 }, { "set_cue_point", false } }, *environment_);
+  EXPECT_TRUE (report.applied ()) << report.message;
+  EXPECT_NEAR (transport_->playhead ()->ticks (), 1920.0, 0.5);
 }
 
 // ============================================================================

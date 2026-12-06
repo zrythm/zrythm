@@ -18,12 +18,14 @@
 
 #include "dsp/parameter.h"
 #include "dsp/port.h"
+#include "dsp/tick_types.h"
 #include "structure/tracks/channel_send.h"
 #include "structure/tracks/track.h"
 #include "utils/color.h"
 #include "utils/enum_utils.h"
 #include "utils/iobject_registry.h"
 #include "utils/refusal.h"
+#include "utils/units.h"
 #include "utils/utf8_string.h"
 
 #include <QStringDecoder>
@@ -599,6 +601,72 @@ public:
 private:
   explicit BoundedFloatParam (double value) : value_ (value) { }
   double value_;
+};
+
+/**
+ * A required number of ticks in one tick space, between Min and Max;
+ * a quarter note is 960 ticks.
+ *
+ * @tparam Tick The tick space of the value: dsp::TimelineTick for a
+ * position on the timeline, dsp::ContentTick for a position relative
+ * to the start of a clip.
+ * @tparam Min The smallest accepted number of ticks.
+ * @tparam Max The largest accepted number of ticks.
+ */
+template <dsp::TickType Tick, double Min, double Max> class TickParam
+{
+public:
+  using ValueType = Tick;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    return {
+      { "type",    "number" },
+      { "minimum", Min      },
+      { "maximum", Max      },
+    };
+  }
+
+  static std::expected<TickParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    if (!value.is_number ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter, "expected a number of ticks" });
+      }
+    return from_value (Tick{ units::ticks (value.get<double> ()) });
+  }
+
+  /** Validates a value directly, with the same bounds as parse(). */
+  static std::expected<TickParam, Refusal> from_value (Tick value)
+  {
+    // a NaN fails both comparisons
+    if (!(value >= Tick{ units::ticks (Min) }
+          && value <= Tick{ units::ticks (Max) }))
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::OutOfRange,
+            fmt::format ("must be between {} and {} ticks", Min, Max) });
+      }
+    return TickParam{ value };
+  }
+
+  Tick value () const { return value_; }
+
+private:
+  explicit TickParam (Tick value) : value_ (value) { }
+  Tick value_;
 };
 
 /**

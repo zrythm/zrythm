@@ -11,6 +11,7 @@ add_executable(zrythm_frontends_gui_backend_unit_tests
   script_runner_test.cpp
   selection_source_test.cpp
   timeline_arranger_objects_model_test.cpp
+  transport_controller_test.cpp
   xdg_desktop_portal_test.cpp
 )
 

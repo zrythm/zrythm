@@ -422,6 +422,32 @@
       "summary": "Set the transport play state (rolling, pause requested, ...)"
     },
     {
+      "id": "transport.set_playhead_position",
+      "kind": "control",
+      "parameters": [
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Target position in ticks; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "set_cue_point",
+          "required": true,
+          "schema": {
+            "description": "Whether the cue point moves with the playhead",
+            "type": "boolean"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Move the playhead to a position in ticks"
+    },
+    {
       "id": "port.connect",
       "kind": "edit",
       "parameters": [
