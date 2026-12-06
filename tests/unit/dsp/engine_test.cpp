@@ -11,6 +11,7 @@
 #include "dsp/midi_device_buffer.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
+#include "dsp/tick_types.h"
 #include "dsp/transport.h"
 
 #include "helpers/mock_hardware_audio_interface.h"
@@ -778,7 +779,7 @@ TEST_F (AudioEngineTest, PauseScopeWhileNotPlayingLeavesTransportUntouched)
   engine->set_running (true);
 
   transport_->setPlayState (dsp::ITransport::PlayState::Paused);
-  transport_->move_playhead (units::ticks (1920.0), false);
+  transport_->move_playhead (TimelineTick{ units::ticks (1920.0) }, false);
 
   {
     AudioEngine::ProcessingPauseScope pause (*engine);
@@ -787,8 +788,7 @@ TEST_F (AudioEngineTest, PauseScopeWhileNotPlayingLeavesTransportUntouched)
   EXPECT_TRUE (engine->running ());
   EXPECT_EQ (transport_->getPlayState (), dsp::ITransport::PlayState::Paused);
   EXPECT_EQ (
-    transport_->playhead ()->playhead ().position_ticks ().in (units::ticks),
-    1920.0);
+    transport_->playhead ()->playhead ().position_ticks ().asDouble (), 1920.0);
 }
 
 TEST_F (AudioEngineTest, EnginePauseDoesNotMovePlayheadToCue)
@@ -807,13 +807,12 @@ TEST_F (AudioEngineTest, EnginePauseDoesNotMovePlayheadToCue)
 
   // Paused away from the cue point (which is at tick 0)
   transport_->setPlayState (dsp::ITransport::PlayState::Paused);
-  transport_->move_playhead (units::ticks (1920.0), false);
+  transport_->move_playhead (TimelineTick{ units::ticks (1920.0) }, false);
 
   engine->with_paused_processing ([] () { }, false);
 
   EXPECT_EQ (
-    transport_->playhead ()->playhead ().position_ticks ().in (units::ticks),
-    1920.0);
+    transport_->playhead ()->playhead ().position_ticks ().asDouble (), 1920.0);
 }
 
 TEST_F (AudioEngineTest, HardPauseWhilePlayingDoesNotMovePlayheadToCue)
@@ -829,37 +828,35 @@ TEST_F (AudioEngineTest, HardPauseWhilePlayingDoesNotMovePlayheadToCue)
   engine->set_running (true);
 
   transport_->setPlayState (dsp::ITransport::PlayState::Rolling);
-  transport_->move_playhead (units::ticks (1920.0), false);
+  transport_->move_playhead (TimelineTick{ units::ticks (1920.0) }, false);
 
   {
     AudioEngine::ProcessingPauseScope pause (
       *engine, { .hard_transport_pause = true });
     EXPECT_EQ (
-      transport_->playhead ()->playhead ().position_ticks ().in (units::ticks),
+      transport_->playhead ()->playhead ().position_ticks ().asDouble (),
       1920.0);
   }
 
   EXPECT_EQ (
-    transport_->playhead ()->playhead ().position_ticks ().in (units::ticks),
-    1920.0);
+    transport_->playhead ()->playhead ().position_ticks ().asDouble (), 1920.0);
 }
 
 TEST_F (AudioEngineTest, TempoChangeWhilePausedKeepsMusicalPosition)
 {
   transport_->setPlayState (dsp::ITransport::PlayState::Paused);
-  transport_->move_playhead (units::ticks (1920.0), false);
+  transport_->move_playhead (TimelineTick{ units::ticks (1920.0) }, false);
 
   tempo_map_wrapper_->setBaseBpm (tempo_map_wrapper_->baseBpm () * 2.0);
 
   EXPECT_DOUBLE_EQ (
-    transport_->playhead ()->playhead ().position_ticks ().in (units::ticks),
-    1920.0);
+    transport_->playhead ()->playhead ().position_ticks ().asDouble (), 1920.0);
 }
 
 TEST_F (AudioEngineTest, TempoChangeWhileRollingKeepsSamplePosition)
 {
   transport_->setPlayState (dsp::ITransport::PlayState::Rolling);
-  transport_->move_playhead (units::ticks (1920.0), false);
+  transport_->move_playhead (TimelineTick{ units::ticks (1920.0) }, false);
   const auto samples_before =
     transport_->playhead ()->playhead ().position_samples_FOR_TESTING ();
 

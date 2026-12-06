@@ -70,8 +70,7 @@ transport_set_playhead_position_operation ()
           return ctx.refused (
             utils::RefusalKind::InvalidState, "the transport is recording");
         }
-      transport->move_playhead (
-        ticks.value ().asQuantity (), set_cue_point.value ());
+      transport->move_playhead (ticks.value (), set_cue_point.value ());
       return ctx.applied ();
     });
   return operation;

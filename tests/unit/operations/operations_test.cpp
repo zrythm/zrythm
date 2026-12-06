@@ -18,6 +18,7 @@
 #include "dsp/cv_port.h"
 #include "dsp/midi_port.h"
 #include "dsp/parameter.h"
+#include "dsp/tick_types.h"
 #include "dsp/transport.h"
 #include "structure/project/port_connections_manager.h"
 #include "structure/project/project_directory.h"
@@ -2002,7 +2003,7 @@ TEST_F (
 // A recording transport keeps its playhead where it is
 TEST_F (OperationsTest, TransportSetPlayheadPositionRefusesWhileRecording)
 {
-  transport_->move_playhead (units::ticks (1920.0), false);
+  transport_->move_playhead (dsp::TimelineTick{ units::ticks (1920.0) }, false);
   transport_->setRecordEnabled (true);
   transport_->setPlayState (dsp::Transport::PlayState::Rolling);
   ASSERT_TRUE (transport_->isRecordingActive ());

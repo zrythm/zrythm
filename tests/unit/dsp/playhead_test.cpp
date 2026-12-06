@@ -5,6 +5,7 @@
 
 #include "dsp/playhead.h"
 #include "dsp/tempo_map.h"
+#include "dsp/tick_types.h"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -45,7 +46,7 @@ protected:
 // Test initial state
 TEST_F (PlayheadTest, InitialState)
 {
-  EXPECT_DOUBLE_EQ (playhead_->position_ticks ().in (units::ticks), 0.0);
+  EXPECT_DOUBLE_EQ (playhead_->position_ticks ().asDouble (), 0.0);
   EXPECT_DOUBLE_EQ (
     playhead_->position_samples_FOR_TESTING ().in (units::samples),
     0.0); // Assuming we add this getter
@@ -58,10 +59,10 @@ TEST_F (PlayheadTest, SetPositionFromGUI)
   const double expectedStartSamples =
     tempo_map_->tick_to_samples (TimelineTick{ units::ticks (testTicks) })
       .in (units::sample);
-  playhead_->set_position_ticks (units::ticks (testTicks));
+  playhead_->set_position_ticks (TimelineTick{ units::ticks (testTicks) });
 
   // Verify GUI thread access
-  EXPECT_DOUBLE_EQ (playhead_->position_ticks ().in (units::ticks), testTicks);
+  EXPECT_DOUBLE_EQ (playhead_->position_ticks ().asDouble (), testTicks);
 
   // Verify audio thread sees correct starting position
   uint32_t frameCount = 0;
@@ -106,7 +107,7 @@ TEST_F (PlayheadTest, UpdateTicksFromSamples)
 {
   const double testSamples = 22050.0; // 0.5 seconds at 44.1kHz
   playhead_->set_position_ticks (
-    tempo_map_->samples_to_tick (units::samples (testSamples)).asQuantity ());
+    tempo_map_->samples_to_tick (units::samples (testSamples)));
 
   // Modify samples directly (simulate audio thread advance)
   simulateAudioProcessing (100);
@@ -117,15 +118,14 @@ TEST_F (PlayheadTest, UpdateTicksFromSamples)
   const double expectedTicks =
     tempo_map_->samples_to_tick (playhead_->position_samples_FOR_TESTING ())
       .asDouble ();
-  EXPECT_NEAR (
-    playhead_->position_ticks ().in (units::ticks), expectedTicks, 1e-6);
+  EXPECT_NEAR (playhead_->position_ticks ().asDouble (), expectedTicks, 1e-6);
 }
 
 // Test serialization/deserialization
 TEST_F (PlayheadTest, Serialization)
 {
   const double testTicks = 3840.0; // 4 beats
-  playhead_->set_position_ticks (units::ticks (testTicks));
+  playhead_->set_position_ticks (TimelineTick{ units::ticks (testTicks) });
 
   // Serialize
   nlohmann::json j;
@@ -136,14 +136,14 @@ TEST_F (PlayheadTest, Serialization)
   j.get_to (new_playhead);
 
   // Verify position
-  EXPECT_DOUBLE_EQ (new_playhead.position_ticks ().in (units::ticks), testTicks);
+  EXPECT_DOUBLE_EQ (new_playhead.position_ticks ().asDouble (), testTicks);
 }
 
 // Test concurrent access (simulated)
 TEST_F (PlayheadTest, ConcurrentAccess)
 {
   const double guiTicks = 960.0;
-  playhead_->set_position_ticks (units::ticks (guiTicks));
+  playhead_->set_position_ticks (TimelineTick{ units::ticks (guiTicks) });
 
   // Simulate GUI thread access during audio processing
   simulateAudioProcessing (1024, [&] (uint32_t frame, double) {
@@ -151,25 +151,25 @@ TEST_F (PlayheadTest, ConcurrentAccess)
       {
         // GUI thread operation (would normally lock mutex)
         playhead_->update_ticks_from_samples ();
-        EXPECT_GT (playhead_->position_ticks ().in (units::ticks), 0.0);
+        EXPECT_GT (playhead_->position_ticks ().asDouble (), 0.0);
       }
   });
 
   // Should not crash and should maintain reasonable state
   EXPECT_GT (
     playhead_->position_samples_FOR_TESTING ().in (units::samples), 0.0);
-  EXPECT_GT (playhead_->position_ticks ().in (units::ticks), 0.0);
+  EXPECT_GT (playhead_->position_ticks ().asDouble (), 0.0);
 }
 
 // Test that setting a negative tick position clamps to the timeline origin
 TEST_F (PlayheadTest, SetNegativePositionClampsToZero)
 {
   // Set a valid position first, then a negative one
-  playhead_->set_position_ticks (units::ticks (1920.0));
-  playhead_->set_position_ticks (units::ticks (-1945.0));
+  playhead_->set_position_ticks (TimelineTick{ units::ticks (1920.0) });
+  playhead_->set_position_ticks (TimelineTick{ units::ticks (-1945.0) });
 
   // Tick and sample positions must remain consistent at 0
-  EXPECT_DOUBLE_EQ (playhead_->position_ticks ().in (units::ticks), 0.0);
+  EXPECT_DOUBLE_EQ (playhead_->position_ticks ().asDouble (), 0.0);
   EXPECT_DOUBLE_EQ (
     playhead_->position_samples_FOR_TESTING ().in (units::samples), 0.0);
 }

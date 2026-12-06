@@ -56,33 +56,31 @@ TransportController::moveBackward ()
   const auto &playhead = transport->playhead ()->playhead ();
   const auto &tempo_map = playhead.get_tempo_map ();
 
-  auto pos_ticks = units::ticks (
-    snap_grid_.prevSnapPoint (playhead.position_ticks ().in (units::ticks)));
-  const auto pos_frames =
-    tempo_map.tick_to_samples_rounded (dsp::TimelineTick{ pos_ticks });
+  auto       pos_ticks = dsp::TimelineTick{ units::ticks (
+    snap_grid_.prevSnapPoint (playhead.position_ticks ().asDouble ())) };
+  const auto pos_frames = tempo_map.tick_to_samples_rounded (pos_ticks);
 
   // Go back one more point when the previous snap point is after the
   // start of the timeline and is at the playhead, or, while rolling,
   // the playhead passed it less than REPEATED_BACKWARD_MS ago
   const auto playhead_ticks = playhead.position_ticks ();
   const auto playhead_frames =
-    tempo_map.tick_to_samples_rounded (dsp::TimelineTick{ playhead_ticks });
+    tempo_map.tick_to_samples_rounded (playhead_ticks);
 
   if (
     pos_frames > units::samples (0)
     && (pos_frames == playhead_frames
         || (transport->isRolling ()
-            && (tempo_map.tick_to_seconds (dsp::TimelineTick{ playhead_ticks })
-                  - tempo_map.tick_to_seconds (dsp::TimelineTick{ pos_ticks }))
+            && (tempo_map.tick_to_seconds (playhead_ticks)
+                - tempo_map.tick_to_seconds (pos_ticks))
                  < REPEATED_BACKWARD_MS)))
     {
-      pos_ticks = units::ticks (snap_grid_.prevSnapPoint (
-        (pos_ticks - units::ticks (1.0)).in (units::ticks)));
+      pos_ticks = dsp::TimelineTick{ units::ticks (snap_grid_.prevSnapPoint (
+        (pos_ticks - dsp::TimelineTick{ units::ticks (1.0) }).asDouble ())) };
     }
 
   log_failed_move (operation_dispatcher_.invoke (
-    operations::transport_set_playhead_position_operation (),
-    dsp::TimelineTick{ pos_ticks }, true));
+    operations::transport_set_playhead_position_operation (), pos_ticks, true));
 }
 
 void
@@ -96,11 +94,10 @@ TransportController::moveForward ()
     }
 
   const auto &playhead = transport->playhead ()->playhead ();
-  double      pos_ticks =
-    snap_grid_.nextSnapPoint (playhead.position_ticks ().in (units::ticks));
+  const auto  pos_ticks = dsp::TimelineTick{ units::ticks (
+    snap_grid_.nextSnapPoint (playhead.position_ticks ().asDouble ())) };
   log_failed_move (operation_dispatcher_.invoke (
-    operations::transport_set_playhead_position_operation (),
-    dsp::TimelineTick{ units::ticks (pos_ticks) }, true));
+    operations::transport_set_playhead_position_operation (), pos_ticks, true));
 }
 
 } // namespace zrythm::frontends::gui

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "dsp/tick_types.h"
 #include "dsp/transport.h"
 #include "utils/logger.h"
 
@@ -224,7 +225,7 @@ Transport::setPlayState (PlayState state)
 void
 Transport::movePlayhead (double ticks, bool setCuePoint)
 {
-  move_playhead (units::ticks (ticks), setCuePoint);
+  move_playhead (TimelineTick{ units::ticks (ticks) }, setCuePoint);
 }
 
 void
@@ -271,7 +272,7 @@ Transport::requestPause ()
   playhead_before_pause_ = playhead_.position_ticks ();
   if (config_provider_.return_to_cue_on_pause_ ())
     {
-      move_playhead (cue_position_->asTick ().asQuantity (), false);
+      move_playhead (cue_position_->asTick (), false);
     }
 }
 
@@ -281,29 +282,30 @@ Transport::requestRoll ()
   // Generic lambda to calculate target position for bars
   auto calculate_target_position_for_n_bars_before =
     [this] (int num_bars) -> units::sample_t {
+    const auto &tempo_map = playhead_.get_tempo_map ();
+    const auto  playhead_ticks = playhead_.position_ticks ();
     if (num_bars <= 0)
-      return playhead_.get_tempo_map ().tick_to_samples_rounded (
-        TimelineTick{ playhead_.position_ticks () });
+      return tempo_map.tick_to_samples_rounded (playhead_ticks);
 
     // Get time signature at current position to calculate ticks per bar
-    const auto time_sig = playhead_.get_tempo_map ().time_signature_at_tick (
-      au::round_as<int64_t> (units::ticks, playhead_.position_ticks ()));
+    const auto time_sig = tempo_map.time_signature_at_tick (
+      au::round_as<int64_t> (units::ticks, playhead_ticks.asQuantity ()));
     const int64_t ticks_per_bar = time_sig.ticks_per_bar ().in (units::ticks);
 
     // Calculate target position: current position - (num_bars * ticks_per_bar)
     const auto target_ticks =
-      playhead_.position_ticks () - units::ticks (num_bars * ticks_per_bar);
-    return target_ticks < units::ticks (0.0)
-             ? -playhead_.get_tempo_map ().tick_to_samples_rounded (
-                 TimelineTick{ -target_ticks })
-             : playhead_.get_tempo_map ().tick_to_samples_rounded (
-                 TimelineTick{ target_ticks });
+      playhead_ticks - TimelineTick{ units::ticks (num_bars * ticks_per_bar) };
+    // A target before the start of the timeline maps to a negative sample
+    // position
+    return target_ticks < TimelineTick{}
+             ? -tempo_map.tick_to_samples_rounded (-target_ticks)
+             : tempo_map.tick_to_samples_rounded (target_ticks);
   };
 
   // Get current position in samples for calculations
   const auto current_samples =
     playhead_.get_tempo_map ().tick_to_samples_rounded (
-      TimelineTick{ playhead_.position_ticks () });
+      playhead_.position_ticks ());
 
   /* handle countin */
   const auto countin_target_pos = calculate_target_position_for_n_bars_before (
@@ -348,10 +350,10 @@ Transport::can_user_move_playhead () const
 }
 
 void
-Transport::move_playhead (units::precise_tick_t target_ticks, bool set_cue_point)
+Transport::move_playhead (TimelineTick target_ticks, bool set_cue_point)
 {
   // Negative timeline positions are invalid
-  assert (target_ticks >= units::ticks (0.0));
+  assert (target_ticks >= TimelineTick{});
 
   /* if currently recording, do nothing */
   if (!can_user_move_playhead ())
@@ -361,12 +363,12 @@ Transport::move_playhead (units::precise_tick_t target_ticks, bool set_cue_point
     }
 
   /* move to new pos */
-  playhead_adapter_->setTicks (target_ticks.in (units::ticks));
+  playhead_adapter_->setTicks (target_ticks.asDouble ());
 
   if (set_cue_point)
     {
       /* move cue point */
-      cue_position_->setTicks (target_ticks.in (units::ticks));
+      cue_position_->set_ticks (target_ticks);
     }
 }
 
@@ -399,7 +401,7 @@ from_json (const nlohmann::json &j, Transport &transport)
     {
       j.at (Transport::kPlayheadKey).get_to (transport.playhead_);
       transport.playhead ()->setTicks (
-        transport.playhead_.position_ticks ().in (units::ticks));
+        transport.playhead_.position_ticks ().asDouble ());
     }
   if (j.contains (Transport::kCuePosKey))
     {

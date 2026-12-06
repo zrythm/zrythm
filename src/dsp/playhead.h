@@ -7,6 +7,7 @@
 #include <mutex>
 
 #include "dsp/tempo_map.h"
+#include "dsp/tick_types.h"
 
 namespace zrythm::dsp
 {
@@ -156,15 +157,16 @@ private:
 public:
   /**
    * @brief Set playhead position in musical ticks (GUI thread only)
-   * @param ticks New position in ticks (negative values are clamped to 0)
+   * @param ticks New position on the timeline (negative values are clamped
+   * to 0)
    *
    * @note Uses mutex to synchronize with GUI thread
    */
-  void set_position_ticks (units::precise_tick_t ticks) [[clang::blocking]];
+  void set_position_ticks (TimelineTick ticks) [[clang::blocking]];
 
   /**
    * @brief Get current playhead position in ticks (GUI thread only)
-   * @return Position in ticks
+   * @return Position on the timeline
    */
   auto position_ticks () const [[clang::blocking]]
   {
@@ -183,10 +185,8 @@ public:
   void update_ticks_from_samples () [[clang::blocking]]
   {
     std::lock_guard lock (position_mutex_);
-    position_ticks_ =
-      tempo_map_
-        .samples_to_tick (position_samples_.load (std::memory_order_acquire))
-        .asQuantity ();
+    position_ticks_ = tempo_map_.samples_to_tick (
+      position_samples_.load (std::memory_order_acquire));
   }
 
   const auto &get_tempo_map () const { return tempo_map_; }
@@ -217,7 +217,7 @@ private:
 
   // Shared state (protected)
   std::atomic<units::precise_sample_t> position_samples_;
-  units::precise_tick_t                position_ticks_;
+  TimelineTick                         position_ticks_;
   mutable std::mutex                   position_mutex_;
 
   static_assert (decltype (position_samples_)::is_always_lock_free);

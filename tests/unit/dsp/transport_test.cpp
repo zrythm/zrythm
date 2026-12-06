@@ -3,6 +3,7 @@
 
 #include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
+#include "dsp/tick_types.h"
 #include "dsp/transport.h"
 
 #include <QSignalSpy>
@@ -217,14 +218,14 @@ TEST_F (TransportTest, RecordingActiveSettlesFromAudioThreadFeedback)
 TEST_F (TransportTest, PlayheadMovement)
 {
   const double test_ticks = 1920.0; // 2 beats at 120 BPM
-  transport_->move_playhead (units::ticks (test_ticks), false);
+  transport_->move_playhead (TimelineTick{ units::ticks (test_ticks) }, false);
 
   // Verify playhead position through adapter
   EXPECT_DOUBLE_EQ (transport_->playhead ()->ticks (), test_ticks);
 
   // Test that cue point is set when requested
   const double new_ticks = 3840.0; // 4 beats
-  transport_->move_playhead (units::ticks (new_ticks), true);
+  transport_->move_playhead (TimelineTick{ units::ticks (new_ticks) }, true);
   EXPECT_DOUBLE_EQ (transport_->playhead ()->ticks (), new_ticks);
   EXPECT_DOUBLE_EQ (transport_->cuePosition ()->ticks (), new_ticks);
 }
@@ -235,7 +236,7 @@ TEST_F (TransportTest, RequestPause)
   // Start rolling first
   transport_->setPlayState (Transport::PlayState::Rolling);
   const double initial_ticks = 3840.0;
-  transport_->move_playhead (units::ticks (initial_ticks), true);
+  transport_->move_playhead (TimelineTick{ units::ticks (initial_ticks) }, true);
 
   // Request pause
   transport_->requestPause ();
@@ -243,7 +244,7 @@ TEST_F (TransportTest, RequestPause)
 
   // Check that playhead before pause is stored
   EXPECT_DOUBLE_EQ (
-    transport_->playhead_ticks_before_pause ().in (units::ticks), initial_ticks);
+    transport_->playhead_ticks_before_pause ().asDouble (), initial_ticks);
 }
 
 // Test request roll with recording
@@ -253,7 +254,8 @@ TEST_F (TransportTest, RequestRollWithRecording)
   transport_->setRecordEnabled (true);
 
   // Move to a position and request roll
-  transport_->move_playhead (units::ticks (4800.0), true); // 5 beats
+  transport_->move_playhead (
+    TimelineTick{ units::ticks (4800.0) }, true); // 5 beats
   transport_->requestRoll ();
 
   EXPECT_EQ (transport_->getPlayState (), Transport::PlayState::RollRequested);
@@ -326,14 +328,15 @@ TEST_F (TransportTest, RealTimeSafePlayStateSetting)
 TEST_F (TransportTest, MarkerNavigation)
 {
   // Setup some markers
-  std::vector<units::precise_tick_t> extra_markers = {
-    units::ticks (480.0),  // 0.5 beat
-    units::ticks (1440.0), // 1.5 beats
-    units::ticks (2400.0)  // 2.5 beats
+  std::vector<TimelineTick> extra_markers = {
+    TimelineTick{ units::ticks (480.0) },  // 0.5 beat
+    TimelineTick{ units::ticks (1440.0) }, // 1.5 beats
+    TimelineTick{ units::ticks (2400.0) }  // 2.5 beats
   };
 
   // Move to middle position
-  transport_->move_playhead (units::ticks (1200.0), true); // 1.25 beats
+  transport_->move_playhead (
+    TimelineTick{ units::ticks (1200.0) }, true); // 1.25 beats
 
   // Test previous marker
   transport_->goto_prev_or_next_marker (true, extra_markers);
@@ -464,7 +467,7 @@ TEST_F (TransportTest, Serialization)
   transport_->setLoopEnabled (false);
   transport_->setRecordEnabled (true);
   transport_->setPunchEnabled (true);
-  transport_->move_playhead (units::ticks (1920.0), true);
+  transport_->move_playhead (TimelineTick{ units::ticks (1920.0) }, true);
   transport_->loopStartPosition ()->setTicks (960.0);
   transport_->loopEndPosition ()->setTicks (2880.0);
   transport_->cuePosition ()->setTicks (480.0);
@@ -571,7 +574,7 @@ TEST_F (TransportTest, LoopEndCrossing)
   transport_->setLoopEnabled (true);
 
   // Move playhead near loop end
-  transport_->move_playhead (units::ticks (1800.0), true);
+  transport_->move_playhead (TimelineTick{ units::ticks (1800.0) }, true);
 
   // Get loop end position for testing
   const auto loop_end_samples = tempo_map_->tick_to_samples_rounded (
@@ -591,10 +594,9 @@ TEST_F (TransportTest, LoopEndCrossing)
 TEST_F (TransportTest, EdgeCases)
 {
   // Test very large position
-  const auto large_ticks = units::ticks (1000000.0);
+  const auto large_ticks = TimelineTick{ units::ticks (1000000.0) };
   transport_->move_playhead (large_ticks, false);
-  EXPECT_DOUBLE_EQ (
-    transport_->playhead ()->ticks (), large_ticks.in (units::ticks));
+  EXPECT_DOUBLE_EQ (transport_->playhead ()->ticks (), large_ticks.asDouble ());
 }
 
 // Test recording modes enum
@@ -822,7 +824,8 @@ TEST_F (TransportTest, TransportSnapshotFromTransport)
   transport_->setRecordEnabled (true);
   transport_->setPunchEnabled (false);
   transport_->setPlayState (Transport::PlayState::Rolling);
-  transport_->move_playhead (units::ticks (4800.0), true); // 5 beats
+  transport_->move_playhead (
+    TimelineTick{ units::ticks (4800.0) }, true); // 5 beats
 
   // Get snapshot
   auto snapshot = transport_->get_snapshot ();

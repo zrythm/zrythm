@@ -1,9 +1,10 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "dsp/playhead.h"
 #include "dsp/playhead_qml_adapter.h"
 #include "dsp/tempo_map.h"
+#include "dsp/tick_types.h"
 
 #include <QSignalSpy>
 #include <QTest>
@@ -55,7 +56,7 @@ TEST_F (PlayheadQmlWrapperTest, TicksProperty)
   EXPECT_EQ (spy.count (), 1);
 
   // Verify underlying playhead was updated
-  EXPECT_DOUBLE_EQ (playhead_->position_ticks ().in (units::ticks), testTicks);
+  EXPECT_DOUBLE_EQ (playhead_->position_ticks ().asDouble (), testTicks);
 }
 
 // Test no signal on insignificant change
@@ -76,7 +77,7 @@ TEST_F (PlayheadQmlWrapperTest, PeriodicUpdates)
   QSignalSpy spy (wrapper_.get (), &PlayheadQmlWrapper::ticksChanged);
 
   // Advance playhead
-  playhead_->set_position_ticks (units::ticks (960.0));
+  playhead_->set_position_ticks (TimelineTick{ units::ticks (960.0) });
 
   // Wait for timer to trigger
   spy.wait (50);
@@ -99,7 +100,7 @@ TEST_F (PlayheadQmlWrapperTest, ConcurrentAccess)
   // Simulate audio thread activity
   std::thread audioThread ([this] () {
     // Advance playhead
-    playhead_->set_position_ticks (units::ticks (1920.0));
+    playhead_->set_position_ticks (TimelineTick{ units::ticks (1920.0) });
   });
 
   audioThread.join ();

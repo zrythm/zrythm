@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "bootstrap/session.h"
+#include "dsp/tick_types.h"
 #include "dsp/transport.h"
 #include "frontends/gui/backend/notification_center.h"
 #include "frontends/gui/backend/project_session.h"
@@ -58,7 +59,8 @@ TEST_F (TransportControllerTest, BackwardForwardMovement)
 {
   // Move to a position first
   const double start_ticks = 3840.0; // 4 beats
-  transport ()->move_playhead (units::ticks (start_ticks), true);
+  transport ()->move_playhead (
+    dsp::TimelineTick{ units::ticks (start_ticks) }, true);
 
   // Test backward movement
   const double current_pos = transport ()->playhead ()->ticks ();
@@ -74,7 +76,7 @@ TEST_F (TransportControllerTest, BackwardForwardMovement)
 TEST_F (TransportControllerTest, BackwardFromBeginning)
 {
   // Start at position 0
-  transport ()->move_playhead (units::ticks (0.0), true);
+  transport ()->move_playhead (dsp::TimelineTick{ units::ticks (0.0) }, true);
 
   // Should not go negative
   session_->transportController ()->moveBackward ();
@@ -86,7 +88,8 @@ TEST_F (TransportControllerTest, ForwardSnapsToGrid)
 {
   // Move to a position that's not on the snap grid
   const double off_grid_ticks = 100.0; // Not on quarter note boundary
-  transport ()->move_playhead (units::ticks (off_grid_ticks), true);
+  transport ()->move_playhead (
+    dsp::TimelineTick{ units::ticks (off_grid_ticks) }, true);
 
   // Forward movement should snap to next grid point
   session_->transportController ()->moveForward ();
@@ -98,7 +101,8 @@ TEST_F (TransportControllerTest, BackwardSnapsToGrid)
 {
   // Move to a position that's not on the snap grid
   const double off_grid_ticks = 3850.0; // Not on quarter note boundary
-  transport ()->move_playhead (units::ticks (off_grid_ticks), true);
+  transport ()->move_playhead (
+    dsp::TimelineTick{ units::ticks (off_grid_ticks) }, true);
 
   // Backward movement should snap to previous grid point
   session_->transportController ()->moveBackward ();
@@ -108,7 +112,7 @@ TEST_F (TransportControllerTest, BackwardSnapsToGrid)
 // Test repeated forward movement
 TEST_F (TransportControllerTest, RepeatedForwardMovement)
 {
-  transport ()->move_playhead (units::ticks (0.0), true);
+  transport ()->move_playhead (dsp::TimelineTick{ units::ticks (0.0) }, true);
 
   double prev_pos = transport ()->playhead ()->ticks ();
   for (int i = 0; i < 5; ++i)
@@ -124,7 +128,8 @@ TEST_F (TransportControllerTest, RepeatedBackwardMovement)
 {
   // Start at a higher position
   const double start_ticks = 9600.0; // 10 beats
-  transport ()->move_playhead (units::ticks (start_ticks), true);
+  transport ()->move_playhead (
+    dsp::TimelineTick{ units::ticks (start_ticks) }, true);
 
   double prev_pos = transport ()->playhead ()->ticks ();
   for (int i = 0; i < 5; ++i)
@@ -139,7 +144,8 @@ TEST_F (TransportControllerTest, RepeatedBackwardMovement)
 // to
 TEST_F (TransportControllerTest, SeeksSetTheCuePointToTheNewPosition)
 {
-  transport ()->move_playhead (units::ticks (3840.0), false);
+  transport ()->move_playhead (
+    dsp::TimelineTick{ units::ticks (3840.0) }, false);
   ASSERT_DOUBLE_EQ (transport ()->cuePosition ()->ticks (), 0.0);
 
   // the playhead is on a snap point, so it moves to the point before
@@ -156,7 +162,7 @@ TEST_F (TransportControllerTest, SeeksSetTheCuePointToTheNewPosition)
 // point where they are
 TEST_F (TransportControllerTest, SeeksWhileRecordingLeaveThePlayheadWhereItIs)
 {
-  transport ()->move_playhead (units::ticks (3840.0), true);
+  transport ()->move_playhead (dsp::TimelineTick{ units::ticks (3840.0) }, true);
   transport ()->setRecordEnabled (true);
   transport ()->setPlayState (dsp::Transport::PlayState::Rolling);
   ASSERT_TRUE (transport ()->isRecordingActive ());

@@ -9,6 +9,7 @@
 #include "dsp/playhead_qml_adapter.h"
 #include "dsp/position.h"
 #include "dsp/tempo_map_qml_adapter.h"
+#include "dsp/tick_types.h"
 #include "utils/icloneable.h"
 #include "utils/views.h"
 
@@ -417,10 +418,10 @@ public:
    *
    * Should not be used during exporting.
    *
-   * @param target_ticks Position to set to.
+   * @param target_ticks Position on the timeline to set the playhead to.
    * @param set_cue_point Also set the cue point at this position.
    */
-  void move_playhead (units::precise_tick_t target_ticks, bool set_cue_point);
+  void move_playhead (TimelineTick target_ticks, bool set_cue_point);
 
   /**
    * @brief Moves the playhead to the previous or next marker.
@@ -428,16 +429,19 @@ public:
    * @param prev True for previous, false for next.
    */
   void goto_prev_or_next_marker (
-    bool                                         prev,
-    utils::RangeOf<units::precise_tick_t> auto &&extra_markers)
+    bool                                prev,
+    utils::RangeOf<TimelineTick> auto &&extra_markers)
   {
+    const auto &tempo_map = playhead_.get_tempo_map ();
+    const auto  playhead_ticks = playhead_.position_ticks ();
+
     /* gather all markers */
-    std::vector<units::precise_tick_t> marker_ticks;
+    std::vector<TimelineTick> marker_ticks;
     static_assert (__cpp_lib_containers_ranges >= 202202L);
     marker_ticks.append_range (extra_markers);
-    marker_ticks.emplace_back (units::ticks (cue_position_->ticks ()));
-    marker_ticks.emplace_back (units::ticks (loop_start_position_->ticks ()));
-    marker_ticks.emplace_back (units::ticks (loop_end_position_->ticks ()));
+    marker_ticks.emplace_back (cue_position_->asTick ());
+    marker_ticks.emplace_back (loop_start_position_->asTick ());
+    marker_ticks.emplace_back (loop_end_position_->asTick ());
     marker_ticks.emplace_back ();
     std::ranges::sort (marker_ticks);
 
@@ -447,15 +451,13 @@ public:
           const auto &[index, marker_tick] :
           marker_ticks | utils::views::enumerate | std::views::reverse)
           {
-            if (marker_tick >= playhead_.position_ticks ())
+            if (marker_tick >= playhead_ticks)
               continue;
 
             if (
               isRolling () && index > 0
-              && (playhead_.get_tempo_map ().tick_to_seconds (
-                    TimelineTick{ playhead_.position_ticks () })
-                  - playhead_.get_tempo_map ().tick_to_seconds (
-                    TimelineTick{ marker_tick }))
+              && (tempo_map.tick_to_seconds (playhead_ticks)
+                  - tempo_map.tick_to_seconds (marker_tick))
                    < REPEATED_BACKWARD_MS)
               {
                 continue;
@@ -469,7 +471,7 @@ public:
       {
         for (const auto &marker : marker_ticks)
           {
-            if (marker > playhead_.position_ticks ())
+            if (marker > playhead_ticks)
               {
                 move_playhead (marker, true);
                 break;
@@ -758,10 +760,8 @@ private:
 
   /**
    * Position of the playhead before pausing, in ticks.
-   *
-   * Used by UndoableAction.
    */
-  units::precise_tick_t playhead_before_pause_;
+  TimelineTick playhead_before_pause_;
 
   /**
    * @brief Timer used to poll audio-thread state and notify the property
