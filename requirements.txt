@@ -22,7 +22,7 @@ distlib==0.4.4
 distro==1.9.0
 docutils==0.22.4
 fasteners==0.20
-filelock==4.2.7
+filelock==4.3.0
 fonttools==4.68.0
 furo==2025.12.19
 gprof2dot==2025.4.14
