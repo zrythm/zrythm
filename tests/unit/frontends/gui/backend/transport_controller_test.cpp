@@ -176,4 +176,55 @@ TEST_F (TransportControllerTest, SeeksWhileRecordingLeaveThePlayheadWhereItIs)
   EXPECT_DOUBLE_EQ (transport ()->cuePosition ()->ticks (), 3840.0);
 }
 
+// moveTo moves the playhead to the given position and leaves the cue
+// point where it is
+TEST_F (TransportControllerTest, MoveToMovesThePlayheadAndLeavesTheCuePoint)
+{
+  session_->transportController ()->moveTo (3840.0, false);
+
+  // the playhead position is stored in samples, so it carries a
+  // sub-tick error
+  EXPECT_NEAR (transport ()->playhead ()->ticks (), 3840.0, 0.5);
+  EXPECT_DOUBLE_EQ (transport ()->cuePosition ()->ticks (), 0.0);
+}
+
+// moveTo also moves the cue point when asked to
+TEST_F (TransportControllerTest, MoveToMovesTheCuePointWhenAsked)
+{
+  session_->transportController ()->moveTo (3840.0, true);
+
+  EXPECT_NEAR (transport ()->playhead ()->ticks (), 3840.0, 0.5);
+  EXPECT_DOUBLE_EQ (transport ()->cuePosition ()->ticks (), 3840.0);
+}
+
+// A position before the start of the timeline is refused, and the
+// playhead and the cue point stay where they are
+TEST_F (TransportControllerTest, MoveToRefusesAPositionBeforeTheTimeline)
+{
+  transport ()->move_playhead (
+    dsp::TimelineTick{ units::ticks (1920.0) }, false);
+
+  session_->transportController ()->moveTo (-1.0, true);
+
+  EXPECT_NEAR (transport ()->playhead ()->ticks (), 1920.0, 0.5);
+  EXPECT_DOUBLE_EQ (transport ()->cuePosition ()->ticks (), 0.0);
+}
+
+// A move while the transport records leaves the playhead and the cue
+// point where they are
+TEST_F (TransportControllerTest, MoveToWhileRecordingLeavesThePlayheadWhereItIs)
+{
+  transport ()->move_playhead (dsp::TimelineTick{ units::ticks (3840.0) }, true);
+  transport ()->setRecordEnabled (true);
+  transport ()->setPlayState (dsp::Transport::PlayState::Rolling);
+  ASSERT_TRUE (transport ()->isRecordingActive ());
+
+  session_->transportController ()->moveTo (1920.0, true);
+
+  // the playhead position is stored in samples, so it carries a
+  // sub-tick error
+  EXPECT_NEAR (transport ()->playhead ()->ticks (), 3840.0, 0.5);
+  EXPECT_DOUBLE_EQ (transport ()->cuePosition ()->ticks (), 3840.0);
+}
+
 } // namespace zrythm::frontends::gui

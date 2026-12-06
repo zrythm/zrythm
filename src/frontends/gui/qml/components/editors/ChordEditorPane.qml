@@ -83,6 +83,7 @@ GridLayout {
     tempoMap: root.project.tempoMap
     track: root.track
     transport: root.project.transport
+    transportController: root.session.transportController
   }
 
   // Cell (0,2): zoom column (spans all rows)
@@ -181,6 +182,7 @@ GridLayout {
     tempoMap: root.project.tempoMap
     tool: root.session.uiState.tool
     transport: root.project.transport
+    transportController: root.session.transportController
     undoStack: root.session.undoStack
     unifiedObjectsModel: root.unifiedObjectsModel
 

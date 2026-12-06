@@ -1,9 +1,10 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
 
 #include "dsp/playhead.h"
+#include "dsp/tick_types.h"
 #include "utils/qt.h"
 
 #include <QTimer>
@@ -11,10 +12,15 @@
 
 namespace zrythm::dsp
 {
+/**
+ * @brief Publishes the position of a Playhead to QML.
+ *
+ * QML reads @ref ticks. A move of the playhead goes through set_ticks().
+ */
 class PlayheadQmlWrapper : public QObject
 {
   Q_OBJECT
-  Q_PROPERTY (double ticks READ ticks WRITE setTicks NOTIFY ticksChanged)
+  Q_PROPERTY (double ticks READ ticks NOTIFY ticksChanged)
   QML_NAMED_ELEMENT (Playhead)
   QML_UNCREATABLE ("")
 
@@ -22,7 +28,14 @@ public:
   explicit PlayheadQmlWrapper (Playhead &playhead, QObject * parent = nullptr);
 
   double ticks () const;
-  void   setTicks (double ticks);
+
+  /**
+   * @brief Moves the playhead to a position on the timeline and
+   * publishes the new position to QML at once.
+   *
+   * @param ticks The position on the timeline to move the playhead to.
+   */
+  void set_ticks (TimelineTick ticks);
 
   Q_SIGNAL void ticksChanged ();
 

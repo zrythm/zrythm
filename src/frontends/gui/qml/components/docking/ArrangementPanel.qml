@@ -178,6 +178,7 @@ SplitView {
         snapGrid: root.session.uiState.snapGridTimeline
         tempoMap: root.project.tempoMap
         transport: root.project.transport
+        transportController: root.session.transportController
       }
 
       Loader {
@@ -209,6 +210,7 @@ SplitView {
           tool: root.session.uiState.tool
           tracklist: root.project.tracklist
           transport: root.project.transport
+          transportController: root.session.transportController
           undoStack: root.session.undoStack
           unifiedObjectsModel: timelinePane.unifiedObjectsModel
         }
@@ -236,6 +238,7 @@ SplitView {
         tracklist: root.project.tracklist
         trackSelectionModel: root.trackSelectionModel
         transport: root.project.transport
+        transportController: root.session.transportController
         undoStack: root.session.undoStack
         unifiedObjectsModel: timelinePane.unifiedObjectsModel
       }
@@ -297,6 +300,7 @@ SplitView {
         tracklist: root.project.tracklist
         trackSelectionModel: root.trackSelectionModel
         transport: root.project.transport
+        transportController: root.session.transportController
         undoStack: root.session.undoStack
         unifiedObjectsModel: timelinePane.unifiedObjectsModel
 

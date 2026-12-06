@@ -66,6 +66,7 @@ Item {
   readonly property real ticksPerSixteenth: tempoMap.getPpq() / 4
   property Track track: null
   required property Transport transport
+  required property TransportController transportController
 
   function calculateSnappedTimelinePosition(currentTicks: real, startTicks: real): real {
     // Clamp: timeline positions must be at or after the timeline origin
@@ -96,8 +97,11 @@ Item {
         return Ruler.CurrentAction.MovingClipStart;
     }
 
+    // While the transport records, the playhead stays where it is
+    const playheadAction = root.transport.recordingActive ? Ruler.CurrentAction.None : Ruler.CurrentAction.MovingPlayhead;
+
     if (!root.transport.loopEnabled)
-      return Ruler.CurrentAction.MovingPlayhead;
+      return playheadAction;
 
     const loopStartX = loopRange.startX;
     const loopEndX = loopRange.endX;
@@ -115,7 +119,7 @@ Item {
     if (x >= loopStartX && x <= loopEndX && ctrlPressed)
       return Ruler.CurrentAction.MovingLoopRange;
 
-    return Ruler.CurrentAction.MovingPlayhead;
+    return playheadAction;
   }
 
   function ticksFromX(x: real): real {
@@ -515,7 +519,7 @@ Item {
 
         switch (root.currentAction) {
         case Ruler.CurrentAction.MovingPlayhead:
-          root.transport.playhead.ticks = root.calculateSnappedTimelinePosition(currentTicks, root.ticksFromX(root.dragStartX));
+          root.transportController.moveTo(root.calculateSnappedTimelinePosition(currentTicks, root.ticksFromX(root.dragStartX)), true);
           break;
         case Ruler.CurrentAction.MovingLoopStart:
           const newStartTicks = root.dragStartLoopStartTicks + tickDelta;
@@ -584,7 +588,7 @@ Item {
 
           // For playhead, also set initial position on press
           if (root.currentAction === Ruler.CurrentAction.MovingPlayhead) {
-            root.transport.movePlayhead(root.calculateSnappedTimelinePosition(root.ticksFromX(mouse.x), root.ticksFromX(mouse.x)), true);
+            root.transportController.moveTo(root.calculateSnappedTimelinePosition(root.ticksFromX(mouse.x), root.ticksFromX(mouse.x)), true);
           }
 
           // Clip loop marker drag: capture content-tick starts and begin gesture.

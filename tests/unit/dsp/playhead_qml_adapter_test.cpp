@@ -5,6 +5,7 @@
 #include "dsp/playhead_qml_adapter.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tick_types.h"
+#include "utils/units.h"
 
 #include <QSignalSpy>
 #include <QTest>
@@ -47,7 +48,7 @@ TEST_F (PlayheadQmlWrapperTest, TicksProperty)
   QSignalSpy spy (wrapper_.get (), &PlayheadQmlWrapper::ticksChanged);
 
   const double testTicks = 1920.0; // 2 beats at 120 BPM
-  wrapper_->setTicks (testTicks);
+  wrapper_->set_ticks (TimelineTick{ units::ticks (testTicks) });
 
   // Verify property value
   EXPECT_DOUBLE_EQ (wrapper_->ticks (), testTicks);
@@ -65,7 +66,7 @@ TEST_F (PlayheadQmlWrapperTest, NoSignalOnInsignificantChange)
   QSignalSpy spy (wrapper_.get (), &PlayheadQmlWrapper::ticksChanged);
 
   // Set position with insignificant change
-  wrapper_->setTicks (0.0000001);
+  wrapper_->set_ticks (TimelineTick{ units::ticks (0.0000001) });
 
   // Should not emit signal
   EXPECT_EQ (spy.count (), 0);
@@ -95,7 +96,7 @@ TEST_F (PlayheadQmlWrapperTest, ConcurrentAccess)
   QSignalSpy spy (wrapper_.get (), &PlayheadQmlWrapper::ticksChanged);
 
   // Set position from GUI thread
-  wrapper_->setTicks (960.0);
+  wrapper_->set_ticks (TimelineTick{ units::ticks (960.0) });
 
   // Simulate audio thread activity
   std::thread audioThread ([this] () {

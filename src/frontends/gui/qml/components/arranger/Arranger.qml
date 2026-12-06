@@ -220,6 +220,7 @@ Item {
   required property TempoMap tempoMap
   required property ArrangerTool tool
   required property Transport transport
+  required property TransportController transportController
   required property UndoStack undoStack
   required property UnifiedProxyModel unifiedObjectsModel
   readonly property ViewContext viewContext: ViewContext {
@@ -488,7 +489,7 @@ Item {
     // Stop playback, then restore the playhead (requestPause may move it
     // to the cue point) and the previous rolling state
     root.transport.requestPause();
-    root.transport.movePlayhead(root.auditionSavedPlayheadTicks, false);
+    root.transportController.moveTo(root.auditionSavedPlayheadTicks, false);
     if (root.auditionWasRolling) {
       root.transport.requestRoll();
     }
@@ -1161,7 +1162,7 @@ Item {
                   const ticks = root.shouldSnap ? root.snapGrid.snapWithoutStartTicks(unsnappedTicks) : unsnappedTicks;
                   root.auditionSavedPlayheadTicks = root.transport.playhead.ticks;
                   root.auditionWasRolling = root.transport.isRolling();
-                  root.transport.movePlayhead(ticks, false);
+                  root.transportController.moveTo(ticks, false);
                   root.transport.requestRoll();
                   action = Arranger.Auditioning;
                 } else if (root.tool.effectiveToolValue === ArrangerTool.Edit && root.hoveredObject === null) {

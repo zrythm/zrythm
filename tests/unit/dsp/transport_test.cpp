@@ -90,7 +90,7 @@ TEST_F (TransportTest, InitialState)
 // origin (the audio thread must never see a negative position)
 TEST_F (TransportTest, NegativePlayheadMoveClampsToZero)
 {
-  transport_->playhead ()->setTicks (-100.0);
+  transport_->playhead ()->set_ticks (TimelineTick{ units::ticks (-100.0) });
 
   EXPECT_DOUBLE_EQ (transport_->playhead ()->ticks (), 0.0);
   EXPECT_EQ (
@@ -886,7 +886,8 @@ TEST_F (TransportTest, QMLAdapters)
   // Test that adapters have the expected interface
   EXPECT_NO_THROW ({
     double ticks = transport_->playhead ()->ticks ();
-    transport_->playhead ()->setTicks (ticks + 1.0);
+    transport_->playhead ()->set_ticks (
+      TimelineTick{ units::ticks (ticks + 1.0) });
   });
 
   EXPECT_NO_THROW ({

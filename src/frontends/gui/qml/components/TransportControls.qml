@@ -36,7 +36,7 @@ RowLayout {
     const currentTicks = transport.playhead.ticks;
     const units = Math.round((newValue - currentTicks) / ticksPerUnit);
     if (units !== 0) {
-      transport.movePlayhead(Math.max(0, currentTicks + units * ticksPerUnit), false);
+      root.transportController.moveTo(Math.max(0, currentTicks + units * ticksPerUnit), false);
     }
   }
 
@@ -86,12 +86,14 @@ RowLayout {
 
   LinkedButtons {
     Button {
+      enabled: !root.transport.recordingActive
       icon.source: ResourceManager.getIconUrl("gnome-icon-library", "seek-backward-large-symbolic.svg")
 
       onClicked: root.transportController.moveBackward()
     }
 
     Button {
+      enabled: !root.transport.recordingActive
       icon.source: ResourceManager.getIconUrl("gnome-icon-library", "seek-forward-large-symbolic.svg")
 
       onClicked: root.transportController.moveForward()
@@ -238,6 +240,7 @@ RowLayout {
     Control {
       id: positionCell
 
+      enabled: !root.transport.recordingActive
       opacity: ZrythmTheme.getOpacity(positionCell.enabled, positionCell.Window.active)
       padding: 2
 

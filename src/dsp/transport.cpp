@@ -223,12 +223,6 @@ Transport::setPlayState (PlayState state)
 }
 
 void
-Transport::movePlayhead (double ticks, bool setCuePoint)
-{
-  move_playhead (TimelineTick{ units::ticks (ticks) }, setCuePoint);
-}
-
-void
 init_from (
   Transport             &obj,
   const Transport       &other,
@@ -321,10 +315,8 @@ Transport::requestRoll ()
       preroll_request_frames_ = current_samples - preroll_target_pos;
 
       // Move playhead to preroll position
-      playhead_adapter_->setTicks (
-        playhead_.get_tempo_map ()
-          .samples_to_tick (preroll_target_pos)
-          .asDouble ());
+      playhead_adapter_->set_ticks (
+        playhead_.get_tempo_map ().samples_to_tick (preroll_target_pos));
     }
 
   request_play_state (PlayState::RollRequested);
@@ -363,7 +355,7 @@ Transport::move_playhead (TimelineTick target_ticks, bool set_cue_point)
     }
 
   /* move to new pos */
-  playhead_adapter_->setTicks (target_ticks.asDouble ());
+  playhead_adapter_->set_ticks (target_ticks);
 
   if (set_cue_point)
     {
@@ -400,8 +392,7 @@ from_json (const nlohmann::json &j, Transport &transport)
   if (j.contains (Transport::kPlayheadKey))
     {
       j.at (Transport::kPlayheadKey).get_to (transport.playhead_);
-      transport.playhead ()->setTicks (
-        transport.playhead_.position_ticks ().asDouble ());
+      transport.playhead ()->set_ticks (transport.playhead_.position_ticks ());
     }
   if (j.contains (Transport::kCuePosKey))
     {

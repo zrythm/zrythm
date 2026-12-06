@@ -330,17 +330,6 @@ public:
    */
   Q_INVOKABLE void requestRoll () [[clang::blocking]];
 
-  /**
-   * @brief Moves the playhead to the given tick position.
-   *
-   * This is intended for user-initiated playhead moves (e.g., clicking on the
-   * ruler).
-   *
-   * @param ticks The target position in ticks.
-   * @param setCuePoint If true, also sets the cue position to this position.
-   */
-  Q_INVOKABLE void movePlayhead (double ticks, bool setCuePoint);
-
   // ==================================================================
 
   // ==================================================================

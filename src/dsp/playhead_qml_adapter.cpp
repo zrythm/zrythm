@@ -28,9 +28,9 @@ PlayheadQmlWrapper::ticks () const
 }
 
 void
-PlayheadQmlWrapper::setTicks (double ticks)
+PlayheadQmlWrapper::set_ticks (TimelineTick ticks)
 {
-  playhead_.set_position_ticks (TimelineTick{ units::ticks (ticks) });
+  playhead_.set_position_ticks (ticks);
   updateTicks ();
 }
 

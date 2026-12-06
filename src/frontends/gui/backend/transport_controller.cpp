@@ -27,8 +27,7 @@ log_failed_move (const operations::OperationReport &report)
 {
   if (!report.applied ())
     {
-      z_warning (
-        "Moving the playhead to a snap point failed: {}", report.message);
+      z_warning ("Moving the playhead failed: {}", report.message);
     }
 }
 
@@ -98,6 +97,14 @@ TransportController::moveForward ()
     snap_grid_.nextSnapPoint (playhead.position_ticks ().asDouble ())) };
   log_failed_move (operation_dispatcher_.invoke (
     operations::transport_set_playhead_position_operation (), pos_ticks, true));
+}
+
+void
+TransportController::moveTo (double ticks, bool setCuePoint)
+{
+  log_failed_move (operation_dispatcher_.invoke (
+    operations::transport_set_playhead_position_operation (),
+    dsp::TimelineTick{ units::ticks (ticks) }, setCuePoint));
 }
 
 } // namespace zrythm::frontends::gui

@@ -115,6 +115,7 @@ GridLayout {
     tempoMap: root.project.tempoMap
     track: root.project.tracklist.getTrackForTimelineObject(root.midiClip)
     transport: root.project.transport
+    transportController: root.session.transportController
   }
 
   ColumnLayout {
@@ -211,6 +212,7 @@ GridLayout {
     tempoMap: root.project.tempoMap
     tool: root.session.uiState.tool
     transport: root.project.transport
+    transportController: root.session.transportController
     undoStack: root.session.undoStack
     unifiedObjectsModel: root.unifiedObjectsModel
   }
@@ -238,6 +240,7 @@ GridLayout {
     tempoMap: root.project.tempoMap
     tool: root.session.uiState.tool
     transport: root.project.transport
+    transportController: root.session.transportController
     undoStack: root.session.undoStack
     unifiedObjectsModel: root.unifiedObjectsModel
   }
