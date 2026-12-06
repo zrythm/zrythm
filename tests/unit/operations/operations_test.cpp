@@ -168,9 +168,9 @@ protected:
       }
 
     transport_config_ = {
-      .return_to_cue_on_pause_ = [] { return false; },
-      .metronome_countin_bars_ = [] { return 0; },
-      .recording_preroll_bars_ = [] { return 0; },
+      .return_to_cue_on_pause_ = [this] { return return_to_cue_on_pause_; },
+      .metronome_countin_bars_ = [this] { return metronome_countin_bars_; },
+      .recording_preroll_bars_ = [this] { return recording_preroll_bars_; },
     };
     transport_ =
       std::make_unique<dsp::Transport> (tempo_map_wrapper_, transport_config_);
@@ -359,8 +359,14 @@ protected:
   std::unique_ptr<structure::tracks::ChannelSendRouting> channel_send_routing_;
   std::unique_ptr<structure::tracks::TrackFactory>       track_factory_;
   std::unique_ptr<structure::project::PortConnectionsManager>
-                                        port_connections_manager_;
-  std::unique_ptr<undo::UndoStack>      undo_stack_;
+                                   port_connections_manager_;
+  std::unique_ptr<undo::UndoStack> undo_stack_;
+
+  /** The transport settings of the fixture; a test sets them before a call. */
+  int  metronome_countin_bars_ = 0;
+  int  recording_preroll_bars_ = 0;
+  bool return_to_cue_on_pause_ = false;
+
   dsp::Transport::ConfigProvider        transport_config_;
   std::unique_ptr<dsp::Transport>       transport_;
   std::unique_ptr<OperationEnvironment> environment_;
@@ -438,7 +444,8 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "track",     "clear_send_target"         },
     { "track",     "add"                       },
     { "track",     "list"                      },
-    { "transport", "set_play_state"            },
+    { "transport", "play"                      },
+    { "transport", "pause"                     },
     { "transport", "set_playhead_position"     },
     { "port",      "connect"                   },
     { "port",      "disconnect"                },
@@ -1882,33 +1889,111 @@ TEST_F (OperationsTest, TrackListRefusesOverlongCursor)
 }
 
 // ============================================================================
-// transport.set_play_state
+// transport.play / transport.pause
 // ============================================================================
 
-TEST_F (OperationsTest, TransportSetPlayStateAppliesWithoutCommands)
+// A play request starts the count-in of the settings
+TEST_F (OperationsTest, TransportPlayStartsTheCountIn)
 {
-  auto report = dispatch (
-    OperationId{
-      "transport", "set_play_state"
-  },
-    { { "state", "Rolling" } });
+  metronome_countin_bars_ = 1;
+
+  auto report = dispatch (OperationId{ "transport", "play" });
 
   ASSERT_TRUE (report.applied ()) << report.message;
-  EXPECT_EQ (transport_->getPlayState (), dsp::Transport::PlayState::Rolling);
+  EXPECT_GT (
+    transport_->get_snapshot ().metronome_countin_frames_remaining ().in (
+      units::samples),
+    0);
+}
+
+// While recording is armed, a play request starts from the preroll position
+TEST_F (
+  OperationsTest,
+  TransportPlayStartsFromThePrerollPositionWhileRecordingIsArmed)
+{
+  recording_preroll_bars_ = 1;
+  transport_->setRecordEnabled (true);
+  transport_->move_playhead (dsp::TimelineTick{ units::ticks (7680.0) }, false);
+  const auto ticks_per_bar =
+    tempo_map_.time_signature_at_tick (units::ticks (7680))
+      .ticks_per_bar ()
+      .in (units::ticks);
+
+  auto report = dispatch (OperationId{ "transport", "play" });
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  // the playhead position is stored in samples, so it carries a sub-tick
+  // error
+  EXPECT_NEAR (
+    transport_->playhead ()->ticks (),
+    7680.0 - static_cast<double> (ticks_per_bar), 0.5);
+  EXPECT_GT (
+    transport_->get_snapshot ().recording_preroll_frames_remaining ().in (
+      units::samples),
+    0);
+}
+
+// With return-to-cue on, a pause request moves the playhead to the cue point
+TEST_F (OperationsTest, TransportPauseReturnsToTheCuePointWhenTheSettingIsOn)
+{
+  return_to_cue_on_pause_ = true;
+  transport_->move_playhead (dsp::TimelineTick{ units::ticks (1920.0) }, true);
+  transport_->move_playhead (dsp::TimelineTick{ units::ticks (3840.0) }, false);
+
+  auto report = dispatch (OperationId{ "transport", "pause" });
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  // the playhead position is stored in samples, so it carries a sub-tick
+  // error
+  EXPECT_NEAR (transport_->playhead ()->ticks (), 1920.0, 0.5);
+}
+
+TEST_F (OperationsTest, TransportPlayRequestsRollWithoutCommands)
+{
+  auto report = dispatch (OperationId{ "transport", "play" });
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (
+    transport_->getPlayState (), dsp::Transport::PlayState::RollRequested);
   EXPECT_TRUE (report.command_texts.empty ());
   EXPECT_EQ (undo_stack_->count (), 0);
   EXPECT_EQ (report.revision_after, report.revision_before);
 }
 
-TEST_F (OperationsTest, TransportSetPlayStateRefusesUnknownState)
+// With return-to-cue off, a pause request leaves the playhead where it is
+TEST_F (OperationsTest, TransportPauseRequestsPauseAndKeepsThePlayhead)
 {
-  auto report = dispatch (
-    OperationId{
-      "transport", "set_play_state"
-  },
-    { { "state", "Faster" } });
+  transport_->move_playhead (dsp::TimelineTick{ units::ticks (1920.0) }, true);
 
-  ASSERT_TRUE (report.refused ());
+  auto report = dispatch (OperationId{ "transport", "pause" });
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (
+    transport_->getPlayState (), dsp::Transport::PlayState::PauseRequested);
+  // the playhead position is stored in samples, so it carries a sub-tick
+  // error
+  EXPECT_NEAR (transport_->playhead ()->ticks (), 1920.0, 0.5);
+  EXPECT_TRUE (report.command_texts.empty ());
+  EXPECT_EQ (undo_stack_->count (), 0);
+  EXPECT_EQ (report.revision_after, report.revision_before);
+}
+
+TEST_F (OperationsTest, TransportPlayAndPauseRefuseInASessionWithoutATransport)
+{
+  use_environment_without_transport ();
+
+  for (
+    const OperationId id : {
+      OperationId{ "transport", "play"  },
+      OperationId{ "transport", "pause" }
+  })
+    {
+      auto report = dispatch (id);
+
+      ASSERT_TRUE (report.refused ());
+      EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+      EXPECT_EQ (report.message, "this session has no transport");
+    }
 }
 
 // ============================================================================
@@ -2099,10 +2184,8 @@ TEST_F (OperationsTest, QueryAndControlIgnoreExpectedRevision)
   EXPECT_TRUE (report.applied ());
 
   report = dispatch (
-    OperationId{
-      "transport", "set_play_state"
-  },
-    { { "state", "Rolling" } }, DispatchOptions{ .expected_revision = 99 });
+    OperationId{ "transport", "play" }, nlohmann::json::object (),
+    DispatchOptions{ .expected_revision = 99 });
   EXPECT_TRUE (report.applied ());
 }
 
@@ -2157,10 +2240,8 @@ TEST_F (OperationsTest, QueryAndControlNeedNoExpectedRevision)
   EXPECT_TRUE (report.applied ());
 
   report = operation_registry_.dispatch (
-    OperationId{
-      "transport", "set_play_state"
-  },
-    { { "state", "Rolling" } }, *environment_);
+    OperationId{ "transport", "play" }, nlohmann::json::object (),
+    *environment_);
   EXPECT_TRUE (report.applied ());
 }
 
@@ -2350,7 +2431,7 @@ TEST_F (OperationsTest, ToolsOfOperationsThatRequireARevisionListIt)
 
   // an operation that leaves the history alone keeps the rule of its kind
   EXPECT_FALSE (
-    operation_registry_.find ({ "transport", "set_play_state" })
+    operation_registry_.find ({ "transport", "play" })
       ->requires_expected_revision ());
 }
 

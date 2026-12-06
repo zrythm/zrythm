@@ -611,13 +611,10 @@ TEST_F (ScriptingTest, ReportsAreThePlainOperationReports)
   install_registry_bridge (engine, operation_registry_, *dispatcher_);
 
   // the report a script receives equals the report the dispatcher builds
-  const auto script_report = engine.evaluate (QStringLiteral (
-    R"js(JSON.stringify (zrythm.transport.set_play_state ({ state: "Rolling" })))js"));
+  const auto script_report = engine.evaluate (
+    QStringLiteral (R"js(JSON.stringify (zrythm.transport.pause ()))js"));
   const auto report = dispatcher_->dispatch (
-    operations::OperationId{
-      "transport", "set_play_state"
-  },
-    nlohmann::json{ { "state", "Rolling" } });
+    operations::OperationId{ "transport", "pause" }, nlohmann::json::object ());
   EXPECT_EQ (
     nlohmann::json::parse (
       utils::Utf8String::from_qstring (script_report.toString ()).str ()),

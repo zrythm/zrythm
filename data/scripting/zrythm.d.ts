@@ -157,12 +157,6 @@ interface ZrythmTrackListArgs {
   cursor?: string;
 }
 
-/** The arguments of `transport.set_play_state`. */
-interface ZrythmTransportSetPlayStateArgs {
-  /** Requested play state */
-  state: "RollRequested" | "Rolling" | "PauseRequested" | "Paused";
-}
-
 /** The arguments of `transport.set_playhead_position`. */
 interface ZrythmTransportSetPlayheadPositionArgs {
   /** Target position in ticks; 960 ticks per quarter note */
@@ -366,8 +360,10 @@ declare const zrythm: {
   };
 
   transport: {
-    /** Set the transport play state (rolling, pause requested, ...). Kind: control. */
-    set_play_state (args: ZrythmTransportSetPlayStateArgs): ZrythmOperationReport;
+    /** Start playback. Kind: control. */
+    play (): ZrythmOperationReport;
+    /** Pause playback. Kind: control. */
+    pause (): ZrythmOperationReport;
     /** Move the playhead to a position in ticks. Kind: control. */
     set_playhead_position (args: ZrythmTransportSetPlayheadPositionArgs): ZrythmOperationReport;
   };

@@ -51,7 +51,7 @@ touches.
 |---|---|---|---|
 | Query | Nothing; returns data | None | `track.list` |
 | Edit | The project document | Pushes commands | `track.set_name` |
-| Control | Runtime state: engine, transport, application | Pushes no command | `transport.set_play_state`, `history.undo` |
+| Control | Runtime state: engine, transport, application | Pushes no command | `transport.play`, `history.undo` |
 
 ## Declaring an Operation
 

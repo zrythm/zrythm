@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <vector>
 
 #include "dsp/tick_types.h"
@@ -16,24 +17,46 @@ namespace zrythm::operations
 {
 
 /**
- * Sets the transport play state. Control; takes the requested state.
+ * Starts playback through Transport::requestRoll: with the count-in of
+ * the settings, and from the start of the recording preroll while
+ * recording is armed. Control; pushes no command.
  */
 inline const auto &
-transport_set_play_state_operation ()
+transport_play_operation ()
 {
   static const auto operation = TypedOperation (
-    OperationKind::Control, { "transport", "set_play_state" },
-    "Set the transport play state (rolling, pause requested, ...)",
-    std::array<ParamSpec, 1>{ { { "state", "Requested play state" } } },
-    [] (OperationContext &ctx, EnumParam<dsp::Transport::PlayState> state)
-      -> OperationReport {
+    OperationKind::Control, { "transport", "play" }, "Start playback",
+    std::array<ParamSpec, 0>{}, [] (OperationContext &ctx) -> OperationReport {
       auto * transport = ctx.environment ().transport ();
       if (transport == nullptr)
         {
           return ctx.refused (
             utils::RefusalKind::Unavailable, "this session has no transport");
         }
-      transport->setPlayState (state.value ());
+      transport->requestRoll ();
+      return ctx.applied ();
+    });
+  return operation;
+}
+
+/**
+ * Pauses playback through Transport::requestPause: the playhead moves
+ * back to the cue point when the return-to-cue setting is on. Control;
+ * pushes no command.
+ */
+inline const auto &
+transport_pause_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Control, { "transport", "pause" }, "Pause playback",
+    std::array<ParamSpec, 0>{}, [] (OperationContext &ctx) -> OperationReport {
+      auto * transport = ctx.environment ().transport ();
+      if (transport == nullptr)
+        {
+          return ctx.refused (
+            utils::RefusalKind::Unavailable, "this session has no transport");
+        }
+      transport->requestPause ();
       return ctx.applied ();
     });
   return operation;

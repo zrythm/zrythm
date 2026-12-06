@@ -400,26 +400,18 @@
       "summary": "List the project's tracks"
     },
     {
-      "id": "transport.set_play_state",
+      "id": "transport.play",
       "kind": "control",
-      "parameters": [
-        {
-          "name": "state",
-          "required": true,
-          "schema": {
-            "description": "Requested play state",
-            "enum": [
-              "RollRequested",
-              "Rolling",
-              "PauseRequested",
-              "Paused"
-            ],
-            "type": "string"
-          }
-        }
-      ],
+      "parameters": [],
       "requires_expected_revision": false,
-      "summary": "Set the transport play state (rolling, pause requested, ...)"
+      "summary": "Start playback"
+    },
+    {
+      "id": "transport.pause",
+      "kind": "control",
+      "parameters": [],
+      "requires_expected_revision": false,
+      "summary": "Pause playback"
     },
     {
       "id": "transport.set_playhead_position",
