@@ -134,7 +134,9 @@ Some work is asynchronous: it ends after the call that started it
 returned its report. `project.save` starts a save and returns at once,
 and the save takes a while. The report of the call carries the
 asynchronous work as a job. The caller reads the job later to learn
-the outcome.
+the outcome. A script can also wait for the work: the
+[scripting frontend document](scripting_frontend.md#waiting-for-a-job)
+describes how.
 
 ```mermaid
 sequenceDiagram

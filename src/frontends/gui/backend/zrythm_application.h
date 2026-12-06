@@ -259,20 +259,32 @@ private:
   void startupTimeLimitReached ();
 
   /**
-   * @brief Quits when no project work is in progress.
+   * @brief Quits when no work is in progress.
    *
-   * The application leaves the event loop at once when no project
-   * creation, project load or save is in progress, and otherwise when
-   * the last one in progress ends. A quit that waits longer than the
-   * quit wait limit ends the application anyway, with a warning.
-   * Later requests do nothing.
+   * The application leaves the event loop at once when neither project
+   * work nor a script run is in progress, and otherwise when the last
+   * one in progress ends. A quit that waits longer than the quit wait
+   * limit ends the application anyway, with a warning and with
+   * EXIT_FAILURE. Later requests do nothing.
    *
    * The exit status is EXIT_FAILURE when loading or creating a project
-   * failed since startup, startup did not end within its time limit, or
-   * the script requested with --script did not run to its end;
+   * failed since startup, startup did not end within its time limit,
+   * the script requested with --script did not run to its end, or work
+   * is still in progress when a quit reaches the quit wait limit;
    * EXIT_SUCCESS otherwise.
    */
   void request_quit ();
+
+  /**
+   * @brief Lets the requested quit go on when no work is in progress.
+   *
+   * Work in progress is a script run of the script runner, or a
+   * project creation, load or save. The call returns while the runner
+   * runs: its runningChanged() makes the call again. Otherwise
+   * finish_quit() runs when no project work is in progress, which is
+   * at once when none is.
+   */
+  void quit_when_work_ends ();
 
   /** Leaves the event loop with the exit status. The first call ends
    * the application; later calls do nothing. */

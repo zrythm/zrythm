@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include <tuple>
 #include <utility>
 
 #include "frontends/gui/backend/notification_center.h"
@@ -77,6 +76,12 @@ ScriptRunner::hasLastScript () const
   return !last_script_.isEmpty ();
 }
 
+bool
+ScriptRunner::running () const
+{
+  return running_;
+}
+
 void
 ScriptRunner::runFile (
   zrythm::operations::OperationDispatcher * dispatcher,
@@ -94,15 +99,62 @@ ScriptRunner::runFile (
       z_warning ("A script needs the URL of a local file; nothing was run");
       return;
     }
-  std::ignore = runFile (*dispatcher, local_file.to_path ());
+  runFile (*dispatcher, local_file.to_path ());
 }
 
-frontends::scripting::ScriptRunResult
+void
 ScriptRunner::runFile (
   const zrythm::operations::OperationDispatcher &dispatcher,
-  const std::filesystem::path                   &file)
+  const std::filesystem::path                   &file,
+  frontends::scripting::ScriptRunCallback        on_ended)
 {
-  const auto result = service_.run_file (dispatcher, file);
+  if (running_)
+    {
+      if (center_ != nullptr)
+        {
+          center_->post (
+            Notification::Warning, ScriptRunner::tr ("Script Already Running"),
+            tr ("A script is running already; '%1' was not run")
+              .arg (utils::Utf8String::from_path (file).to_qstring ()));
+        }
+      return;
+    }
+
+  // The runner is busy from here: a handler of lastScriptChanged may
+  // ask for another run
+  running_ = true;
+  Q_EMIT runningChanged ();
+  last_script_ =
+    QUrl::fromLocalFile (utils::Utf8String::from_path (file).to_qstring ());
+  Q_EMIT lastScriptChanged ();
+  service_.run_file (
+    dispatcher, file,
+    [guard = QPointer<ScriptRunner> (this), file,
+     on_ended = std::move (on_ended)] (
+      const frontends::scripting::ScriptRunResult &result) {
+      // The runner may be gone when the run ends
+      if (guard != nullptr)
+        {
+          guard->post_outcome (result, file);
+        }
+      if (on_ended)
+        {
+          on_ended (result);
+        }
+      // Last: a handler of runningChanged sees what the callbacks did
+      if (guard != nullptr)
+        {
+          guard->running_ = false;
+          Q_EMIT guard->runningChanged ();
+        }
+    });
+}
+
+void
+ScriptRunner::post_outcome (
+  const frontends::scripting::ScriptRunResult &result,
+  const std::filesystem::path                 &file) const
+{
   if (center_ != nullptr)
     {
       center_->post (
@@ -110,13 +162,6 @@ ScriptRunner::runFile (
         utils::Utf8String::from_utf8_encoded_string (result.describe (file))
           .to_qstring ());
     }
-
-  // the run ends before the signal: a handler of the signal may start
-  // the next run
-  last_script_ =
-    QUrl::fromLocalFile (utils::Utf8String::from_path (file).to_qstring ());
-  Q_EMIT lastScriptChanged ();
-  return result;
 }
 
 } // namespace zrythm::frontends::gui

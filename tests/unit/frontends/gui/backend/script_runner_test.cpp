@@ -20,12 +20,15 @@
 #include "utils/qt.h"
 #include "utils/utf8_string.h"
 
+#include <QPromise>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTest>
 #include <QUrl>
 
 #include "helpers/project_fixture.h"
 
+#include "operations/job.h"
 #include <gtest/gtest.h>
 
 namespace zrythm::frontends::gui
@@ -94,6 +97,12 @@ protected:
       utils::Utf8String::from_qstring (posted_at (row)->detail ()).view ());
   }
 
+  /** Waits until @p posted holds @p count notifications or more. */
+  static bool wait_for_posts (const QSignalSpy &posted, qsizetype count)
+  {
+    return QTest::qWaitFor ([&] { return posted.size () >= count; });
+  }
+
   std::unique_ptr<QTemporaryDir>                       script_dir_;
   utils::QObjectUniquePtr<NotificationCenter>          center_;
   std::unique_ptr<frontends::scripting::ScriptService> service_;
@@ -110,8 +119,10 @@ TEST_F (ScriptRunnerTest, RunFileShowsTheOutcomeAndRemembersTheScript)
 {
   QSignalSpy posted (center_.get (), &NotificationCenter::notificationPosted);
   QSignalSpy remembered (runner_.get (), &ScriptRunner::lastScriptChanged);
+  QSignalSpy busy (runner_.get (), &ScriptRunner::runningChanged);
   EXPECT_TRUE (runner_->lastScript ().isEmpty ());
   EXPECT_FALSE (runner_->hasLastScript ());
+  EXPECT_FALSE (runner_->running ());
   EXPECT_TRUE (remembered.empty ());
 
   // a script that calls an operation of the session
@@ -121,6 +132,14 @@ TEST_F (ScriptRunnerTest, RunFileShowsTheOutcomeAndRemembersTheScript)
   EXPECT_EQ (runner_->lastScript (), notify_url);
   EXPECT_TRUE (runner_->hasLastScript ());
   EXPECT_EQ (remembered.size (), 1);
+  // The run ended inside the call. The event loop reports it: the
+  // runner stays busy until then
+  EXPECT_TRUE (runner_->running ());
+  EXPECT_EQ (busy.size (), 1);
+  EXPECT_EQ (posted.size (), 1);
+  ASSERT_TRUE (wait_for_posts (posted, 2));
+  EXPECT_FALSE (runner_->running ());
+  EXPECT_EQ (busy.size (), 2);
   // the message of the script reached the center through the session,
   // and the newest notification reports the run
   ASSERT_EQ (posted.size (), 2);
@@ -136,6 +155,7 @@ TEST_F (ScriptRunnerTest, RunFileShowsTheOutcomeAndRemembersTheScript)
   runner_->runFile (session_->operationDispatcher (), throws_url);
   EXPECT_EQ (runner_->lastScript (), throws_url);
   EXPECT_EQ (remembered.size (), 2);
+  ASSERT_TRUE (wait_for_posts (posted, 3));
   ASSERT_EQ (posted.size (), 3);
   EXPECT_EQ (posted_at (0)->severity (), Notification::Error);
   EXPECT_EQ (posted_title (0), "Script Failed");
@@ -149,38 +169,65 @@ TEST_F (ScriptRunnerTest, RunFileShowsTheOutcomeAndRemembersTheScript)
   runner_->runFile (session_->operationDispatcher (), missing_url);
   EXPECT_EQ (runner_->lastScript (), missing_url);
   EXPECT_EQ (remembered.size (), 3);
+  ASSERT_TRUE (wait_for_posts (posted, 4));
   ASSERT_EQ (posted.size (), 4);
   EXPECT_EQ (posted_at (0)->severity (), Notification::Error);
   EXPECT_EQ (posted_title (0), "Script File Not Read");
   EXPECT_NE (posted_detail (0).find ("missing.js"), std::string::npos);
 }
 
-// A run of a path returns how the script ended, and the script becomes
-// the last script
-TEST_F (ScriptRunnerTest, RunFileOfAPathReturnsTheOutcome)
+// A run reports how the script ended to the callback it was given. The
+// callback runs from the event loop, after the notification was posted
+// and before the runner is free again, and the script becomes the last
+// script
+TEST_F (ScriptRunnerTest, RunFileReportsTheOutcomeToItsCallback)
 {
   auto      &dispatcher = *session_->operationDispatcher ();
-  const auto url_of = [] (const std::filesystem::path &file) {
-    return QUrl::fromLocalFile (
-      utils::Utf8String::from_path (file).to_qstring ());
-  };
+  QSignalSpy posted (center_.get (), &NotificationCenter::notificationPosted);
+
+  int                                   callbacks = 0;
+  frontends::scripting::ScriptRunResult reported;
+  qsizetype                             posts_when_reported = -1;
+  bool                                  busy_when_reported = false;
+  const auto                            on_ended =
+    [&] (const frontends::scripting::ScriptRunResult &result) {
+      ++callbacks;
+      reported = result;
+      posts_when_reported = posted.size ();
+      busy_when_reported = runner_->running ();
+    };
 
   const auto notify_file = script_file (
     "notify.js", "zrythm.app.notify ({ message: \"from the script\" });");
-  const auto completed = runner_->runFile (dispatcher, notify_file);
-  EXPECT_EQ (completed.outcome, frontends::scripting::ScriptOutcome::Completed);
-  EXPECT_EQ (runner_->lastScript (), url_of (notify_file));
+  runner_->runFile (dispatcher, notify_file, on_ended);
+  // The callback never runs inside the call that started the run
+  EXPECT_EQ (callbacks, 0);
+  ASSERT_TRUE (QTest::qWaitFor ([&] { return callbacks == 1; }));
+  EXPECT_EQ (reported.outcome, frontends::scripting::ScriptOutcome::Completed);
+  // The message of the script and the outcome of the run were posted
+  EXPECT_EQ (posts_when_reported, 2);
+  EXPECT_TRUE (busy_when_reported);
+  EXPECT_FALSE (runner_->running ());
+  EXPECT_EQ (
+    runner_->lastScript (),
+    QUrl::fromLocalFile (
+      utils::Utf8String::from_path (notify_file).to_qstring ()));
 
-  const auto failed = runner_->runFile (
-    dispatcher, script_file ("throws.js", "throw new Error (\"boom\");"));
-  EXPECT_EQ (failed.outcome, frontends::scripting::ScriptOutcome::Failed);
-  EXPECT_EQ (failed.line, 1);
+  runner_->runFile (
+    dispatcher, script_file ("throws.js", "throw new Error (\"boom\");"),
+    on_ended);
+  ASSERT_TRUE (QTest::qWaitFor ([&] { return callbacks == 2; }));
+  EXPECT_EQ (reported.outcome, frontends::scripting::ScriptOutcome::Failed);
+  EXPECT_EQ (reported.line, 1);
 
-  const auto not_read = runner_->runFile (
+  runner_->runFile (
     dispatcher,
     utils::Utf8String::from_qstring (script_dir_->path ()).to_path ()
-      / "missing.js");
-  EXPECT_EQ (not_read.outcome, frontends::scripting::ScriptOutcome::NotRead);
+      / "missing.js",
+    on_ended);
+  ASSERT_TRUE (QTest::qWaitFor ([&] { return callbacks == 3; }));
+  EXPECT_EQ (reported.outcome, frontends::scripting::ScriptOutcome::NotRead);
+  EXPECT_EQ (posts_when_reported, 4);
 }
 
 // A script that does not end is stopped at the timeout of the service,
@@ -194,10 +241,69 @@ TEST_F (ScriptRunnerTest, AScriptThatDoesNotEndIsStoppedAndReported)
     session_->operationDispatcher (),
     write_script ("endless.js", "while (true) {}"));
 
+  // The watchdog stops the script inside the call that started the run;
+  // the event loop reports it
+  EXPECT_TRUE (runner_->running ());
+  ASSERT_TRUE (wait_for_posts (posted, 1));
   ASSERT_EQ (posted.size (), 1);
+  EXPECT_FALSE (runner_->running ());
   EXPECT_EQ (posted_at (0)->severity (), Notification::Warning);
   EXPECT_EQ (posted_title (0), "Script Stopped");
   EXPECT_NE (posted_detail (0).find ("stopped"), std::string::npos);
+}
+
+// A run that waits for a job keeps the runner busy: a second run in
+// that time is refused with a warning, and the runner runs scripts
+// again when the first run ended
+TEST_F (ScriptRunnerTest, ASecondRunWhileOneWaitsIsRefused)
+{
+  auto      &dispatcher = *session_->operationDispatcher ();
+  QSignalSpy posted (center_.get (), &NotificationCenter::notificationPosted);
+  QSignalSpy busy (runner_.get (), &ScriptRunner::runningChanged);
+
+  // a job of the session whose end the test decides
+  QPromise<QString> promise;
+  promise.start ();
+  const auto job = dispatcher.environment ().jobs ().start (
+    operations::OperationId{ "project", "save" }, operations::OperationReport{},
+    promise.future ());
+  const auto waiting_file = script_file (
+    "wait.js",
+    std::string ("const report = yield zrythm.job.get ({ id: \"") + job.id
+      + "\" });");
+  const auto url_of_waiting_file = QUrl::fromLocalFile (
+    utils::Utf8String::from_path (waiting_file).to_qstring ());
+
+  runner_->runFile (dispatcher, waiting_file);
+  EXPECT_TRUE (runner_->running ());
+  EXPECT_EQ (busy.size (), 1);
+  EXPECT_EQ (posted.size (), 0);
+
+  // The second run is refused with a warning: nothing runs, and the
+  // last script stays
+  const auto throws_file =
+    script_file ("throws.js", "throw new Error (\"boom\");");
+  runner_->runFile (dispatcher, throws_file);
+  EXPECT_TRUE (runner_->running ());
+  EXPECT_EQ (busy.size (), 1);
+  ASSERT_EQ (posted.size (), 1);
+  EXPECT_EQ (posted_at (0)->severity (), Notification::Warning);
+  EXPECT_EQ (posted_title (0), "Script Already Running");
+  EXPECT_NE (posted_detail (0).find ("throws.js"), std::string::npos);
+  EXPECT_EQ (runner_->lastScript (), url_of_waiting_file);
+
+  // The end of the job ends the first run
+  promise.addResult (QStringLiteral ("done"));
+  promise.finish ();
+  ASSERT_TRUE (wait_for_posts (posted, 2));
+  EXPECT_FALSE (runner_->running ());
+  EXPECT_EQ (busy.size (), 2);
+  EXPECT_EQ (posted_title (0), "Script Finished");
+
+  // A run after that runs as before
+  runner_->runFile (dispatcher, throws_file);
+  ASSERT_TRUE (wait_for_posts (posted, 3));
+  EXPECT_EQ (posted_title (0), "Script Failed");
 }
 
 // A run without a dispatcher or without a local file runs nothing and

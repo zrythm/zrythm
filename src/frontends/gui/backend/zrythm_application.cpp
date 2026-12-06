@@ -70,8 +70,10 @@ namespace
 constexpr auto kQuitRequestDelay = std::chrono::milliseconds{ 250 };
 
 /**
- * @brief Longest time a quit waits for the project work in progress.
- * A quit that waits longer ends the application anyway.
+ * @brief Longest time a quit waits for the work in progress.
+ *
+ * Work in progress is a project creation, a project load or a save, or
+ * a script run. A quit that waits longer ends the application anyway.
  */
 constexpr auto kQuitWaitLimit = std::chrono::seconds{ 30 };
 
@@ -135,7 +137,8 @@ public:
 
   /**
    * EXIT_FAILURE when a project load or creation failed, startup timed
-   * out, or the script requested with --script did not run to its end.
+   * out, the script requested with --script did not run to its end, or
+   * work is still in progress when a quit reaches the quit wait limit.
    */
   int exit_status_{};
 
@@ -162,7 +165,7 @@ public:
 
   /**
    * Counts from the request of a quit to the end of its wait for the
-   * project work in progress. Null until a quit is requested.
+   * work in progress. Null until a quit is requested.
    */
   std::unique_ptr<QTimer> quit_wait_timer_;
 };
@@ -272,6 +275,14 @@ ZrythmApplication::initialize ()
   QObject::connect (
     impl_->project_manager_.get (), &ProjectManager::projectLoadingFailed, this,
     [this] (const QString &) { impl_->exit_status_ = EXIT_FAILURE; });
+  // A quit that waits for a script run goes on when the run ended
+  QObject::connect (
+    impl_->script_runner_.get (), &ScriptRunner::runningChanged, this, [this] {
+      if (impl_->quit_requested_ && !impl_->script_runner_->running ())
+        {
+          quit_when_work_ends ();
+        }
+    });
   QObject::connect (
     this, &QCoreApplication::aboutToQuit, this,
     &ZrythmApplication::onAboutToQuit);
@@ -414,11 +425,24 @@ ZrythmApplication::request_quit ()
   QObject::connect (
     impl_->quit_wait_timer_.get (), &QTimer::timeout, this, [this] {
       z_warning (
-        "Project work did not end within {} seconds; quitting anyway",
+        "The work in progress did not end within {} seconds; quitting "
+        "anyway",
         kQuitWaitLimit.count ());
+      impl_->exit_status_ = EXIT_FAILURE;
       finish_quit ();
     });
   impl_->quit_wait_timer_->start (kQuitWaitLimit);
+  quit_when_work_ends ();
+}
+
+void
+ZrythmApplication::quit_when_work_ends ()
+{
+  // runningChanged() makes this call again when the run ended
+  if (impl_->script_runner_->running ())
+    {
+      return;
+    }
   impl_->project_manager_->call_when_project_work_ends (this, [this] {
     finish_quit ();
   });
@@ -621,12 +645,20 @@ ZrythmApplication::run_requested_script (
   ProjectSession              &session,
   const std::filesystem::path &script_file)
 {
-  const auto result = impl_->script_runner_->runFile (
-    *session.operationDispatcher (), script_file);
-  if (result.outcome != frontends::scripting::ScriptOutcome::Completed)
-    {
-      impl_->exit_status_ = EXIT_FAILURE;
-    }
+  impl_->script_runner_->runFile (
+    *session.operationDispatcher (), script_file,
+    [guard = QPointer (this)] (
+      const frontends::scripting::ScriptRunResult &result) {
+      // The application may be gone when the run ends
+      if (guard == nullptr)
+        {
+          return;
+        }
+      if (result.outcome != frontends::scripting::ScriptOutcome::Completed)
+        {
+          guard->impl_->exit_status_ = EXIT_FAILURE;
+        }
+    });
 }
 
 void

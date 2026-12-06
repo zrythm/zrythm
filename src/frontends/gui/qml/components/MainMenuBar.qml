@@ -223,13 +223,14 @@ MenuBar {
     title: qsTr("&Tools")
 
     Action {
+      enabled: !(GlobalState.application?.scriptRunner?.running ?? false)
       text: qsTr("Run Script…")
 
       onTriggered: root.scriptFileDialog.open()
     }
 
     Action {
-      enabled: GlobalState.application?.scriptRunner?.hasLastScript ?? false
+      enabled: (GlobalState.application?.scriptRunner?.hasLastScript ?? false) && !(GlobalState.application?.scriptRunner?.running ?? false)
       text: qsTr("Run Last Script")
 
       onTriggered: {

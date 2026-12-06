@@ -50,8 +50,9 @@ namespace zrythm::frontends::headless
  * The exit status is EXIT_FAILURE when the requested project fails to
  * load or to be created, when a save of the project fails, when
  * startup does not end within command_line::kStartupTimeLimit (the
- * limit applies to every run), or when the script did not run to its
- * end.
+ * limit applies to every run), when the script did not run to its end,
+ * or when work is still in progress when a quit reaches the quit wait
+ * limit.
  *
  * The host needs the QCoreApplication of the process: create the host
  * after the application object and destroy it before that object.
@@ -158,15 +159,26 @@ private:
   void startup_time_limit_reached ();
 
   /**
-   * @brief Quits when no project work is in progress.
+   * @brief Quits when no work is in progress.
    *
-   * The host leaves the event loop at once when no project creation,
-   * project load or save is in progress, and otherwise when the last
-   * one in progress ends. A quit that waits longer than the quit wait
-   * limit ends the run anyway, with a warning. Later requests do
-   * nothing.
+   * The host leaves the event loop at once when neither project work
+   * nor a script run is in progress, and otherwise when the last one
+   * in progress ends. A quit that waits longer than the quit wait
+   * limit ends the run anyway, with a warning and with EXIT_FAILURE.
+   * Later requests do nothing.
    */
   void request_quit ();
+
+  /**
+   * @brief Lets the requested quit go on when no work is in progress.
+   *
+   * Work in progress is a script run whose outcome did not reach the
+   * host, or a project creation, load or save. The call returns while
+   * the script service is busy: the callback of the run makes the call
+   * again. Otherwise finish_quit() runs when no project work is in
+   * progress, which is at once when none is.
+   */
+  void quit_when_work_ends ();
 
   /**
    * @brief Leaves the event loop with the exit status.

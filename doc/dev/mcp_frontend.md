@@ -70,8 +70,8 @@ or failed operation gives an error result, and the client reads
 no parameters, and it needs the `full` grant. The application starts
 the quit 250 ms after it applies the operation, which gives the
 endpoint time to send the reply of the call. The quit waits for a
-project creation, a project load or a save that is in progress, up to
-30 s.
+project creation, a project load, a save or a script run that is in
+progress, up to 30 s.
 
 `project_save` starts a save of the project to its directory. It is a
 Control operation with no parameters, and it needs the `control`

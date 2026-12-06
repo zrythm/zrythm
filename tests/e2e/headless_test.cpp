@@ -297,6 +297,40 @@ TEST_F (HeadlessTest, ScriptThatThrowsEndsTheRunWithFailure)
     << result.describe ();
 }
 
+// A script that does not end is stopped at the timeout of the script
+// service, and the run ends with a failure. The quit after startup and
+// that timeout are both 5 seconds, so the quit is requested around the
+// moment the script is stopped. The quit waits for the outcome of the
+// script in either order
+TEST_F (HeadlessTest, ScriptThatDoesNotEndIsStoppedAndExitsWithFailure)
+{
+  const auto parent_dir = launcher_.make_directory (QStringLiteral ("projects"));
+  const auto script = launcher_.write_file (
+    QStringLiteral ("endless.js"), QStringLiteral ("while (true) {}"));
+
+  const auto result = launcher_.run (
+    {
+      QStringLiteral ("--quit-after-startup"),
+      QStringLiteral ("--new-project"),
+      parent_dir,
+      QStringLiteral ("--script"),
+      script,
+    },
+    kQuitAfterStartup);
+
+  expect_exit_code (result, EXIT_FAILURE);
+  // The outcome of the script reached the host before the quit went on
+  EXPECT_EQ (
+    count_lines_holding (result.standard_output, QStringLiteral ("was stopped")),
+    1)
+    << result.describe ();
+  EXPECT_EQ (
+    count_lines_holding (
+      result.standard_output, QStringLiteral ("Quitting with exit status 1")),
+    1)
+    << result.describe ();
+}
+
 // A script that asks for another project ends the open one and opens
 // the other; the run ends with success once the other project is open
 TEST_F (HeadlessTest, ScriptLoadsAnotherProject)
@@ -402,6 +436,84 @@ zrythm.app.log ({ message: "first track: " + tracks.result.items[0].name });
     count_lines_holding (
       reopened.standard_output,
       QStringLiteral ("[app.log] first track: Saved By Script")),
+    1)
+    << reopened.describe ();
+}
+
+// A script waits for a save with yield and reads the outcome of the
+// save; a later run on the saved project sees the edit
+TEST_F (HeadlessTest, ScriptWaitsForASaveAndReadsItsOutcome)
+{
+  const auto parent_dir = launcher_.make_directory (QStringLiteral ("projects"));
+  const auto edit_save_and_wait = launcher_.write_file (
+    QStringLiteral ("edit_save_and_wait.js"), QStringLiteral (R"js(
+const tracks = zrythm.track.list ();
+const renamed = zrythm.track.set_name (
+  { track: tracks.result.items[0].uuid, new_name: "Saved With Yield" },
+  tracks.revision_after);
+if (renamed.status !== "applied")
+  throw new Error ("the edit was refused: " + renamed.message);
+const saving = zrythm.project.save ();
+if (saving.status !== "applied")
+  throw new Error ("the save was refused: " + saving.message);
+zrythm.app.log ({
+  message: "save started: " + saving.status + ", job: " + saving.job.state });
+const saved = yield saving;
+zrythm.app.log ({
+  message: "save ended: " + saved.status + ", job: " + saved.job.state });
+if (saved.status !== "applied")
+  throw new Error ("the save failed: " + saved.message);
+)js"));
+  const auto list_first_track = launcher_.write_file (
+    QStringLiteral ("list_first_track.js"), QStringLiteral (R"js(
+const tracks = zrythm.track.list ();
+zrythm.app.log ({ message: "first track: " + tracks.result.items[0].name });
+)js"));
+  const auto project_dir = created_project_dir (parent_dir);
+
+  const auto saved = launcher_.run (
+    {
+      QStringLiteral ("--new-project"),
+      parent_dir,
+      QStringLiteral ("--script"),
+      edit_save_and_wait,
+    },
+    kQuitAfterStartup);
+
+  expect_exit_code (saved, EXIT_SUCCESS);
+  EXPECT_FALSE (has_error_lines (saved.standard_output)) << saved.describe ();
+  EXPECT_EQ (
+    count_lines_holding (
+      saved.standard_output,
+      QStringLiteral ("[app.log] save started: applied, job: running")),
+    1)
+    << saved.describe ();
+  EXPECT_EQ (
+    count_lines_holding (
+      saved.standard_output,
+      QStringLiteral ("[app.log] save ended: applied, job: succeeded")),
+    1)
+    << saved.describe ();
+  EXPECT_EQ (
+    count_lines_holding (
+      saved.standard_output, QStringLiteral ("ran to its end")),
+    1)
+    << saved.describe ();
+
+  const auto reopened = launcher_.run (
+    {
+      QStringLiteral ("--project"),
+      project_dir,
+      QStringLiteral ("--script"),
+      list_first_track,
+    },
+    kQuitAfterStartup);
+
+  expect_exit_code (reopened, EXIT_SUCCESS);
+  EXPECT_EQ (
+    count_lines_holding (
+      reopened.standard_output,
+      QStringLiteral ("[app.log] first track: Saved With Yield")),
     1)
     << reopened.describe ();
 }

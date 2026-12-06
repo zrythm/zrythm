@@ -19,7 +19,8 @@ library and on Qt Qml for the script engine. It has four parts.
 
 - **`ScriptService`** runs a script. One service serves the
   application. Each call names the session it runs against with the
-  operation dispatcher of that session.
+  operation dispatcher of that session, and receives the outcome of
+  the run through a callback.
 - **`ScriptWatchdog`** interrupts a script that does not end. It owns
   the one thread of the library.
 - **The registry bridge** gives a script its surface: the global
@@ -51,7 +52,9 @@ flowchart LR
 ```
 
 Each run gets a new `QJSEngine`. A script cannot see anything another
-script left behind, and the engine goes away when the run ends.
+script left behind, and the engine goes away when the run ends. A run
+takes place in steps on the thread that calls the service. Between two
+steps, the event loop of that thread runs.
 
 ## Entry Points
 
@@ -70,12 +73,20 @@ Two entry points run a script file, and both go through `ScriptRunner`:
 `ScriptRunner` in
 [`src/frontends/gui/backend/`](../../src/frontends/gui/backend/)
 runs the file and posts one notification per run: the script finished,
-failed, was stopped at the timeout, or could not be read. A run of
-`--script` is the last script too, so **Run Last Script** runs it
-again. The application owns one runner and one `ScriptService`.
+failed, was stopped, or could not be read. A run of `--script` is the
+last script too, so **Run Last Script** runs it again. The application
+owns one runner and one `ScriptService`.
+
+A run takes place in steps on the event loop, so the runner returns
+before the run ended. Its property `running` is true from the start of
+a run to its end, the two actions are disabled in that time, and a run
+that is asked for in that time is refused with a warning.
 
 With `--quit-after-startup`, the application exits with status 1 when
-the script failed, was stopped or could not be read.
+the script failed, was stopped or could not be read. A quit waits for
+a running script as it waits for project work, for 30 seconds at most.
+Work that is still in progress then makes the application exit with
+status 1.
 
 ## The Script Surface
 
@@ -93,9 +104,9 @@ The sandbox surface of a script is the registry.
   `message`, `refusal_kind`, `result`, `command_texts`,
   `affected_objects`, `revision_before`, `revision_after` and `job`.
   The report is the same object an MCP client receives. `job` is
-  present when the call started asynchronous work. A script cannot
-  wait for that work: a job ends on a turn of the event loop, which
-  runs after the script returned.
+  present when the call started asynchronous work or asked about a
+  job. A script waits for that work with `yield`, see
+  [Waiting for a Job](#waiting-for-a-job).
 - A refused or failed operation returns its report. Only a misuse of
   the bridge throws: an id not written as `group.function`,
   arguments that are not an object or hold something other than plain
@@ -104,6 +115,59 @@ The sandbox surface of a script is the registry.
 No model object reaches a script. The bridge is the only QObject the
 engine wraps. It has one method, scripts cannot reach it, and every
 value it returns comes out of `JSON.parse`.
+
+## Waiting for a Job
+
+A call that starts asynchronous work returns at once, with the job on
+its report. A script waits for the work with `yield`:
+
+    const saved = yield zrythm.project.save ();
+    if (saved.status !== "applied")
+      throw new Error ("the save failed: " + saved.message);
+
+- `yield` on a report that carries a job waits for the job while it
+  runs, and evaluates to the report of the call that started the job,
+  as it is after the job ended. The report is `applied` after the job
+  succeeded. After the job failed or was canceled, it is an error
+  report with the error as the message and without `result`, so a
+  script checks `status`.
+- `yield` on the report of a job that ended already evaluates at once.
+- `yield` on any other value evaluates at once to that value. A report
+  of a job the session does not know is such a value. An array of
+  reports is one too: nothing waits for it, so a script yields on one
+  report at a time.
+
+```mermaid
+sequenceDiagram
+    participant S as Script step
+    participant R as ScriptService
+    participant T as JobTracker
+
+    S->>T: project.save starts a job
+    S-->>R: yields the report with the job
+    Note over S,R: the step ended and the event loop runs
+    T->>R: jobChanged (id)
+    R->>S: next (the report of the job)
+```
+
+The service wraps the source in a generator function and runs it step
+by step. A step runs from the start or from a `yield` to the next
+`yield` or to the end of the script. A wait ends when the job tracker
+reports the end of the awaited job. The thread stays free while a
+script waits.
+
+The script is the body of a generator function. That has three
+consequences for script authors:
+
+- A `return` at the top level ends the script.
+- A `var` or a function declaration at the top level is local to the
+  run. The service reads nothing from the global object of the engine.
+- A `yield` inside a function of the script is a syntax error, as in
+  standard JavaScript. A function that waits is a generator function,
+  which the top level runs with `yield*`.
+
+The engine cannot throw into a suspended generator. The `finally`
+blocks of a script do not run when a run ends during a wait.
 
 ## Definition Files
 
@@ -118,6 +182,10 @@ script surface outside the application:
   for the arguments of each operation, the report, and `zrythm.call`.
   Scripts stay JavaScript. The declarations give an editor completion
   and checks while it writes a script.
+
+The declarations do not cover `yield`. Standard JavaScript allows a
+`yield` only inside a generator function, so an editor that checks a
+script reports a `yield` at the top level as an error.
 
 ```mermaid
 flowchart LR
@@ -166,8 +234,8 @@ sequenceDiagram
     participant W as Watchdog thread
     participant E as QJSEngine
 
-    T->>W: arm(engine)
-    T->>E: evaluate(script)
+    T->>W: arm(engine, limit)
+    T->>E: the step runs
     Note over T,E: the script loops
     W->>W: the deadline passes
     W->>E: setInterrupted(true)
@@ -179,9 +247,19 @@ sequenceDiagram
 
 The calling thread and the watchdog share one mutex, and the watchdog
 touches the engine only while it holds it. An interrupt cannot land
-after `evaluate()` returned, so the calling thread may destroy the
-engine at that point. The run reports the outcome `Interrupted`, and
-the calling thread continues: the event loop runs again.
+after the call returned, so the calling thread may destroy the engine
+at that point. The run reports the outcome `Interrupted`, and the
+calling thread continues: the event loop runs again.
+
+Each step runs under the watchdog on its own. The steps of one run
+share the timeout: a step may take what the run has left of it. A wait
+for a job takes none of the timeout.
+
+A run that waits for a job is stopped in two more cases. A wait that
+takes longer than the wait timeout (`set_wait_timeout()`, 30 seconds
+by default) stops the run. The end of the session of the run stops it
+too, because the dispatcher and the jobs of the run are gone then. Each
+case is the outcome `Interrupted`, and the message says which.
 
 The watchdog bounds time only. A script that allocates without end
 exhausts memory before the timeout.

@@ -10,25 +10,6 @@
 namespace zrythm::frontends::scripting
 {
 
-/**
- * The run that one evaluate() call started. Ends the run when it goes
- * out of scope.
- */
-class ScriptWatchdog::ArmedRun
-{
-public:
-  ArmedRun (ScriptWatchdog &watchdog, QJSEngine &engine) : watchdog_ (watchdog)
-  {
-    watchdog_.arm (engine);
-  }
-  ~ArmedRun () { watchdog_.disarm (); }
-  ArmedRun (const ArmedRun &) = delete;
-  ArmedRun &operator= (const ArmedRun &) = delete;
-
-private:
-  ScriptWatchdog &watchdog_;
-};
-
 ScriptWatchdog::ScriptWatchdog ()
     : thread_ ([this] (std::stop_token stop_token) { thread_main (stop_token); })
 {
@@ -42,25 +23,13 @@ ScriptWatchdog::~ScriptWatchdog ()
 }
 
 void
-ScriptWatchdog::set_timeout (std::chrono::milliseconds timeout)
-{
-  timeout_ = timeout;
-}
-
-std::chrono::milliseconds
-ScriptWatchdog::timeout () const
-{
-  return timeout_;
-}
-
-void
-ScriptWatchdog::arm (QJSEngine &engine)
+ScriptWatchdog::arm (QJSEngine &engine, std::chrono::milliseconds limit)
 {
   std::lock_guard lock (mutex_);
   // one run at a time
   assert (engine_ == nullptr);
   engine_ = &engine;
-  deadline_ = std::chrono::steady_clock::now () + timeout_;
+  deadline_ = std::chrono::steady_clock::now () + limit;
   fired_ = false;
   ++generation_;
   condition_.notify_all ();
@@ -89,19 +58,6 @@ ScriptWatchdog::fired ()
 {
   std::lock_guard lock (mutex_);
   return fired_;
-}
-
-ScriptEvaluation
-ScriptWatchdog::
-  evaluate (QJSEngine &engine, const QString &source, const QString &file_name)
-{
-  ScriptEvaluation evaluation;
-  // ends the run before the caller lets the engine go out of scope, also
-  // when the evaluation throws
-  const ArmedRun armed (*this, engine);
-  evaluation.result = engine.evaluate (source, file_name, 1, &evaluation.stack);
-  evaluation.interrupted = fired ();
-  return evaluation;
 }
 
 void

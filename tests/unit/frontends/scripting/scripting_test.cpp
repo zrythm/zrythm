@@ -4,9 +4,12 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -29,14 +32,19 @@
 #include "utils/object_registry.h"
 #include "utils/utf8_string.h"
 
+#include <QCoreApplication>
 #include <QJSEngine>
+#include <QObject>
+#include <QPromise>
 #include <QStringList>
 #include <QTest>
 #include <QTimer>
 
+#include "helpers/job_helpers.h"
 #include "helpers/scoped_qcoreapplication.h"
 
 #include "operations/builtin_operations.h"
+#include "operations/job.h"
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
@@ -47,18 +55,27 @@
 namespace zrythm::frontends::scripting
 {
 
-/** @p script with each "@id@" replaced by @p uuid. */
+/** @p script with each @p marker replaced by @p value. */
 std::string
-fill_track_id (std::string script, const std::string &uuid)
+replace_marker (
+  std::string      script,
+  std::string_view marker,
+  std::string_view value)
 {
-  constexpr std::string_view marker = "@id@";
   for (
     auto pos = script.find (marker); pos != std::string::npos;
     pos = script.find (marker))
     {
-      script.replace (pos, marker.size (), uuid);
+      script.replace (pos, marker.size (), value);
     }
   return script;
+}
+
+/** @p script with each "@id@" replaced by @p uuid. */
+std::string
+fill_track_id (std::string script, const std::string &uuid)
+{
+  return replace_marker (std::move (script), "@id@", uuid);
 }
 
 class ScriptingTest
@@ -154,16 +171,49 @@ protected:
     return track;
   }
 
+  /**
+   * Starts @p script against the session of the fixture and returns at
+   * once. The run goes on while the event loop runs.
+   */
+  void start (std::string_view script)
+  {
+    result_.reset ();
+    service_->run (
+      *dispatcher_, script, "test.js",
+      [this] (ScriptRunResult result) { result_ = result; });
+  }
+
+  /** Waits until the run that started ended and returns how it ended. */
+  ScriptRunResult wait_for_end ()
+  {
+    EXPECT_TRUE (QTest::qWaitFor ([this] { return result_.has_value (); }))
+      << "the run did not report its end";
+    return result_.value_or (
+      ScriptRunResult{
+        ScriptOutcome::Interrupted, "the run reported no result", 0 });
+  }
+
   /** Runs @p script against the session of the fixture. */
   ScriptRunResult run (std::string_view script)
   {
-    return service_->run (*dispatcher_, script, "test.js");
+    start (script);
+    return wait_for_end ();
   }
 
   /** Runs @p script with "@id@" replaced by @p uuid. */
   ScriptRunResult run_for (std::string_view script, const std::string &uuid)
   {
     return run (fill_track_id (std::string (script), uuid));
+  }
+
+  /** Runs the script file @p file against the session of the fixture. */
+  ScriptRunResult run_file (const std::filesystem::path &file)
+  {
+    result_.reset ();
+    service_->run_file (*dispatcher_, file, [this] (ScriptRunResult result) {
+      result_ = result;
+    });
+    return wait_for_end ();
   }
 
   /** The JSON that the script sent with zrythm.app.notify. */
@@ -179,6 +229,58 @@ protected:
       utils::Utf8String::from_qstring (
         type_safe::get (track.get_uuid ()).toString (QUuid::WithoutBraces))
         .view ());
+  }
+
+  /** The report an operation that started a job returns. */
+  static operations::OperationReport started_report ()
+  {
+    operations::OperationReport report;
+    report.status = operations::OperationStatus::Applied;
+    report.result = {
+      { "path", "/projects/saved" }
+    };
+    return report;
+  }
+
+  /**
+   * Starts a job of the fixture whose end the test decides with
+   * end_with_success (), end_with_failure () or end_with_cancel (), and
+   * returns the id of the job.
+   */
+  std::string start_job ()
+  {
+    auto promise = std::make_shared<QPromise<QString>> ();
+    promise->start ();
+    job_promises_.push_back (std::move (promise));
+    const auto job = environment_->jobs ().start (
+      operations::OperationId{ "project", "save" }, started_report (),
+      job_promises_.back ()->future ());
+    return job.id;
+  }
+
+  /** Ends the work of the job @p index started with the way work that
+   * succeeded ends. */
+  void end_with_success (std::size_t index = 0)
+  {
+    job_promises_.at (index)->addResult (QStringLiteral ("/projects/saved"));
+    job_promises_.at (index)->finish ();
+  }
+
+  /** Ends the work of the job @p index the way work that failed with
+   * @p error ends. */
+  void end_with_failure (const char * error, std::size_t index = 0)
+  {
+    job_promises_.at (index)->setException (
+      std::make_exception_ptr (std::runtime_error (error)));
+    job_promises_.at (index)->finish ();
+  }
+
+  /** Ends the work of the job @p index the way work that was canceled
+   * ends. */
+  void end_with_cancel (std::size_t index = 0)
+  {
+    job_promises_.at (index)->future ().cancel ();
+    job_promises_.at (index)->finish ();
   }
 
   /** The kinds of the journal entries, oldest first. */
@@ -219,6 +321,13 @@ protected:
 
   /** The messages the scripts sent with zrythm.app.notify. */
   std::vector<utils::Utf8String> messages_;
+
+  /** The result of the run that ended last, once it ended. */
+  std::optional<ScriptRunResult> result_;
+
+  /** The promises of the jobs that started; each holds its job open
+   * until the test ends it. */
+  std::vector<std::shared_ptr<QPromise<QString>>> job_promises_;
 
   /** Declared last: its watchdog thread ends before the state it ran against. */
   std::unique_ptr<ScriptService> service_;
@@ -337,6 +446,7 @@ TEST_F (ScriptingTest, NonTerminatingScriptIsInterruptedAndTheEventLoopRunsAfter
   const auto elapsed = std::chrono::steady_clock::now () - start;
   ASSERT_EQ (result.outcome, ScriptOutcome::Interrupted);
   EXPECT_NE (result.message.find ("200"), std::string::npos);
+  EXPECT_FALSE (service_->running ());
   // the interrupt ends the loop well before any outer limit would
   EXPECT_LT (elapsed, std::chrono::seconds{ 10 }) << "the script kept running";
 
@@ -357,35 +467,35 @@ TEST_F (ScriptingTest, WatchdogInterruptsEachRunThatReachesItsDeadline)
   QJSEngine      engine;
   ScriptWatchdog watchdog;
 
+  /** Evaluates @p source under the watchdog, which may interrupt the
+   * engine after @p limit. */
+  const auto evaluate =
+    [&] (std::chrono::milliseconds limit, const QString &source) {
+      return watchdog.run (engine, limit, [&] {
+        return engine.evaluate (source, QStringLiteral ("t.js"));
+      });
+    };
+
   // a run that ends before the deadline is not interrupted
-  watchdog.set_timeout (kOutOfReach);
-  const auto quick = watchdog.evaluate (
-    engine, QStringLiteral ("21 * 2"), QStringLiteral ("t.js"));
+  const auto quick = evaluate (kOutOfReach, QStringLiteral ("21 * 2"));
   EXPECT_EQ (quick.result.toInt (), 42);
   EXPECT_FALSE (quick.interrupted);
 
   // a run that reaches the deadline is interrupted, and the engine
   // accepts scripts again afterwards
-  watchdog.set_timeout (kShort);
-  const auto endless = watchdog.evaluate (
-    engine, QStringLiteral ("while (true) {}"), QStringLiteral ("t.js"));
+  const auto endless = evaluate (kShort, QStringLiteral ("while (true) {}"));
   EXPECT_TRUE (endless.interrupted);
 
   // the run armed at once is watched too
-  const auto next = watchdog.evaluate (
-    engine, QStringLiteral ("while (true) {}"), QStringLiteral ("t.js"));
+  const auto next = evaluate (kShort, QStringLiteral ("while (true) {}"));
   EXPECT_TRUE (next.interrupted);
 
   // a run armed right after a short one keeps its own deadline: it is
   // interrupted no earlier than its timeout after it started
-  watchdog.set_timeout (kOutOfReach);
-  const auto short_run = watchdog.evaluate (
-    engine, QStringLiteral ("1 + 1"), QStringLiteral ("t.js"));
+  const auto short_run = evaluate (kOutOfReach, QStringLiteral ("1 + 1"));
   EXPECT_FALSE (short_run.interrupted);
-  watchdog.set_timeout (kShort);
   const auto start = std::chrono::steady_clock::now ();
-  const auto later = watchdog.evaluate (
-    engine, QStringLiteral ("while (true) {}"), QStringLiteral ("t.js"));
+  const auto later = evaluate (kShort, QStringLiteral ("while (true) {}"));
   EXPECT_TRUE (later.interrupted);
   const auto elapsed = std::chrono::steady_clock::now () - start;
   EXPECT_GE (
@@ -571,6 +681,357 @@ TEST_F (ScriptingTest, MisusedArgumentsThrowAndAnUnknownOperationFails)
 }
 
 // ============================================================================
+// Waiting for a job
+// ============================================================================
+
+// yield on the report of a job waits for the end of the job; the yield
+// evaluates to the report of the call that started the job
+TEST_F (ScriptingTest, YieldOnAJobWaitsForItsEndAndGivesTheReportOfTheJob)
+{
+  const auto job_id = start_job ();
+  start (replace_marker (
+    R"js(
+    zrythm.app.notify ({ message: "before the yield" });
+    const report = yield zrythm.job.get ({ id: "@job@" });
+    zrythm.app.notify ({
+      message: JSON.stringify (
+        [ report.status, report.job.state, report.result.path ]) });
+  )js",
+    "@job@", job_id));
+
+  // The run waits: the event loop did not run since the job started
+  EXPECT_TRUE (service_->running ());
+  ASSERT_EQ (messages_.size (), 1);
+
+  end_with_success ();
+  const auto result = wait_for_end ();
+  EXPECT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  EXPECT_FALSE (service_->running ());
+  ASSERT_EQ (messages_.size (), 2);
+  EXPECT_EQ (
+    std::string (messages_.at (1).view ()),
+    R"(["applied","succeeded","/projects/saved"])");
+}
+
+// A yield of any other value gives that value at once, also a report
+// without a job and a report of a job the session does not know. The
+// run ends inside the call that started it, and its callback waits for
+// the event loop
+TEST_F (ScriptingTest, YieldOfAnyOtherValueGivesTheValueAtOnce)
+{
+  start (R"js(
+    const listed = yield zrythm.track.list ();
+    const number = yield 1;
+    const list = yield [1, 2];
+    const object = yield { done: false, value: 1 };
+    const unknown = yield {
+      status: "applied", job: { id: "no such job", state: "running" } };
+    const nothing = yield undefined;
+    zrythm.app.notify ({
+      message: JSON.stringify (
+        [ listed.status, number, list, object.done, unknown.job.id, nothing ]) });
+  )js");
+
+  // The run ended inside the call; the service is busy until its
+  // callback ran from the event loop
+  EXPECT_TRUE (service_->running ());
+  EXPECT_FALSE (result_.has_value ());
+  const auto result = wait_for_end ();
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  ASSERT_EQ (messages_.size (), 1);
+  EXPECT_EQ (
+    std::string (messages_.front ().view ()),
+    R"(["applied",1,[1,2],false,"no such job",null])");
+}
+
+// A job that failed or was canceled gives an error report with no
+// result, and the run goes on from one wait to the next
+TEST_F (ScriptingTest, YieldOnAFailedOrCanceledJobGivesAnErrorReport)
+{
+  const auto failed_id = start_job ();
+  const auto canceled_id = start_job ();
+  start (replace_marker (
+    replace_marker (
+      R"js(
+    const failed = yield zrythm.job.get ({ id: "@first@" });
+    zrythm.app.notify ({ message: "the first wait ended" });
+    const canceled = yield zrythm.job.get ({ id: "@second@" });
+    zrythm.app.notify ({
+      message: JSON.stringify ([
+        failed.status, failed.message, failed.result, failed.job.state,
+        canceled.status, canceled.message, canceled.result,
+        canceled.job.state ]) });
+  )js",
+      "@first@", failed_id),
+    "@second@", canceled_id));
+
+  end_with_failure ("the disk is full");
+  // The run goes on and waits for the second job
+  ASSERT_TRUE (QTest::qWaitFor ([this] { return messages_.size () == 1; }));
+  EXPECT_TRUE (service_->running ());
+  end_with_cancel (1);
+  const auto result = wait_for_end ();
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  ASSERT_EQ (messages_.size (), 2);
+  EXPECT_EQ (
+    std::string (messages_.at (1).view ()),
+    R"(["error","the disk is full",null,"failed","error","the job was canceled",null,"canceled"])");
+}
+
+// yield on the report of a job that ended gives the report at once
+TEST_F (ScriptingTest, YieldOnAJobThatEndedGivesItsReportAtOnce)
+{
+  const auto job_id = start_job ();
+  end_with_success ();
+  ASSERT_TRUE (test_helpers::wait_for_job_end (environment_->jobs (), job_id));
+
+  const auto result = run (replace_marker (
+    R"js(
+    const report = yield zrythm.job.get ({ id: "@job@" });
+    zrythm.app.notify ({ message: report.job.state });
+  )js",
+    "@job@", job_id));
+
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  ASSERT_EQ (messages_.size (), 1);
+  EXPECT_EQ (std::string (messages_.front ().view ()), "succeeded");
+}
+
+// A generator function of the script can do the waits, with yield*
+TEST_F (ScriptingTest, AGeneratorOfTheScriptCanDoTheWaits)
+{
+  const auto job_id = start_job ();
+  start (replace_marker (
+    R"js(
+    function* save () {
+      const report = yield zrythm.job.get ({ id: "@job@" });
+      return report.job.state;
+    }
+    const state = yield* save ();
+    zrythm.app.notify ({ message: state });
+  )js",
+    "@job@", job_id));
+  EXPECT_TRUE (service_->running ());
+
+  end_with_success ();
+  const auto result = wait_for_end ();
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  ASSERT_EQ (messages_.size (), 1);
+  EXPECT_EQ (std::string (messages_.front ().view ()), "succeeded");
+}
+
+// A wait longer than the wait timeout stops the run, and the service
+// runs scripts again
+TEST_F (ScriptingTest, AWaitLongerThanTheWaitTimeoutStopsTheRun)
+{
+  service_->set_wait_timeout (std::chrono::milliseconds{ 200 });
+  const auto job_id = start_job ();
+  start (replace_marker (
+    R"js(
+    const report = yield zrythm.job.get ({ id: "@job@" });
+    zrythm.app.notify ({ message: "after the wait" });
+  )js",
+    "@job@", job_id));
+
+  const auto result = wait_for_end ();
+  ASSERT_EQ (result.outcome, ScriptOutcome::Interrupted) << result.message;
+  EXPECT_NE (result.message.find ("200"), std::string::npos);
+  EXPECT_NE (result.message.find ("waited"), std::string::npos);
+  EXPECT_TRUE (messages_.empty ());
+  EXPECT_FALSE (service_->running ());
+
+  // The end of the job reaches no run
+  end_with_success ();
+  EXPECT_EQ (run ("1 + 1").outcome, ScriptOutcome::Completed);
+  EXPECT_TRUE (messages_.empty ());
+}
+
+// The timeout covers the steps of a run only: a wait longer than the
+// timeout does not stop the run
+TEST_F (ScriptingTest, AWaitLongerThanTheTimeoutDoesNotStopTheRun)
+{
+  service_->set_timeout (std::chrono::milliseconds{ 200 });
+  service_->set_wait_timeout (std::chrono::seconds{ 10 });
+  const auto job_id = start_job ();
+  start (replace_marker (
+    R"js(
+    const report = yield zrythm.job.get ({ id: "@job@" });
+    zrythm.app.notify ({ message: report.job.state });
+  )js",
+    "@job@", job_id));
+
+  // The job ends after the timeout of the run passed
+  QObject context;
+  QTimer  job_timer;
+  job_timer.setSingleShot (true);
+  job_timer.setTimerType (Qt::PreciseTimer);
+  QObject::connect (&job_timer, &QTimer::timeout, &context, [this] {
+    end_with_success ();
+  });
+  job_timer.start (std::chrono::milliseconds{ 400 });
+  const auto result = wait_for_end ();
+
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  ASSERT_EQ (messages_.size (), 1);
+  EXPECT_EQ (std::string (messages_.front ().view ()), "succeeded");
+}
+
+// The service is busy from the call that starts a run until its
+// callback ran: the report of a run waits for the event loop, also the
+// report of a file that cannot be read
+TEST_F (ScriptingTest, TheServiceIsBusyUntilTheCallbackRan)
+{
+  start ("1");
+  // The run ended inside the call
+  EXPECT_TRUE (service_->running ());
+  EXPECT_FALSE (result_.has_value ());
+  wait_for_end ();
+  EXPECT_FALSE (service_->running ());
+
+  result_.reset ();
+  service_->run_file (
+    *dispatcher_, "/no/such/script.js",
+    [this] (ScriptRunResult result) { result_ = result; });
+  EXPECT_TRUE (service_->running ());
+  EXPECT_FALSE (result_.has_value ());
+  const auto unread = wait_for_end ();
+  EXPECT_EQ (unread.outcome, ScriptOutcome::NotRead);
+  EXPECT_FALSE (service_->running ());
+}
+
+// The callback of a run may start the next run: the service is free
+// before the callback runs
+TEST_F (ScriptingTest, TheCallbackOfARunMayStartTheNextRun)
+{
+  std::vector<ScriptOutcome>            outcomes;
+  std::function<void (ScriptRunResult)> on_ended;
+  on_ended = [this, &outcomes, &on_ended] (ScriptRunResult result) {
+    outcomes.push_back (result.outcome);
+    // The second run starts inside the callback of the first one
+    if (outcomes.size () == 1)
+      {
+        service_->run (*dispatcher_, "1", "second.js", on_ended);
+      }
+  };
+  service_->run (*dispatcher_, "1", "first.js", on_ended);
+
+  ASSERT_TRUE (QTest::qWaitFor ([&] { return outcomes.size () == 2; }));
+  EXPECT_EQ (outcomes.front (), ScriptOutcome::Completed);
+  EXPECT_EQ (outcomes.back (), ScriptOutcome::Completed);
+  EXPECT_FALSE (service_->running ());
+}
+
+// The callback of a run does not run after the service was destroyed,
+// during a wait and while the report of the run waits for the event
+// loop
+TEST_F (ScriptingTest, TheCallbackDoesNotRunAfterTheServiceWasDestroyed)
+{
+  const auto job_id = start_job ();
+  start (replace_marker (
+    R"js(
+    const report = yield zrythm.job.get ({ id: "@job@" });
+  )js",
+    "@job@", job_id));
+  service_.reset ();
+  end_with_success ();
+  QCoreApplication::sendPostedEvents ();
+  EXPECT_FALSE (result_.has_value ());
+
+  service_ = std::make_unique<ScriptService> ();
+  start ("1");
+  // The run ended inside the call; its report waits for the event loop
+  EXPECT_TRUE (service_->running ());
+  service_.reset ();
+  QCoreApplication::sendPostedEvents ();
+  EXPECT_FALSE (result_.has_value ());
+}
+
+// The steps of a run share one timeout: a script that yields in a loop
+// is stopped at the timeout
+TEST_F (ScriptingTest, TheStepsOfARunShareOneTimeout)
+{
+  service_->set_timeout (std::chrono::milliseconds{ 200 });
+  const auto started = std::chrono::steady_clock::now ();
+
+  const auto result = run ("while (true) { yield 1; }");
+
+  const auto elapsed = std::chrono::steady_clock::now () - started;
+  EXPECT_GE (
+    std::chrono::duration_cast<std::chrono::milliseconds> (elapsed).count (),
+    200);
+  ASSERT_EQ (result.outcome, ScriptOutcome::Interrupted) << result.message;
+  EXPECT_NE (result.message.find ("200"), std::string::npos);
+}
+
+// The end of the session of a run during a wait stops the run
+TEST_F (ScriptingTest, TheEndOfTheSessionDuringAWaitStopsTheRun)
+{
+  const auto job_id = start_job ();
+  start (replace_marker (
+    R"js(
+    const report = yield zrythm.job.get ({ id: "@job@" });
+    zrythm.app.notify ({ message: "after the wait" });
+  )js",
+    "@job@", job_id));
+
+  dispatcher_.reset ();
+  const auto result = wait_for_end ();
+  ASSERT_EQ (result.outcome, ScriptOutcome::Interrupted) << result.message;
+  EXPECT_NE (result.message.find ("session ended"), std::string::npos);
+  EXPECT_TRUE (messages_.empty ());
+  EXPECT_FALSE (service_->running ());
+}
+
+// An error after a wait reports the line of the script
+TEST_F (ScriptingTest, AnErrorAfterAWaitReportsItsLine)
+{
+  const auto job_id = start_job ();
+  start (replace_marker (
+    R"js(
+    const report = yield zrythm.job.get ({ id: "@job@" });
+    throw new Error ("after the wait");
+  )js",
+    "@job@", job_id));
+  end_with_success ();
+  const auto result = wait_for_end ();
+  ASSERT_EQ (result.outcome, ScriptOutcome::Failed) << result.message;
+  EXPECT_NE (result.message.find ("after the wait"), std::string::npos);
+  // the throw is on line 3: the source starts with an empty line
+  EXPECT_EQ (result.line, 3);
+}
+
+// The script is the body of a generator function: a return at the top
+// level ends the script
+TEST_F (ScriptingTest, AReturnAtTheTopLevelEndsTheScript)
+{
+  const auto result = run (R"js(
+    zrythm.app.notify ({ message: "before the return" });
+    return;
+    zrythm.app.notify ({ message: "after the return" });
+  )js");
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  ASSERT_EQ (messages_.size (), 1);
+}
+
+// The script is the body of a generator function: a yield inside a
+// function of the script that is no generator is a syntax error
+TEST_F (ScriptingTest, AYieldInsideAPlainFunctionIsASyntaxError)
+{
+  const auto result = run ("\nfunction later () { yield 1; }");
+  ASSERT_EQ (result.outcome, ScriptOutcome::Failed) << result.message;
+  EXPECT_EQ (result.line, 2);
+}
+
+// A strict directive at the top of the script holds for the script
+TEST_F (ScriptingTest, AScriptMayRunInStrictMode)
+{
+  const auto result = run ("\"use strict\";\nundeclared = 1;");
+  ASSERT_EQ (result.outcome, ScriptOutcome::Failed) << result.message;
+  EXPECT_NE (result.message.find ("undeclared"), std::string::npos);
+  EXPECT_EQ (result.line, 2);
+}
+
+// ============================================================================
 // Outcomes
 // ============================================================================
 
@@ -590,10 +1051,10 @@ TEST_F (ScriptingTest, ScriptErrorsReportTheLineAndTheMessage)
   ASSERT_EQ (value.outcome, ScriptOutcome::Failed);
   EXPECT_NE (value.message.find ("42"), std::string::npos);
 
-  // a syntax error the parser reports without a position has no line
-  const auto unlocated = run ("function(a) { return a; }");
-  ASSERT_EQ (unlocated.outcome, ScriptOutcome::Failed);
-  EXPECT_EQ (unlocated.line, 0);
+  // a function without a name is a syntax error at its line
+  const auto anonymous = run ("\nfunction(a) { return a; }");
+  ASSERT_EQ (anonymous.outcome, ScriptOutcome::Failed);
+  EXPECT_EQ (anonymous.line, 2);
 
   // a script whose last value is an Error object ran to its end
   EXPECT_EQ (
@@ -620,7 +1081,7 @@ TEST_F (ScriptingTest, ScriptFileIsReadOrReported)
   utils::io::set_file_contents (
     script_file, script_text.c_str (), script_text.view ().size ());
 
-  const auto result = service_->run_file (*dispatcher_, script_file);
+  const auto result = run_file (script_file);
   ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
   EXPECT_EQ (track->name (), QString ("From a file"));
   EXPECT_NE (
@@ -628,7 +1089,7 @@ TEST_F (ScriptingTest, ScriptFileIsReadOrReported)
 
   // a file that does not exist
   const auto missing_file = dir / "missing.js";
-  const auto missing = service_->run_file (*dispatcher_, missing_file);
+  const auto missing = run_file (missing_file);
   ASSERT_EQ (missing.outcome, ScriptOutcome::NotRead);
   EXPECT_FALSE (missing.message.empty ());
   EXPECT_NE (
@@ -638,7 +1099,7 @@ TEST_F (ScriptingTest, ScriptFileIsReadOrReported)
   const auto        binary_file = dir / "binary.js";
   const std::string bytes ("\xff\xfe\x00\x01", 4);
   utils::io::set_file_contents (binary_file, bytes.data (), bytes.size ());
-  const auto binary = service_->run_file (*dispatcher_, binary_file);
+  const auto binary = run_file (binary_file);
   ASSERT_EQ (binary.outcome, ScriptOutcome::NotRead);
   EXPECT_NE (binary.message.find ("UTF-8"), std::string::npos);
 }

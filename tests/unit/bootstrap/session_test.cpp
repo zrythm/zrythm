@@ -7,6 +7,8 @@
 
 #include "bootstrap/session.h"
 #include "frontends/mcp/mcp_endpoint.h"
+#include "frontends/scripting/script_service.h"
+#include "services/project_file.h"
 #include "structure/project/project_directory.h"
 #include "structure/project/project_path_provider.h"
 #include "utils/object_registry.h"
@@ -15,6 +17,7 @@
 #include "utils/utf8_string.h"
 
 #include <QDeadlineTimer>
+#include <QPromise>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -32,12 +35,27 @@
 namespace zrythm::bootstrap
 {
 
+/** @p script with each "@job@" replaced by @p job_id. */
+std::string
+with_job_id (std::string script, const std::string &job_id)
+{
+  constexpr std::string_view marker = "@job@";
+  for (
+    auto pos = script.find (marker); pos != std::string::npos;
+    pos = script.find (marker))
+    {
+      script.replace (pos, marker.size (), job_id);
+    }
+  return script;
+}
+
 class SessionTest : public test_helpers::ProjectTestFixture
 {
 protected:
   void SetUp () override
   {
     ProjectTestFixture::SetUp ();
+    script_service_ = std::make_unique<frontends::scripting::ScriptService> ();
     // The settings decide whether the MCP endpoint starts
     qunsetenv ("ZRYTHM_MCP_TOKEN");
     qunsetenv ("ZRYTHM_MCP_PORT");
@@ -121,6 +139,45 @@ protected:
     wait_for_save (session, future);
   }
 
+  /**
+   * Starts @p script against the operations of @p session and returns
+   * at once. The run goes on while the event loop runs.
+   */
+  void start_script (Session &session, std::string_view script)
+  {
+    script_result_.reset ();
+    script_service_->run (
+      *session.operation_dispatcher (), script, "test.js",
+      [this] (frontends::scripting::ScriptRunResult result) {
+        script_result_ = result;
+      });
+  }
+
+  /**
+   * Waits until the script that started ended and returns how it
+   * ended.
+   */
+  frontends::scripting::ScriptRunResult wait_for_script ()
+  {
+    EXPECT_TRUE (
+      QTest::qWaitFor (
+        [this] { return script_result_.has_value (); },
+        QDeadlineTimer (test_helpers::kFutureWaitTimeout)))
+      << "the script did not report its end";
+    return script_result_.value_or (
+      frontends::scripting::ScriptRunResult{
+        frontends::scripting::ScriptOutcome::Interrupted,
+        "the run reported no result", 0 });
+  }
+
+  /** Runs @p script against the operations of @p session. */
+  frontends::scripting::ScriptRunResult
+  run_script (Session &session, std::string_view script)
+  {
+    start_script (session, script);
+    return wait_for_script ();
+  }
+
   /** Renames the first track of @p session, which makes the project
    * unsaved. */
   void rename_first_track (Session &session, const char * name)
@@ -174,6 +231,13 @@ protected:
   /** The refusal the host answers a load request with, when a test
    * sets it. */
   std::optional<QString> load_refusal_;
+
+  /** The result of the script run that ended last, once it ended. */
+  std::optional<frontends::scripting::ScriptRunResult> script_result_;
+
+  /** Declared last: its watchdog thread ends before the state it ran
+   * against. */
+  std::unique_ptr<frontends::scripting::ScriptService> script_service_;
 };
 
 // An edit of an operation goes through the undo stack of the session
@@ -860,6 +924,133 @@ TEST_F (SessionTest, SessionRefusesALoadItCannotRun)
   ASSERT_TRUE (refused.refused ());
   EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::Unavailable);
   EXPECT_EQ (load_request_count_, 1);
+}
+
+// A script waits for the save it started: the yield gives the report
+// of project.save after the save ended, the session finished the save
+// before the script went on, and the project on disk holds the edit
+TEST_F (SessionTest, SessionLetsAScriptWaitForASave)
+{
+  auto session = make_session ();
+  session->project ()->add_default_tracks ();
+  session->set_project_directory (
+    utils::Utf8String::from_path (project_dir_).to_qstring ());
+  QSignalSpy failed (session.get (), &Session::saveFailed);
+
+  start_script (*session, R"js(
+    const tracks = zrythm.track.list ();
+    const renamed = zrythm.track.set_name (
+      { track: tracks.result.items[0].uuid, new_name: "Saved By A Script" },
+      tracks.revision_after);
+    if (renamed.status !== "applied")
+      throw new Error ("the edit was refused: " + renamed.message);
+    const saving = zrythm.project.save ();
+    if (saving.status !== "applied")
+      throw new Error ("the save was refused: " + saving.message);
+    zrythm.app.notify ({ message: "save: " + saving.job.state });
+    const saved = yield saving;
+    // The session finished the save before the script went on, so the
+    // next save starts
+    const next = zrythm.project.save ();
+    zrythm.app.notify ({
+      message: [
+        saved.status, saved.job.state, next.status,
+        saved.result.path === next.result.path ].join ("|") });
+  )js");
+
+  // The script waits for the save: the event loop did not run since
+  // the save started
+  EXPECT_TRUE (script_service_->running ());
+  EXPECT_TRUE (session->is_saving ());
+  ASSERT_EQ (status_messages_.size (), 1);
+  EXPECT_EQ (status_messages_[0], "save: running");
+
+  const auto result = wait_for_script ();
+  ASSERT_EQ (result.outcome, frontends::scripting::ScriptOutcome::Completed)
+    << result.message;
+  ASSERT_EQ (status_messages_.size (), 2);
+  EXPECT_EQ (status_messages_[1], "applied|succeeded|applied|true");
+
+  // The second save ends, and the project on disk holds the edit
+  ASSERT_TRUE (
+    QTest::qWaitFor (
+      [&session] { return !session->is_saving (); },
+      QDeadlineTimer (test_helpers::kFutureWaitTimeout)));
+  EXPECT_EQ (failed.size (), 0);
+  EXPECT_FALSE (session->has_unsaved_changes ());
+  const auto saved_text = nlohmann::json::parse (
+    services::ProjectLoader::get_uncompressed_project_text (project_dir_));
+  EXPECT_NE (saved_text.dump ().find ("Saved By A Script"), std::string::npos);
+}
+
+// A script that waits for a save that fails gets the error report of
+// the save, and the run ends Completed
+TEST_F (SessionTest, SessionGivesAScriptTheErrorOfAFailedSave)
+{
+  auto session = make_session ();
+  // A regular file in the path of the project directory makes the
+  // directory creation of the save fail
+  const auto blocker = project_dir_ / "blocker";
+  {
+    std::ofstream file (blocker);
+    file << "x";
+  }
+  session->set_project_directory (
+    utils::Utf8String::from_path (blocker / "Project").to_qstring ());
+  QSignalSpy failed (session.get (), &Session::saveFailed);
+
+  start_script (*session, R"js(
+    const saving = zrythm.project.save ();
+    const saved = yield saving;
+    zrythm.app.notify ({
+      message: [
+        saving.status, saved.status, saved.job.state,
+        saved.result === undefined, saved.message ].join ("|") });
+  )js");
+
+  const auto result = wait_for_script ();
+  ASSERT_EQ (result.outcome, frontends::scripting::ScriptOutcome::Completed)
+    << result.message;
+  // The session reports the failure before the job of the save ends
+  ASSERT_EQ (failed.size (), 1);
+  ASSERT_EQ (status_messages_.size (), 1);
+  EXPECT_EQ (
+    status_messages_[0],
+    "applied|error|failed|true|"
+      + utils::to_std_string (failed.at (0).at (0).toString ()));
+  EXPECT_FALSE (session->is_saving ());
+}
+
+// A session that ends while a script waits for a job stops the script
+TEST_F (SessionTest, SessionEndStopsAScriptThatWaitsForAJob)
+{
+  QPromise<QString> promise;
+  promise.start ();
+  {
+    auto       session = make_session ();
+    const auto job = session->operation_environment ()->jobs ().start (
+      operations::OperationId{ "project", "save" },
+      operations::OperationReport{}, promise.future ());
+
+    start_script (
+      *session,
+      with_job_id (
+        R"js(
+      const report = yield zrythm.job.get ({ id: "@job@" });
+      zrythm.app.notify ({ message: "after the wait" });
+    )js",
+        job.id));
+    EXPECT_TRUE (script_service_->running ());
+
+    // The session ends: its jobs end before its dispatcher
+  }
+
+  const auto result = wait_for_script ();
+  ASSERT_EQ (result.outcome, frontends::scripting::ScriptOutcome::Interrupted)
+    << result.message;
+  EXPECT_NE (result.message.find ("session ended"), std::string::npos);
+  EXPECT_TRUE (status_messages_.empty ());
+  EXPECT_FALSE (script_service_->running ());
 }
 
 } // namespace zrythm::bootstrap

@@ -59,8 +59,10 @@ namespace
 constexpr auto kQuitRequestDelay = std::chrono::milliseconds{ 250 };
 
 /**
- * @brief Longest time a quit waits for the project work in progress.
- * A quit that waits longer ends the run anyway.
+ * @brief Longest time a quit waits for the work in progress.
+ *
+ * Work in progress is a project creation, a project load or a save, or
+ * a script run. A quit that waits longer ends the run anyway.
  */
 constexpr auto kQuitWaitLimit = std::chrono::seconds{ 30 };
 
@@ -106,8 +108,9 @@ public:
   /**
    * EXIT_FAILURE when the requested project failed to load or to be
    * created, a save of the project failed, startup did not end in
-   * time, or the script requested with --script did not run to its
-   * end.
+   * time, the script requested with --script did not run to its end,
+   * or work is still in progress when a quit reaches the quit wait
+   * limit.
    */
   int exit_status_{};
 
@@ -134,7 +137,7 @@ public:
 
   /**
    * Counts from the request of a quit to the end of its wait for the
-   * project work in progress. Null until a quit is requested.
+   * work in progress. Null until a quit is requested.
    */
   std::unique_ptr<QTimer> quit_wait_timer_;
 };
@@ -381,16 +384,28 @@ HeadlessHost::run_requested_script (
   bootstrap::Session          &session,
   const std::filesystem::path &script_file)
 {
-  const auto result = impl_->application_core_->script_service ().run_file (
-    *session.operation_dispatcher (), script_file);
-  z_info (
-    "{}",
-    utils::Utf8String::from_utf8_encoded_string (result.describe (script_file)));
-  if (result.outcome != frontends::scripting::ScriptOutcome::Completed)
-    {
-      impl_->exit_status_ = EXIT_FAILURE;
-    }
-  request_quit ();
+  impl_->application_core_->script_service ().run_file (
+    *session.operation_dispatcher (), script_file,
+    [guard = QPointer (this),
+     script_file] (const frontends::scripting::ScriptRunResult &result) {
+      // The host may be gone when the run ends
+      if (guard == nullptr)
+        {
+          return;
+        }
+      z_info (
+        "{}",
+        utils::Utf8String::from_utf8_encoded_string (
+          result.describe (script_file)));
+      if (result.outcome != frontends::scripting::ScriptOutcome::Completed)
+        {
+          guard->impl_->exit_status_ = EXIT_FAILURE;
+        }
+      // The end of the script ends the run. The second call goes on
+      // with a quit that waited for the outcome.
+      guard->request_quit ();
+      guard->quit_when_work_ends ();
+    });
 }
 
 void
@@ -466,11 +481,24 @@ HeadlessHost::request_quit ()
   QObject::connect (
     impl_->quit_wait_timer_.get (), &QTimer::timeout, this, [this] {
       z_warning (
-        "Project work did not end within {} seconds; quitting anyway",
+        "The work in progress did not end within {} seconds; quitting "
+        "anyway",
         kQuitWaitLimit.count ());
+      impl_->exit_status_ = EXIT_FAILURE;
       finish_quit ();
     });
   impl_->quit_wait_timer_->start (kQuitWaitLimit);
+  quit_when_work_ends ();
+}
+
+void
+HeadlessHost::quit_when_work_ends ()
+{
+  // The callback of the script run calls this again
+  if (impl_->application_core_->script_service ().running ())
+    {
+      return;
+    }
   impl_->active_session_manager_->call_when_project_work_ends (this, [this] {
     finish_quit ();
   });
