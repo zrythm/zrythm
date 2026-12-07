@@ -101,13 +101,13 @@ ControlRoom::ControlRoom (
           const float listen_amp = parameter_amplitude (*listen_volume_);
           for (const auto * f : rt_faders | std::views::filter (is_listened))
             {
-              utils::float_ranges::product (
+              utils::float_ranges::mix_product (
                 stereo_bufs.first.subspan (sub_offset, sub_nframes),
                 { f->get_stereo_out_port ().buffers ()->getReadPointer (
                     0, time_nfo.buffer_offset_.in<int> (units::samples)),
                   sub_nframes },
                 listen_amp);
-              utils::float_ranges::product (
+              utils::float_ranges::mix_product (
                 stereo_bufs.second.subspan (sub_offset, sub_nframes),
                 { f->get_stereo_out_port ().buffers ()->getReadPointer (
                     1, time_nfo.buffer_offset_.in<int> (units::samples)),

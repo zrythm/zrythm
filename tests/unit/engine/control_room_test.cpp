@@ -7,6 +7,8 @@
 #include "dsp/parameter.h"
 #include "engine/control_room.h"
 #include "utils/object_registry.h"
+#include "utils/qt.h"
+#include "utils/utf8_string.h"
 
 #include "helpers/scoped_juce_qapplication.h"
 
@@ -16,18 +18,35 @@
 namespace zrythm::engine
 {
 
+namespace
+{
+/// Sets the amplitude of a gain parameter.
+void
+set_amplitude (dsp::ProcessorParameter &parameter, float amplitude)
+{
+  parameter.setBaseValue (parameter.range ().convertTo0To1 (amplitude));
+}
+} // namespace
+
 class ControlRoomTest
     : public ::testing::Test,
       public test_helpers::ScopedJuceQApplication
 {
 protected:
+  /// An audio channel fader and the constant level on its input.
+  struct ChannelFader
+  {
+    utils::QObjectUniquePtr<dsp::Fader> fader;
+    float                               input_level{};
+  };
+
   void SetUp () override
   {
     // The metronome samples are empty: the tests below only exercise the
     // monitor fader, which does not process the metronome.
     control_room_ = std::make_unique<ControlRoom> (
       registry_, juce::AudioSampleBuffer (), juce::AudioSampleBuffer (),
-      [] () -> ControlRoom::RealtimeFaders { return {}; });
+      [this] () -> ControlRoom::RealtimeFaders { return scanned_faders_; });
     mock_transport_ = std::make_unique<dsp::graph_test::MockTransport> ();
     tempo_map_ = std::make_unique<dsp::TempoMap> (units::sample_rate (48000.0));
 
@@ -43,9 +62,52 @@ protected:
       {
         monitor_fader ().release_resources ();
       }
+    for (auto &channel_fader : channel_faders_)
+      {
+        channel_fader.fader->release_resources ();
+      }
   }
 
   dsp::Fader &monitor_fader () const { return *control_room_->monitorFader (); }
+
+  /// Adds a channel fader that the control room scans, prepared for
+  /// processing and with Listen on or off.
+  dsp::Fader &add_channel_fader (float input_level, bool listened)
+  {
+    auto fader = utils::make_qobject_unique<dsp::Fader> (
+      registry_, dsp::PortType::Audio, false, false,
+      [] () -> utils::Utf8String { return u8"Test Channel"; },
+      [] (bool) { return false; });
+    fader->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+    fader->listen ()->setBaseValue (listened ? 1.0f : 0.0f);
+    auto &fader_ref = *fader;
+    scanned_faders_.push_back (&fader_ref);
+    channel_faders_.push_back (
+      { .fader = std::move (fader), .input_level = input_level });
+    return fader_ref;
+  }
+
+  /// Processes every channel fader for one block with its input level.
+  void process_channel_faders ()
+  {
+    const auto time_nfo = dsp::graph::ProcessBlockInfo::
+      from_position_and_nframes (units::samples (0), block_length_);
+    for (auto &channel_fader : channel_faders_)
+      {
+        auto &stereo_in = channel_fader.fader->get_stereo_in_port ();
+        for (
+          const auto sample_index :
+          std::views::iota (0, block_length_.in<int> (units::samples)))
+          {
+            stereo_in.buffers ()->setSample (
+              0, sample_index, channel_fader.input_level);
+            stereo_in.buffers ()->setSample (
+              1, sample_index, channel_fader.input_level);
+          }
+        channel_fader.fader->process_block (
+          time_nfo, *mock_transport_, *tempo_map_);
+      }
+  }
 
   /// Sets a constant input level, processes enough blocks for the gain
   /// smoother to settle, and returns the first output sample of the left
@@ -67,14 +129,18 @@ protected:
             stereo_in.buffers ()->setSample (0, sample_index, input_level);
             stereo_in.buffers ()->setSample (1, sample_index, input_level);
           }
+        process_channel_faders ();
         monitor_fader ().process_block (time_nfo, *mock_transport_, *tempo_map_);
       }
 
     return stereo_out.buffers ()->getSample (0, 0);
   }
 
-  utils::ObjectRegistry                           registry_;
-  std::unique_ptr<ControlRoom>                    control_room_;
+  utils::ObjectRegistry        registry_;
+  std::unique_ptr<ControlRoom> control_room_;
+  std::vector<ChannelFader>    channel_faders_;
+  /// The channel faders the control room scans.
+  std::vector<dsp::Fader *>                       scanned_faders_;
   std::unique_ptr<dsp::graph_test::MockTransport> mock_transport_;
   std::unique_ptr<dsp::TempoMap>                  tempo_map_;
   units::sample_rate_t sample_rate_{ units::sample_rate (48000) };
@@ -98,6 +164,28 @@ TEST_F (ControlRoomTest, MuteLevelAppliesConfiguredAmplitude)
   monitor_fader ().mute ()->setBaseValue (1.0f);
 
   EXPECT_NEAR (settled_output_for_constant_input (1.0f), 0.25f, 0.05f);
+}
+
+TEST_F (ControlRoomTest, ListenedFadersAreAddedToTheDimmedOutput)
+{
+  set_amplitude (*control_room_->dimVolume (), 0.2f);
+  set_amplitude (*control_room_->listenVolume (), 0.5f);
+  add_channel_fader (/*input_level=*/0.5f, /*listened=*/true);
+  add_channel_fader (/*input_level=*/0.9f, /*listened=*/true);
+  add_channel_fader (/*input_level=*/0.3f, /*listened=*/false);
+
+  // 0.2 * 1.0 from the dimmed input plus 0.5 * (0.5 + 0.9) from the two
+  // listened faders
+  EXPECT_NEAR (settled_output_for_constant_input (1.0f), 0.9f, 0.01f);
+}
+
+TEST_F (ControlRoomTest, OutputIsUnchangedWhenNoFaderIsListened)
+{
+  set_amplitude (*control_room_->dimVolume (), 0.2f);
+  set_amplitude (*control_room_->listenVolume (), 0.5f);
+  add_channel_fader (/*input_level=*/0.9f, /*listened=*/false);
+
+  EXPECT_NEAR (settled_output_for_constant_input (1.0f), 1.0f, 0.01f);
 }
 
 TEST_F (ControlRoomTest, MonoToggleSumsBothChannels)
