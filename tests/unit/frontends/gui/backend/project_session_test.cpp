@@ -13,8 +13,6 @@
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
 #include "plugins/plugin_configuration.h"
-#include "services/clipboard.h"
-#include "utils/object_registry.h"
 #include "utils/qt.h"
 #include "utils/registry_utils.h"
 #include "utils/utf8_string.h"
@@ -24,40 +22,28 @@
 #include <QSignalSpy>
 #include <QTest>
 
-#include "helpers/project_fixture.h"
 #include "helpers/qt_helpers.h"
 #include "helpers/scoped_env_var.h"
 
 #include "operations/operation.h"
 #include "operations/operation_registry.h"
 #include "operations/param_types.h"
+#include "unit/frontends/gui/backend/project_session_test.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
 namespace zrythm::frontends::gui
 {
 
-class ProjectSessionOperationsTest : public test_helpers::ProjectTestFixture
+class ProjectSessionOperationsTest : public ProjectSessionTestFixture
 {
 protected:
-  void SetUp () override
+  /** A session over a new project that counts its quit requests and
+   * its load requests. */
+  utils::QObjectUniquePtr<ProjectSession> make_counting_session ()
   {
-    ProjectTestFixture::SetUp ();
-    center_ = utils::make_qobject_unique<NotificationCenter> ();
-  }
-
-  /** A session over a new project, which shows status messages through
-   * the notification center of the fixture and counts its quit
-   * requests and its load requests. */
-  utils::QObjectUniquePtr<ProjectSession> make_session ()
-  {
-    clipboard_ = utils::make_qobject_unique<services::Clipboard> ();
-    auto project = create_minimal_project_without_recording_callback ();
-    utils::QObjectUniquePtr<structure::project::Project> project_ptr (
-      project.release ());
-    return utils::make_qobject_unique<ProjectSession> (
-      *app_settings_, *clipboard_, app_registry_, std::move (project_ptr),
-      *center_, [this] { ++quit_request_count_; },
+    return make_session (
+      [this] { ++quit_request_count_; },
       [this] (const std::filesystem::path &project_dir)
         -> std::expected<void, QString> {
         ++load_request_count_;
@@ -93,11 +79,6 @@ protected:
    * open another project, and the directory of the last request. */
   int                   load_request_count_ = 0;
   std::filesystem::path loaded_dir_;
-
-  // declared before any session so that they outlive it
-  utils::ObjectRegistry                        app_registry_;
-  utils::QObjectUniquePtr<services::Clipboard> clipboard_;
-  utils::QObjectUniquePtr<NotificationCenter>  center_;
 };
 
 namespace
@@ -132,7 +113,7 @@ TEST_F (ProjectSessionOperationsTest, SessionLiveWritesApplicationParameter)
   ASSERT_NE (app_param, nullptr);
   app_param->setBaseValue (0.5f);
 
-  auto session = make_session ();
+  auto session = make_counting_session ();
 
   const auto param_uuid =
     type_safe::get (app_param->get_uuid ())
@@ -166,7 +147,7 @@ TEST_F (ProjectSessionOperationsTest, SessionLiveWritesApplicationParameter)
 // and the same undo stack
 TEST_F (ProjectSessionOperationsTest, SessionDispatchesOperations)
 {
-  auto session = make_session ();
+  auto session = make_counting_session ();
 
   // tracks are created after the session installed its recording callback
   session->project ()->add_default_tracks ();
@@ -197,15 +178,7 @@ TEST_F (ProjectSessionOperationsTest, SessionDispatchesOperations)
 // save records the position at the start of the save
 TEST_F (ProjectSessionOperationsTest, SessionTracksUnsavedChanges)
 {
-  auto clipboard = utils::make_qobject_unique<services::Clipboard> ();
-  auto project = create_minimal_project_without_recording_callback ();
-  utils::QObjectUniquePtr<structure::project::Project> project_ptr (
-    project.release ());
-  utils::ObjectRegistry app_registry;
-  auto center = utils::make_qobject_unique<NotificationCenter> ();
-  auto session = utils::make_qobject_unique<ProjectSession> (
-    *app_settings_, *clipboard, app_registry, std::move (project_ptr), *center,
-    operations::QuitRequest{}, bootstrap::Session::ProjectLoadRequest{});
+  auto session = make_session ();
   session->project ()->add_default_tracks ();
 
   QSignalSpy changed (session.get (), &ProjectSession::hasUnsavedChangesChanged);
@@ -245,14 +218,7 @@ TEST_F (ProjectSessionOperationsTest, SessionTracksUnsavedChanges)
 // savingChanged reports both moments
 TEST_F (ProjectSessionOperationsTest, SessionReportsASaveInFlight)
 {
-  auto clipboard = utils::make_qobject_unique<services::Clipboard> ();
-  auto project = create_minimal_project_without_recording_callback ();
-  utils::QObjectUniquePtr<structure::project::Project> project_ptr (
-    project.release ());
-  auto center = utils::make_qobject_unique<NotificationCenter> ();
-  auto session = utils::make_qobject_unique<ProjectSession> (
-    *app_settings_, *clipboard, app_registry_, std::move (project_ptr), *center,
-    operations::QuitRequest{}, bootstrap::Session::ProjectLoadRequest{});
+  auto session = make_session ();
   session->setProjectDirectory (
     utils::Utf8String::from_path (project_dir_).to_qstring ());
   QSignalSpy saving (session.get (), &ProjectSession::savingChanged);
@@ -271,7 +237,7 @@ TEST_F (ProjectSessionOperationsTest, SessionReportsASaveInFlight)
 // views registered. A scope without a view returns no items.
 TEST_F (ProjectSessionOperationsTest, SessionAnswersSelectionGetFromItsViews)
 {
-  auto session = make_session ();
+  auto session = make_counting_session ();
   session->project ()->add_default_tracks ();
   auto * selection_source = session->selectionSource ();
 
@@ -352,7 +318,7 @@ TEST_F (ProjectSessionOperationsTest, SessionAnswersSelectionGetFromItsViews)
 // an info notification whose title is the message
 TEST_F (ProjectSessionOperationsTest, SessionShowsStatusMessagesThroughItsCenter)
 {
-  auto       session = make_session ();
+  auto       session = make_counting_session ();
   QSignalSpy posted (center_.get (), &NotificationCenter::notificationPosted);
 
   auto shown = dispatch (
@@ -375,7 +341,7 @@ TEST_F (ProjectSessionOperationsTest, SessionShowsStatusMessagesThroughItsCenter
 // app.quit of the session reaches the host of the session
 TEST_F (ProjectSessionOperationsTest, SessionAsksItsHostToQuit)
 {
-  auto session = make_session ();
+  auto session = make_counting_session ();
 
   const auto report =
     dispatch (*session, { "app", "quit" }, nlohmann::json::object ());
@@ -389,7 +355,7 @@ TEST_F (ProjectSessionOperationsTest, SessionAsksItsHostToQuit)
 // the directory of the project
 TEST_F (ProjectSessionOperationsTest, SessionAsksItsHostToOpenAnotherProject)
 {
-  auto session = make_session ();
+  auto session = make_counting_session ();
   // The save puts the project file into the directory
   save_and_wait (*session, project_dir_);
 
@@ -413,7 +379,7 @@ TEST_F (
   ProjectSessionOperationsTest,
   SessionDropsStatusMessagesAfterItsCenterIsGone)
 {
-  auto session = make_session ();
+  auto session = make_counting_session ();
   center_.reset ();
 
   auto shown = dispatch (
@@ -425,37 +391,20 @@ TEST_F (
   EXPECT_TRUE (shown.applied ()) << shown.message;
 }
 
-class ProjectSessionMcpTest : public test_helpers::ProjectTestFixture
+class ProjectSessionMcpTest : public ProjectSessionTestFixture
 {
 protected:
   void SetUp () override
   {
-    ProjectTestFixture::SetUp ();
+    ProjectSessionTestFixture::SetUp ();
     // The settings decide whether the endpoint starts.
     qunsetenv ("ZRYTHM_MCP_TOKEN");
     qunsetenv ("ZRYTHM_MCP_PORT");
   }
 
-  /** Creates the session. Its endpoint follows the MCP settings. */
-  void make_session ()
-  {
-    clipboard_ = utils::make_qobject_unique<services::Clipboard> ();
-    auto project = create_minimal_project_without_recording_callback ();
-    utils::QObjectUniquePtr<structure::project::Project> project_ptr (
-      project.release ());
-    center_ = utils::make_qobject_unique<NotificationCenter> ();
-    session_ = utils::make_qobject_unique<ProjectSession> (
-      *app_settings_, *clipboard_, app_registry_, std::move (project_ptr),
-      *center_, operations::QuitRequest{},
-      bootstrap::Session::ProjectLoadRequest{});
-  }
-
-  test_helpers::ScopedEnvVar token_guard_{ "ZRYTHM_MCP_TOKEN" };
-  test_helpers::ScopedEnvVar port_guard_{ "ZRYTHM_MCP_PORT" };
-  utils::ObjectRegistry      app_registry_;
-  utils::QObjectUniquePtr<services::Clipboard> clipboard_;
-  utils::QObjectUniquePtr<NotificationCenter>  center_;
-  utils::QObjectUniquePtr<ProjectSession>      session_;
+  test_helpers::ScopedEnvVar              token_guard_{ "ZRYTHM_MCP_TOKEN" };
+  test_helpers::ScopedEnvVar              port_guard_{ "ZRYTHM_MCP_PORT" };
+  utils::QObjectUniquePtr<ProjectSession> session_;
 };
 
 // The session exposes its endpoint, and the endpoint follows the MCP
@@ -464,7 +413,7 @@ TEST_F (ProjectSessionMcpTest, SessionExposesAnEndpointThatFollowsTheSettings)
 {
   app_settings_->set_mcpEnabled (true);
 
-  make_session ();
+  session_ = make_session ();
   ASSERT_NE (session_->mcpEndpoint (), nullptr);
   EXPECT_EQ (
     session_->mcpEndpoint ()->state (), mcp::McpEndpoint::State::Failed);

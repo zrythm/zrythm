@@ -1,44 +1,31 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include "bootstrap/session.h"
 #include "dsp/tick_types.h"
 #include "dsp/transport.h"
-#include "frontends/gui/backend/notification_center.h"
 #include "frontends/gui/backend/project_session.h"
 #include "frontends/gui/backend/transport_controller.h"
-#include "services/clipboard.h"
 #include "structure/project/project.h"
 #include "utils/qt.h"
 #include "utils/units.h"
 
-#include "helpers/project_fixture.h"
-
-#include "operations/operation_environment.h"
+#include "unit/frontends/gui/backend/project_session_test.h"
 #include <gtest/gtest.h>
 
 namespace zrythm::frontends::gui
 {
 
 /**
- * A session over a new project. The timeline snap grid of the session
- * snaps to quarter notes, which are 960 ticks.
+ * The timeline snap grid of the session snaps to quarter notes, which are
+ * 960 ticks.
  */
-class TransportControllerTest : public test_helpers::ProjectTestFixture
+class TransportControllerTest : public ProjectSessionTestFixture
 {
 protected:
   void SetUp () override
   {
-    ProjectTestFixture::SetUp ();
-    clipboard_ = utils::make_qobject_unique<services::Clipboard> ();
-    center_ = utils::make_qobject_unique<NotificationCenter> ();
-    auto project = create_minimal_project_without_recording_callback ();
-    utils::QObjectUniquePtr<structure::project::Project> project_ptr (
-      project.release ());
-    session_ = utils::make_qobject_unique<ProjectSession> (
-      *app_settings_, *clipboard_, app_registry_, std::move (project_ptr),
-      *center_, operations::QuitRequest{},
-      bootstrap::Session::ProjectLoadRequest{});
+    ProjectSessionTestFixture::SetUp ();
+    session_ = make_session ();
   }
 
   /** The transport of the session's project. */
@@ -47,11 +34,7 @@ protected:
     return session_->project ()->getTransport ();
   }
 
-  // declared before the session so that they outlive it
-  utils::ObjectRegistry                        app_registry_;
-  utils::QObjectUniquePtr<services::Clipboard> clipboard_;
-  utils::QObjectUniquePtr<NotificationCenter>  center_;
-  utils::QObjectUniquePtr<ProjectSession>      session_;
+  utils::QObjectUniquePtr<ProjectSession> session_;
 };
 
 // Test backward/forward movement

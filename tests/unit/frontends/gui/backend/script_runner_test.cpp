@@ -13,10 +13,8 @@
 #include "frontends/gui/backend/project_session.h"
 #include "frontends/gui/backend/script_runner.h"
 #include "frontends/scripting/script_service.h"
-#include "services/clipboard.h"
 #include "utils/io_utils.h"
 #include "utils/logger.h"
-#include "utils/object_registry.h"
 #include "utils/qt.h"
 #include "utils/utf8_string.h"
 
@@ -26,32 +24,23 @@
 #include <QTest>
 #include <QUrl>
 
-#include "helpers/project_fixture.h"
-
 #include "operations/job.h"
+#include "unit/frontends/gui/backend/project_session_test.h"
 #include <gtest/gtest.h>
 
 namespace zrythm::frontends::gui
 {
 
-class ScriptRunnerTest : public test_helpers::ProjectTestFixture
+class ScriptRunnerTest : public ProjectSessionTestFixture
 {
 protected:
   void SetUp () override
   {
-    ProjectTestFixture::SetUp ();
+    ProjectSessionTestFixture::SetUp ();
     script_dir_ = utils::io::make_tmp_dir ();
-    center_ = utils::make_qobject_unique<NotificationCenter> ();
     service_ = std::make_unique<frontends::scripting::ScriptService> ();
-    clipboard_ = utils::make_qobject_unique<services::Clipboard> ();
-    auto project = create_minimal_project_without_recording_callback ();
-    utils::QObjectUniquePtr<structure::project::Project> project_ptr (
-      project.release ());
     runner_ = utils::make_qobject_unique<ScriptRunner> (*service_, *center_);
-    session_ = utils::make_qobject_unique<ProjectSession> (
-      *app_settings_, *clipboard_, app_registry_, std::move (project_ptr),
-      *center_, operations::QuitRequest{},
-      bootstrap::Session::ProjectLoadRequest{});
+    session_ = make_session ();
   }
 
   /**
@@ -104,13 +93,9 @@ protected:
   }
 
   std::unique_ptr<QTemporaryDir>                       script_dir_;
-  utils::QObjectUniquePtr<NotificationCenter>          center_;
   std::unique_ptr<frontends::scripting::ScriptService> service_;
-  utils::QObjectUniquePtr<services::Clipboard>         clipboard_;
-  // declared before the session so that it outlives it
-  utils::ObjectRegistry                   app_registry_;
-  utils::QObjectUniquePtr<ScriptRunner>   runner_;
-  utils::QObjectUniquePtr<ProjectSession> session_;
+  utils::QObjectUniquePtr<ScriptRunner>                runner_;
+  utils::QObjectUniquePtr<ProjectSession>              session_;
 };
 
 // Each run posts one notification that says how the script ended, and
