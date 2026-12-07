@@ -182,7 +182,7 @@ protected:
     project_->engine ()->activate ();
     project_->engine ()->graph_dispatcher ().recalc_graph (false);
     project_->engine ()->set_running (true);
-    project_->getTransport ()->setPlayState (
+    project_->getTransport ()->set_play_state (
       dsp::ITransport::PlayState::RollRequested);
 
     initial_process_count_ = hw_interface_->processed_block_count ();
@@ -207,7 +207,7 @@ protected:
 
     project_->engine ()->graph_dispatcher ().recalc_graph (false);
     project_->engine ()->set_running (true);
-    project_->getTransport ()->setPlayState (
+    project_->getTransport ()->set_play_state (
       dsp::ITransport::PlayState::RollRequested);
 
     initial_process_count_ = hw_interface_->processed_block_count ();

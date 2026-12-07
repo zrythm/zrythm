@@ -212,7 +212,7 @@ Transport::request_play_state (PlayState state)
 }
 
 void
-Transport::setPlayState (PlayState state)
+Transport::set_play_state (PlayState state)
 {
   if (play_state_ == state)
     {
@@ -259,7 +259,7 @@ Transport::pause_for_engine_internal ()
 }
 
 void
-Transport::requestPause ()
+Transport::request_pause ()
 {
   pause_for_engine_internal ();
 
@@ -271,7 +271,7 @@ Transport::requestPause ()
 }
 
 void
-Transport::requestRoll ()
+Transport::request_roll ()
 {
   // Generic lambda to calculate target position for bars
   auto calculate_target_position_for_n_bars_before =
@@ -327,11 +327,11 @@ Transport::add_to_playhead_in_audio_thread (
   const dsp::Transport::TransportSnapshot &transport_snapshot,
   const units::sample_t                    nframes) noexcept
 {
-  const auto cur_pos = get_playhead_position_in_audio_thread ();
+  const auto cur_pos = playhead_position_in_audio_thread ();
   const auto new_pos = dsp::playhead_position_after_adding_frames (
     cur_pos, nframes, transport_snapshot.loop_enabled (),
-    transport_snapshot.get_loop_range_positions ().first,
-    transport_snapshot.get_loop_range_positions ().second);
+    transport_snapshot.loop_range_positions ().first,
+    transport_snapshot.loop_range_positions ().second);
   playhead_.advance_processing (new_pos - cur_pos);
 }
 

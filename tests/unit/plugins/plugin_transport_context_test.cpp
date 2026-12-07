@@ -15,13 +15,13 @@ class PluginTransportContextTest : public ::testing::Test
 protected:
   void SetUp () override
   {
-    ON_CALL (transport_, get_play_state ())
+    ON_CALL (transport_, play_state ())
       .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Paused));
     ON_CALL (transport_, recording_enabled ())
       .WillByDefault (::testing::Return (false));
     ON_CALL (transport_, loop_enabled ())
       .WillByDefault (::testing::Return (false));
-    ON_CALL (transport_, get_loop_range_positions ())
+    ON_CALL (transport_, loop_range_positions ())
       .WillByDefault (
         ::testing::Return (
           std::make_pair (units::samples (0), units::samples (0))));
@@ -40,7 +40,7 @@ protected:
 
 TEST_F (PluginTransportContextTest, PlayStateRecordingAndPrerollFlags)
 {
-  ON_CALL (transport_, get_play_state ())
+  ON_CALL (transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
   ON_CALL (transport_, recording_enabled ())
     .WillByDefault (::testing::Return (true));
@@ -52,7 +52,7 @@ TEST_F (PluginTransportContextTest, PlayStateRecordingAndPrerollFlags)
   EXPECT_TRUE (context.recording_);
   EXPECT_TRUE (context.within_preroll_);
 
-  ON_CALL (transport_, get_play_state ())
+  ON_CALL (transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Paused));
   ON_CALL (transport_, recording_enabled ())
     .WillByDefault (::testing::Return (false));
@@ -87,7 +87,7 @@ TEST_F (PluginTransportContextTest, MusicalPositionBarAndSeconds)
 TEST_F (PluginTransportContextTest, LoopRangeInQuartersAndSeconds)
 {
   ON_CALL (transport_, loop_enabled ()).WillByDefault (::testing::Return (true));
-  ON_CALL (transport_, get_loop_range_positions ())
+  ON_CALL (transport_, loop_range_positions ())
     .WillByDefault (
       ::testing::Return (
         std::make_pair (units::samples (96000), units::samples (192000))));

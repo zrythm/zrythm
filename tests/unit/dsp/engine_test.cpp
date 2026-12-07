@@ -221,7 +221,7 @@ TEST_F (AudioEngineTest, PreprocessWithPauseRequestedUpdatesPlayState)
   engine->activate ();
 
   // Setup transport to return PauseRequested state
-  transport_->requestPause ();
+  transport_->request_pause ();
 
   auto lock = engine->get_processing_lock ();
 
@@ -231,7 +231,7 @@ TEST_F (AudioEngineTest, PreprocessWithPauseRequestedUpdatesPlayState)
   engine->preprocess (snapshot, lock);
 
   // The pause request is applied
-  EXPECT_EQ (snapshot.get_play_state (), dsp::ITransport::PlayState::Paused);
+  EXPECT_EQ (snapshot.play_state (), dsp::ITransport::PlayState::Paused);
   EXPECT_EQ (
     transport_->effective_rt_play_state (), dsp::ITransport::PlayState::Paused);
 }
@@ -246,7 +246,7 @@ TEST_F (AudioEngineTest, PreprocessWithRollRequestedAndNoCountinUpdatesPlayState
   engine->activate ();
 
   // Setup transport to return RollRequested state
-  transport_->requestRoll ();
+  transport_->request_roll ();
 
   auto lock = engine->get_processing_lock ();
 
@@ -256,7 +256,7 @@ TEST_F (AudioEngineTest, PreprocessWithRollRequestedAndNoCountinUpdatesPlayState
   engine->preprocess (snapshot, lock);
 
   // With no count-in, the roll request is applied immediately
-  EXPECT_EQ (snapshot.get_play_state (), dsp::ITransport::PlayState::Rolling);
+  EXPECT_EQ (snapshot.play_state (), dsp::ITransport::PlayState::Rolling);
   EXPECT_EQ (
     transport_->effective_rt_play_state (), dsp::ITransport::PlayState::Rolling);
 }
@@ -277,7 +277,7 @@ TEST_F (AudioEngineTest, PreprocessWithRollRequestedAndCountinKeepsRequestPendin
     *tempo_map_);
   engine->activate ();
 
-  countin_transport.requestRoll ();
+  countin_transport.request_roll ();
 
   auto lock = engine->get_processing_lock ();
   auto snapshot = countin_transport.get_snapshot ();
@@ -286,8 +286,7 @@ TEST_F (AudioEngineTest, PreprocessWithRollRequestedAndCountinKeepsRequestPendin
   engine->preprocess (snapshot, lock);
 
   // The roll request stays pending while the count-in runs
-  EXPECT_EQ (
-    snapshot.get_play_state (), dsp::ITransport::PlayState::RollRequested);
+  EXPECT_EQ (snapshot.play_state (), dsp::ITransport::PlayState::RollRequested);
   EXPECT_EQ (
     countin_transport.effective_rt_play_state (),
     dsp::ITransport::PlayState::RollRequested);
@@ -644,7 +643,7 @@ TEST_F (AudioEngineTest, PostProcessWithRollingStateUpdatesPlayhead)
   engine->set_running (true);
 
   // Start rolling to test post_process
-  transport_->setPlayState (dsp::ITransport::PlayState::Rolling);
+  transport_->set_play_state (dsp::ITransport::PlayState::Rolling);
 
   // Get transport snapshot to test post_process
   auto snapshot = transport_->get_snapshot ();
@@ -677,7 +676,7 @@ TEST_F (AudioEngineTest, PostProcessWithNonRollingStateDoesNotUpdatePlayhead)
   engine->set_running (true);
 
   // Ensure transport is paused
-  transport_->requestPause ();
+  transport_->request_pause ();
 
   // Get transport snapshot to test post_process
   auto snapshot = transport_->get_snapshot ();
@@ -707,7 +706,7 @@ TEST_F (AudioEngineTest, PauseScopeOnNonRunningEnginePausesAndRestoresNothing)
   engine->set_running (false);
 
   transport_->setLoopEnabled (false);
-  transport_->setPlayState (dsp::ITransport::PlayState::Paused);
+  transport_->set_play_state (dsp::ITransport::PlayState::Paused);
 
   {
     AudioEngine::ProcessingPauseScope pause (*engine);
@@ -715,7 +714,7 @@ TEST_F (AudioEngineTest, PauseScopeOnNonRunningEnginePausesAndRestoresNothing)
   }
 
   EXPECT_FALSE (engine->running ());
-  EXPECT_EQ (transport_->getPlayState (), dsp::ITransport::PlayState::Paused);
+  EXPECT_EQ (transport_->playState (), dsp::ITransport::PlayState::Paused);
 }
 
 TEST_F (AudioEngineTest, HardPauseScopeWhilePlayingStopsProcessing)
@@ -727,14 +726,14 @@ TEST_F (AudioEngineTest, HardPauseScopeWhilePlayingStopsProcessing)
   engine->set_running (true);
 
   // Start rolling and enable loop
-  transport_->setPlayState (dsp::ITransport::PlayState::Rolling);
+  transport_->set_play_state (dsp::ITransport::PlayState::Rolling);
   transport_->setLoopEnabled (true);
 
   {
     AudioEngine::ProcessingPauseScope pause (
       *engine, { .hard_transport_pause = true });
     EXPECT_FALSE (engine->running ());
-    EXPECT_EQ (transport_->getPlayState (), dsp::ITransport::PlayState::Paused);
+    EXPECT_EQ (transport_->playState (), dsp::ITransport::PlayState::Paused);
   }
 
   // The outermost scope's destruction restores processing and rolls again
@@ -742,7 +741,7 @@ TEST_F (AudioEngineTest, HardPauseScopeWhilePlayingStopsProcessing)
   EXPECT_TRUE (engine->running ());
   EXPECT_TRUE (transport_->loopEnabled ());
   EXPECT_EQ (
-    transport_->getPlayState (), dsp::ITransport::PlayState::RollRequested);
+    transport_->playState (), dsp::ITransport::PlayState::RollRequested);
 }
 
 TEST_F (AudioEngineTest, PauseScopeDestructionRestoresStateCapturedAtPause)
@@ -754,7 +753,7 @@ TEST_F (AudioEngineTest, PauseScopeDestructionRestoresStateCapturedAtPause)
   engine->set_running (true);
 
   // Start rolling and enable loop
-  transport_->setPlayState (dsp::ITransport::PlayState::Rolling);
+  transport_->set_play_state (dsp::ITransport::PlayState::Rolling);
   transport_->setLoopEnabled (true);
 
   {
@@ -767,7 +766,7 @@ TEST_F (AudioEngineTest, PauseScopeDestructionRestoresStateCapturedAtPause)
   EXPECT_TRUE (engine->running ());
   EXPECT_TRUE (transport_->loopEnabled ());
   EXPECT_EQ (
-    transport_->getPlayState (), dsp::ITransport::PlayState::RollRequested);
+    transport_->playState (), dsp::ITransport::PlayState::RollRequested);
 }
 
 TEST_F (AudioEngineTest, PauseScopeWhileNotPlayingLeavesTransportUntouched)
@@ -778,7 +777,7 @@ TEST_F (AudioEngineTest, PauseScopeWhileNotPlayingLeavesTransportUntouched)
 
   engine->set_running (true);
 
-  transport_->setPlayState (dsp::ITransport::PlayState::Paused);
+  transport_->set_play_state (dsp::ITransport::PlayState::Paused);
   transport_->move_playhead (TimelineTick{ units::ticks (1920.0) }, false);
 
   {
@@ -786,7 +785,7 @@ TEST_F (AudioEngineTest, PauseScopeWhileNotPlayingLeavesTransportUntouched)
   }
 
   EXPECT_TRUE (engine->running ());
-  EXPECT_EQ (transport_->getPlayState (), dsp::ITransport::PlayState::Paused);
+  EXPECT_EQ (transport_->playState (), dsp::ITransport::PlayState::Paused);
   EXPECT_EQ (
     transport_->playhead ()->playhead ().position_ticks ().asDouble (), 1920.0);
 }
@@ -806,7 +805,7 @@ TEST_F (AudioEngineTest, EnginePauseDoesNotMovePlayheadToCue)
   engine->set_running (true);
 
   // Paused away from the cue point (which is at tick 0)
-  transport_->setPlayState (dsp::ITransport::PlayState::Paused);
+  transport_->set_play_state (dsp::ITransport::PlayState::Paused);
   transport_->move_playhead (TimelineTick{ units::ticks (1920.0) }, false);
 
   engine->with_paused_processing ([] () { }, false);
@@ -827,7 +826,7 @@ TEST_F (AudioEngineTest, HardPauseWhilePlayingDoesNotMovePlayheadToCue)
 
   engine->set_running (true);
 
-  transport_->setPlayState (dsp::ITransport::PlayState::Rolling);
+  transport_->set_play_state (dsp::ITransport::PlayState::Rolling);
   transport_->move_playhead (TimelineTick{ units::ticks (1920.0) }, false);
 
   {
@@ -844,7 +843,7 @@ TEST_F (AudioEngineTest, HardPauseWhilePlayingDoesNotMovePlayheadToCue)
 
 TEST_F (AudioEngineTest, TempoChangeWhilePausedKeepsMusicalPosition)
 {
-  transport_->setPlayState (dsp::ITransport::PlayState::Paused);
+  transport_->set_play_state (dsp::ITransport::PlayState::Paused);
   transport_->move_playhead (TimelineTick{ units::ticks (1920.0) }, false);
 
   tempo_map_wrapper_->setBaseBpm (tempo_map_wrapper_->baseBpm () * 2.0);
@@ -855,7 +854,7 @@ TEST_F (AudioEngineTest, TempoChangeWhilePausedKeepsMusicalPosition)
 
 TEST_F (AudioEngineTest, TempoChangeWhileRollingKeepsSamplePosition)
 {
-  transport_->setPlayState (dsp::ITransport::PlayState::Rolling);
+  transport_->set_play_state (dsp::ITransport::PlayState::Rolling);
   transport_->move_playhead (TimelineTick{ units::ticks (1920.0) }, false);
   const auto samples_before =
     transport_->playhead ()->playhead ().position_samples_FOR_TESTING ();
@@ -940,7 +939,7 @@ TEST_F (AudioEngineTest, TryProcessingLockFailsWhileHeldByAnotherThread)
 
   // A pending request proves the skip happened before get_snapshot(): a
   // running cycle would latch the request into the RT state there
-  transport_->requestRoll ();
+  transport_->request_roll ();
 
   // The audio thread fails to acquire and skips the cycle before touching
   // any shared state
@@ -1160,7 +1159,7 @@ TEST_F (AudioEngineTest, NestedPauseScopesResumeOnlyOnOutermostDestruction)
     *tempo_map_);
 
   engine->set_running (true);
-  transport_->setPlayState (dsp::ITransport::PlayState::Rolling);
+  transport_->set_play_state (dsp::ITransport::PlayState::Rolling);
 
   {
     AudioEngine::ProcessingPauseScope outer (
@@ -1170,18 +1169,17 @@ TEST_F (AudioEngineTest, NestedPauseScopesResumeOnlyOnOutermostDestruction)
     {
       AudioEngine::ProcessingPauseScope inner (*engine);
       EXPECT_FALSE (engine->running ());
-      EXPECT_EQ (
-        transport_->getPlayState (), dsp::ITransport::PlayState::Paused);
+      EXPECT_EQ (transport_->playState (), dsp::ITransport::PlayState::Paused);
     }
 
     // The inner scope's destruction must not resume anything
     EXPECT_FALSE (engine->running ());
-    EXPECT_EQ (transport_->getPlayState (), dsp::ITransport::PlayState::Paused);
+    EXPECT_EQ (transport_->playState (), dsp::ITransport::PlayState::Paused);
   }
 
   EXPECT_TRUE (engine->running ());
   EXPECT_EQ (
-    transport_->getPlayState (), dsp::ITransport::PlayState::RollRequested);
+    transport_->playState (), dsp::ITransport::PlayState::RollRequested);
 }
 
 // A transport call that throws during the pause leaves the nesting depth
@@ -1195,7 +1193,7 @@ TEST_F (
     *tempo_map_);
 
   engine->set_running (true);
-  transport_->setPlayState (dsp::ITransport::PlayState::Rolling);
+  transport_->set_play_state (dsp::ITransport::PlayState::Rolling);
 
   {
     // The connection lives only for the failing pause; destroying the
@@ -1224,7 +1222,7 @@ TEST_F (AudioEngineTest, WithPausedProcessingThrowingBodyRestoresTransport)
     *tempo_map_);
 
   engine->set_running (true);
-  transport_->setPlayState (dsp::ITransport::PlayState::Rolling);
+  transport_->set_play_state (dsp::ITransport::PlayState::Rolling);
 
   EXPECT_THROW (
     engine->with_paused_processing (
@@ -1233,7 +1231,7 @@ TEST_F (AudioEngineTest, WithPausedProcessingThrowingBodyRestoresTransport)
 
   EXPECT_TRUE (engine->running ());
   EXPECT_EQ (
-    transport_->getPlayState (), dsp::ITransport::PlayState::RollRequested);
+    transport_->playState (), dsp::ITransport::PlayState::RollRequested);
 }
 
 TEST_F (AudioEngineTest, KeepPausedLeavesEnginePausedAfterScopeDestruction)

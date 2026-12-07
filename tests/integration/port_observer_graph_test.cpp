@@ -29,18 +29,18 @@ class MockTransportForIntegration : public zrythm::dsp::ITransport
 public:
   MOCK_METHOD (
     (std::pair<units::sample_t, units::sample_t>),
-    get_loop_range_positions,
+    loop_range_positions,
     (),
     (const, noexcept, override));
   MOCK_METHOD (
     (std::pair<units::sample_t, units::sample_t>),
-    get_punch_range_positions,
+    punch_range_positions,
     (),
     (const, noexcept, override));
-  MOCK_METHOD (PlayState, get_play_state, (), (const, noexcept, override));
+  MOCK_METHOD (PlayState, play_state, (), (const, noexcept, override));
   MOCK_METHOD (
     units::sample_t,
-    get_playhead_position_in_audio_thread,
+    playhead_position_in_audio_thread,
     (),
     (const, noexcept, override));
   MOCK_METHOD (bool, loop_enabled, (), (const, noexcept, override));
@@ -70,9 +70,9 @@ protected:
 
   void SetUp () override
   {
-    ON_CALL (transport_, get_play_state ())
+    ON_CALL (transport_, play_state ())
       .WillByDefault (Return (ITransport::PlayState::Paused));
-    ON_CALL (transport_, get_playhead_position_in_audio_thread ())
+    ON_CALL (transport_, playhead_position_in_audio_thread ())
       .WillByDefault (Return (units::samples (0)));
     ON_CALL (transport_, loop_enabled ()).WillByDefault (Return (false));
     ON_CALL (transport_, punch_enabled ()).WillByDefault (Return (false));
@@ -81,10 +81,10 @@ protected:
       .WillByDefault (Return (units::samples (0)));
     ON_CALL (transport_, metronome_countin_frames_remaining ())
       .WillByDefault (Return (units::samples (0)));
-    ON_CALL (transport_, get_loop_range_positions ())
+    ON_CALL (transport_, loop_range_positions ())
       .WillByDefault (
         Return (std::make_pair (units::samples (0), units::samples (48000))));
-    ON_CALL (transport_, get_punch_range_positions ())
+    ON_CALL (transport_, punch_range_positions ())
       .WillByDefault (
         Return (std::make_pair (units::samples (0), units::samples (48000))));
   }

@@ -61,15 +61,15 @@ public:
    * Returns the loop range positions in samples.
    */
   virtual std::pair<units::sample_t, units::sample_t>
-  get_loop_range_positions () const noexcept [[clang::nonblocking]] = 0;
+  loop_range_positions () const noexcept [[clang::nonblocking]] = 0;
 
   /**
    * @brief Returns the punch recording range positions in samples.
    */
   virtual std::pair<units::sample_t, units::sample_t>
-  get_punch_range_positions () const noexcept [[clang::nonblocking]] = 0;
+  punch_range_positions () const noexcept [[clang::nonblocking]] = 0;
 
-  virtual PlayState get_play_state () const noexcept [[clang::nonblocking]] = 0;
+  virtual PlayState play_state () const noexcept [[clang::nonblocking]] = 0;
 
   /**
    * @brief Get the playhead position.
@@ -77,20 +77,20 @@ public:
    * @return The position in samples.
    */
   virtual units::sample_t
-  get_playhead_position_in_audio_thread () const noexcept
-    [[clang::nonblocking]] = 0;
+  playhead_position_in_audio_thread () const noexcept [[clang::nonblocking]] = 0;
 
   /**
-   * Gets the playhead position, similarly to @ref get_playhead_position(),
-   * except that it adjusts the new position if the loop end point was crossed.
+   * Gets the playhead position, similarly to
+   * @ref playhead_position_in_audio_thread(), except that it adjusts the
+   * new position if the loop end point was crossed.
    *
    * @return The position in samples.
    */
-  units::sample_t get_playhead_position_after_adding_frames_in_audio_thread (
+  units::sample_t playhead_position_after_adding_frames_in_audio_thread (
     const units::sample_t current_playhead_position,
     const units::sample_t frames_to_add) const noexcept [[clang::nonblocking]]
   {
-    const auto [loop_start, loop_end] = get_loop_range_positions ();
+    const auto [loop_start, loop_end] = loop_range_positions ();
     return playhead_position_after_adding_frames (
       current_playhead_position, frames_to_add, loop_enabled (), loop_start,
       loop_end);
@@ -138,7 +138,7 @@ public:
     units::sample_t g_start_frames,
     units::sample_t nframes) const noexcept [[clang::nonblocking]]
   {
-    auto [loop_start_pos, loop_end_pos] = get_loop_range_positions ();
+    auto [loop_start_pos, loop_end_pos] = loop_range_positions ();
     bool loop_end_between_start_and_end =
       (loop_end_pos > g_start_frames && loop_end_pos <= g_start_frames + nframes);
 

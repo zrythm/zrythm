@@ -509,7 +509,7 @@ TrackProcessor::Impl::handle_recording (
   const auto punch =
     transport.punch_enabled ()
       ? std::optional<std::pair<units::sample_t, units::sample_t>> (
-          transport.get_punch_range_positions ())
+          transport.punch_range_positions ())
       : std::nullopt;
 
   // Handle punch points
@@ -667,7 +667,7 @@ TrackProcessor::fill_midi_events (
   if (ENUM_BITSET_TEST (active_providers, ActiveMidiEventProviders::Timeline))
     {
       impl_->timeline_midi_data_provider_->process_midi_events (
-        time_nfo, transport.get_play_state (), midi_events);
+        time_nfo, transport.play_state (), midi_events);
     }
   if (
     ENUM_BITSET_TEST (active_providers, ActiveMidiEventProviders::ClipLauncher))
@@ -698,7 +698,7 @@ TrackProcessor::fill_audio_events (
   if (ENUM_BITSET_TEST (active_providers, ActiveAudioProviders::Timeline))
     {
       impl_->timeline_audio_data_provider_->process_audio_events (
-        time_nfo, transport.get_play_state (), stereo_ports.first,
+        time_nfo, transport.play_state (), stereo_ports.first,
         stereo_ports.second);
     }
   if (ENUM_BITSET_TEST (active_providers, ActiveAudioProviders::ClipLauncher))
@@ -871,7 +871,7 @@ TrackProcessor::custom_process_block (
 
   if (
     !transport.has_recording_preroll_frames_remaining ()
-    && transport.get_play_state () == dsp::ITransport::PlayState::Rolling
+    && transport.play_state () == dsp::ITransport::PlayState::Rolling
     && ENUM_BITSET_TEST (capabilities_, Capabilities::Recording)
     && is_recording_armed_rt ())
     {

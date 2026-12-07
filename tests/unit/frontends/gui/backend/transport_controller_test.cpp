@@ -164,7 +164,7 @@ TEST_F (TransportControllerTest, SeeksWhileRecordingLeaveThePlayheadWhereItIs)
 {
   transport ()->move_playhead (dsp::TimelineTick{ units::ticks (3840.0) }, true);
   transport ()->setRecordEnabled (true);
-  transport ()->setPlayState (dsp::Transport::PlayState::Rolling);
+  transport ()->set_play_state (dsp::Transport::PlayState::Rolling);
   ASSERT_TRUE (transport ()->isRecordingActive ());
 
   session_->transportController ()->moveBackward ();
@@ -216,7 +216,7 @@ TEST_F (TransportControllerTest, MoveToWhileRecordingLeavesThePlayheadWhereItIs)
 {
   transport ()->move_playhead (dsp::TimelineTick{ units::ticks (3840.0) }, true);
   transport ()->setRecordEnabled (true);
-  transport ()->setPlayState (dsp::Transport::PlayState::Rolling);
+  transport ()->set_play_state (dsp::Transport::PlayState::Rolling);
   ASSERT_TRUE (transport ()->isRecordingActive ());
 
   session_->transportController ()->moveTo (1920.0, true);
@@ -225,6 +225,24 @@ TEST_F (TransportControllerTest, MoveToWhileRecordingLeavesThePlayheadWhereItIs)
   // sub-tick error
   EXPECT_NEAR (transport ()->playhead ()->ticks (), 3840.0, 0.5);
   EXPECT_DOUBLE_EQ (transport ()->cuePosition ()->ticks (), 3840.0);
+}
+
+// play requests a roll
+TEST_F (TransportControllerTest, PlayRequestsRoll)
+{
+  session_->transportController ()->play ();
+
+  EXPECT_EQ (
+    transport ()->playState (), dsp::Transport::PlayState::RollRequested);
+}
+
+// pause requests a pause
+TEST_F (TransportControllerTest, PauseRequestsPause)
+{
+  session_->transportController ()->pause ();
+
+  EXPECT_EQ (
+    transport ()->playState (), dsp::Transport::PlayState::PauseRequested);
 }
 
 } // namespace zrythm::frontends::gui

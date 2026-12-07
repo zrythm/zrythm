@@ -34,20 +34,20 @@ protected:
       [] (std::function<void ()> func) { func (); }, sample_rate_,
       max_block_length_);
 
-    ON_CALL (*transport_, get_play_state ())
+    ON_CALL (*transport_, play_state ())
       .WillByDefault (Return (dsp::ITransport::PlayState::Rolling));
 
     // Set default expectations to suppress warnings
-    EXPECT_CALL (*transport_, get_play_state ())
+    EXPECT_CALL (*transport_, play_state ())
       .Times (::testing::AnyNumber ())
       .WillRepeatedly (Return (dsp::ITransport::PlayState::Rolling));
-    EXPECT_CALL (*transport_, get_playhead_position_in_audio_thread ())
+    EXPECT_CALL (*transport_, playhead_position_in_audio_thread ())
       .Times (::testing::AnyNumber ())
       .WillRepeatedly (Return (units::samples (0)));
     EXPECT_CALL (*transport_, loop_enabled ())
       .Times (::testing::AnyNumber ())
       .WillRepeatedly (Return (false));
-    EXPECT_CALL (*transport_, get_loop_range_positions ())
+    EXPECT_CALL (*transport_, loop_range_positions ())
       .Times (::testing::AnyNumber ())
       .WillRepeatedly (
         Return (std::make_pair (units::samples (0), units::samples (960))));

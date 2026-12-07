@@ -38,18 +38,18 @@ class MockTransport : public zrythm::dsp::ITransport
 public:
   MOCK_METHOD (
     (std::pair<units::sample_t, units::sample_t>),
-    get_loop_range_positions,
+    loop_range_positions,
     (),
     (const, noexcept, override));
   MOCK_METHOD (
     (std::pair<units::sample_t, units::sample_t>),
-    get_punch_range_positions,
+    punch_range_positions,
     (),
     (const, noexcept, override));
-  MOCK_METHOD (PlayState, get_play_state, (), (const, noexcept, override));
+  MOCK_METHOD (PlayState, play_state, (), (const, noexcept, override));
   MOCK_METHOD (
     units::sample_t,
-    get_playhead_position_in_audio_thread,
+    playhead_position_in_audio_thread,
     (),
     (const, noexcept, override));
   MOCK_METHOD (bool, loop_enabled, (), (const, noexcept, override));

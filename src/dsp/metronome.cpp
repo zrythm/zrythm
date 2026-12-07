@@ -92,7 +92,7 @@ Metronome::custom_process_block (
 
   // find and queue normal metronome events
   if (
-    transport.get_play_state () == dsp::ITransport::PlayState::Rolling
+    transport.play_state () == dsp::ITransport::PlayState::Rolling
     && transport.metronome_countin_frames_remaining () == units::samples (0))
     {
       const auto loffset = time_nfo.buffer_offset_;
@@ -100,14 +100,14 @@ Metronome::custom_process_block (
       const auto playhead_before = time_nfo.transport_position_;
       const auto playhead_after_ignoring_loops = playhead_before + nframes;
       const auto playhead_after_taking_loops_into_account =
-        transport.get_playhead_position_after_adding_frames_in_audio_thread (
+        transport.playhead_position_after_adding_frames_in_audio_thread (
           playhead_before, nframes);
       const bool loop_crossed =
         playhead_after_ignoring_loops
         != playhead_after_taking_loops_into_account;
       if (loop_crossed)
         {
-          const auto loop_points = transport.get_loop_range_positions ();
+          const auto loop_points = transport.loop_range_positions ();
           const auto loop_start = loop_points.first;
           const auto loop_end = loop_points.second;
           /* find each bar / beat change until loop end */

@@ -31,12 +31,12 @@ protected:
     processable_ = std::make_unique<MockProcessable> ();
 
     // Default expectations
-    ON_CALL (*transport_, get_play_state ())
+    ON_CALL (*transport_, play_state ())
       .WillByDefault (Return (ITransport::PlayState::Paused));
-    ON_CALL (*transport_, get_playhead_position_in_audio_thread ())
+    ON_CALL (*transport_, playhead_position_in_audio_thread ())
       .WillByDefault (Return (units::samples (0)));
     ON_CALL (*transport_, loop_enabled ()).WillByDefault (Return (false));
-    ON_CALL (*transport_, get_loop_range_positions ())
+    ON_CALL (*transport_, loop_range_positions ())
       .WillByDefault (Return (
         std::make_pair (
           units::samples (0),
@@ -178,7 +178,7 @@ TEST_F (GraphNodeTest, SkipProcessing)
 
 TEST_F (GraphNodeTest, ProcessingWithTransport)
 {
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillOnce (Return (ITransport::PlayState::Rolling));
   EXPECT_CALL (*processable_, process_block (_, _, _)).Times (1);
 
@@ -191,10 +191,10 @@ TEST_F (GraphNodeTest, ProcessingWithTransport)
 TEST_F (GraphNodeTest, LoopPointProcessing)
 {
   EXPECT_CALL (*transport_, loop_enabled ()).WillRepeatedly (Return (true));
-  EXPECT_CALL (*transport_, get_loop_range_positions ())
+  EXPECT_CALL (*transport_, loop_range_positions ())
     .WillRepeatedly (
       Return (std::make_pair (units::samples (0), units::samples (128))));
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (Return (ITransport::PlayState::Rolling));
   EXPECT_CALL (*processable_, process_block (_, _, _)).Times (2);
 
@@ -208,10 +208,10 @@ TEST_F (GraphNodeTest, LoopPointProcessing)
 TEST_F (GraphNodeTest, LoopPointSplittingPreservesForkJoinExecutor)
 {
   EXPECT_CALL (*transport_, loop_enabled ()).WillRepeatedly (Return (true));
-  EXPECT_CALL (*transport_, get_loop_range_positions ())
+  EXPECT_CALL (*transport_, loop_range_positions ())
     .WillRepeatedly (
       Return (std::make_pair (units::samples (0), units::samples (128))));
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (Return (ITransport::PlayState::Rolling));
 
   std::vector<ProcessBlockInfo> captured;
@@ -277,12 +277,12 @@ TEST_F (GraphNodeTest, ProcessingWithLoopAndLatency)
   EXPECT_CALL (*transport_, loop_enabled ()).WillRepeatedly (Return (true));
   EXPECT_CALL (*processable_, get_single_playback_latency ())
     .WillRepeatedly (Return (units::samples (128)));
-  EXPECT_CALL (*transport_, get_loop_range_positions ())
+  EXPECT_CALL (*transport_, loop_range_positions ())
     .WillRepeatedly (
       Return (std::make_pair (units::samples (0), units::samples (192))));
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (Return (ITransport::PlayState::Rolling));
-  EXPECT_CALL (*transport_, get_playhead_position_in_audio_thread ())
+  EXPECT_CALL (*transport_, playhead_position_in_audio_thread ())
     .WillRepeatedly (Return (units::samples (0)));
 
   auto node = create_test_node ();
@@ -328,9 +328,9 @@ TEST_F (GraphNodeTest, LatencyCompensationWithBufferOffset)
   EXPECT_CALL (*transport_, loop_enabled ()).WillRepeatedly (Return (false));
   EXPECT_CALL (*processable_, get_single_playback_latency ())
     .WillRepeatedly (Return (units::samples (128)));
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (Return (ITransport::PlayState::Rolling));
-  EXPECT_CALL (*transport_, get_playhead_position_in_audio_thread ())
+  EXPECT_CALL (*transport_, playhead_position_in_audio_thread ())
     .WillRepeatedly (Return (units::samples (1000)));
 
   auto node = create_test_node ();
@@ -371,7 +371,7 @@ TEST_F (GraphNodeTest, LatencyCompensationWithBufferOffset)
 
 TEST_F (GraphNodeTest, NonRollingTransportPositionIncludesBufferOffset)
 {
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (Return (ITransport::PlayState::Paused));
   EXPECT_CALL (*transport_, loop_enabled ()).WillRepeatedly (Return (false));
 

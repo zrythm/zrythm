@@ -63,8 +63,8 @@ class Transport : public QObject
     bool punchEnabled READ punchEnabled WRITE setPunchEnabled NOTIFY
       punchEnabledChanged)
   Q_PROPERTY (
-    zrythm::dsp::ITransport::PlayState playState READ getPlayState WRITE
-      setPlayState NOTIFY playStateChanged)
+    zrythm::dsp::ITransport::PlayState playState READ playState NOTIFY
+      playStateChanged)
   Q_PROPERTY (zrythm::dsp::PlayheadQmlWrapper * playhead READ playhead CONSTANT)
   Q_PROPERTY (
     zrythm::dsp::TimelinePosition * cuePosition READ cuePosition CONSTANT)
@@ -192,18 +192,17 @@ public:
     }
 
     std::pair<units::sample_t, units::sample_t>
-    get_loop_range_positions () const noexcept override
+    loop_range_positions () const noexcept override
     {
       return loop_range_;
     }
     std::pair<units::sample_t, units::sample_t>
-    get_punch_range_positions () const noexcept override
+    punch_range_positions () const noexcept override
     {
       return punch_range_;
     }
-    PlayState get_play_state () const noexcept override { return play_state_; }
-    units::sample_t
-    get_playhead_position_in_audio_thread () const noexcept override
+    PlayState play_state () const noexcept override { return play_state_; }
+    units::sample_t playhead_position_in_audio_thread () const noexcept override
     {
       return playhead_position_;
     }
@@ -285,8 +284,13 @@ public:
   void          setPunchEnabled (bool enabled);
   Q_SIGNAL void punchEnabledChanged (bool enabled);
 
-  PlayState     getPlayState () const { return play_state_; }
-  void          setPlayState (PlayState state);
+  PlayState playState () const { return play_state_; }
+  /**
+   * Sets the play state without the count-in, the recording preroll
+   * and the return to the cue point of request_roll() and
+   * request_pause(). Must be called on the object's thread.
+   */
+  void          set_play_state (PlayState state);
   Q_SIGNAL void playStateChanged (PlayState state);
 
   dsp::PlayheadQmlWrapper * playhead () const
@@ -312,23 +316,25 @@ public:
   }
 
   /**
-   * Request pause.
+   * Requests a pause: the playhead returns to the cue point when
+   * return-to-cue is enabled.
    */
-  Q_INVOKABLE void requestPause () [[clang::blocking]];
+  void request_pause () [[clang::blocking]];
 
   /**
    * @brief Requests a pause without moving the playhead.
    *
-   * Unlike requestPause(), this does not record the pre-pause playhead
+   * Unlike request_pause(), this does not record the pre-pause playhead
    * position and does not move the playhead to the cue point when
    * return-to-cue is enabled.
    */
   void pause_for_engine_internal () [[clang::blocking]];
 
   /**
-   * Request playback.
+   * Requests playback: with the count-in of the settings, and from
+   * the start of the recording preroll while recording is armed.
    */
-  Q_INVOKABLE void requestRoll () [[clang::blocking]];
+  void request_roll () [[clang::blocking]];
 
   // ==================================================================
 
@@ -337,7 +343,7 @@ public:
   // ==================================================================
 
   units::sample_t
-  get_playhead_position_in_audio_thread () const noexcept [[clang::nonblocking]]
+  playhead_position_in_audio_thread () const noexcept [[clang::nonblocking]]
   {
     return playhead_.position_during_processing_rounded ();
   }
@@ -345,7 +351,7 @@ public:
   /**
    * @brief Effective play state as last set by the audio thread.
    *
-   * Unlike getPlayState(), which reflects the latest state known on the main
+   * Unlike playState(), which reflects the latest state known on the main
    * thread (including pending requests), this returns the audio thread's
    * state directly. Safe to call from any thread, including while the main
    * thread event loop is blocked.
@@ -533,7 +539,7 @@ public:
        units::samples (access->loop_end_samples)  },
       { units::samples (access->punch_in_samples),
        units::samples (access->punch_out_samples) },
-      get_playhead_position_in_audio_thread (),
+      playhead_position_in_audio_thread (),
       rt_preroll_frames_remaining_,
       rt_countin_frames_remaining_,
       rt_feedback_.load ().state,
@@ -666,7 +672,7 @@ private:
    * updates the main-thread display state and emits @ref playStateChanged
    * if it changed.
    *
-   * Unlike setPlayState(), this always publishes, even when the display
+   * Unlike set_play_state(), this always publishes, even when the display
    * state already matches @a state (e.g., re-requesting roll during
    * count-in must re-publish the recomputed count-in).
    *

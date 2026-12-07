@@ -486,12 +486,12 @@ Item {
   }
 
   function stopAudition() {
-    // Stop playback, then restore the playhead (requestPause may move it
-    // to the cue point) and the previous rolling state
-    root.transport.requestPause();
+    // Stop playback, then restore the playhead (a pause may move it to
+    // the cue point) and the previous rolling state
+    root.transportController.pause();
     root.transportController.moveTo(root.auditionSavedPlayheadTicks, false);
     if (root.auditionWasRolling) {
-      root.transport.requestRoll();
+      root.transportController.play();
     }
   }
 
@@ -1163,7 +1163,7 @@ Item {
                   root.auditionSavedPlayheadTicks = root.transport.playhead.ticks;
                   root.auditionWasRolling = root.transport.isRolling();
                   root.transportController.moveTo(ticks, false);
-                  root.transport.requestRoll();
+                  root.transportController.play();
                   action = Arranger.Auditioning;
                 } else if (root.tool.effectiveToolValue === ArrangerTool.Edit && root.hoveredObject === null) {
                   const unsnappedTicks = Math.max(0, mouse.x) / root.ruler.pxPerTick;

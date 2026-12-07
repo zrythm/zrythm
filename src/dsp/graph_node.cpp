@@ -97,9 +97,9 @@ GraphNode::compensate_latency (
    * loop end (there is a loop inside the range), that should be handled
    * by the ports/processors instead */
   assert (route_playback_latency_ >= remaining_preroll_frames);
-  const auto playhead_pos = transport.get_playhead_position_in_audio_thread ();
+  const auto playhead_pos = transport.playhead_position_in_audio_thread ();
   auto       adjusted_playhead_position =
-    transport.get_playhead_position_after_adding_frames_in_audio_thread (
+    transport.playhead_position_after_adding_frames_in_audio_thread (
       playhead_pos, route_playback_latency_ - remaining_preroll_frames);
   time_nfo.transport_position_ =
     adjusted_playhead_position + time_nfo.buffer_offset_;
@@ -132,7 +132,7 @@ GraphNode::process_chunks_after_splitting_at_loop_points (
       time_nfo.nframes_ -= num_processable_frames;
 
       // loop back to loop start
-      time_nfo.transport_position_ = transport.get_loop_range_positions ().first;
+      time_nfo.transport_position_ = transport.loop_range_positions ().first;
       time_nfo.buffer_offset_ += num_processable_frames;
     }
 }
@@ -165,7 +165,7 @@ GraphNode::process (
   time_nfo.transport_position_ += time_nfo.buffer_offset_;
 
   /* compensate latency when rolling */
-  if (transport.get_play_state () == dsp::ITransport::PlayState::Rolling)
+  if (transport.play_state () == dsp::ITransport::PlayState::Rolling)
     {
       compensate_latency (
         time_nfo, remaining_preroll_frames, transport, tempo_map);

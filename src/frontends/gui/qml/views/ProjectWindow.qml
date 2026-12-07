@@ -244,7 +244,7 @@ ApplicationWindow {
     function onMidiNoteOnReceived() {
       if (root.appSettings.startPlaybackOnMidiInput
           && !root.project.transport.isRolling()) {
-        root.project.transport.requestRoll();
+        root.session.transportController.play();
       }
     }
 
@@ -515,9 +515,9 @@ ApplicationWindow {
     onActivated: {
       // Toggle play/pause regardless of focus
       if (root.project.transport.isRolling()) {
-        root.project.transport.requestPause();
+        root.session.transportController.pause();
       } else {
-        root.project.transport.requestRoll();
+        root.session.transportController.play();
       }
     }
   }

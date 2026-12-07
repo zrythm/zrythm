@@ -173,7 +173,7 @@ TEST_F (MetronomeTest, BasicPlaybackNoTicks)
   auto metronome = create_metronome ();
 
   // Setup transport to not be rolling
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (::testing::Return (dsp::ITransport::PlayState::Paused));
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
@@ -192,7 +192,7 @@ TEST_F (MetronomeTest, BasicPlaybackWithTicks)
   auto metronome = create_metronome ();
 
   // Setup transport to be rolling
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
@@ -218,7 +218,7 @@ TEST_F (MetronomeTest, BarAndBeatTicks)
     units::ticks (0), units::bpm (120.0), TempoMap::CurveType::Constant);
 
   // Setup transport
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   // 120 BPM = 0.5 seconds per beat = 22050 samples per beat
@@ -257,11 +257,11 @@ TEST_F (MetronomeTest, LoopCrossing)
     units::ticks (0), units::bpm (120.0), TempoMap::CurveType::Constant);
 
   // Setup transport with loop (0-1 seconds)
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (::testing::Return (dsp::ITransport::PlayState::Rolling));
   EXPECT_CALL (*transport_, loop_enabled ())
     .WillRepeatedly (::testing::Return (true));
-  EXPECT_CALL (*transport_, get_loop_range_positions ())
+  EXPECT_CALL (*transport_, loop_range_positions ())
     .WillRepeatedly (
       ::testing::Return (
         std::make_pair (units::samples (0u), units::samples (44100u))));
@@ -305,7 +305,7 @@ TEST_F (MetronomeTest, CountinTicks)
     units::ticks (0), units::bpm (120.0), TempoMap::CurveType::Constant);
 
   // Setup transport for countin
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (::testing::Return (dsp::ITransport::PlayState::Rolling));
   EXPECT_CALL (*transport_, metronome_countin_frames_remaining ())
     .WillRepeatedly (
@@ -338,7 +338,7 @@ TEST_F (MetronomeTest, VolumeAppliedToSamples)
     units::ticks (0), units::bpm (120.0), TempoMap::CurveType::Constant);
 
   // Setup transport
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   constexpr auto samples_per_beat = units::samples (22050);
@@ -361,7 +361,7 @@ TEST_F (MetronomeTest, EmptyRangeHandling)
   auto metronome = create_metronome ();
 
   // Setup transport
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
@@ -385,7 +385,7 @@ TEST_F (MetronomeTest, DifferentTimeSignatures)
     units::ticks (0), units::bpm (120.0), TempoMap::CurveType::Constant);
 
   // Setup transport
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   constexpr auto samples_per_beat = units::samples (22050);
@@ -412,7 +412,7 @@ TEST_F (MetronomeTest, HighTempo)
     TempoMap::CurveType::Constant); // 240 BPM
 
   // Setup transport
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   constexpr auto samples_per_beat =
@@ -450,7 +450,7 @@ TEST_F (MetronomeTest, EnabledFalsePreventsTicks)
     units::ticks (0), units::bpm (120.0), TempoMap::CurveType::Constant);
 
   // Setup transport
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   constexpr auto samples_per_beat = units::samples (22050); // 120 BPM
@@ -479,7 +479,7 @@ TEST_F (MetronomeTest, EnabledTrueAllowsTicks)
     units::ticks (0), units::bpm (120.0), TempoMap::CurveType::Constant);
 
   // Setup transport
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   constexpr auto samples_per_beat = units::samples (22050); // 120 BPM
@@ -507,7 +507,7 @@ TEST_F (MetronomeTest, EnabledToggleDuringProcessing)
     units::ticks (0), units::bpm (120.0), TempoMap::CurveType::Constant);
 
   // Setup transport
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   constexpr auto samples_per_beat = units::samples (22050); // 120 BPM
@@ -546,7 +546,7 @@ TEST_F (MetronomeTest, DisabledDuringPlaybackClearsBuffer)
     units::ticks (0), units::bpm (120.0), TempoMap::CurveType::Constant);
 
   // Setup transport
-  EXPECT_CALL (*transport_, get_play_state ())
+  EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   constexpr auto samples_per_beat = units::samples (22050); // 120 BPM

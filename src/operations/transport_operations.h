@@ -17,7 +17,7 @@ namespace zrythm::operations
 {
 
 /**
- * Starts playback through Transport::requestRoll: with the count-in of
+ * Starts playback through Transport::request_roll: with the count-in of
  * the settings, and from the start of the recording preroll while
  * recording is armed. Control; pushes no command.
  */
@@ -33,14 +33,14 @@ transport_play_operation ()
           return ctx.refused (
             utils::RefusalKind::Unavailable, "this session has no transport");
         }
-      transport->requestRoll ();
+      transport->request_roll ();
       return ctx.applied ();
     });
   return operation;
 }
 
 /**
- * Pauses playback through Transport::requestPause: the playhead moves
+ * Pauses playback through Transport::request_pause: the playhead moves
  * back to the cue point when the return-to-cue setting is on. Control;
  * pushes no command.
  */
@@ -56,7 +56,7 @@ transport_pause_operation ()
           return ctx.refused (
             utils::RefusalKind::Unavailable, "this session has no transport");
         }
-      transport->requestPause ();
+      transport->request_pause ();
       return ctx.applied ();
     });
   return operation;

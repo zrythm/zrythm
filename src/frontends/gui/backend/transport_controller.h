@@ -27,7 +27,8 @@ namespace zrythm::frontends::gui
  * Moves the playhead through the session's
  * transport.set_playhead_position operation: between the snap points
  * of a snap grid, or to a given position. A move between snap points
- * also sets the cue point to the new position.
+ * also sets the cue point to the new position. Starts and stops
+ * playback through the transport.play and transport.pause operations.
  */
 class TransportController : public QObject
 {
@@ -38,8 +39,9 @@ class TransportController : public QObject
 
 public:
   /**
-   * @param operation_dispatcher Dispatches the playhead moves. Its
-   * environment holds the transport whose playhead moves.
+   * @param operation_dispatcher Dispatches the playhead moves, and the
+   * play and pause requests. Its environment holds the transport whose
+   * playhead moves.
    * @param snap_grid The grid whose snap points the playhead moves
    * between.
    * @param parent The parent object.
@@ -75,6 +77,22 @@ public:
    * @param setCuePoint Whether the cue point moves with the playhead.
    */
   Q_INVOKABLE void moveTo (double ticks, bool setCuePoint) [[clang::blocking]];
+
+  /**
+   * @brief Starts playback.
+   *
+   * A request that the operation refuses changes nothing; the
+   * refusal is logged.
+   */
+  Q_INVOKABLE void play () [[clang::blocking]];
+
+  /**
+   * @brief Pauses playback.
+   *
+   * A request that the operation refuses changes nothing; the refusal
+   * is logged.
+   */
+  Q_INVOKABLE void pause () [[clang::blocking]];
 
 private:
   operations::OperationDispatcher &operation_dispatcher_;

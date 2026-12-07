@@ -94,7 +94,7 @@ build_plugin_transport_context (
 
   PluginTransportContext context;
   context.playing_ =
-    transport.get_play_state () == dsp::ITransport::PlayState::Rolling;
+    transport.play_state () == dsp::ITransport::PlayState::Rolling;
   context.recording_ = transport.recording_enabled ();
   context.within_preroll_ = transport.has_recording_preroll_frames_remaining ();
   context.loop_enabled_ = transport.loop_enabled ();
@@ -121,7 +121,7 @@ build_plugin_transport_context (
   context.time_sig_numerator_ = time_sig.time_signature.numerator;
   context.time_sig_denominator_ = time_sig.time_signature.denominator;
 
-  const auto [loop_start, loop_end] = transport.get_loop_range_positions ();
+  const auto [loop_start, loop_end] = transport.loop_range_positions ();
   context.loop_start_ = to_quarters (loop_start);
   context.loop_end_ = to_quarters (loop_end);
   context.loop_start_seconds_ = to_precise_samples (loop_start) / sample_rate;

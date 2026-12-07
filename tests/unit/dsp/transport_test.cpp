@@ -62,7 +62,7 @@ protected:
 // Test initial state
 TEST_F (TransportTest, InitialState)
 {
-  EXPECT_EQ (transport_->getPlayState (), Transport::PlayState::Paused);
+  EXPECT_EQ (transport_->playState (), Transport::PlayState::Paused);
   EXPECT_TRUE (transport_->loopEnabled ());
   EXPECT_FALSE (transport_->recordEnabled ());
   EXPECT_FALSE (transport_->punchEnabled ());
@@ -71,18 +71,17 @@ TEST_F (TransportTest, InitialState)
 
   // Test via snapshot (what the audio thread sees)
   auto snapshot = transport_->get_snapshot ();
-  EXPECT_EQ (snapshot.get_play_state (), Transport::PlayState::Paused);
+  EXPECT_EQ (snapshot.play_state (), Transport::PlayState::Paused);
   EXPECT_TRUE (snapshot.loop_enabled ());
 
   // Test initial positions
   EXPECT_DOUBLE_EQ (
-    transport_->get_playhead_position_in_audio_thread ().in (units::samples),
-    0.0);
+    transport_->playhead_position_in_audio_thread ().in (units::samples), 0.0);
 
-  auto [loop_start, loop_end] = snapshot.get_loop_range_positions ();
+  auto [loop_start, loop_end] = snapshot.loop_range_positions ();
   EXPECT_GE (loop_end.in (units::samples), loop_start.in (units::samples));
 
-  auto [punch_in, punch_out] = snapshot.get_punch_range_positions ();
+  auto [punch_in, punch_out] = snapshot.punch_range_positions ();
   EXPECT_GE (punch_out.in (units::samples), punch_in.in (units::samples));
 }
 
@@ -94,12 +93,11 @@ TEST_F (TransportTest, NegativePlayheadMoveClampsToZero)
 
   EXPECT_DOUBLE_EQ (transport_->playhead ()->ticks (), 0.0);
   EXPECT_EQ (
-    transport_->get_playhead_position_in_audio_thread (), units::samples (0));
+    transport_->playhead_position_in_audio_thread (), units::samples (0));
 
   // The snapshot must contain a valid position
   const auto snapshot = transport_->get_snapshot ();
-  EXPECT_EQ (
-    snapshot.get_playhead_position_in_audio_thread (), units::samples (0));
+  EXPECT_EQ (snapshot.playhead_position_in_audio_thread (), units::samples (0));
 }
 
 // Test QML property setters and getters
@@ -143,14 +141,14 @@ TEST_F (TransportTest, PlayStateChanges)
 
   // Test setting play state directly
   EXPECT_CALL (mock_handler, Call (Transport::PlayState::Rolling)).Times (1);
-  transport_->setPlayState (Transport::PlayState::Rolling);
-  EXPECT_EQ (transport_->getPlayState (), Transport::PlayState::Rolling);
+  transport_->set_play_state (Transport::PlayState::Rolling);
+  EXPECT_EQ (transport_->playState (), Transport::PlayState::Rolling);
   EXPECT_TRUE (transport_->isRolling ());
   EXPECT_FALSE (transport_->isPaused ());
 
   EXPECT_CALL (mock_handler, Call (Transport::PlayState::Paused)).Times (1);
-  transport_->setPlayState (Transport::PlayState::Paused);
-  EXPECT_EQ (transport_->getPlayState (), Transport::PlayState::Paused);
+  transport_->set_play_state (Transport::PlayState::Paused);
+  EXPECT_EQ (transport_->playState (), Transport::PlayState::Paused);
   EXPECT_FALSE (transport_->isRolling ());
   EXPECT_TRUE (transport_->isPaused ());
 }
@@ -168,17 +166,17 @@ TEST_F (TransportTest, RecordingActiveTracksRecordEnabledAndRolling)
   EXPECT_EQ (spy.count (), 0);
 
   // Rolling: recording
-  transport_->setPlayState (Transport::PlayState::Rolling);
+  transport_->set_play_state (Transport::PlayState::Rolling);
   EXPECT_TRUE (transport_->isRecordingActive ());
   EXPECT_EQ (spy.count (), 1);
 
   // Paused again: not recording
-  transport_->setPlayState (Transport::PlayState::Paused);
+  transport_->set_play_state (Transport::PlayState::Paused);
   EXPECT_FALSE (transport_->isRecordingActive ());
   EXPECT_EQ (spy.count (), 2);
 
   // Rolling again while still armed
-  transport_->setPlayState (Transport::PlayState::Rolling);
+  transport_->set_play_state (Transport::PlayState::Rolling);
   EXPECT_TRUE (transport_->isRecordingActive ());
   EXPECT_EQ (spy.count (), 3);
 
@@ -196,7 +194,7 @@ TEST_F (TransportTest, RecordingActiveSettlesFromAudioThreadFeedback)
   QSignalSpy spy (transport_.get (), &Transport::recordingActiveChanged);
 
   transport_->setRecordEnabled (true);
-  transport_->requestRoll ();
+  transport_->request_roll ();
   // The display state is the request, not rolling yet
   EXPECT_FALSE (transport_->isRecordingActive ());
   EXPECT_EQ (spy.count (), 0);
@@ -234,13 +232,13 @@ TEST_F (TransportTest, PlayheadMovement)
 TEST_F (TransportTest, RequestPause)
 {
   // Start rolling first
-  transport_->setPlayState (Transport::PlayState::Rolling);
+  transport_->set_play_state (Transport::PlayState::Rolling);
   const double initial_ticks = 3840.0;
   transport_->move_playhead (TimelineTick{ units::ticks (initial_ticks) }, true);
 
   // Request pause
-  transport_->requestPause ();
-  EXPECT_EQ (transport_->getPlayState (), Transport::PlayState::PauseRequested);
+  transport_->request_pause ();
+  EXPECT_EQ (transport_->playState (), Transport::PlayState::PauseRequested);
 
   // Check that playhead before pause is stored
   EXPECT_DOUBLE_EQ (
@@ -256,9 +254,9 @@ TEST_F (TransportTest, RequestRollWithRecording)
   // Move to a position and request roll
   transport_->move_playhead (
     TimelineTick{ units::ticks (4800.0) }, true); // 5 beats
-  transport_->requestRoll ();
+  transport_->request_roll ();
 
-  EXPECT_EQ (transport_->getPlayState (), Transport::PlayState::RollRequested);
+  EXPECT_EQ (transport_->playState (), Transport::PlayState::RollRequested);
 }
 
 // Test punch range position checking
@@ -295,13 +293,13 @@ TEST_F (TransportTest, PunchRangePositionCheck)
 // Test audio thread playhead advancement
 TEST_F (TransportTest, AudioThreadPlayheadAdvancement)
 {
-  const auto initial_pos = transport_->get_playhead_position_in_audio_thread ();
+  const auto initial_pos = transport_->playhead_position_in_audio_thread ();
   const auto nframes = units::samples (512);
 
   transport_->add_to_playhead_in_audio_thread (
     transport_->get_snapshot (), nframes);
 
-  const auto new_pos = transport_->get_playhead_position_in_audio_thread ();
+  const auto new_pos = transport_->playhead_position_in_audio_thread ();
   EXPECT_DOUBLE_EQ (
     new_pos.in (units::samples),
     initial_pos.in (units::samples) + nframes.in (units::samples));
@@ -321,7 +319,7 @@ TEST_F (TransportTest, RealTimeSafePlayStateSetting)
 
   // The main-thread state is updated once the notification timer fires
   ASSERT_TRUE (spy.wait ());
-  EXPECT_EQ (transport_->getPlayState (), Transport::PlayState::Rolling);
+  EXPECT_EQ (transport_->playState (), Transport::PlayState::Rolling);
 }
 
 // Test marker navigation
@@ -357,7 +355,7 @@ TEST_F (TransportTest, MetronomeCountInConsumption)
     std::make_unique<Transport> (*tempo_map_wrapper_, make_config (1, 0));
 
   // Request roll to trigger count-in
-  countin_transport->requestRoll ();
+  countin_transport->request_roll ();
 
   // Should have count-in frames remaining
   const auto countin_frames =
@@ -383,7 +381,7 @@ TEST_F (TransportTest, RollRequestDuringCountInRestartsCountIn)
     std::make_unique<Transport> (*tempo_map_wrapper_, make_config (1, 0));
 
   // Request roll to trigger count-in
-  countin_transport->requestRoll ();
+  countin_transport->request_roll ();
   const auto countin_frames =
     countin_transport->get_snapshot ().metronome_countin_frames_remaining ();
   ASSERT_GT (countin_frames.in (units::samples), 0);
@@ -397,7 +395,7 @@ TEST_F (TransportTest, RollRequestDuringCountInRestartsCountIn)
     countin_frames.in (units::samples) - consume_frames.in (units::samples));
 
   // Requesting roll again during the count-in must restart it
-  countin_transport->requestRoll ();
+  countin_transport->request_roll ();
   EXPECT_EQ (
     countin_transport->get_snapshot ().metronome_countin_frames_remaining ().in (
       units::samples),
@@ -413,7 +411,7 @@ TEST_F (TransportTest, PauseCancelsInFlightCountInAndPreroll)
   transport->setRecordEnabled (true);
 
   // Request roll to trigger count-in and preroll
-  transport->requestRoll ();
+  transport->request_roll ();
   auto snapshot = transport->get_snapshot ();
   ASSERT_GT (
     snapshot.metronome_countin_frames_remaining ().in (units::samples), 0);
@@ -425,7 +423,7 @@ TEST_F (TransportTest, PauseCancelsInFlightCountInAndPreroll)
   transport->consume_recording_preroll_samples (units::samples (100));
 
   // A pause request cancels both
-  transport->requestPause ();
+  transport->request_pause ();
   snapshot = transport->get_snapshot ();
   EXPECT_EQ (
     snapshot.metronome_countin_frames_remaining ().in (units::samples), 0);
@@ -442,7 +440,7 @@ TEST_F (TransportTest, RecordingPrerollConsumption)
 
   // Enable recording and request roll to trigger preroll
   preroll_transport->setRecordEnabled (true);
-  preroll_transport->requestRoll ();
+  preroll_transport->request_roll ();
 
   // Should have preroll frames remaining
   const auto preroll_frames =
@@ -503,7 +501,7 @@ TEST_F (TransportTest, PropertyNotificationTimer)
   EXPECT_EQ (
     spy.at (0).at (0).value<Transport::PlayState> (),
     Transport::PlayState::Rolling);
-  EXPECT_EQ (transport_->getPlayState (), Transport::PlayState::Rolling);
+  EXPECT_EQ (transport_->playState (), Transport::PlayState::Rolling);
 }
 
 // Test that audio-thread feedback predating the latest play state request is
@@ -513,7 +511,7 @@ TEST_F (TransportTest, StaleRtFeedbackIgnoredWhileRequestPending)
   QSignalSpy spy (transport_.get (), &Transport::playStateChanged);
 
   // Request a new play state; the audio thread has not seen it yet
-  transport_->setPlayState (Transport::PlayState::RollRequested);
+  transport_->set_play_state (Transport::PlayState::RollRequested);
   ASSERT_EQ (spy.count (), 1);
   spy.clear ();
 
@@ -528,7 +526,7 @@ TEST_F (TransportTest, StaleRtFeedbackIgnoredWhileRequestPending)
   // The timer fires several times within this window but must not apply the
   // stale state
   EXPECT_FALSE (spy.wait (100));
-  EXPECT_EQ (transport_->getPlayState (), Transport::PlayState::RollRequested);
+  EXPECT_EQ (transport_->playState (), Transport::PlayState::RollRequested);
 
   // Once the audio thread latches the request, feedback flows again
   transport_->get_snapshot ();
@@ -536,7 +534,7 @@ TEST_F (TransportTest, StaleRtFeedbackIgnoredWhileRequestPending)
     transport_->effective_rt_play_state (), Transport::PlayState::RollRequested);
   transport_->set_play_state_rt_safe (Transport::PlayState::Rolling);
   ASSERT_TRUE (spy.wait ());
-  EXPECT_EQ (transport_->getPlayState (), Transport::PlayState::Rolling);
+  EXPECT_EQ (transport_->playState (), Transport::PlayState::Rolling);
 }
 
 // Test that the main-thread play state is reconciled to the audio thread's
@@ -547,8 +545,8 @@ TEST_F (TransportTest, DisplayStateReconcilesToSettledRtState)
 
   // Quick request cycle: both requests settle before the timer can observe
   // any intermediate audio-thread state
-  transport_->requestRoll ();
-  transport_->requestPause ();
+  transport_->request_roll ();
+  transport_->request_pause ();
   spy.clear ();
 
   // Simulate the audio thread latching the latest request and settling to
@@ -559,7 +557,7 @@ TEST_F (TransportTest, DisplayStateReconcilesToSettledRtState)
   // The display state must converge to Paused even though the sampled RT
   // state never differed from its pre-request value
   ASSERT_TRUE (spy.wait ());
-  EXPECT_EQ (transport_->getPlayState (), Transport::PlayState::Paused);
+  EXPECT_EQ (transport_->playState (), Transport::PlayState::Paused);
 }
 
 // Test loop end crossing in audio thread
@@ -664,12 +662,12 @@ TEST_F (TransportTest, TransportSnapshotCreation)
   };
 
   // Test all getters return expected values
-  EXPECT_EQ (snapshot.get_loop_range_positions (), loop_range);
-  EXPECT_EQ (snapshot.get_punch_range_positions (), punch_range);
-  EXPECT_EQ (snapshot.get_playhead_position_in_audio_thread (), playhead_pos);
+  EXPECT_EQ (snapshot.loop_range_positions (), loop_range);
+  EXPECT_EQ (snapshot.punch_range_positions (), punch_range);
+  EXPECT_EQ (snapshot.playhead_position_in_audio_thread (), playhead_pos);
   EXPECT_EQ (snapshot.recording_preroll_frames_remaining (), preroll_frames);
   EXPECT_EQ (snapshot.metronome_countin_frames_remaining (), countin_frames);
-  EXPECT_EQ (snapshot.get_play_state (), play_state);
+  EXPECT_EQ (snapshot.play_state (), play_state);
   EXPECT_EQ (snapshot.loop_enabled (), loop_enabled);
   EXPECT_EQ (snapshot.punch_enabled (), punch_enabled);
   EXPECT_EQ (snapshot.recording_enabled (), recording_enabled);
@@ -681,15 +679,15 @@ TEST_F (TransportTest, TransportSnapshotMutableOperations)
   auto snapshot = transport_->get_snapshot ();
 
   // Test play state modification
-  EXPECT_EQ (snapshot.get_play_state (), Transport::PlayState::Paused);
+  EXPECT_EQ (snapshot.play_state (), Transport::PlayState::Paused);
   snapshot.set_play_state (Transport::PlayState::Rolling);
-  EXPECT_EQ (snapshot.get_play_state (), Transport::PlayState::Rolling);
+  EXPECT_EQ (snapshot.play_state (), Transport::PlayState::Rolling);
 
   // Test position modification
-  auto original_pos = snapshot.get_playhead_position_in_audio_thread ();
+  auto original_pos = snapshot.playhead_position_in_audio_thread ();
   auto new_pos = units::samples (original_pos.in (units::samples) + 1000);
   snapshot.set_position (new_pos);
-  EXPECT_EQ (snapshot.get_playhead_position_in_audio_thread (), new_pos);
+  EXPECT_EQ (snapshot.playhead_position_in_audio_thread (), new_pos);
 }
 
 // Test TransportSnapshot frame consumption
@@ -744,7 +742,7 @@ TEST_F (TransportTest, TransportSnapshotEdgeCases)
   };
 
   EXPECT_EQ (
-    zero_snapshot.get_playhead_position_in_audio_thread (), units::samples (0));
+    zero_snapshot.playhead_position_in_audio_thread (), units::samples (0));
   EXPECT_EQ (
     zero_snapshot.recording_preroll_frames_remaining (), units::samples (0));
   EXPECT_EQ (
@@ -796,7 +794,7 @@ TEST_F (TransportTest, TransportSnapshotLargeValues)
     Transport::PlayState::Rolling, true, true, true
   };
 
-  EXPECT_EQ (snapshot.get_playhead_position_in_audio_thread (), large_position);
+  EXPECT_EQ (snapshot.playhead_position_in_audio_thread (), large_position);
   EXPECT_EQ (snapshot.recording_preroll_frames_remaining (), large_preroll);
 
   // Test consumption with large values
@@ -823,7 +821,7 @@ TEST_F (TransportTest, TransportSnapshotFromTransport)
   transport_->setLoopEnabled (true);
   transport_->setRecordEnabled (true);
   transport_->setPunchEnabled (false);
-  transport_->setPlayState (Transport::PlayState::Rolling);
+  transport_->set_play_state (Transport::PlayState::Rolling);
   transport_->move_playhead (
     TimelineTick{ units::ticks (4800.0) }, true); // 5 beats
 
@@ -834,17 +832,17 @@ TEST_F (TransportTest, TransportSnapshotFromTransport)
   EXPECT_EQ (snapshot.loop_enabled (), transport_->loopEnabled ());
   EXPECT_EQ (snapshot.recording_enabled (), transport_->recordEnabled ());
   EXPECT_EQ (snapshot.punch_enabled (), transport_->punchEnabled ());
-  EXPECT_EQ (snapshot.get_play_state (), transport_->getPlayState ());
+  EXPECT_EQ (snapshot.play_state (), transport_->playState ());
   EXPECT_EQ (
-    snapshot.get_playhead_position_in_audio_thread (),
-    transport_->get_playhead_position_in_audio_thread ());
+    snapshot.playhead_position_in_audio_thread (),
+    transport_->playhead_position_in_audio_thread ());
 
   // Snapshot's loop/punch ranges must reflect the configured tick positions
   // converted to samples via the tempo map.
-  auto [loop_start, loop_end] = snapshot.get_loop_range_positions ();
+  auto [loop_start, loop_end] = snapshot.loop_range_positions ();
   EXPECT_EQ (loop_start.in (units::samples), 22050);
   EXPECT_EQ (loop_end.in (units::samples), 88200);
-  auto [punch_in, punch_out] = snapshot.get_punch_range_positions ();
+  auto [punch_in, punch_out] = snapshot.punch_range_positions ();
   EXPECT_EQ (punch_in.in (units::samples), 44100);
   EXPECT_EQ (punch_out.in (units::samples), 110250);
 }
@@ -859,7 +857,7 @@ TEST_F (TransportTest, SnapshotUpdatesOnSampleRateChange)
 
   // At 44.1 kHz: 22050 .. 44100 samples.
   auto snapshot44 = transport_->get_snapshot ();
-  auto [lo44, hi44] = snapshot44.get_loop_range_positions ();
+  auto [lo44, hi44] = snapshot44.loop_range_positions ();
   EXPECT_EQ (lo44.in (units::samples), 22050);
   EXPECT_EQ (hi44.in (units::samples), 44100);
 
@@ -867,7 +865,7 @@ TEST_F (TransportTest, SnapshotUpdatesOnSampleRateChange)
 
   // At 48 kHz the same ticks map to 24000 .. 48000 samples.
   auto snapshot48 = transport_->get_snapshot ();
-  auto [lo48, hi48] = snapshot48.get_loop_range_positions ();
+  auto [lo48, hi48] = snapshot48.loop_range_positions ();
   EXPECT_EQ (lo48.in (units::samples), 24000);
   EXPECT_EQ (hi48.in (units::samples), 48000);
 }

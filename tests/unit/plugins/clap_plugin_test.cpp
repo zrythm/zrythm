@@ -76,7 +76,7 @@ protected:
       std::make_unique<::testing::NiceMock<dsp::graph_test::MockTransport>> ();
     // Plugins query the transport every process block: NiceMock keeps the
     // logs clean, and these give the queries paused defaults
-    ON_CALL (*mock_transport_, get_play_state ())
+    ON_CALL (*mock_transport_, play_state ())
       .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Paused));
     ON_CALL (*mock_transport_, recording_enabled ())
       .WillByDefault (::testing::Return (false));
@@ -84,7 +84,7 @@ protected:
       .WillByDefault (::testing::Return (units::samples (0)));
     ON_CALL (*mock_transport_, loop_enabled ())
       .WillByDefault (::testing::Return (false));
-    ON_CALL (*mock_transport_, get_loop_range_positions ())
+    ON_CALL (*mock_transport_, loop_range_positions ())
       .WillByDefault (
         ::testing::Return (
           std::make_pair (units::samples (0), units::samples (0))));
@@ -522,13 +522,13 @@ TEST_P (ClapPluginTest, TransportContextCarriesHostTransport)
 {
   ASSERT_NO_FATAL_FAILURE (load_test_plugin (GetParam ()));
 
-  ON_CALL (*mock_transport_, get_play_state ())
+  ON_CALL (*mock_transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
   ON_CALL (*mock_transport_, recording_enabled ())
     .WillByDefault (::testing::Return (false));
   ON_CALL (*mock_transport_, loop_enabled ())
     .WillByDefault (::testing::Return (true));
-  ON_CALL (*mock_transport_, get_loop_range_positions ())
+  ON_CALL (*mock_transport_, loop_range_positions ())
     .WillByDefault (
       ::testing::Return (
         std::make_pair (units::samples (96000), units::samples (192000))));

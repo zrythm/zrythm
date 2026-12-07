@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <string_view>
+
 #include "dsp/snap_grid.h"
 #include "dsp/tick_types.h"
 #include "dsp/transport.h"
@@ -21,13 +23,13 @@ namespace
  * the point before it. */
 constexpr auto REPEATED_BACKWARD_MS = au::milli (units::seconds) (240);
 
-/** Logs the message of a playhead move that did not apply. */
+/** Logs the message of a request that did not apply. */
 void
-log_failed_move (const operations::OperationReport &report)
+log_failed (std::string_view what, const operations::OperationReport &report)
 {
   if (!report.applied ())
     {
-      z_warning ("Moving the playhead failed: {}", report.message);
+      z_warning ("{} failed: {}", what, report.message);
     }
 }
 
@@ -78,8 +80,10 @@ TransportController::moveBackward ()
         (pos_ticks - dsp::TimelineTick{ units::ticks (1.0) }).asDouble ())) };
     }
 
-  log_failed_move (operation_dispatcher_.invoke (
-    operations::transport_set_playhead_position_operation (), pos_ticks, true));
+  log_failed (
+    "Moving the playhead",
+    operation_dispatcher_.invoke (
+      operations::transport_set_playhead_position_operation (), pos_ticks, true));
 }
 
 void
@@ -95,16 +99,36 @@ TransportController::moveForward ()
   const auto &playhead = transport->playhead ()->playhead ();
   const auto  pos_ticks = dsp::TimelineTick{ units::ticks (
     snap_grid_.nextSnapPoint (playhead.position_ticks ().asDouble ())) };
-  log_failed_move (operation_dispatcher_.invoke (
-    operations::transport_set_playhead_position_operation (), pos_ticks, true));
+  log_failed (
+    "Moving the playhead",
+    operation_dispatcher_.invoke (
+      operations::transport_set_playhead_position_operation (), pos_ticks, true));
 }
 
 void
 TransportController::moveTo (double ticks, bool setCuePoint)
 {
-  log_failed_move (operation_dispatcher_.invoke (
-    operations::transport_set_playhead_position_operation (),
-    dsp::TimelineTick{ units::ticks (ticks) }, setCuePoint));
+  log_failed (
+    "Moving the playhead",
+    operation_dispatcher_.invoke (
+      operations::transport_set_playhead_position_operation (),
+      dsp::TimelineTick{ units::ticks (ticks) }, setCuePoint));
+}
+
+void
+TransportController::play ()
+{
+  log_failed (
+    "Playing",
+    operation_dispatcher_.invoke (operations::transport_play_operation ()));
+}
+
+void
+TransportController::pause ()
+{
+  log_failed (
+    "Pausing",
+    operation_dispatcher_.invoke (operations::transport_pause_operation ()));
 }
 
 } // namespace zrythm::frontends::gui

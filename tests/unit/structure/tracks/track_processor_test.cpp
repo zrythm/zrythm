@@ -380,7 +380,7 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithOutputGain)
     output_gain_param.range ().convertTo0To1 (0.5f));
 
   // Enable rolling so that events are taken into account
-  ON_CALL (*transport_, get_play_state ())
+  ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   processor.process_block (time_nfo, *transport_, *tempo_map_);
@@ -763,7 +763,7 @@ TEST_F (TrackProcessorTest, RecordingCallback)
   processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
   processor.set_recording_armed (true);
 
-  ON_CALL (*transport_, get_play_state ())
+  ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   processor.process_block (time_nfo, *transport_, *tempo_map_);
@@ -857,7 +857,7 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithRecording)
         1, i, 0.6f + 0.3f * std::cos (static_cast<float> (i) * 0.1f));
     }
 
-  ON_CALL (*transport_, get_play_state ())
+  ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   processor.process_block (time_nfo, *transport_, *tempo_map_);
@@ -1150,7 +1150,7 @@ TEST_F (TrackProcessorTest, HwMidiInputFilteredEventsReachRecordingCallback)
     dsp::midi_event::make_note_on (4, 67, 80, units::samples (20u));
   hw_in.buffer_.push_back (_e3.time_, _e3.data ());
 
-  ON_CALL (*transport_, get_play_state ())
+  ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
   ON_CALL (*transport_, recording_preroll_frames_remaining ())
     .WillByDefault (::testing::Return (units::samples (0)));
@@ -1348,7 +1348,7 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithCustomMidiEventProvider)
   processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
 
   // Enable rolling so that events are taken into account
-  ON_CALL (*transport_, get_play_state ())
+  ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   processor.process_block (time_nfo, *transport_, *tempo_map_);
@@ -1422,7 +1422,7 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithEmptyCustomMidiEventProvider)
   processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
 
   // Enable rolling so that events would be processed if they existed
-  ON_CALL (*transport_, get_play_state ())
+  ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   processor.process_block (time_nfo, *transport_, *tempo_map_);
@@ -1466,7 +1466,7 @@ TEST_F (
   processor.prepare_for_processing (nullptr, sample_rate_, units::samples (512));
 
   // Enable rolling
-  ON_CALL (*transport_, get_play_state ())
+  ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   processor.process_block (time_nfo, *transport_, *tempo_map_);
@@ -1512,7 +1512,7 @@ TEST_F (
   processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
 
   // Enable rolling
-  ON_CALL (*transport_, get_play_state ())
+  ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   processor.process_block (time_nfo, *transport_, *tempo_map_);
@@ -1611,7 +1611,7 @@ TEST_F (TrackProcessorTest, RecordingCallbackSimpleRange)
     .WillByDefault (::testing::Return (false));
   ON_CALL (*transport_, punch_enabled ())
     .WillByDefault (::testing::Return (false));
-  ON_CALL (*transport_, get_play_state ())
+  ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   recording_calls.reserve (4);
@@ -1727,7 +1727,7 @@ TEST_F (TrackProcessorTest, PunchRecordingPassesCorrectAudioSpanToCallback)
     .WillByDefault (::testing::Return (true));
   ON_CALL (*transport_, loop_enabled ())
     .WillByDefault (::testing::Return (false));
-  ON_CALL (*transport_, get_punch_range_positions ())
+  ON_CALL (*transport_, punch_range_positions ())
     .WillByDefault (::testing::Return (std::make_pair (punch_start, punch_end)));
   ON_CALL (*transport_, recording_enabled ())
     .WillByDefault (::testing::Return (true));
@@ -1735,7 +1735,7 @@ TEST_F (TrackProcessorTest, PunchRecordingPassesCorrectAudioSpanToCallback)
     .WillByDefault (::testing::Return (units::samples (0)));
   ON_CALL (*transport_, metronome_countin_frames_remaining ())
     .WillByDefault (::testing::Return (units::samples (0)));
-  ON_CALL (*transport_, get_play_state ())
+  ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
@@ -1826,7 +1826,7 @@ TEST_F (TrackProcessorTest, RecordingCallbackNotFiredWhenTransportPaused)
   ON_CALL (*transport_, loop_enabled ())
     .WillByDefault (::testing::Return (false));
 
-  EXPECT_CALL (*transport_, get_play_state ()).Times (::testing::AtLeast (1));
+  EXPECT_CALL (*transport_, play_state ()).Times (::testing::AtLeast (1));
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), max_block_length);
@@ -1897,15 +1897,15 @@ TEST_F (TrackProcessorTest, RecordingAcrossLoopBoundaryViaGraphNode)
   ON_CALL (*transport_, recording_preroll_frames_remaining ())
     .WillByDefault (::testing::Return (units::samples (0)));
   ON_CALL (*transport_, loop_enabled ()).WillByDefault (::testing::Return (true));
-  ON_CALL (*transport_, get_loop_range_positions ())
+  ON_CALL (*transport_, loop_range_positions ())
     .WillByDefault (
       ::testing::Return (
         std::make_pair (units::samples (0), units::samples (384))));
   ON_CALL (*transport_, punch_enabled ())
     .WillByDefault (::testing::Return (false));
-  ON_CALL (*transport_, get_play_state ())
+  ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
-  ON_CALL (*transport_, get_playhead_position_in_audio_thread ())
+  ON_CALL (*transport_, playhead_position_in_audio_thread ())
     .WillByDefault (::testing::Return (units::samples (256)));
 
   // Wrap in GraphNode so process_chunks_after_splitting_at_loop_points
@@ -2038,9 +2038,9 @@ TEST_F (TrackProcessorTest, DisarmedTrackSkipsRecording)
 
   processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
 
-  ON_CALL (*transport_, get_play_state ())
+  ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
-  EXPECT_CALL (*transport_, get_play_state ()).Times (::testing::AtLeast (1));
+  EXPECT_CALL (*transport_, play_state ()).Times (::testing::AtLeast (1));
 
   processor.process_block (time_nfo, *transport_, *tempo_map_);
 
@@ -2110,7 +2110,7 @@ TEST_F (TrackProcessorTest, PunchRecordingPassesCorrectMidiEventsToCallback)
     .WillByDefault (::testing::Return (true));
   ON_CALL (*transport_, loop_enabled ())
     .WillByDefault (::testing::Return (false));
-  ON_CALL (*transport_, get_punch_range_positions ())
+  ON_CALL (*transport_, punch_range_positions ())
     .WillByDefault (::testing::Return (std::make_pair (punch_start, punch_end)));
   ON_CALL (*transport_, recording_enabled ())
     .WillByDefault (::testing::Return (true));
@@ -2118,7 +2118,7 @@ TEST_F (TrackProcessorTest, PunchRecordingPassesCorrectMidiEventsToCallback)
     .WillByDefault (::testing::Return (units::samples (0)));
   ON_CALL (*transport_, metronome_countin_frames_remaining ())
     .WillByDefault (::testing::Return (units::samples (0)));
-  ON_CALL (*transport_, get_play_state ())
+  ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (

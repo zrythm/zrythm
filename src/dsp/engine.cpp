@@ -220,7 +220,7 @@ AudioEngine::ProcessingPauseScope::ProcessingPauseScope (
 
           if (options.hard_transport_pause)
             {
-              engine_.transport_.setPlayState (
+              engine_.transport_.set_play_state (
                 dsp::Transport::PlayState::Paused);
             }
           else
@@ -271,7 +271,7 @@ AudioEngine::ProcessingPauseScope::ProcessingPauseScope (
           engine_.preprocess (current_transport_state, lock);
 
           auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
-            engine_.transport_.get_playhead_position_in_audio_thread (),
+            engine_.transport_.playhead_position_in_audio_thread (),
             units::samples (1));
 
           engine_.graph_dispatcher_.start_cycle (
@@ -318,7 +318,7 @@ AudioEngine::ProcessingPauseScope::~ProcessingPauseScope ()
           // playhead. Any tempo change made during the pause was handled by
           // the tempoEventsChanged handler, which re-anchors a paused
           // playhead to its musical position
-          engine_.transport_.requestRoll ();
+          engine_.transport_.request_roll ();
         }
       // when not playing, the transport was never touched during the pause
       // so there is nothing to restore
@@ -519,14 +519,13 @@ AudioEngine::preprocess (
     };
 
   if (
-    transport_snapshot.get_play_state ()
+    transport_snapshot.play_state ()
     == dsp::Transport::PlayState::PauseRequested)
     {
       update_transport_play_state (dsp::Transport::PlayState::Paused);
     }
   else if (
-    transport_snapshot.get_play_state ()
-      == dsp::Transport::PlayState::RollRequested
+    transport_snapshot.play_state () == dsp::Transport::PlayState::RollRequested
     && transport_snapshot.metronome_countin_frames_remaining ()
          == units::samples (0))
     {
@@ -605,7 +604,7 @@ AudioEngine::process (
   /* --- handle preroll --- */
   dsp::graph::ProcessBlockInfo split_time_nfo = {
     .transport_position_ =
-      current_transport_state.get_playhead_position_in_audio_thread (),
+      current_transport_state.playhead_position_in_audio_thread (),
     .buffer_offset_ = units::samples (0),
     .nframes_ = units::samples (0),
   };
@@ -757,13 +756,13 @@ AudioEngine::advance_playhead_after_processing (
 {
   /* move the playhead if rolling and not pre-rolling */
   if (
-    transport_snapshot.get_play_state () == dsp::ITransport::PlayState::Rolling
+    transport_snapshot.play_state () == dsp::ITransport::PlayState::Rolling
     && remaining_latency_preroll_ == units::samples (0))
     {
       transport_.add_to_playhead_in_audio_thread (
         transport_snapshot, roll_nframes);
       transport_snapshot.set_position (
-        transport_.get_playhead_position_in_audio_thread ());
+        transport_.playhead_position_in_audio_thread ());
     }
 }
 

@@ -1953,8 +1953,7 @@ TEST_F (OperationsTest, TransportPlayRequestsRollWithoutCommands)
   auto report = dispatch (OperationId{ "transport", "play" });
 
   ASSERT_TRUE (report.applied ()) << report.message;
-  EXPECT_EQ (
-    transport_->getPlayState (), dsp::Transport::PlayState::RollRequested);
+  EXPECT_EQ (transport_->playState (), dsp::Transport::PlayState::RollRequested);
   EXPECT_TRUE (report.command_texts.empty ());
   EXPECT_EQ (undo_stack_->count (), 0);
   EXPECT_EQ (report.revision_after, report.revision_before);
@@ -1969,7 +1968,7 @@ TEST_F (OperationsTest, TransportPauseRequestsPauseAndKeepsThePlayhead)
 
   ASSERT_TRUE (report.applied ()) << report.message;
   EXPECT_EQ (
-    transport_->getPlayState (), dsp::Transport::PlayState::PauseRequested);
+    transport_->playState (), dsp::Transport::PlayState::PauseRequested);
   // the playhead position is stored in samples, so it carries a sub-tick
   // error
   EXPECT_NEAR (transport_->playhead ()->ticks (), 1920.0, 0.5);
@@ -2090,7 +2089,7 @@ TEST_F (OperationsTest, TransportSetPlayheadPositionRefusesWhileRecording)
 {
   transport_->move_playhead (dsp::TimelineTick{ units::ticks (1920.0) }, false);
   transport_->setRecordEnabled (true);
-  transport_->setPlayState (dsp::Transport::PlayState::Rolling);
+  transport_->set_play_state (dsp::Transport::PlayState::Rolling);
   ASSERT_TRUE (transport_->isRecordingActive ());
 
   auto report = dispatch (
