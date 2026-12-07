@@ -423,11 +423,13 @@ TEST_F (ActiveSessionManagerTest, ReplacesTheActiveSessionWithAnotherProject)
   EXPECT_EQ (
     manager->active_session ()->project_directory (),
     utils::Utf8String::from_path (parent / "Second").to_qstring ());
-  EXPECT_FALSE (manager->is_project_work_in_progress ());
+  // The active session changes before the load ends: wait for the
+  // end of the work before checking it
   EXPECT_TRUE (
     QTest::qWaitFor (
       [&] { return callback_calls == 1; }, test_helpers::kFutureWaitTimeout));
   EXPECT_EQ (callback_calls, 1);
+  EXPECT_FALSE (manager->is_project_work_in_progress ());
 }
 
 // A replacement is refused with no project open, while another one is
@@ -470,7 +472,12 @@ TEST_F (ActiveSessionManagerTest, RefusesAReplacementItCannotRun)
 
   EXPECT_TRUE (wait_for_active_title (*manager, "Other"));
   EXPECT_EQ (failed_spy.count (), 0);
-  EXPECT_FALSE (manager->is_project_work_in_progress ());
+  // The active session changes before the load ends: wait for the
+  // end of the work before checking it
+  EXPECT_TRUE (
+    QTest::qWaitFor (
+      [&] { return !manager->is_project_work_in_progress (); },
+      test_helpers::kFutureWaitTimeout));
 }
 
 // A replacement whose load fails ends the open project and reports
@@ -509,7 +516,12 @@ TEST_F (ActiveSessionManagerTest, ReportsAFailedReplacement)
   EXPECT_EQ (loaded_spy.count (), loaded_before);
   EXPECT_EQ (first, nullptr);
   EXPECT_EQ (manager->active_session (), nullptr);
-  EXPECT_FALSE (manager->is_project_work_in_progress ());
+  // The failure is reported before the load ends: wait for the end of
+  // the work before checking it
+  EXPECT_TRUE (
+    QTest::qWaitFor (
+      [&] { return !manager->is_project_work_in_progress (); },
+      test_helpers::kFutureWaitTimeout));
 }
 
 // A replacement waits for the saves of the active session, and the
