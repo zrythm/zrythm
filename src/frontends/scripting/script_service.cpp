@@ -130,7 +130,7 @@ failed (const QJSValue &error)
 
 struct ScriptService::Impl
 {
-  Impl () { wait_timer.setSingleShot (true); }
+  Impl ();
 
   ScriptWatchdog watchdog;
 
@@ -444,6 +444,13 @@ private:
   QJSValue step_function_;
   QJSValue generator_;
 };
+
+// Defined after Run: the exception cleanup of the constructor body
+// destroys run, which needs the complete type
+ScriptService::Impl::Impl ()
+{
+  wait_timer.setSingleShot (true);
+}
 
 void
 ScriptService::Impl::end_run (ScriptRunResult result)
