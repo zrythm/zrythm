@@ -1489,7 +1489,8 @@ TEST_F (McpFrontendTest, ToolsThatNeedTheFullGrantRefuseTheOtherGrants)
         client, QByteArray ("full-secret"), 2, tool.name, tool.arguments);
       EXPECT_TRUE (full.at ("isError").get<bool> ()) << tool.name;
       EXPECT_EQ (
-        report_of (full).at ("refusal_kind"), tool.refusal_of_the_operation)
+        report_of (full).at ("refusal_kind").get<std::string> (),
+        tool.refusal_of_the_operation)
         << tool.name;
     }
 }
