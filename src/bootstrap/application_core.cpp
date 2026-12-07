@@ -104,7 +104,7 @@ public:
 
 ApplicationCore::ApplicationCore (
   const command_line::Request                &request,
-  engine::ControlRoom::RealtimeTracksProvider rt_tracks_provider,
+  engine::ControlRoom::RealtimeFadersProvider rt_faders_provider,
   QObject *                                   parent)
     : QObject (parent), impl_ (std::make_unique<Impl> ())
 {
@@ -165,7 +165,7 @@ ApplicationCore::ApplicationCore (
     impl_->app_scope_->registry (),
     load_metronome_sample (u":/bootstrap/square_emphasis.wav"_s),
     load_metronome_sample (u":/bootstrap/square_normal.wav"_s),
-    std::move (rt_tracks_provider), this);
+    std::move (rt_faders_provider), this);
   connect_control_room_to_settings ();
 
   // Initialize JUCE

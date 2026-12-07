@@ -257,7 +257,7 @@ ProjectSession::ProjectSession (
       std::optional<structure::tracks::TrackProcessor::ConstStereoPortPair>
                           stereo_ports,
       units::sample_u32_t nframes) {
-      auto session = coordinator->session_for_track (track_id);
+      auto session = coordinator->session_for_track (type_safe::get (track_id));
       std::visit (
         utils::overload{
           [] (std::monostate) { },
@@ -304,7 +304,7 @@ ProjectSession::ProjectSession (
               ? engine::RecordingCoordinator::SessionType::Midi
               : engine::RecordingCoordinator::SessionType::Audio;
           coordinator_ptr->arm_track (
-            track->get_uuid (),
+            track->raw_uuid (),
             block_length > units::samples (0u)
               ? block_length
               : kDefaultMaxBlockLength,
@@ -312,7 +312,7 @@ ProjectSession::ProjectSession (
         }
       else
         {
-          coordinator_ptr->disarm_track (track->get_uuid ());
+          coordinator_ptr->disarm_track (track->raw_uuid ());
         }
     });
 

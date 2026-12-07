@@ -196,7 +196,7 @@ HeadlessHost::initialize (const bootstrap::command_line::Request &request)
 
   impl_->application_core_ = std::make_unique<bootstrap::ApplicationCore> (
     request,
-    [this] () -> engine::ControlRoom::RealtimeTracks {
+    [this] () -> engine::ControlRoom::RealtimeFaders {
       if (impl_->active_session_manager_ == nullptr)
         {
           return {};
@@ -206,7 +206,7 @@ HeadlessHost::initialize (const bootstrap::command_line::Request &request)
         {
           return {};
         }
-      return session->project ()->tracks_rt_;
+      return session->project ()->channel_faders_rt_;
     },
     nullptr);
 

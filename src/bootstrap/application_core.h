@@ -62,8 +62,8 @@ class ApplicationCore final : public QObject
 public:
   /**
    * @param request The command line of the host.
-   * @param rt_tracks_provider Returns the tracks the control room scans
-   *   for Listen state during each processing cycle.
+   * @param rt_faders_provider Returns the channel faders the control room
+   *   scans for Listen state during each processing cycle.
    * @param parent Parent object.
    *
    * @throw ZrythmException When the installation is incomplete, the user
@@ -73,7 +73,7 @@ public:
    */
   ApplicationCore (
     const command_line::Request                &request,
-    engine::ControlRoom::RealtimeTracksProvider rt_tracks_provider,
+    engine::ControlRoom::RealtimeFadersProvider rt_faders_provider,
     QObject *                                   parent = nullptr);
   ~ApplicationCore () override;
   Q_DISABLE_COPY_MOVE (ApplicationCore)

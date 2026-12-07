@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: © 2019-2021, 2024-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
+#include <ranges>
+
 #include "dsp/fader.h"
 #include "dsp/metronome.h"
 #include "engine/control_room.h"
-#include "structure/tracks/track_all.h"
 #include "utils/float_ranges.h"
 #include "utils/registry_utils.h"
 
@@ -23,7 +25,7 @@ ControlRoom::ControlRoom (
   utils::IObjectRegistry &registry,
   juce::AudioSampleBuffer metronome_emphasis_sample,
   juce::AudioSampleBuffer metronome_normal_sample,
-  RealtimeTracksProvider  rt_tracks_provider,
+  RealtimeFadersProvider  rt_faders_provider,
   QObject *               parent)
     : QObject (parent), registry_ (registry),
       mute_volume_id_ (
@@ -59,7 +61,7 @@ ControlRoom::ControlRoom (
           false,
           [] () -> utils::Utf8String { return u8"Control Room"; },
           [] (bool fader_solo_status) { return false; })),
-      rt_tracks_provider_ (std::move (rt_tracks_provider))
+      rt_faders_provider_ (std::move (rt_faders_provider))
 {
   mute_volume_ = mute_volume_id_.get ();
   listen_volume_ = listen_volume_id_.get ();
@@ -79,17 +81,12 @@ ControlRoom::ControlRoom (
       const dsp::graph::ProcessBlockInfo           &time_nfo) {
       const float dim_amp = parameter_amplitude (*dim_volume_);
 
-      /* if have listened tracks */
-      const auto rt_tracks = rt_tracks_provider_ ();
-      const auto have_listened =
-        std::ranges::any_of (rt_tracks, [] (const auto * track) {
-          const auto * ch = track->channel ();
-          if (ch == nullptr)
-            {
-              return false;
-            }
-          return ch->fader ()->currently_listened_rt ();
-        });
+      /* if have listened faders */
+      const auto rt_faders = rt_faders_provider_ ();
+      const auto is_listened = [] (const auto * fader) {
+        return fader->currently_listened_rt ();
+      };
+      const auto have_listened = std::ranges::any_of (rt_faders, is_listened);
       if (have_listened)
         {
           /* dim signal */
@@ -101,34 +98,23 @@ ControlRoom::ControlRoom (
             stereo_bufs.second.subspan (sub_offset, sub_nframes), dim_amp);
 
           /* add listened signal */
-          /* TODO add "listen" buffer on fader struct and add listened
-           * tracks to it during processing instead of looping here */
           const float listen_amp = parameter_amplitude (*listen_volume_);
-          for (const auto * t : rt_tracks)
+          for (const auto * f : rt_faders | std::views::filter (is_listened))
             {
-              if (t->channel ())
-                {
-                  if (
-                    t->output_signal_type () == dsp::PortType::Audio
-                    && t->channel ()->fader ()->currently_listened_rt ())
-                    {
-                      auto * f = t->channel ()->fader ();
-                      utils::float_ranges::product (
-                        stereo_bufs.first.subspan (sub_offset, sub_nframes),
-                        { f->get_stereo_out_port ().buffers ()->getReadPointer (
-                            0, time_nfo.buffer_offset_.in<int> (units::samples)),
-                          sub_nframes },
-                        listen_amp);
-                      utils::float_ranges::product (
-                        stereo_bufs.second.subspan (sub_offset, sub_nframes),
-                        { f->get_stereo_out_port ().buffers ()->getReadPointer (
-                            1, time_nfo.buffer_offset_.in<int> (units::samples)),
-                          sub_nframes },
-                        listen_amp);
-                    }
-                }
+              utils::float_ranges::product (
+                stereo_bufs.first.subspan (sub_offset, sub_nframes),
+                { f->get_stereo_out_port ().buffers ()->getReadPointer (
+                    0, time_nfo.buffer_offset_.in<int> (units::samples)),
+                  sub_nframes },
+                listen_amp);
+              utils::float_ranges::product (
+                stereo_bufs.second.subspan (sub_offset, sub_nframes),
+                { f->get_stereo_out_port ().buffers ()->getReadPointer (
+                    1, time_nfo.buffer_offset_.in<int> (units::samples)),
+                  sub_nframes },
+                listen_amp);
             }
-        } /* endif have listened tracks */
+        } /* endif have listened faders */
 
       /* apply dim if enabled */
       if (dim_output_)

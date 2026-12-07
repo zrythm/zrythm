@@ -54,9 +54,10 @@ RecordingMaterializer::~RecordingMaterializer ()
 
 void
 RecordingMaterializer::on_audio_data_ready (
-  structure::tracks::TrackUuid             track_id,
+  QUuid                                    track_uuid,
   const std::vector<RecordingAudioPacket> &packets)
 {
+  const auto track_id = structure::tracks::TrackUuid (track_uuid);
   for (const auto &packet : packets)
     {
       if (!packet.transport_recording)
@@ -298,9 +299,10 @@ RecordingMaterializer::force_complete_pending_notes (TrackRecordingState &state)
 
 void
 RecordingMaterializer::on_midi_data_ready (
-  structure::tracks::TrackUuid            track_id,
+  QUuid                                   track_uuid,
   const std::vector<RecordingMidiPacket> &packets)
 {
+  const auto track_id = structure::tracks::TrackUuid (track_uuid);
   for (const auto &packet : packets)
     {
       if (!packet.transport_recording)

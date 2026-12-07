@@ -11,11 +11,13 @@
 #include "engine/recording_coordinator.h"
 #include "engine/recording_mode.h"
 #include "structure/arrangement/arranger_object_all.h"
+#include "structure/tracks/track_fwd.h"
 #include "undo/undo_stack.h"
 #include "utils/audio.h"
 #include "utils/qt.h"
 
 #include <QObject>
+#include <QUuid>
 
 namespace zrythm::engine
 {
@@ -164,9 +166,14 @@ private:
     std::unordered_map<uint16_t, std::deque<PendingNote>> unended_notes;
   };
 
-  /** Handles RecordingCoordinator::audioDataReady signal. */
+  /**
+   * @brief Handles RecordingCoordinator::audioDataReady signal.
+   *
+   * @param track_uuid UUID of the track the packets belong to.
+   * @param packets The recorded audio packets.
+   */
   void on_audio_data_ready (
-    structure::tracks::TrackUuid             track_id,
+    QUuid                                    track_uuid,
     const std::vector<RecordingAudioPacket> &packets);
 
   /** Creates a new AudioClip or returns the existing one for this track. */
@@ -188,9 +195,14 @@ private:
    */
   void flush_current_clip_tail (TrackRecordingState &state);
 
-  /** Handles RecordingCoordinator::midiDataReady signal. */
+  /**
+   * @brief Handles RecordingCoordinator::midiDataReady signal.
+   *
+   * @param track_uuid UUID of the track the packets belong to.
+   * @param packets The recorded MIDI packets.
+   */
   void on_midi_data_ready (
-    structure::tracks::TrackUuid            track_id,
+    QUuid                                   track_uuid,
     const std::vector<RecordingMidiPacket> &packets);
 
   /** Creates a MidiClip if none exists for this track. Returns false on

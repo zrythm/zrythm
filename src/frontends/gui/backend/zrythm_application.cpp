@@ -227,7 +227,7 @@ ZrythmApplication::initialize ()
 
   impl_->application_core_ = std::make_unique<bootstrap::ApplicationCore> (
     request,
-    [this] () -> engine::ControlRoom::RealtimeTracks {
+    [this] () -> engine::ControlRoom::RealtimeFaders {
       if (!impl_->project_manager_)
         {
           return {};
@@ -237,7 +237,7 @@ ZrythmApplication::initialize ()
         {
           return {};
         }
-      return project_session->project ()->tracks_rt_;
+      return project_session->project ()->channel_faders_rt_;
     },
     nullptr);
   apply_command_line (request);

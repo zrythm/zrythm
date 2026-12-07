@@ -1,9 +1,12 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <cstdint>
 #include <unordered_map>
 #include <variant>
 #include <vector>
+
+#include "utils/format_qt.h"
 
 #include "engine/recording_coordinator.h"
 #include "utils/logger.h"
@@ -19,9 +22,8 @@ namespace
 
 template <typename SessionT> struct SessionPool
 {
-  using TrackUuid = structure::tracks::TrackUuid;
   using PacketT = typename SessionT::PacketType;
-  using DrainResult = std::vector<std::pair<TrackUuid, std::vector<PacketT>>>;
+  using DrainResult = std::vector<std::pair<QUuid, std::vector<PacketT>>>;
 
   template <typename Fn> void for_each_session (Fn &&fn) const
   {
@@ -31,14 +33,14 @@ template <typename SessionT> struct SessionPool
       }
   }
 
-  void arm (TrackUuid track_id, units::sample_u32_t max_block_length)
+  void arm (QUuid track_id, units::sample_u32_t max_block_length)
   {
     if (sessions.contains (track_id))
       return;
     sessions.emplace (track_id, std::make_unique<SessionT> (max_block_length));
   }
 
-  bool disarm (TrackUuid track_id)
+  bool disarm (QUuid track_id)
   {
     auto it = sessions.find (track_id);
     if (it == sessions.end ())
@@ -51,10 +53,7 @@ template <typename SessionT> struct SessionPool
     return true;
   }
 
-  bool contains (TrackUuid track_id) const
-  {
-    return sessions.contains (track_id);
-  }
+  bool contains (QUuid track_id) const { return sessions.contains (track_id); }
 
   void prepare_for_processing (units::sample_u32_t block_length)
   {
@@ -124,9 +123,9 @@ template <typename SessionT> struct SessionPool
   bool empty () const { return sessions.empty (); }
 
 private:
-  std::unordered_map<TrackUuid, std::unique_ptr<SessionT>> sessions;
+  std::unordered_map<QUuid, std::unique_ptr<SessionT>, UuidHash> sessions;
   std::unordered_map<SessionT *, uint64_t> last_reported_dropped;
-  std::vector<std::pair<TrackUuid, std::unique_ptr<SessionT>>> pending_deletion;
+  std::vector<std::pair<QUuid, std::unique_ptr<SessionT>>> pending_deletion;
 };
 
 }
@@ -160,9 +159,9 @@ RecordingCoordinator::~RecordingCoordinator ()
 
 void
 RecordingCoordinator::arm_track (
-  structure::tracks::TrackUuid track_id,
-  units::sample_u32_t          max_block_length,
-  SessionType                  type)
+  QUuid               track_id,
+  units::sample_u32_t max_block_length,
+  SessionType         type)
 {
   if (has_session (track_id))
     return;
@@ -181,7 +180,7 @@ RecordingCoordinator::arm_track (
 }
 
 void
-RecordingCoordinator::disarm_track (structure::tracks::TrackUuid track_id)
+RecordingCoordinator::disarm_track (QUuid track_id)
 {
   const bool disarmed =
     impl_->audio.disarm (track_id) || impl_->midi.disarm (track_id);
@@ -193,14 +192,13 @@ RecordingCoordinator::disarm_track (structure::tracks::TrackUuid track_id)
 }
 
 bool
-RecordingCoordinator::has_session (structure::tracks::TrackUuid track_id) const
+RecordingCoordinator::has_session (QUuid track_id) const
 {
   return impl_->audio.contains (track_id) || impl_->midi.contains (track_id);
 }
 
 RecordingCoordinator::SessionHandle
-RecordingCoordinator::session_for_track (
-  structure::tracks::TrackUuid track_id) const noexcept
+RecordingCoordinator::session_for_track (QUuid track_id) const noexcept
 {
   const auto * snap = rt_snapshot_.load (std::memory_order_acquire);
   if (snap == nullptr)

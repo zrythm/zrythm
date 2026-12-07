@@ -5,25 +5,37 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <unordered_map>
 #include <variant>
 #include <vector>
 
 #include "engine/recording_session.h"
-#include "structure/tracks/track_fwd.h"
 
 #include <QObject>
+#include <QUuid>
 
 namespace zrythm::engine
 {
+
+/**
+ * @brief Hash for QUuid in unordered containers.
+ *
+ * Qt gives qHash() for QUuid and no std::hash specialization.
+ */
+struct UuidHash
+{
+  std::size_t operator() (const QUuid &id) const noexcept { return qHash (id); }
+};
 
 /**
  * @brief Orchestrates the recording lifecycle across all armed tracks.
  *
  * Owns per-track recording sessions (audio or MIDI) and runs a periodic timer
  * that drains recorded data from each session's ring buffer for clip
- * creation.
+ * creation. A track is identified by its UUID.
  *
  * @section thread_safety Thread Safety
  *
@@ -70,25 +82,31 @@ public:
    *
    * Creates a session of the given type. A track can only have one session
    * at a time. Must be called from the non-RT thread.
+   *
+   * @param track_id UUID of the track.
    */
   void arm_track (
-    structure::tracks::TrackUuid track_id,
-    units::sample_u32_t          max_block_length,
-    SessionType                  type) [[clang::blocking]];
+    QUuid               track_id,
+    units::sample_u32_t max_block_length,
+    SessionType         type) [[clang::blocking]];
 
   /**
    * @brief Disarms a track. Moves session to pending deletion.
    *
    * Must be called from the non-RT thread.
+   *
+   * @param track_id UUID of the track.
    */
-  void disarm_track (structure::tracks::TrackUuid track_id) [[clang::blocking]];
+  void disarm_track (QUuid track_id) [[clang::blocking]];
 
   /**
    * @brief Returns whether a session exists for the given track.
    *
    * Must be called from the same non-RT thread as arm_track()/disarm_track().
+   *
+   * @param track_id UUID of the track.
    */
-  [[nodiscard]] bool has_session (structure::tracks::TrackUuid track_id) const;
+  [[nodiscard]] bool has_session (QUuid track_id) const;
 
   /**
    * @brief Drains all active sessions and processes pending deletions.
@@ -119,10 +137,11 @@ public:
    *
    * Safe to call from multiple RT threads concurrently.
    * Returns std::monostate if no session exists.
+   *
+   * @param track_id UUID of the track.
    */
   [[nodiscard]] SessionHandle
-  session_for_track (structure::tracks::TrackUuid track_id) const noexcept
-    [[clang::nonblocking]];
+  session_for_track (QUuid track_id) const noexcept [[clang::nonblocking]];
 
   /**
    * @brief Prepares all active sessions for processing at the given block
@@ -141,20 +160,23 @@ Q_SIGNALS:
    *
    * Connected consumers (e.g. RecordingMaterializer) use this to create or
    * expand clips from the recorded audio packets.
+   *
+   * @param track_id UUID of the track the packets belong to.
+   * @param packets The recorded audio packets.
    */
-  void audioDataReady (
-    structure::tracks::TrackUuid      track_id,
-    std::vector<RecordingAudioPacket> packets);
+  void
+  audioDataReady (QUuid track_id, std::vector<RecordingAudioPacket> packets);
 
   /**
    * @brief Emitted when recorded MIDI data has been drained from a session.
    *
    * Connected consumers (e.g. RecordingMaterializer) use this to create
    * MidiClip objects from the recorded MIDI packets.
+   *
+   * @param track_id UUID of the track the packets belong to.
+   * @param packets The recorded MIDI packets.
    */
-  void midiDataReady (
-    structure::tracks::TrackUuid     track_id,
-    std::vector<RecordingMidiPacket> packets);
+  void midiDataReady (QUuid track_id, std::vector<RecordingMidiPacket> packets);
 
   /**
    * @brief Emitted when a recording take has been finalized.
@@ -168,18 +190,19 @@ Q_SIGNALS:
   void recordingSessionEnded ();
 
 private:
+  template <typename T> using UuidMap = std::unordered_map<QUuid, T, UuidHash>;
+
   struct RtSnapshot
   {
-    std::unordered_map<structure::tracks::TrackUuid, AudioRecordingSession *>
-      audio;
-    std::unordered_map<structure::tracks::TrackUuid, MidiRecordingSession *> midi;
+    UuidMap<AudioRecordingSession *> audio;
+    UuidMap<MidiRecordingSession *>  midi;
   };
 
-  using AudioDrainResult = std::vector<
-    std::pair<structure::tracks::TrackUuid, std::vector<RecordingAudioPacket>>>;
+  using AudioDrainResult =
+    std::vector<std::pair<QUuid, std::vector<RecordingAudioPacket>>>;
 
-  using MidiDrainResult = std::vector<
-    std::pair<structure::tracks::TrackUuid, std::vector<RecordingMidiPacket>>>;
+  using MidiDrainResult =
+    std::vector<std::pair<QUuid, std::vector<RecordingMidiPacket>>>;
 
   void publish_snapshot ();
 

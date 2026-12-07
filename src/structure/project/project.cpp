@@ -14,6 +14,8 @@
 #include "structure/project/project.h"
 #include "structure/project/project_graph_builder.h"
 #include "structure/project/project_path_provider.h"
+#include "structure/tracks/channel.h"
+#include "structure/tracks/track.h"
 #include "structure/tracks/tracklist.h"
 #include "utils/app_settings.h"
 #include "utils/logger.h"
@@ -23,6 +25,16 @@
 
 namespace zrythm::structure::project
 {
+namespace
+{
+/** The channel fader of the track when its output is audio, else nullptr. */
+dsp::Fader *
+audio_channel_fader (const structure::tracks::Track &track)
+{
+  const auto * channel = track.channel ();
+  return channel != nullptr && channel->is_audio () ? channel->fader () : nullptr;
+}
+} // namespace
 
 Project::Project (
   utils::AppSettings           &app_settings,
@@ -246,7 +258,8 @@ Project::Project (
       graph_dispatcher_.recalc_graph (false);
     });
 
-  // Keep up-to-date realtime cache of tracks
+  // Keep up-to-date realtime caches of the tracks and of the channel
+  // faders of the tracks with an audio output
   // Note: this is thread-safe since tracks are only added/removed while the
   // graph is paused
   QObject::connect (
@@ -256,6 +269,10 @@ Project::Project (
         {
           const auto &track = tracklist_->collection ()->tracks ().at (i);
           tracks_rt_.push_back (track.get ());
+          if (auto * fader = audio_channel_fader (*track.get ()))
+            {
+              channel_faders_rt_.push_back (fader);
+            }
         }
     });
   QObject::connect (
@@ -267,6 +284,10 @@ Project::Project (
           const auto &track = tracklist_->collection ()->tracks ().at (i);
           auto *      ptr = track.get ();
           std::erase (tracks_rt_, ptr);
+          if (auto * fader = audio_channel_fader (*ptr))
+            {
+              std::erase (channel_faders_rt_, fader);
+            }
         }
     });
 

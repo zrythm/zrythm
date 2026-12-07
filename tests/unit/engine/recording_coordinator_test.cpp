@@ -3,9 +3,9 @@
 
 #include "dsp/midi_event.h"
 #include "engine/recording_coordinator.h"
-#include "structure/tracks/track_fwd.h"
 
 #include <QSignalSpy>
+#include <QUuid>
 
 #include "helpers/scoped_qcoreapplication.h"
 
@@ -14,7 +14,6 @@
 namespace zrythm::engine
 {
 
-using TrackUuid = structure::tracks::TrackUuid;
 using SessionType = RecordingCoordinator::SessionType;
 
 class RecordingCoordinatorTest : public ::testing::Test
@@ -38,14 +37,14 @@ protected:
 
 TEST_F (RecordingCoordinatorTest, ArmTrackCreatesSession)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Audio);
   EXPECT_TRUE (coordinator_->has_session (track_uuid));
 }
 
 TEST_F (RecordingCoordinatorTest, DisarmTrackRemovesSession)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Audio);
   coordinator_->disarm_track (track_uuid);
   EXPECT_FALSE (coordinator_->has_session (track_uuid));
@@ -53,7 +52,7 @@ TEST_F (RecordingCoordinatorTest, DisarmTrackRemovesSession)
 
 TEST_F (RecordingCoordinatorTest, ProcessPendingDrainsAndDeletesPending)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Audio);
   EXPECT_TRUE (coordinator_->has_session (track_uuid));
 
@@ -66,7 +65,7 @@ TEST_F (RecordingCoordinatorTest, ProcessPendingDrainsAndDeletesPending)
 
 TEST_F (RecordingCoordinatorTest, DoubleArmDoesNothing)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Audio);
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Audio);
   EXPECT_TRUE (coordinator_->has_session (track_uuid));
@@ -74,20 +73,20 @@ TEST_F (RecordingCoordinatorTest, DoubleArmDoesNothing)
 
 TEST_F (RecordingCoordinatorTest, DisarmNonExistentDoesNothing)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->disarm_track (track_uuid);
 }
 
 TEST_F (RecordingCoordinatorTest, GetSessionReturnsMonostateForUnknown)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   auto session = coordinator_->session_for_track (track_uuid);
   EXPECT_TRUE (std::holds_alternative<std::monostate> (session));
 }
 
 TEST_F (RecordingCoordinatorTest, GetSessionReturnsValidPointer)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Audio);
   auto session = coordinator_->session_for_track (track_uuid);
   ASSERT_TRUE (std::holds_alternative<AudioRecordingSession *> (session));
@@ -97,7 +96,7 @@ TEST_F (RecordingCoordinatorTest, GetSessionReturnsValidPointer)
 
 TEST_F (RecordingCoordinatorTest, SessionAcceptsWritesAfterArm)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Audio);
   auto session = coordinator_->session_for_track (track_uuid);
   ASSERT_TRUE (std::holds_alternative<AudioRecordingSession *> (session));
@@ -111,7 +110,7 @@ TEST_F (RecordingCoordinatorTest, SessionAcceptsWritesAfterArm)
 
 TEST_F (RecordingCoordinatorTest, SessionForTrackReturnsNullBeforeAnyArm)
 {
-  auto random_uuid = TrackUuid (QUuid::createUuid ());
+  auto random_uuid = QUuid::createUuid ();
   EXPECT_TRUE (
     std::holds_alternative<std::monostate> (
       coordinator_->session_for_track (random_uuid)));
@@ -119,7 +118,7 @@ TEST_F (RecordingCoordinatorTest, SessionForTrackReturnsNullBeforeAnyArm)
 
 TEST_F (RecordingCoordinatorTest, SessionForTrackReturnsNullAfterDisarm)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Audio);
   EXPECT_TRUE (
     std::holds_alternative<AudioRecordingSession *> (
@@ -133,8 +132,8 @@ TEST_F (RecordingCoordinatorTest, SessionForTrackReturnsNullAfterDisarm)
 
 TEST_F (RecordingCoordinatorTest, MultipleTracksArmedSimultaneously)
 {
-  auto track_a = TrackUuid (QUuid::createUuid ());
-  auto track_b = TrackUuid (QUuid::createUuid ());
+  auto track_a = QUuid::createUuid ();
+  auto track_b = QUuid::createUuid ();
 
   coordinator_->arm_track (track_a, units::samples (256), SessionType::Audio);
   coordinator_->arm_track (track_b, units::samples (256), SessionType::Audio);
@@ -157,7 +156,7 @@ TEST_F (RecordingCoordinatorTest, MultipleTracksArmedSimultaneously)
 
 TEST_F (RecordingCoordinatorTest, ProcessPendingClearsPendingDeletion)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Audio);
   coordinator_->disarm_track (track_uuid);
 
@@ -176,7 +175,7 @@ TEST_F (RecordingCoordinatorTest, ProcessPendingClearsPendingDeletion)
 
 TEST_F (RecordingCoordinatorTest, DisarmTrackUpdatesSnapshotImmediately)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Audio);
   EXPECT_TRUE (
     std::holds_alternative<AudioRecordingSession *> (
@@ -191,7 +190,7 @@ TEST_F (RecordingCoordinatorTest, DisarmTrackUpdatesSnapshotImmediately)
 
 TEST_F (RecordingCoordinatorTest, ArmDisarmReArm)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
 
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Audio);
   EXPECT_TRUE (
@@ -222,7 +221,7 @@ TEST_F (
   RecordingCoordinatorTest,
   RecordingSessionEndedEmittedAfterDisarmLastTrack)
 {
-  auto       track_uuid = TrackUuid (QUuid::createUuid ());
+  auto       track_uuid = QUuid::createUuid ();
   QSignalSpy spy (
     coordinator_.get (), &RecordingCoordinator::recordingSessionEnded);
   ASSERT_TRUE (spy.isValid ());
@@ -238,8 +237,8 @@ TEST_F (
   RecordingCoordinatorTest,
   RecordingSessionEndedNotEmittedWhenOtherTrackStillActive)
 {
-  auto       track_a = TrackUuid (QUuid::createUuid ());
-  auto       track_b = TrackUuid (QUuid::createUuid ());
+  auto       track_a = QUuid::createUuid ();
+  auto       track_b = QUuid::createUuid ();
   QSignalSpy spy (
     coordinator_.get (), &RecordingCoordinator::recordingSessionEnded);
   ASSERT_TRUE (spy.isValid ());
@@ -255,8 +254,8 @@ TEST_F (
 
 TEST_F (RecordingCoordinatorTest, RecordingSessionEndedEmittedAfterAllDisarmed)
 {
-  auto       track_a = TrackUuid (QUuid::createUuid ());
-  auto       track_b = TrackUuid (QUuid::createUuid ());
+  auto       track_a = QUuid::createUuid ();
+  auto       track_b = QUuid::createUuid ();
   QSignalSpy spy (
     coordinator_.get (), &RecordingCoordinator::recordingSessionEnded);
   ASSERT_TRUE (spy.isValid ());
@@ -279,7 +278,7 @@ TEST_F (RecordingCoordinatorTest, NoSessionEndedWhenNoDisarm)
     coordinator_.get (), &RecordingCoordinator::recordingSessionEnded);
   ASSERT_TRUE (spy.isValid ());
 
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Audio);
   coordinator_->process_pending ();
 
@@ -288,8 +287,8 @@ TEST_F (RecordingCoordinatorTest, NoSessionEndedWhenNoDisarm)
 
 TEST_F (RecordingCoordinatorTest, EndAllSessionsFinalizesAllSessions)
 {
-  auto       track_a = TrackUuid (QUuid::createUuid ());
-  auto       track_b = TrackUuid (QUuid::createUuid ());
+  auto       track_a = QUuid::createUuid ();
+  auto       track_b = QUuid::createUuid ();
   QSignalSpy spy (
     coordinator_.get (), &RecordingCoordinator::recordingSessionEnded);
   ASSERT_TRUE (spy.isValid ());
@@ -319,7 +318,7 @@ TEST_F (
   RecordingCoordinatorTest,
   EndAllSessionsDrainsRemainingDataBeforeSessionEnded)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Audio);
 
   auto session = coordinator_->session_for_track (track_uuid);
@@ -346,7 +345,7 @@ TEST_F (
 
 TEST_F (RecordingCoordinatorTest, EndAllSessionsResetsSessionForReuse)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Audio);
 
   auto session = coordinator_->session_for_track (track_uuid);
@@ -393,7 +392,7 @@ TEST_F (
   RecordingCoordinatorTest,
   FinalizeAllSessionsEmitsSessionEndedWhenAllTracksPreDisarmed)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Audio);
 
   auto session = coordinator_->session_for_track (track_uuid);
@@ -428,14 +427,14 @@ TEST_F (
 
 TEST_F (RecordingCoordinatorTest, ArmMidiTrackCreatesSession)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Midi);
   EXPECT_TRUE (coordinator_->has_session (track_uuid));
 }
 
 TEST_F (RecordingCoordinatorTest, MidiSessionReturnsCorrectVariant)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Midi);
   auto session = coordinator_->session_for_track (track_uuid);
   ASSERT_TRUE (std::holds_alternative<MidiRecordingSession *> (session));
@@ -445,7 +444,7 @@ TEST_F (RecordingCoordinatorTest, MidiSessionReturnsCorrectVariant)
 
 TEST_F (RecordingCoordinatorTest, MidiSessionAcceptsWrites)
 {
-  auto track_uuid = TrackUuid (QUuid::createUuid ());
+  auto track_uuid = QUuid::createUuid ();
   coordinator_->arm_track (track_uuid, units::samples (256), SessionType::Midi);
   auto   session = coordinator_->session_for_track (track_uuid);
   auto * s = std::get<MidiRecordingSession *> (session);
@@ -462,7 +461,7 @@ TEST_F (RecordingCoordinatorTest, MidiSessionAcceptsWrites)
 
 TEST_F (RecordingCoordinatorTest, MidiDataReadyEmittedOnDrain)
 {
-  auto       track_uuid = TrackUuid (QUuid::createUuid ());
+  auto       track_uuid = QUuid::createUuid ();
   QSignalSpy data_spy (
     coordinator_.get (), &RecordingCoordinator::midiDataReady);
   ASSERT_TRUE (data_spy.isValid ());
@@ -486,8 +485,8 @@ TEST_F (RecordingCoordinatorTest, MidiDataReadyEmittedOnDrain)
 
 TEST_F (RecordingCoordinatorTest, MixedAudioAndMidiSessions)
 {
-  auto audio_uuid = TrackUuid (QUuid::createUuid ());
-  auto midi_uuid = TrackUuid (QUuid::createUuid ());
+  auto audio_uuid = QUuid::createUuid ();
+  auto midi_uuid = QUuid::createUuid ();
 
   coordinator_->arm_track (audio_uuid, units::samples (256), SessionType::Audio);
   coordinator_->arm_track (midi_uuid, units::samples (256), SessionType::Midi);
@@ -502,7 +501,7 @@ TEST_F (RecordingCoordinatorTest, MixedAudioAndMidiSessions)
 
 TEST_F (RecordingCoordinatorTest, FinalizeAllSessionsHandlesMidi)
 {
-  auto       track_uuid = TrackUuid (QUuid::createUuid ());
+  auto       track_uuid = QUuid::createUuid ();
   QSignalSpy ended_spy (
     coordinator_.get (), &RecordingCoordinator::recordingSessionEnded);
   ASSERT_TRUE (ended_spy.isValid ());

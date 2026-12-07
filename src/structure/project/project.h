@@ -349,6 +349,14 @@ public:
    */
   std::vector<structure::tracks::Track *> tracks_rt_;
 
+  /**
+   * @brief Realtime cache of the channel faders of the tracks with an
+   * audio output
+   *
+   * Follows the same additions and removals as @ref tracks_rt_.
+   */
+  std::vector<dsp::Fader *> channel_faders_rt_;
+
 private:
   /**
    * @brief Global modulator rack: project-owned modulator plugins whose CV

@@ -27,7 +27,7 @@ protected:
     // monitor fader, which does not process the metronome.
     control_room_ = std::make_unique<ControlRoom> (
       registry_, juce::AudioSampleBuffer (), juce::AudioSampleBuffer (),
-      [] () -> ControlRoom::RealtimeTracks { return {}; });
+      [] () -> ControlRoom::RealtimeFaders { return {}; });
     mock_transport_ = std::make_unique<dsp::graph_test::MockTransport> ();
     tempo_map_ = std::make_unique<dsp::TempoMap> (units::sample_rate (48000.0));
 

@@ -7,7 +7,6 @@
 
 #include "dsp/fader.h"
 #include "dsp/metronome.h"
-#include "structure/tracks/track_fwd.h"
 #include "utils/iobject_registry.h"
 #include "utils/typed_uuid_reference.h"
 
@@ -39,22 +38,22 @@ class ControlRoom : public QObject
   QML_UNCREATABLE ("")
 
 public:
-  using RealtimeTracks = std::span<structure::tracks::Track * const>;
-  using RealtimeTracksProvider = std::function<RealtimeTracks ()>;
+  using RealtimeFaders = std::span<const dsp::Fader * const>;
+  using RealtimeFadersProvider = std::function<RealtimeFaders ()>;
 
   /**
    * @param registry The application registry the control room's state
    *   registers in.
    * @param metronome_emphasis_sample Bar-click sample played by the metronome.
    * @param metronome_normal_sample Beat-click sample played by the metronome.
-   * @param rt_tracks_provider Returns the tracks to scan for Listen state
-   *   during each processing cycle.
+   * @param rt_faders_provider Returns the channel faders to scan for Listen
+   *   state during each processing cycle.
    */
   ControlRoom (
     utils::IObjectRegistry &registry,
     juce::AudioSampleBuffer metronome_emphasis_sample,
     juce::AudioSampleBuffer metronome_normal_sample,
-    RealtimeTracksProvider  rt_tracks_provider,
+    RealtimeFadersProvider  rt_faders_provider,
     QObject *               parent = nullptr);
 
   // ========================================================================
@@ -133,7 +132,7 @@ private:
    */
   utils::QObjectUniquePtr<dsp::Metronome> metronome_;
 
-  RealtimeTracksProvider rt_tracks_provider_;
+  RealtimeFadersProvider rt_faders_provider_;
 };
 
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "structure/project/project.h"
+#include "structure/tracks/track_all.h"
 #include "utils/app_settings.h"
 #include "utils/io_utils.h"
 #include "utils/object_registry.h"
@@ -198,6 +199,56 @@ TEST_F (ProjectTest, AddDefaultTracks)
   // Verify the tracks can be found via the registry
   auto chord_track_uuid = singleton_tracks->chordTrack ()->get_uuid ();
   EXPECT_TRUE (utils::contains (project->get_registry (), chord_track_uuid));
+}
+
+TEST_F (ProjectTest, ChannelFadersFollowTheTracksWithAudioOutput)
+{
+  auto project = create_minimal_project ();
+  project->add_default_tracks ();
+  auto * collection = project->tracklist ()->collection ();
+  auto * master_track =
+    project->tracklist ()->singletonTracks ()->masterTrack ();
+  ASSERT_NE (master_track, nullptr);
+  const auto master_fader = master_track->channel ()->fader ();
+
+  // The chord and marker tracks have no channel
+  ASSERT_THAT (project->channel_faders_rt_, ElementsAre (master_fader));
+  ASSERT_EQ (project->tracks_rt_.size (), 3u);
+
+  auto audio_track = project->track_factory_->create_empty_track<
+    structure::tracks::AudioTrack> ();
+  auto instrument_track = project->track_factory_->create_empty_track<
+    structure::tracks::InstrumentTrack> ();
+  auto midi_track =
+    project->track_factory_->create_empty_track<structure::tracks::MidiTrack> ();
+  auto folder_track = project->track_factory_->create_empty_track<
+    structure::tracks::FolderTrack> ();
+  const auto audio_fader =
+    audio_track.get_object_as<structure::tracks::AudioTrack> ()
+      ->channel ()
+      ->fader ();
+  const auto instrument_fader =
+    instrument_track.get_object_as<structure::tracks::InstrumentTrack> ()
+      ->channel ()
+      ->fader ();
+  collection->add_track (audio_track);
+  collection->add_track (instrument_track);
+  collection->add_track (midi_track);
+  collection->add_track (folder_track);
+
+  // A MIDI track has a MIDI fader and a folder track has no channel
+  EXPECT_THAT (
+    project->channel_faders_rt_,
+    ElementsAre (master_fader, audio_fader, instrument_fader));
+  EXPECT_EQ (project->tracks_rt_.size (), 7u);
+
+  collection->remove_track (
+    instrument_track.get_object_as<structure::tracks::InstrumentTrack> ()
+      ->get_uuid ());
+
+  EXPECT_THAT (
+    project->channel_faders_rt_, ElementsAre (master_fader, audio_fader));
+  EXPECT_EQ (project->tracks_rt_.size (), 6u);
 }
 
 // ============================================================================

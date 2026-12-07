@@ -61,7 +61,8 @@ protected:
         std::optional<structure::tracks::TrackProcessor::ConstStereoPortPair>
                             stereo_ports,
         units::sample_u32_t nframes) {
-        auto session = coordinator_->session_for_track (track_id);
+        auto session =
+          coordinator_->session_for_track (type_safe::get (track_id));
         std::visit (
           utils::overload{
             [] (std::monostate) { },
@@ -439,11 +440,11 @@ TEST_F (RecordingPipelineTest, AudioArmTrackWritesToSession)
   set_audio_provider ();
 
   coordinator_->arm_track (
-    track->get_uuid (), block_length (), SessionType::Audio);
+    track->raw_uuid (), block_length (), SessionType::Audio);
 
   start_engine_and_wait_for_cycles ();
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session));
 
@@ -452,7 +453,7 @@ TEST_F (RecordingPipelineTest, AudioArmTrackWritesToSession)
 
   stop_engine ();
 
-  EXPECT_TRUE (coordinator_->has_session (track->get_uuid ()));
+  EXPECT_TRUE (coordinator_->has_session (track->raw_uuid ()));
   EXPECT_FALSE (packets.empty ())
     << "Recording session should have received audio data after processing";
 }
@@ -465,11 +466,11 @@ TEST_F (RecordingPipelineTest, AudioDisarmStopsWriting)
   set_audio_provider ();
 
   coordinator_->arm_track (
-    track->get_uuid (), units::samples (256u), SessionType::Audio);
+    track->raw_uuid (), units::samples (256u), SessionType::Audio);
 
   start_engine_and_wait_for_cycles ();
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session));
 
@@ -480,10 +481,10 @@ TEST_F (RecordingPipelineTest, AudioDisarmStopsWriting)
 
   stop_engine ();
 
-  coordinator_->disarm_track (track->get_uuid ());
+  coordinator_->disarm_track (track->raw_uuid ());
   coordinator_->process_pending ();
 
-  EXPECT_FALSE (coordinator_->has_session (track->get_uuid ()));
+  EXPECT_FALSE (coordinator_->has_session (track->raw_uuid ()));
 }
 
 TEST_F (RecordingPipelineTest, AudioInputThroughRecordingPipeline)
@@ -494,11 +495,11 @@ TEST_F (RecordingPipelineTest, AudioInputThroughRecordingPipeline)
   set_audio_provider ();
 
   coordinator_->arm_track (
-    track->get_uuid (), units::samples (256u), SessionType::Audio);
+    track->raw_uuid (), units::samples (256u), SessionType::Audio);
 
   start_engine_and_wait_for_cycles ();
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session));
 
@@ -535,11 +536,11 @@ TEST_F (RecordingPipelineTest, AudioBlockLengthIncreaseDuringRecording)
   set_audio_provider ();
 
   coordinator_->arm_track (
-    track->get_uuid (), block_length (), SessionType::Audio);
+    track->raw_uuid (), block_length (), SessionType::Audio);
 
   start_engine_and_wait_for_cycles ();
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session));
 
@@ -571,7 +572,7 @@ TEST_F (RecordingPipelineTest, AudioBlockLengthIncreaseDuringRecording)
     return hw_interface_->processed_block_count () >= count_before_change + 5;
   }));
 
-  auto session_after = coordinator_->session_for_track (track->get_uuid ());
+  auto session_after = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session_after))
     << "Session should survive a device change";
@@ -603,11 +604,11 @@ TEST_F (RecordingPipelineTest, AudioBlockLengthShrinkDuringRecording)
   set_audio_provider ();
 
   coordinator_->arm_track (
-    track->get_uuid (), block_length (), SessionType::Audio);
+    track->raw_uuid (), block_length (), SessionType::Audio);
 
   start_engine_and_wait_for_cycles ();
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session));
 
@@ -639,7 +640,7 @@ TEST_F (RecordingPipelineTest, AudioBlockLengthShrinkDuringRecording)
     return hw_interface_->processed_block_count () >= count_before_change + 5;
   }));
 
-  auto session_after = coordinator_->session_for_track (track->get_uuid ());
+  auto session_after = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session_after));
   EXPECT_EQ (
@@ -678,11 +679,11 @@ TEST_F (RecordingPipelineTest, AudioMaterializerCreatesClipFromEngineAudio)
   project_->getTransport ()->setRecordEnabled (true);
 
   coordinator_->arm_track (
-    track->get_uuid (), block_length (), SessionType::Audio);
+    track->raw_uuid (), block_length (), SessionType::Audio);
 
   start_engine_and_wait_for_cycles (4);
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session));
 
@@ -693,7 +694,7 @@ TEST_F (RecordingPipelineTest, AudioMaterializerCreatesClipFromEngineAudio)
 
   stop_engine ();
 
-  coordinator_->disarm_track (track->get_uuid ());
+  coordinator_->disarm_track (track->raw_uuid ());
   coordinator_->process_pending ();
 
   ASSERT_FALSE (audio_clip_refs_.empty ())
@@ -722,11 +723,11 @@ TEST_F (RecordingPipelineTest, AudioUndoMacroWrapsRecording)
   project_->getTransport ()->setRecordEnabled (true);
 
   coordinator_->arm_track (
-    track->get_uuid (), block_length (), SessionType::Audio);
+    track->raw_uuid (), block_length (), SessionType::Audio);
 
   start_engine_and_wait_for_cycles (4);
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session));
 
@@ -739,7 +740,7 @@ TEST_F (RecordingPipelineTest, AudioUndoMacroWrapsRecording)
 
   stop_engine ();
 
-  coordinator_->disarm_track (track->get_uuid ());
+  coordinator_->disarm_track (track->raw_uuid ());
   coordinator_->process_pending ();
 
   EXPECT_TRUE (undo_stack_->canUndo ())
@@ -766,11 +767,11 @@ TEST_F (RecordingPipelineTest, AudioContinuousRecordingExpandsSingleClip)
   project_->getTransport ()->setRecordEnabled (true);
 
   coordinator_->arm_track (
-    track->get_uuid (), block_length (), SessionType::Audio);
+    track->raw_uuid (), block_length (), SessionType::Audio);
 
   start_engine_and_wait_for_cycles (6);
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session));
 
@@ -783,7 +784,7 @@ TEST_F (RecordingPipelineTest, AudioContinuousRecordingExpandsSingleClip)
 
   stop_engine ();
 
-  coordinator_->disarm_track (track->get_uuid ());
+  coordinator_->disarm_track (track->raw_uuid ());
 
   drain_until ([this] {
     auto * clip = get_first_clip ();
@@ -816,16 +817,16 @@ TEST_F (RecordingPipelineTest, AudioMultiTrackRecordingCreatesClipsForAll)
   project_->getTransport ()->setRecordEnabled (true);
 
   coordinator_->arm_track (
-    track_a->get_uuid (), block_length (), SessionType::Audio);
+    track_a->raw_uuid (), block_length (), SessionType::Audio);
   coordinator_->arm_track (
-    track_b->get_uuid (), block_length (), SessionType::Audio);
+    track_b->raw_uuid (), block_length (), SessionType::Audio);
 
   start_engine_and_wait_for_cycles (4);
 
-  auto session_a = coordinator_->session_for_track (track_a->get_uuid ());
+  auto session_a = coordinator_->session_for_track (track_a->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session_a));
-  auto session_b = coordinator_->session_for_track (track_b->get_uuid ());
+  auto session_b = coordinator_->session_for_track (track_b->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session_b));
 
@@ -841,8 +842,8 @@ TEST_F (RecordingPipelineTest, AudioMultiTrackRecordingCreatesClipsForAll)
   coordinator_->process_pending ();
   stop_engine ();
 
-  coordinator_->disarm_track (track_a->get_uuid ());
-  coordinator_->disarm_track (track_b->get_uuid ());
+  coordinator_->disarm_track (track_a->raw_uuid ());
+  coordinator_->disarm_track (track_b->raw_uuid ());
   drain_until ([this] { return audio_clip_refs_.size () >= 2; });
 
   EXPECT_GE (audio_clip_refs_.size (), 2u)
@@ -865,11 +866,11 @@ TEST_F (RecordingPipelineTest, AudioTransportRecordToggleFinalizesMacro)
   project_->getTransport ()->setRecordEnabled (true);
 
   coordinator_->arm_track (
-    track->get_uuid (), block_length (), SessionType::Audio);
+    track->raw_uuid (), block_length (), SessionType::Audio);
 
   start_engine_and_wait_for_cycles (4);
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session));
 
@@ -888,7 +889,7 @@ TEST_F (RecordingPipelineTest, AudioTransportRecordToggleFinalizesMacro)
 
   stop_engine ();
 
-  coordinator_->disarm_track (track->get_uuid ());
+  coordinator_->disarm_track (track->raw_uuid ());
   coordinator_->process_pending ();
 
   EXPECT_TRUE (undo_stack_->canUndo ())
@@ -909,11 +910,11 @@ TEST_F (RecordingPipelineTest, AudioTransportStopStartResumesRecording)
   project_->getTransport ()->setRecordEnabled (true);
 
   coordinator_->arm_track (
-    track->get_uuid (), block_length (), SessionType::Audio);
+    track->raw_uuid (), block_length (), SessionType::Audio);
 
   start_engine_and_wait_for_cycles (4);
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session));
 
@@ -937,7 +938,7 @@ TEST_F (RecordingPipelineTest, AudioTransportStopStartResumesRecording)
 
   start_engine_and_wait_for_cycles (4);
 
-  auto session_after = coordinator_->session_for_track (track->get_uuid ());
+  auto session_after = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session_after))
     << "Session should be reused after transport restart";
@@ -950,7 +951,7 @@ TEST_F (RecordingPipelineTest, AudioTransportStopStartResumesRecording)
   coordinator_->process_pending ();
   stop_engine ();
 
-  coordinator_->disarm_track (track->get_uuid ());
+  coordinator_->disarm_track (track->raw_uuid ());
   coordinator_->process_pending ();
 
   EXPECT_GT (audio_clip_refs_.size (), clips_after_first)
@@ -969,11 +970,11 @@ TEST_F (RecordingPipelineTest, AudioRecordedAudioDataIntegrity)
   project_->getTransport ()->setRecordEnabled (true);
 
   coordinator_->arm_track (
-    track->get_uuid (), block_length (), SessionType::Audio);
+    track->raw_uuid (), block_length (), SessionType::Audio);
 
   start_engine_and_wait_for_cycles (4);
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session));
 
@@ -985,7 +986,7 @@ TEST_F (RecordingPipelineTest, AudioRecordedAudioDataIntegrity)
   coordinator_->process_pending ();
   stop_engine ();
 
-  coordinator_->disarm_track (track->get_uuid ());
+  coordinator_->disarm_track (track->raw_uuid ());
 
   const auto expected_min_frames =
     static_cast<size_t> (project_->engine ()->blockLength ()) * 2;
@@ -1036,11 +1037,11 @@ TEST_F (RecordingPipelineTest, AudioUndoMacroCountAndRedoAfterUndo)
   project_->getTransport ()->setRecordEnabled (true);
 
   coordinator_->arm_track (
-    track->get_uuid (), block_length (), SessionType::Audio);
+    track->raw_uuid (), block_length (), SessionType::Audio);
 
   start_engine_and_wait_for_cycles (4);
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (session));
 
@@ -1052,7 +1053,7 @@ TEST_F (RecordingPipelineTest, AudioUndoMacroCountAndRedoAfterUndo)
   coordinator_->process_pending ();
   stop_engine ();
 
-  coordinator_->disarm_track (track->get_uuid ());
+  coordinator_->disarm_track (track->raw_uuid ());
   coordinator_->process_pending ();
 
   ASSERT_TRUE (undo_stack_->canUndo ());
@@ -1086,14 +1087,14 @@ TEST_F (RecordingPipelineTest, MidiArmTrackWritesToSession)
   set_midi_provider ();
 
   coordinator_->arm_track (
-    track->get_uuid (), block_length (), SessionType::Midi);
+    track->raw_uuid (), block_length (), SessionType::Midi);
 
   auto midi_buffer = std::make_shared<dsp::MidiDeviceBuffer> ();
   midi_buffer->push (juce::MidiMessage::noteOn (1, 60, 0.8f));
 
   start_engine_with_midi_device (kMidiDeviceIdentifier, midi_buffer);
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (std::holds_alternative<engine::MidiRecordingSession *> (session));
 
   auto packets =
@@ -1101,7 +1102,7 @@ TEST_F (RecordingPipelineTest, MidiArmTrackWritesToSession)
 
   stop_engine ();
 
-  EXPECT_TRUE (coordinator_->has_session (track->get_uuid ()));
+  EXPECT_TRUE (coordinator_->has_session (track->raw_uuid ()));
   EXPECT_FALSE (packets.empty ())
     << "MIDI recording session should have received packets after processing";
 }
@@ -1114,14 +1115,14 @@ TEST_F (RecordingPipelineTest, MidiDisarmStopsWriting)
   set_midi_provider ();
 
   coordinator_->arm_track (
-    track->get_uuid (), units::samples (256u), SessionType::Midi);
+    track->raw_uuid (), units::samples (256u), SessionType::Midi);
 
   auto midi_buffer = std::make_shared<dsp::MidiDeviceBuffer> ();
   midi_buffer->push (juce::MidiMessage::noteOn (1, 60, 0.8f));
 
   start_engine_with_midi_device (kMidiDeviceIdentifier, midi_buffer);
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (std::holds_alternative<engine::MidiRecordingSession *> (session));
 
   auto packets_before =
@@ -1131,10 +1132,10 @@ TEST_F (RecordingPipelineTest, MidiDisarmStopsWriting)
 
   stop_engine ();
 
-  coordinator_->disarm_track (track->get_uuid ());
+  coordinator_->disarm_track (track->raw_uuid ());
   coordinator_->process_pending ();
 
-  EXPECT_FALSE (coordinator_->has_session (track->get_uuid ()));
+  EXPECT_FALSE (coordinator_->has_session (track->raw_uuid ()));
 }
 
 // ============================================================================
@@ -1153,7 +1154,7 @@ TEST_F (RecordingPipelineTest, MidiMaterializerCreatesClipWithNotes)
   project_->getTransport ()->setRecordEnabled (true);
 
   coordinator_->arm_track (
-    track->get_uuid (), block_length (), SessionType::Midi);
+    track->raw_uuid (), block_length (), SessionType::Midi);
 
   auto midi_buffer = std::make_shared<dsp::MidiDeviceBuffer> ();
   midi_buffer->push (juce::MidiMessage::noteOn (1, 60, 0.8f));
@@ -1161,7 +1162,7 @@ TEST_F (RecordingPipelineTest, MidiMaterializerCreatesClipWithNotes)
 
   start_engine_with_midi_device (kMidiDeviceIdentifier, midi_buffer, 4);
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (std::holds_alternative<engine::MidiRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
@@ -1171,7 +1172,7 @@ TEST_F (RecordingPipelineTest, MidiMaterializerCreatesClipWithNotes)
 
   stop_engine ();
 
-  coordinator_->disarm_track (track->get_uuid ());
+  coordinator_->disarm_track (track->raw_uuid ());
   coordinator_->process_pending ();
 
   EXPECT_GE (midi_clip_create_count_, 1)
@@ -1190,13 +1191,13 @@ TEST_F (RecordingPipelineTest, MidiContinuousRecordingExpandsClip)
   project_->getTransport ()->setRecordEnabled (true);
 
   coordinator_->arm_track (
-    track->get_uuid (), block_length (), SessionType::Midi);
+    track->raw_uuid (), block_length (), SessionType::Midi);
 
   auto midi_buffer = std::make_shared<dsp::MidiDeviceBuffer> ();
 
   start_engine_with_midi_device (kMidiDeviceIdentifier, midi_buffer, 6);
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (std::holds_alternative<engine::MidiRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
@@ -1208,7 +1209,7 @@ TEST_F (RecordingPipelineTest, MidiContinuousRecordingExpandsClip)
 
   stop_engine ();
 
-  coordinator_->disarm_track (track->get_uuid ());
+  coordinator_->disarm_track (track->raw_uuid ());
 
   drain_until ([this] { return midi_clip_create_count_ >= 1; });
 
@@ -1234,14 +1235,14 @@ TEST_F (RecordingPipelineTest, MidiNoteOnWithoutOffForceCompletedOnDisarm)
   project_->getTransport ()->setRecordEnabled (true);
 
   coordinator_->arm_track (
-    track->get_uuid (), block_length (), SessionType::Midi);
+    track->raw_uuid (), block_length (), SessionType::Midi);
 
   auto midi_buffer = std::make_shared<dsp::MidiDeviceBuffer> ();
   midi_buffer->push (juce::MidiMessage::noteOn (1, 60, 0.8f));
 
   start_engine_with_midi_device (kMidiDeviceIdentifier, midi_buffer, 4);
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (std::holds_alternative<engine::MidiRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
@@ -1253,7 +1254,7 @@ TEST_F (RecordingPipelineTest, MidiNoteOnWithoutOffForceCompletedOnDisarm)
 
   stop_engine ();
 
-  coordinator_->disarm_track (track->get_uuid ());
+  coordinator_->disarm_track (track->raw_uuid ());
   coordinator_->process_pending ();
 
   EXPECT_TRUE (undo_stack_->canUndo ())
@@ -1273,7 +1274,7 @@ TEST_F (RecordingPipelineTest, MidiUndoMacroCountAndRedoAfterUndo)
   project_->getTransport ()->setRecordEnabled (true);
 
   coordinator_->arm_track (
-    track->get_uuid (), block_length (), SessionType::Midi);
+    track->raw_uuid (), block_length (), SessionType::Midi);
 
   auto midi_buffer = std::make_shared<dsp::MidiDeviceBuffer> ();
   midi_buffer->push (juce::MidiMessage::noteOn (1, 60, 0.8f));
@@ -1281,7 +1282,7 @@ TEST_F (RecordingPipelineTest, MidiUndoMacroCountAndRedoAfterUndo)
 
   start_engine_with_midi_device (kMidiDeviceIdentifier, midi_buffer, 4);
 
-  auto session = coordinator_->session_for_track (track->get_uuid ());
+  auto session = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (std::holds_alternative<engine::MidiRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
@@ -1292,7 +1293,7 @@ TEST_F (RecordingPipelineTest, MidiUndoMacroCountAndRedoAfterUndo)
   coordinator_->process_pending ();
   stop_engine ();
 
-  coordinator_->disarm_track (track->get_uuid ());
+  coordinator_->disarm_track (track->raw_uuid ());
   coordinator_->process_pending ();
 
   ASSERT_TRUE (undo_stack_->canUndo ());
@@ -1331,9 +1332,9 @@ TEST_F (RecordingPipelineTest, MixedAudioAndMidiRecording)
   project_->getTransport ()->setRecordEnabled (true);
 
   coordinator_->arm_track (
-    audio_track->get_uuid (), block_length (), SessionType::Audio);
+    audio_track->raw_uuid (), block_length (), SessionType::Audio);
   coordinator_->arm_track (
-    midi_track->get_uuid (), block_length (), SessionType::Midi);
+    midi_track->raw_uuid (), block_length (), SessionType::Midi);
 
   auto midi_buffer = std::make_shared<dsp::MidiDeviceBuffer> ();
   midi_buffer->push (juce::MidiMessage::noteOn (1, 64, 0.7f));
@@ -1342,11 +1343,11 @@ TEST_F (RecordingPipelineTest, MixedAudioAndMidiRecording)
   start_engine_with_midi_device (kMidiDeviceIdentifier, midi_buffer, 4);
 
   auto audio_session =
-    coordinator_->session_for_track (audio_track->get_uuid ());
+    coordinator_->session_for_track (audio_track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::AudioRecordingSession *> (audio_session));
 
-  auto midi_session = coordinator_->session_for_track (midi_track->get_uuid ());
+  auto midi_session = coordinator_->session_for_track (midi_track->raw_uuid ());
   ASSERT_TRUE (
     std::holds_alternative<engine::MidiRecordingSession *> (midi_session));
 
@@ -1362,8 +1363,8 @@ TEST_F (RecordingPipelineTest, MixedAudioAndMidiRecording)
   coordinator_->process_pending ();
   stop_engine ();
 
-  coordinator_->disarm_track (audio_track->get_uuid ());
-  coordinator_->disarm_track (midi_track->get_uuid ());
+  coordinator_->disarm_track (audio_track->raw_uuid ());
+  coordinator_->disarm_track (midi_track->raw_uuid ());
   drain_until ([this] {
     return !audio_clip_refs_.empty () && midi_clip_create_count_ >= 1;
   });

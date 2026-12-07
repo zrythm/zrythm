@@ -242,7 +242,7 @@ protected:
     bool            transport_recording,
     int             num_frames = 256)
   {
-    auto session = coordinator_->session_for_track (track_id);
+    auto session = coordinator_->session_for_track (type_safe::get (track_id));
     ASSERT_TRUE (std::holds_alternative<AudioRecordingSession *> (session));
     auto * s = std::get<AudioRecordingSession *> (session);
 
@@ -258,7 +258,7 @@ protected:
     bool                        transport_recording,
     const dsp::MidiEventBuffer &events)
   {
-    auto session = coordinator_->session_for_track (track_id);
+    auto session = coordinator_->session_for_track (type_safe::get (track_id));
     ASSERT_TRUE (std::holds_alternative<MidiRecordingSession *> (session));
     auto * s = std::get<MidiRecordingSession *> (session);
     s->write (position, transport_recording, events, units::samples (256u));
@@ -325,7 +325,8 @@ TEST_F (RecordingMaterializerTest, TransportRecordingFalseDiscardsData)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Audio);
 
   write_and_drain (track_id, units::samples (0), false);
 
@@ -337,7 +338,8 @@ TEST_F (RecordingMaterializerTest, SingleClipCreatedOnFirstPacket)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Audio);
 
   write_and_drain (track_id, units::samples (0), true);
 
@@ -366,7 +368,8 @@ TEST_F (RecordingMaterializerTest, AudioClipLengthWithTempoChangeBeforePosition)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Audio);
 
   // Record 256 frames starting at 2 s (88200 samples) — inside 240 BPM.
   write_and_drain (track_id, units::samples (88200), true);
@@ -389,7 +392,8 @@ TEST_F (RecordingMaterializerTest, ContinuousPacketsSameClip)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Audio);
 
   write_and_drain (track_id, units::samples (0), true);
   EXPECT_EQ (clip_create_count_, 1);
@@ -415,7 +419,8 @@ TEST_F (RecordingMaterializerTest, DiscontinuityCreatesNewClip)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Audio);
 
   write_and_drain (track_id, units::samples (0), true);
   EXPECT_EQ (clip_create_count_, 1);
@@ -446,14 +451,15 @@ TEST_F (RecordingMaterializerTest, TransportStopFinalizesMacro)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Audio);
 
   write_and_drain (track_id, units::samples (0), true);
   EXPECT_EQ (clip_create_count_, 1);
 
   EXPECT_TRUE (undo_stack_->macroActive ()) << "Macro should still be open";
 
-  coordinator_->disarm_track (track_id);
+  coordinator_->disarm_track (type_safe::get (track_id));
   coordinator_->process_pending ();
 
   EXPECT_FALSE (undo_stack_->macroActive ())
@@ -466,8 +472,10 @@ TEST_F (RecordingMaterializerTest, MultipleTracksSameMacro)
 
   auto track_a = TrackUuid (QUuid::createUuid ());
   auto track_b = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_a, units::samples (256), SessionType::Audio);
-  coordinator_->arm_track (track_b, units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_a), units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_b), units::samples (256), SessionType::Audio);
 
   write_and_drain (track_a, units::samples (0), true);
   EXPECT_EQ (clip_create_count_, 1);
@@ -477,7 +485,7 @@ TEST_F (RecordingMaterializerTest, MultipleTracksSameMacro)
 
   EXPECT_TRUE (undo_stack_->macroActive ()) << "Macro should still be open";
 
-  coordinator_->disarm_track (track_a);
+  coordinator_->disarm_track (type_safe::get (track_a));
   coordinator_->process_pending ();
   EXPECT_TRUE (undo_stack_->macroActive ())
     << "Macro should remain open while track_b is still recording";
@@ -490,7 +498,7 @@ TEST_F (RecordingMaterializerTest, MultipleTracksSameMacro)
   EXPECT_EQ (clip_create_count_, 3)
     << "Discontinuous write should create new clip";
 
-  coordinator_->disarm_track (track_b);
+  coordinator_->disarm_track (type_safe::get (track_b));
   coordinator_->process_pending ();
 
   EXPECT_FALSE (undo_stack_->macroActive ())
@@ -525,7 +533,8 @@ TEST_F (RecordingMaterializerTest, NullClipCreatorDoesNotCorruptState)
     [] () { return RecordingMode::Takes; });
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Audio);
 
   write_and_drain (track_id, units::samples (0), true);
   EXPECT_EQ (clip_create_count_, 0);
@@ -539,14 +548,15 @@ TEST_F (RecordingMaterializerTest, DisarmFinalizesMacro)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Audio);
 
   write_and_drain (track_id, units::samples (0), true);
   EXPECT_EQ (clip_create_count_, 1);
 
   EXPECT_TRUE (undo_stack_->macroActive ()) << "Macro should still be open";
 
-  coordinator_->disarm_track (track_id);
+  coordinator_->disarm_track (type_safe::get (track_id));
   coordinator_->process_pending ();
 
   EXPECT_FALSE (undo_stack_->macroActive ())
@@ -559,13 +569,15 @@ TEST_F (RecordingMaterializerTest, DisarmOneOfTwoTracksDoesNotFinalizeMacro)
 
   auto track_a = TrackUuid (QUuid::createUuid ());
   auto track_b = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_a, units::samples (256), SessionType::Audio);
-  coordinator_->arm_track (track_b, units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_a), units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_b), units::samples (256), SessionType::Audio);
 
   write_and_drain (track_a, units::samples (0), true);
   write_and_drain (track_b, units::samples (0), true);
 
-  coordinator_->disarm_track (track_a);
+  coordinator_->disarm_track (type_safe::get (track_a));
   coordinator_->process_pending ();
 
   EXPECT_TRUE (undo_stack_->macroActive ())
@@ -578,16 +590,18 @@ TEST_F (RecordingMaterializerTest, DisarmAllTracksFinalizesMacro)
 
   auto track_a = TrackUuid (QUuid::createUuid ());
   auto track_b = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_a, units::samples (256), SessionType::Audio);
-  coordinator_->arm_track (track_b, units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_a), units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_b), units::samples (256), SessionType::Audio);
 
   write_and_drain (track_a, units::samples (0), true);
   write_and_drain (track_b, units::samples (0), true);
 
-  coordinator_->disarm_track (track_a);
+  coordinator_->disarm_track (type_safe::get (track_a));
   coordinator_->process_pending ();
 
-  coordinator_->disarm_track (track_b);
+  coordinator_->disarm_track (type_safe::get (track_b));
   coordinator_->process_pending ();
 
   EXPECT_FALSE (undo_stack_->macroActive ())
@@ -599,7 +613,8 @@ TEST_F (RecordingMaterializerTest, TakesMutedModeMutesPrevious)
   create_materializer (RecordingMode::TakesMuted);
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Audio);
 
   write_and_drain (track_id, units::samples (0), true);
   EXPECT_EQ (clip_create_count_, 1);
@@ -624,7 +639,8 @@ TEST_F (RecordingMaterializerTest, TakesModeDoesNotMutePrevious)
   create_materializer (RecordingMode::Takes);
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Audio);
 
   write_and_drain (track_id, units::samples (0), true);
   EXPECT_EQ (clip_create_count_, 1);
@@ -644,7 +660,8 @@ TEST_F (RecordingMaterializerTest, MultipleLoopBacksMuteAllPrevious)
   create_materializer (RecordingMode::TakesMuted);
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Audio);
 
   write_and_drain (track_id, units::samples (0), true);
   write_and_drain (track_id, units::samples (1000), true);
@@ -681,7 +698,8 @@ TEST_F (RecordingMaterializerTest, SessionResetClearsLaneIndex)
   create_materializer (RecordingMode::Takes);
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Audio);
 
   write_and_drain (track_id, units::samples (0), true);
   EXPECT_EQ (last_lane_index_, 0);
@@ -689,10 +707,11 @@ TEST_F (RecordingMaterializerTest, SessionResetClearsLaneIndex)
   write_and_drain (track_id, units::samples (1000), true);
   EXPECT_EQ (last_lane_index_, 1);
 
-  coordinator_->disarm_track (track_id);
+  coordinator_->disarm_track (type_safe::get (track_id));
   coordinator_->process_pending ();
 
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Audio);
 
   write_and_drain (track_id, units::samples (0), true);
   EXPECT_EQ (last_lane_index_, 0)
@@ -708,7 +727,8 @@ TEST_F (RecordingMaterializerTest, MidiNoteOnOffCreatesNote)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto note_on = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -741,7 +761,8 @@ TEST_F (RecordingMaterializerTest, MidiNoteOnOffInSamePacket)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -768,7 +789,8 @@ TEST_F (RecordingMaterializerTest, MidiMultipleNotesCreateMultipleNotes)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events1 = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -810,7 +832,8 @@ TEST_F (RecordingMaterializerTest, MidiNoteOnWithoutOff_ForceCompletedAtDisarm)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -820,7 +843,7 @@ TEST_F (RecordingMaterializerTest, MidiNoteOnWithoutOff_ForceCompletedAtDisarm)
   }
   write_midi_and_drain (track_id, units::samples (0), true, events);
 
-  coordinator_->disarm_track (track_id);
+  coordinator_->disarm_track (type_safe::get (track_id));
   coordinator_->process_pending ();
 
   ASSERT_EQ (midi_note_creations_.size (), 1u);
@@ -838,7 +861,8 @@ TEST_F (
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -848,7 +872,7 @@ TEST_F (
   }
   write_midi_and_drain (track_id, units::samples (0), true, events);
 
-  coordinator_->disarm_track (track_id);
+  coordinator_->disarm_track (type_safe::get (track_id));
   coordinator_->process_pending ();
 
   ASSERT_EQ (midi_note_creations_.size (), 1u);
@@ -861,7 +885,8 @@ TEST_F (RecordingMaterializerTest, MidiCCCreatesControlEvent)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -885,7 +910,8 @@ TEST_F (RecordingMaterializerTest, MidiPitchBendCreatesControlEvent)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto    events = dsp::MidiEventBuffer::make_reserved ();
   uint8_t pb_lsb = 0x00;
@@ -910,7 +936,8 @@ TEST_F (RecordingMaterializerTest, MidiChannelPressureCreatesControlEvent)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -934,7 +961,8 @@ TEST_F (RecordingMaterializerTest, MidiPolyAftertouchCreatesControlEvent)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -957,7 +985,8 @@ TEST_F (RecordingMaterializerTest, MidiProgramChangeCreatesControlEvent)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -980,7 +1009,8 @@ TEST_F (RecordingMaterializerTest, MidiTransportRecordingFalseDiscardsEvents)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1004,7 +1034,8 @@ TEST_F (RecordingMaterializerTest, MidiDiscontinuityCreatesNewClip)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events1 = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1041,7 +1072,8 @@ TEST_F (RecordingMaterializerTest, MidiTakesMutedModeMutesPrevious)
   create_materializer (RecordingMode::TakesMuted);
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events1 = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1085,7 +1117,8 @@ TEST_F (RecordingMaterializerTest, MidiLaneIndexIncrementsOnNewClip)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events1 = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1121,7 +1154,8 @@ TEST_F (RecordingMaterializerTest, MidiNoteAndCCShareClip)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1158,7 +1192,8 @@ TEST_F (RecordingMaterializerTest, MidiNotePositionsRecordedAsSamples)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto note_on = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1188,7 +1223,8 @@ TEST_F (
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events1 = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1232,7 +1268,8 @@ TEST_F (RecordingMaterializerTest, MidiHighBitDataBytesMasked)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1259,7 +1296,8 @@ TEST_F (RecordingMaterializerTest, MidiContiguousPacketsShareSameClip)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events1 = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1304,7 +1342,8 @@ TEST_F (RecordingMaterializerTest, MidiEmptyPacketsMaintainContiguity)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events1 = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1346,7 +1385,8 @@ TEST_F (RecordingMaterializerTest, MidiNotePositionsAreClipRelative)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events1 = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1405,7 +1445,8 @@ TEST_F (RecordingMaterializerTest, MidiCCPositionIsClipRelative)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events1 = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1440,7 +1481,8 @@ TEST_F (RecordingMaterializerTest, MidiStaleNotesForceCompletedOnDiscontinuity)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events1 = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1485,7 +1527,8 @@ TEST_F (RecordingMaterializerTest, MidiClipCreatedOnFirstPacketEvenWithNoEvents)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto empty_events = dsp::MidiEventBuffer::make_reserved ();
   write_midi_and_drain (track_id, units::samples (0), true, empty_events);
@@ -1524,7 +1567,8 @@ TEST_F (RecordingMaterializerTest, MidiClipExtendsWithEveryContiguousPacket)
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events1 = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1576,7 +1620,8 @@ TEST_F (
   create_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events1 = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1627,7 +1672,8 @@ TEST_F (RecordingMaterializerTest, ChordNoteOnCreatesChordObject)
   create_chord_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1648,7 +1694,8 @@ TEST_F (RecordingMaterializerTest, ChordNoteOffIgnored)
   create_chord_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1672,7 +1719,8 @@ TEST_F (RecordingMaterializerTest, ChordCCIgnored)
   create_chord_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1696,7 +1744,8 @@ TEST_F (RecordingMaterializerTest, ChordMultipleNoteOnsCreateMultipleObjects)
   create_chord_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1727,7 +1776,8 @@ TEST_F (RecordingMaterializerTest, ChordClipCreatedOnFirstPacketEvenWithNoEvents
   create_chord_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto empty_events = dsp::MidiEventBuffer::make_reserved ();
   write_midi_and_drain (track_id, units::samples (0), true, empty_events);
@@ -1749,7 +1799,8 @@ TEST_F (RecordingMaterializerTest, ChordClipExtendsWithContiguousPackets)
   create_chord_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events = dsp::MidiEventBuffer::make_reserved ();
   {
@@ -1778,7 +1829,8 @@ TEST_F (RecordingMaterializerTest, ChordDiscontinuityCreatesNewClip)
   create_chord_materializer ();
 
   auto track_id = TrackUuid (QUuid::createUuid ());
-  coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Midi);
 
   auto events1 = dsp::MidiEventBuffer::make_reserved ();
   {
