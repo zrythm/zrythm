@@ -75,8 +75,16 @@ stages:
   before_script:
     - *unix-activate-venv
 
+# The aarch64 jobs run in WSL and the Windows arm64ec jobs on Windows
+# of the same machine. One of them runs at a time: each of them can
+# build Qt or the project with every core of the machine
+.arm64-machine-template:
+  resource_group: arm64-machine
+
 .gnu-linux-aarch64-template:
-  extends: .gnu-linux-template
+  extends:
+    - .gnu-linux-template
+    - .arm64-machine-template
   tags:
     - ubuntu22-aarch64
   variables:
@@ -142,7 +150,9 @@ stages:
     - python tools/export_conan_recipes.py
 
 .windows-arm-template:
-  extends: .windows-template
+  extends:
+    - .windows-template
+    - .arm64-machine-template
   tags:
     - windows-arm
   variables:
