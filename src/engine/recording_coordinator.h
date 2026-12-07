@@ -10,12 +10,12 @@
 #include <variant>
 #include <vector>
 
-#include "controllers/recording_session.h"
+#include "engine/recording_session.h"
 #include "structure/tracks/track_fwd.h"
 
 #include <QObject>
 
-namespace zrythm::controllers
+namespace zrythm::engine
 {
 
 /**

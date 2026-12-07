@@ -3,6 +3,9 @@
 
 add_executable(zrythm_engine_unit_tests
   control_room_test.cpp
+  recording_coordinator_test.cpp
+  recording_materializer_test.cpp
+  recording_session_test.cpp
 )
 
 set_target_properties(zrythm_engine_unit_tests PROPERTIES
@@ -16,5 +19,7 @@ target_link_libraries(zrythm_engine_unit_tests PRIVATE
   zrythm_test_helpers_lib
   zrythm_test_warning_suppressions_link_last
 )
+
+target_precompile_headers(zrythm_engine_unit_tests REUSE_FROM zrythm_structure_project_unit_tests)
 
 zrythm_discover_tests(zrythm_engine_unit_tests)

@@ -418,7 +418,6 @@ qt_add_qml_module(zrythm_frontends_gui_qml_lib
     TARGET zrythm_structure_project_lib
     TARGET zrythm_commands_lib
     TARGET zrythm_undo_lib
-    TARGET zrythm_controllers_lib
     TARGET zrythm_actions_lib
     TARGET zrythm_operations_lib
     TARGET zrythm_frontends_gui_lib
@@ -509,7 +508,6 @@ target_link_libraries(zrythm_frontends_gui_qml_lib
     zrythm_structure_project_lib
     zrythm_commands_lib
     zrythm_undo_lib
-    zrythm_controllers_lib
     zrythm_actions_lib
     zrythm_frontends_gui_lib
     zrythm_docking

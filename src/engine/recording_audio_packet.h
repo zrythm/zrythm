@@ -8,7 +8,7 @@
 #include "utils/float_ranges.h"
 #include "utils/units.h"
 
-namespace zrythm::controllers
+namespace zrythm::engine
 {
 
 struct RecordingAudioPacket

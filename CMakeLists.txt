@@ -1173,7 +1173,6 @@ set(ZRYTHM_NON_GUI_LIBRARIES
   zrythm_undo_lib
   zrythm_engine_lib
   zrythm_services_lib
-  zrythm_controllers_lib
   zrythm_operations_lib
   zrythm_actions_lib
   zrythm_mcp_server_lib

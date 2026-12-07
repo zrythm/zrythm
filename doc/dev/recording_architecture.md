@@ -3,181 +3,199 @@ SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 SPDX-License-Identifier: FSFAP
 -->
 
-# Audio Recording Architecture
+# Recording Architecture
 
 ## Overview
 
-Zrythm's recording pipeline captures audio from hardware inputs and materializes it into arrangement regions on armed tracks. The system is built around a clean RT/non-RT boundary: the audio thread writes into lock-free ring buffers with zero allocations, while a periodic timer on the main thread drains those buffers and creates undoable region objects.
+Zrythm records audio and MIDI from hardware inputs into clips on armed tracks. The pipeline has two sides. The audio thread (RT) copies each block of input data into a lock-free queue, and it does not allocate or lock. The main thread drains the queues every 100 ms and creates the clips and their objects through undo commands.
+
+The recording classes live in the namespace `zrythm::engine`.
 
 ## Component Map
 
 ```mermaid
 graph LR
-    HW["Hardware Audio"] --> AIP["AudioInputProcessor"]
-    AIP -->|"stereo port"| TP["TrackProcessor"]
-    TP -->|"monitoring"| CH["Channel Chain"]
-    TP -->|"RecordingCallbackRT"| COORD["RecordingCoordinator"]
-    COORD -->|"session_for_track()"| SES["AudioRecordingSession<br/>(SPSC ring buffer)"]
-    COORD -->|"audioDataReady signal"| MAT["RecordingMaterializer"]
-    MAT -->|"RegionCreator"| REG["AudioRegion + FileAudioSource"]
+    HWA["Hardware audio"] --> AIP["AudioInputProcessor"]
+    HWM["Hardware MIDI"] --> MIP["MidiInputProcessor"]
+    AIP -->|"audio ports"| TP["TrackProcessor"]
+    MIP -->|"MIDI port"| TP
+    TP -->|"RecordingCallbackRT"| CB["Recording callback<br/>(ProjectSession)"]
+    CB -->|"session_for_track()"| COORD["RecordingCoordinator"]
+    COORD --> SES["RecordingSession<br/>(SPSC queue)"]
+    COORD -->|"audioDataReady<br/>midiDataReady"| MAT["RecordingMaterializer"]
+    MAT -->|"ArrangerObjectCreators"| CLIP["AudioClip, MidiClip,<br/>ChordClip and their objects"]
     COORD -->|"recordingSessionEnded"| MAT
 ```
 
 | Component | Location | Thread | Responsibility |
 |-----------|----------|--------|----------------|
-| `AudioInputProcessor` | `src/dsp/` | RT | Bridges hardware audio into DSP graph ports |
-| `TrackProcessor` | `src/structure/tracks/` | RT | Punch splitting, invokes recording callback |
-| `RecordingCoordinator` | `src/controllers/` | Non-RT (timer + RT lookup) | Session lifecycle, RT snapshot, drains ring buffers |
-| `AudioRecordingSession` | `src/controllers/` | RT write / Non-RT drain | Lock-free SPSC ring buffer per track |
-| `RecordingMaterializer` | `src/controllers/` | Non-RT | Converts packets into AudioRegions with undo macros |
-| `RecordingManager` | `src/engine/session/` | Legacy | Old MIDI/automation recording (kept for reference) |
+| `AudioInputProcessor`, `MidiInputProcessor` | `src/dsp/` | RT | Bridge the hardware inputs into the DSP graph as ports |
+| `TrackProcessor` | `src/structure/tracks/` | RT | Split the block at the punch points and call the recording callback |
+| `RecordingCoordinator` | `src/engine/` | Non-RT timer, RT lookup | Own the sessions, publish the snapshot the RT thread reads, drain the queues |
+| `RecordingSession` (`AudioRecordingSession`, `MidiRecordingSession`) | `src/engine/` | RT write, non-RT drain | Lock-free single-producer single-consumer queue per track |
+| `RecordingAudioPacket`, `RecordingMidiPacket` | `src/engine/` | RT write, non-RT read | One block of recorded data with its timeline position |
+| `RecordingMaterializer` | `src/engine/` | Non-RT | Turn packets into clips and clip objects |
+| `RecordingMode` | `src/engine/` | | Where the next clip of a take goes after an interruption |
+| `ProjectSession` | `src/frontends/gui/backend/` | Non-RT | Wire the parts together: the recording callback, arm and disarm, the clip creators |
 
 ## Data Flow
 
 ```mermaid
 sequenceDiagram
-    participant HW as Hardware
-    participant AIP as AudioInputProcessor
     participant TP as TrackProcessor
-    participant CB as RecordingCallbackRT
-    participant SES as AudioRecordingSession
+    participant CB as Recording callback
     participant RC as RecordingCoordinator
+    participant SES as RecordingSession
     participant RM as RecordingMaterializer
 
-    Note over HW,AIP: Each audio callback (~1-10ms)
-    HW->>AIP: JUCE inputChannelData
-    AIP->>AIP: Copy to output port buffers
-    AIP->>TP: DSP graph port connection
-    TP->>TP: Split at punch boundaries
-    TP->>CB: Invoke with stereo port spans
-    CB->>RC: session_for_track(uuid)
-    RC-->>CB: session pointer (atomic load)
-    CB->>SES: write_samples(pos, recording, L, R)
+    Note over TP,SES: Each processing block
+    TP->>TP: Split at the punch points
+    TP->>CB: Position, transport and input data of each range
+    CB->>RC: session_for_track(track)
+    RC-->>CB: session (atomic snapshot read)
+    CB->>SES: write(position, transport_recording, data)
 
-    Note over SES,RC: ~100ms timer (non-RT)
+    Note over RC,RM: Every 100 ms
     RC->>SES: drain_pending()
-    SES-->>RC: RecordingAudioPacket[]
-    RC->>RM: audioDataReady(uuid, packets)
-    RM->>RM: Create/expand AudioRegion
-    RM->>RM: Append frames to FileAudioSource
+    SES-->>RC: packets
+    RC->>RM: audioDataReady(track, packets) or midiDataReady(track, packets)
+    RM->>RM: Create or extend the clip and its objects
 
-    Note over RC,RM: Transport stops
+    Note over RC,RM: Transport pauses
     RC->>RC: finalizeAllSessions()
-    RC->>SES: drain + reset to Armed
     RC->>RM: recordingSessionEnded
     RM->>RM: undo_stack.endMacro()
 ```
 
-### Step-by-step
+### Step by step
 
-1. **Hardware capture**: The JUCE audio callback provides raw hardware input channel pointers. The `AudioEngine` stores these in `current_hw_input_` at the start of each callback.
+1. **Input capture.** `AudioInputProcessor` copies the channels of the hardware input into its output ports. `MidiInputProcessor` drains the events of its `MidiDeviceBuffer` into its MIDI output port. `ProjectGraphBuilder` connects these ports to the tracks whose input selection names them (see [Input routing](#input-routing)).
 
-2. **AudioInputProcessor**: A `ProcessorBase` node in the DSP graph. Its `InputDataProvider` lambda reads `current_hw_input_` (same thread, race-free) and copies the relevant channels into registered output ports. Creates one stereo port per channel pair and one mono port per individual channel.
+2. **Recording conditions.** At the end of each block, `TrackProcessor` records when the transport rolls, the recording preroll has elapsed, the track has the `Recording` capability and the track is armed for recording. The session captures whether or not recording is on. Each packet carries the record state in `transport_recording`, and the materializer uses only the packets with it on.
 
-3. **Graph routing**: `ProjectGraphBuilder` reads each track's `AudioInputSelection` (stored in `ProjectUiState`) and connects the matching `AudioInputProcessor` output port to the `TrackProcessor` stereo input port.
+3. **Punch splitting.** `handle_recording()` splits the block at the punch in and punch out positions. With punch recording on, it passes only the ranges inside the punch window to the callback.
 
-4. **TrackProcessor**: At the end of each `custom_process_block()`, if the transport is rolling, recording preroll has elapsed, the track has `Capabilities::Recording`, and the track is armed, it calls `handle_recording()`. This splits the block at punch in/out boundaries and invokes the `RecordingCallbackRT` for each valid range with the audio data from the input ports.
+4. **Recording callback.** `Project` holds one `RecordingCallbackRT` for all tracks. `ProjectSession` installs it. The callback looks up the session of the track with `RecordingCoordinator::session_for_track()` and calls `write()` on it. The headless host installs a callback that does nothing.
 
-5. **RecordingCallbackRT**: A lambda installed by `ProjectSession`. Looks up the track's session via `coordinator->session_for_track(uuid)` (lock-free atomic snapshot read), then calls `session->write_samples()`.
+5. **Session write (RT).** `write()` copies the data into a pre-allocated slot and pushes the slot index on the queue. A full queue drops the packet and counts it in `dropped_packets()`.
 
-6. **AudioRecordingSession::write_samples()**: RT-safe. Copies audio into a pre-allocated slot, pushes the slot index onto a `farbot::fifo` SPSC queue. If the fifo is full, the most recent slot is overwritten and a drop counter incremented. No allocations, no locks.
+6. **Drain.** While sessions exist, a 100 ms `QTimer` runs `process_pending()`. It calls `drain_pending()` on each session and emits `audioDataReady` or `midiDataReady` for each track with data.
 
-7. **RecordingCoordinator::process_pending()**: A 100ms `QTimer` drains all sessions. Calls `drain_pending()` on each, which pops slot indices from the SPSC fifo and copies data into `RecordingAudioPacket` objects. Emits `audioDataReady(track_id, packets)`.
+7. **Materialize.** An audio packet creates an `AudioClip` through the `audio_clip` creator, or appends its frames to the `FileAudioSource` of the clip being recorded. A MIDI packet creates a `MidiClip` through the `midi_clip` creator, or a `ChordClip` on a chord track through the `chord_clip` creator. Note-on and note-off pairs become `MidiNote` objects. Control change, pitch bend, channel and poly aftertouch and program change become `MidiControlEvent` objects. On a chord track, a note-on adds a `ChordObject` for the chord assigned to that note.
 
-8. **RecordingMaterializer**: Subscribes to `audioDataReady`. For each packet with `transport_recording == true`, either creates a new `AudioRegion` (via `RegionCreator` callback) or appends frames to the existing region's `FileAudioSource`. Detects timeline discontinuities to start new regions (e.g., at loop boundaries). All regions across all tracks within one recording take are wrapped in a single undo macro.
+8. **Finalization.** When the transport pauses, `ProjectSession` calls `finalizeAllSessions()`. The coordinator drains the sessions, emits the last packets and emits `recordingSessionEnded`. The materializer completes the notes that received no note-off, flushes the pending tail of each audio clip and ends the undo macro. The sessions return to the `Armed` state and take data again when the transport rolls. Disarming the last track also ends the take.
 
-9. **Session finalization**: When transport stops, the coordinator's `finalizeAllSessions()` drains remaining data, emits a final `audioDataReady`, then emits `recordingSessionEnded`. The materializer closes the undo macro. Sessions are reset to `Armed` state (reusable), not destroyed.
+## Input routing
 
-## AudioInputSelection
+Each track's input is stored in `ProjectUiState`. Device names and channel indices belong to one machine, so they would be meaningless in a project copied to another machine. An audio track has an `AudioInputSelection` with a device name, the first channel and whether the input is stereo. A MIDI track has a `MidiInputSelection` with a device identifier. `ProjectGraphBuilder` resolves the selections to port connections when it builds the graph. A selection whose device is not present produces no connection and no error.
 
-Audio input routing is stored in `ProjectUiState`, not on the track itself. This is intentional: device names and channel indices are machine-specific and meaningless on another machine. Each selection maps a track UUID to a `(device_name, first_channel, stereo)` tuple. The graph builder resolves these to actual port connections at build time. Entries persist even when the device is unavailable (no connection made, no error).
+## Punch Recording and Preroll
+
+`TrackProcessor::handle_recording()` splits each block at the punch in and punch out positions. Only the ranges inside the punch window reach the recording callback. The transport's `has_recording_preroll_frames_remaining()` gate holds recording back until the preroll has elapsed, for example a one-bar count-in.
+
+The graph splits each block at the loop boundaries, so one block never crosses a loop point. A loop jump shows up as a position gap between two consecutive packets.
+
+## Recording Modes
+
+A take is interrupted when the recorded position jumps, by a loop jump, by leaving and re-entering the punch window, or by a pause followed by a roll. The packet position then differs from the end of the previous packet. The materializer finishes the current clip and starts a new one. `RecordingMode` decides where the new clip goes:
+
+- `Takes`: the new clip goes into the next lane.
+- `TakesMuted`: as `Takes`, and the previous clip of the take is muted.
+- `OverwriteEvents` and `MergeEvents`: not implemented. The materializer logs a warning and continues like `Takes`.
+
+A clip always goes on the last lane of the track. The requested lane index applies only when it lies past the end of the lane list, so successive takes append lanes.
+
+The mode comes from the `recordingMode` application setting. `ProjectSession` maps the setting value to `RecordingMode` and hands the lookup to the materializer as a function. `RecordSplitButton.qml` offers the two takes modes on the record button and reads the enum as `TransportController.RecordingMode`.
 
 ## Monitoring
 
-`TrackProcessor` has a `MonitorMode` parameter (`Off`, `On`, `Auto`):
-
-- **Auto** (default): Pass input to output when armed, play back timeline when not armed
-- **On**: Always pass input to output
-- **Off**: Never pass input (rely on interface direct monitoring)
-
-Monitored audio flows through the full channel chain (inserts, fader, sends) to the master output, so effects and routing work normally on the live input.
+`TrackProcessor` has a monitor parameter with the modes `Off`, `On` and `Auto`. With `On`, and with `Auto` on an armed track, the processor mixes the stereo input into the stereo output of the track. With the mono option on, the left input feeds both output channels. Track types without a monitor parameter always pass their input to the output.
 
 ## Thread Safety
 
 ### RT / Non-RT Boundary
 
-The central challenge is safely passing audio data from the RT audio thread to the non-RT main thread. Three mechanisms solve this:
-
 | Mechanism | Purpose | Location |
 |-----------|---------|----------|
-| `std::atomic<Snapshot*>` | Lock-free session lookup from RT | `RecordingCoordinator::rt_snapshot_` |
-| `farbot::fifo` SPSC | Lock-free, allocation-free audio data transfer | `AudioRecordingSession` |
-| Two-phase deferred deletion | Safe snapshot lifecycle | `RecordingCoordinator` |
+| `std::atomic<RtSnapshot *>` | Lock-free session lookup from the RT thread | `RecordingCoordinator` |
+| `farbot::fifo` (SPSC) | Lock-free transfer of the slot indices | `RecordingSession` |
+| Two-phase deferred deletion | Safe lifetime of the snapshots | `RecordingCoordinator` |
+| `std::atomic<State>` | Rejects writes after `finalize()` | `RecordingSession` |
+
+### Thread Contracts
+
+`RecordingSession`: `write()` runs on the audio thread only. `drain_pending()` runs on the timer thread only. `finalize()` runs on any thread. `reset()` runs on any thread and must not overlap `write()` or `drain_pending()`.
+
+`RecordingCoordinator`: `arm_track()`, `disarm_track()` and `finalizeAllSessions()` run on the non-RT thread. `session_for_track()` is safe to call from several RT threads at once. `process_pending()` may be called by hand only while no RT processing runs, for example with the engine stopped.
 
 ### Snapshot Pattern
 
-The coordinator maintains a `std::atomic<Snapshot*>` — a heap-allocated `unordered_map<TrackUuid, Session*>`. RT threads read via `atomic load` (multiple concurrent readers from parallel DSP graph nodes). The non-RT thread publishes new snapshots via `atomic exchange` after arm/disarm operations.
+The coordinator keeps a heap-allocated map from track to session behind an atomic pointer. RT threads read it with an atomic load, and several DSP graph nodes can read at the same time. The non-RT thread publishes a new map with an atomic exchange after each arm or disarm.
 
-Old snapshots go through two-phase deferred deletion:
-1. `publish_snapshot()` pushes the old snapshot into `pending_snapshot_deletion_`
-2. `process_pending()` (100ms later) moves those into `old_snapshots_`, destroying what was there previously
+Old snapshots are deleted in two steps:
 
-This guarantees retired snapshots survive at least 200ms — far longer than any audio callback duration.
+1. `publish_snapshot()` moves the previous snapshot to `pending_snapshot_deletion_`.
+2. The next `process_pending()` or `finalizeAllSessions()` moves it to `old_snapshots_`, which destroys the snapshot it held before.
+
+A retired snapshot therefore lives for at least two drain intervals (200 ms), longer than any audio callback.
 
 ### Session State Machine
 
 ```mermaid
 stateDiagram-v2
     [*] --> Armed: arm_track()
-    Armed --> Capturing: first write_samples()
+    Armed --> Capturing: first write()
     Capturing --> Finalizing: finalize()
-    Finalizing --> Armed: reset() (transport restart)
+    Finalizing --> Armed: reset() (transport rolls again)
     Armed --> [*]: disarm_track()
     Finalizing --> [*]: disarm_track()
 ```
 
-State transitions use `std::atomic<State>`. `finalize()` is safe to call during active writes — it only sets a flag. In-flight writes complete normally; subsequent calls see `Finalizing` and skip.
+`finalize()` only sets the flag, so it is safe during a write. The write in progress completes, and later writes return without copying. `disarm_track()` finalizes the session first. The coordinator drains the remaining packets of the session on its next pass, then deletes the session.
+
+### Session Queues
+
+Each session has pre-allocated packet slots, sized for the block length of the engine, and room for 1024 pending packets. `prepare_for_processing()` grows the slots when the block length increases. The audio thread writes a slot and pushes its index on the queue. The timer thread pops the indices and copies the slots into packets.
 
 ## Undo Integration
 
-One undo macro wraps an entire recording take across all tracks:
+One undo macro, named `Record`, wraps a whole take across all tracks. It starts when the materializer creates the first clip of the take and ends when `recordingSessionEnded` arrives. `ArrangerObjectCreator` creates every clip, note, control event and chord object with an add command, so one undo step removes the take.
 
 ```
-Transport record ON → beginMacro("Record")
-  → AddArrangerObjectCommand (track A, region 1)
-  → AddArrangerObjectCommand (track A, region 2, after loop)
-  → AddArrangerObjectCommand (track B, region 1)
-Transport record OFF → endMacro()
+first clip of the take     beginMacro("Record")
+                             AddArrangerObjectCommand (track A, clip 1)
+                             AddArrangerObjectCommand (track A, clip 2, after a loop jump)
+                             AddArrangerObjectCommand (track B, clip 1)
+recordingSessionEnded      endMacro()
 ```
 
-The macro lifecycle is driven by `RecordingCoordinator` signals, not inferred from packet content. The `recordingSessionEnded` signal is the sole trigger for `RecordingMaterializer::finalize_recording_macro()`. This prevents premature macro closure in multi-track scenarios.
-
-## Punch Recording
-
-`TrackProcessor::handle_recording()` splits each process block at punch in/out boundaries. Only the ranges falling within the punch window generate recording callbacks. The transport's `has_recording_preroll_frames_remaining()` gate ensures recording doesn't start until preroll (e.g., a 1-bar count-in) has elapsed.
-
-## Extensibility
-
-The architecture is designed to extend to MIDI and automation recording:
-
-- **MIDI**: Add a `MidiInputProcessor` bridging hardware MIDI into the graph, plus a `MidiRecordingSession` with the same SPSC ring buffer pattern. The `RecordingCoordinator` can emit a `midiDataReady` signal alongside `audioDataReady`.
-- **Automation**: An `AutomationRecordingSession` would capture parameter value changes with positions. Same coordinator and materializer patterns apply.
-- **Scratch pad**: Packets with `transport_recording == false` are currently discarded at the materializer. Routing them to a scratch buffer instead enables always-record functionality without structural changes.
-
-## Legacy System
-
-The old `RecordingManager` (`src/engine/session/`) used an `MPMCQueue<RecordingEvent*>` with an `ObjectPool` for RT allocation avoidance. It handled MIDI notes, automation points, and audio in a single class with `std::binary_semaphore` synchronization. The new system decomposes this into focused components with cleaner thread contracts. The legacy code is kept for reference but not compiled into the active recording path.
+The `recordingSessionEnded` signal of the coordinator ends the macro, so a take that spans several tracks ends once.
 
 ## Key Source Files
 
 | File | Description |
 |------|-------------|
-| `src/dsp/audio_input_processor.h` | Hardware audio bridge into DSP graph |
-| `src/structure/tracks/track_processor.h` | Recording callback invocation and punch splitting |
-| `src/controllers/recording_coordinator.h` | Session lifecycle orchestration and RT snapshot |
-| `src/controllers/audio_recording_session.h` | Lock-free SPSC ring buffer per track |
-| `src/controllers/recording_materializer.h` | Packet-to-region conversion with undo macros |
-| `src/frontends/gui/backend/project_session.cpp` | Composition root: wires all components together |
-| `src/engine/session/project_graph_builder.cpp` | Connects AudioInputProcessor outputs to track inputs |
-| `src/structure/project/project_ui_state.h` | Stores per-track audio input selections |
-| `tests/integration/audio_recording_pipeline_test.cpp` | End-to-end pipeline tests |
+| `src/dsp/audio_input_processor.h` | Hardware audio bridge into the DSP graph |
+| `src/dsp/midi_input_processor.h` | Hardware MIDI bridge into the DSP graph |
+| `src/structure/tracks/track_processor.h` | Recording conditions, punch splitting and the callback call |
+| `src/structure/project/project.h` | `install_recording_callback()` |
+| `src/structure/project/project_graph_builder.cpp` | Connects the input processors to the tracks |
+| `src/structure/project/project_ui_state.h` | Stores the input selections of the tracks |
+| `src/engine/recording_session.h` | The session template and its queue |
+| `src/engine/recording_audio_packet.h` | One block of recorded audio |
+| `src/engine/recording_midi_packet.h` | One block of recorded MIDI events |
+| `src/engine/recording_coordinator.h` | Sessions, RT snapshot and drain timer |
+| `src/engine/recording_materializer.h` | Packets to clips and clip objects |
+| `src/engine/recording_mode.h` | The recording modes |
+| `src/actions/arranger_object_creator.h` | The `add_*_for_recording` creators |
+| `src/frontends/gui/backend/project_session.cpp` | Composition root: wires the components together |
+| `src/frontends/gui/qml/components/RecordSplitButton.qml` | Recording mode selection on the record button |
+
+## Tests
+
+| Test | Covers |
+|------|--------|
+| `tests/unit/engine/recording_coordinator_test.cpp` | Arm and disarm, session lookup, finalization |
+| `tests/unit/engine/recording_session_test.cpp` | Queue writes, drains, overflow and state transitions |
+| `tests/unit/engine/recording_materializer_test.cpp` | Clip creation, discontinuities, recording modes, notes and chord objects |
+| `tests/integration/recording_pipeline_test.cpp` | Audio, MIDI and mixed recording through a running engine, with the undo stack |

@@ -8,8 +8,8 @@
 #include <functional>
 #include <unordered_map>
 
-#include "controllers/recording_coordinator.h"
-#include "controllers/recording_mode.h"
+#include "engine/recording_coordinator.h"
+#include "engine/recording_mode.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "undo/undo_stack.h"
 #include "utils/audio.h"
@@ -17,7 +17,7 @@
 
 #include <QObject>
 
-namespace zrythm::controllers
+namespace zrythm::engine
 {
 
 /**
@@ -25,10 +25,10 @@ namespace zrythm::controllers
  *
  * Subscribes to RecordingCoordinator::audioDataReady and midiDataReady to
  * create or expand clips for each track. For audio, the first packet for a
- * given continuous range creates a new AudioClip via the ClipCreator
- * callback; subsequent packets append frames to the clip's clip. For MIDI,
- * note-on/off pairs become MidiNote objects and CC/pitchbend/etc. become
- * MidiControlEvent objects inside a MidiClip.
+ * given continuous range creates a new AudioClip via the audio_clip
+ * creator; subsequent packets append frames to the audio source of the
+ * clip. For MIDI, note-on/off pairs become MidiNote objects and
+ * CC/pitchbend/etc. become MidiControlEvent objects inside a MidiClip.
  *
  * All clip creations within a single recording take (transport rolling to
  * transport stopped) are wrapped in a single undo macro so the entire take
@@ -43,8 +43,6 @@ class RecordingMaterializer : public QObject
   Q_OBJECT
 
 public:
-  using RecordingMode = recording::RecordingMode;
-
   /** Returned by clip creator callbacks on success. */
   struct CreatedClip
   {

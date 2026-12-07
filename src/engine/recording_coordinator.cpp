@@ -5,13 +5,13 @@
 #include <variant>
 #include <vector>
 
-#include "controllers/recording_coordinator.h"
+#include "engine/recording_coordinator.h"
 #include "utils/logger.h"
 #include "utils/qt.h"
 
 #include <QTimer>
 
-namespace zrythm::controllers
+namespace zrythm::engine
 {
 
 namespace

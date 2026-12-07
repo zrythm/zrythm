@@ -6,11 +6,20 @@ qt_add_library(zrythm_engine_lib STATIC)
 target_sources(zrythm_engine_lib
   PRIVATE
     control_room.cpp
+    recording_coordinator.cpp
+    recording_materializer.cpp
+    recording_session.cpp
   PUBLIC
     FILE_SET HEADERS
     BASE_DIRS ".."
     FILES
       control_room.h
+      recording_audio_packet.h
+      recording_coordinator.h
+      recording_materializer.h
+      recording_midi_packet.h
+      recording_mode.h
+      recording_session.h
 )
 
 set_target_properties(zrythm_engine_lib PROPERTIES
@@ -31,6 +40,7 @@ target_link_libraries(zrythm_engine_lib
     ${zrythm_link_libs}
     zrythm_dsp_lib
     zrythm_structure_tracks_lib
+    zrythm_undo_lib
     zrythm::include_dirs
     zrythm::all_compile_options
     Qt6::Core
@@ -42,6 +52,7 @@ qt_add_qml_module(zrythm_engine_lib
   VERSION 1.0
   IMPORTS
     TARGET zrythm_dsp_lib
+    TARGET zrythm_undo_lib
   OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/ZrythmEngine
 )
 set_target_properties(zrythm_engine_libplugin PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)

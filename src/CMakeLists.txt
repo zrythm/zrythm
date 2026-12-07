@@ -12,7 +12,6 @@ add_subdirectory(commands)
 add_subdirectory(undo)
 add_subdirectory(engine)
 add_subdirectory(services)
-add_subdirectory(controllers)
 add_subdirectory(operations)
 add_subdirectory(actions)
 add_subdirectory(frontends/mcp)
@@ -48,7 +47,6 @@ qt_add_qml_module(zrythm_frontends_gui_lib
     TARGET zrythm_plugins_lib
     TARGET zrythm_commands_lib
     TARGET zrythm_undo_lib
-    TARGET zrythm_controllers_lib
     TARGET zrythm_operations_lib
     TARGET zrythm_actions_lib
     TARGET zrythm_frontends_mcp_lib
@@ -80,7 +78,6 @@ target_link_libraries(zrythm_frontends_gui_lib
   PUBLIC
     zrythm_actions_lib
     zrythm_bootstrap_lib
-    zrythm_controllers_lib
     zrythm_engine_lib
     zrythm_frontends_mcp_lib
     zrythm_frontends_scripting_lib

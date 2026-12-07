@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include "controllers/recording_coordinator.h"
 #include "dsp/midi_event.h"
+#include "engine/recording_coordinator.h"
 #include "structure/tracks/track_fwd.h"
 
 #include <QSignalSpy>
@@ -11,7 +11,7 @@
 
 #include <gtest/gtest.h>
 
-namespace zrythm::controllers
+namespace zrythm::engine
 {
 
 using TrackUuid = structure::tracks::TrackUuid;

@@ -6,12 +6,10 @@
 #include <cstdint>
 
 #include <QObject>
-#include <QtQmlIntegration/qqmlintegration.h>
 
-namespace zrythm::controllers::recording
+namespace zrythm::engine
 {
 Q_NAMESPACE
-QML_ELEMENT
 
 enum class RecordingMode
 {
@@ -30,4 +28,4 @@ enum class RecordingMode
 };
 Q_ENUM_NS (RecordingMode)
 
-} // namespace zrythm::controllers::recording
+} // namespace zrythm::engine

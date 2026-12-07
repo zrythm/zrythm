@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include "controllers/recording_materializer.h"
 #include "dsp/audio_block_store.h"
 #include "dsp/file_audio_source.h"
 #include "dsp/midi_event.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
+#include "engine/recording_materializer.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/tracks/track_fwd.h"
 #include "utils/app_settings.h"
@@ -21,7 +21,7 @@
 #include "unit/actions/mock_undo_stack.h"
 #include <gtest/gtest.h>
 
-namespace zrythm::controllers
+namespace zrythm::engine
 {
 
 using TrackUuid = structure::tracks::TrackUuid;
@@ -117,9 +117,7 @@ protected:
     return clip_ref;
   }
 
-  void create_materializer (
-    controllers::recording::RecordingMode mode =
-      controllers::recording::RecordingMode::Takes)
+  void create_materializer (RecordingMode mode = RecordingMode::Takes)
   {
     clip_create_count_ = 0;
     last_track_id_ = TrackUuid ();
@@ -192,9 +190,7 @@ protected:
       [mode] () { return mode; });
   }
 
-  void create_chord_materializer (
-    controllers::recording::RecordingMode mode =
-      controllers::recording::RecordingMode::Takes)
+  void create_chord_materializer (RecordingMode mode = RecordingMode::Takes)
   {
     chord_clip_create_count_ = 0;
     chord_object_creations_.clear ();
@@ -526,7 +522,7 @@ TEST_F (RecordingMaterializerTest, NullClipCreatorDoesNotCorruptState)
       .chord_object =
         [] (structure::arrangement::ChordClip &, units::sample_t, int) { },
     },
-    [] () { return controllers::recording::RecordingMode::Takes; });
+    [] () { return RecordingMode::Takes; });
 
   auto track_id = TrackUuid (QUuid::createUuid ());
   coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
@@ -600,7 +596,7 @@ TEST_F (RecordingMaterializerTest, DisarmAllTracksFinalizesMacro)
 
 TEST_F (RecordingMaterializerTest, TakesMutedModeMutesPrevious)
 {
-  create_materializer (controllers::recording::RecordingMode::TakesMuted);
+  create_materializer (RecordingMode::TakesMuted);
 
   auto track_id = TrackUuid (QUuid::createUuid ());
   coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
@@ -625,7 +621,7 @@ TEST_F (RecordingMaterializerTest, TakesMutedModeMutesPrevious)
 
 TEST_F (RecordingMaterializerTest, TakesModeDoesNotMutePrevious)
 {
-  create_materializer (controllers::recording::RecordingMode::Takes);
+  create_materializer (RecordingMode::Takes);
 
   auto track_id = TrackUuid (QUuid::createUuid ());
   coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
@@ -645,7 +641,7 @@ TEST_F (RecordingMaterializerTest, TakesModeDoesNotMutePrevious)
 
 TEST_F (RecordingMaterializerTest, MultipleLoopBacksMuteAllPrevious)
 {
-  create_materializer (controllers::recording::RecordingMode::TakesMuted);
+  create_materializer (RecordingMode::TakesMuted);
 
   auto track_id = TrackUuid (QUuid::createUuid ());
   coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
@@ -682,7 +678,7 @@ TEST_F (RecordingMaterializerTest, MultipleLoopBacksMuteAllPrevious)
 
 TEST_F (RecordingMaterializerTest, SessionResetClearsLaneIndex)
 {
-  create_materializer (controllers::recording::RecordingMode::Takes);
+  create_materializer (RecordingMode::Takes);
 
   auto track_id = TrackUuid (QUuid::createUuid ());
   coordinator_->arm_track (track_id, units::samples (256), SessionType::Audio);
@@ -1042,7 +1038,7 @@ TEST_F (RecordingMaterializerTest, MidiDiscontinuityCreatesNewClip)
 
 TEST_F (RecordingMaterializerTest, MidiTakesMutedModeMutesPrevious)
 {
-  create_materializer (controllers::recording::RecordingMode::TakesMuted);
+  create_materializer (RecordingMode::TakesMuted);
 
   auto track_id = TrackUuid (QUuid::createUuid ());
   coordinator_->arm_track (track_id, units::samples (256), SessionType::Midi);

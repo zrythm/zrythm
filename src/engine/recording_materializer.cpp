@@ -3,9 +3,9 @@
 
 #include <stdexcept>
 
-#include "controllers/recording_materializer.h"
 #include "dsp/file_audio_source.h"
 #include "dsp/midi_event.h"
+#include "engine/recording_materializer.h"
 #include "structure/arrangement/audio_source_object.h"
 #include "structure/arrangement/midi_control_event.h"
 #include "utils/audio.h"
@@ -13,7 +13,7 @@
 #include "utils/logger.h"
 #include "utils/midi.h"
 
-namespace zrythm::controllers
+namespace zrythm::engine
 {
 
 RecordingMaterializer::RecordingMaterializer (

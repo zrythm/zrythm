@@ -242,7 +242,7 @@ ProjectSession::ProjectSession (
   editor_functions_ = utils::make_qobject_unique<EditorFunctionRegistry> (this);
 
   recording_coordinator_ =
-    utils::make_qobject_unique<controllers::RecordingCoordinator> (this);
+    utils::make_qobject_unique<engine::RecordingCoordinator> (this);
 
   // The recording callback captures a raw pointer to the coordinator.
   // This is safe because ~ProjectSession() deactivates the engine (stopping
@@ -261,7 +261,7 @@ ProjectSession::ProjectSession (
       std::visit (
         utils::overload{
           [] (std::monostate) { },
-          [&] (controllers::AudioRecordingSession * s) {
+          [&] (engine::AudioRecordingSession * s) {
             if (stereo_ports.has_value ())
               {
                 assert (
@@ -274,7 +274,7 @@ ProjectSession::ProjectSession (
                   stereo_ports->first, stereo_ports->second);
               }
           },
-          [&] (controllers::MidiRecordingSession * s) {
+          [&] (engine::MidiRecordingSession * s) {
             if (midi_events != nullptr)
               {
                 s->write (
@@ -291,8 +291,8 @@ ProjectSession::ProjectSession (
     collection, &structure::tracks::TrackCollection::trackRecordingArmedChanged,
     this,
     [this,
-     coordinator_ptr = QPointer<controllers::RecordingCoordinator> (
-       coordinator)] (structure::tracks::Track * track, bool armed) {
+     coordinator_ptr = QPointer<engine::RecordingCoordinator> (coordinator)] (
+      structure::tracks::Track * track, bool armed) {
       if (coordinator_ptr.isNull ())
         return;
       if (armed)
@@ -301,8 +301,8 @@ ProjectSession::ProjectSession (
           auto       block_length = project ()->engine ()->block_length ();
           const auto session_type =
             (track->input_signal_type () == dsp::PortType::Midi)
-              ? controllers::RecordingCoordinator::SessionType::Midi
-              : controllers::RecordingCoordinator::SessionType::Audio;
+              ? engine::RecordingCoordinator::SessionType::Midi
+              : engine::RecordingCoordinator::SessionType::Audio;
           coordinator_ptr->arm_track (
             track->get_uuid (),
             block_length > units::samples (0u)
@@ -319,8 +319,8 @@ ProjectSession::ProjectSession (
   auto * transport = project ()->getTransport ();
   QObject::connect (
     transport, &dsp::Transport::playStateChanged, this,
-    [coordinator_ptr = QPointer<controllers::RecordingCoordinator> (
-       coordinator)] (dsp::ITransport::PlayState new_state) {
+    [coordinator_ptr = QPointer<engine::RecordingCoordinator> (coordinator)] (
+      dsp::ITransport::PlayState new_state) {
       if (coordinator_ptr.isNull ())
         return;
       if (new_state == dsp::ITransport::PlayState::Paused)
@@ -361,16 +361,16 @@ ProjectSession::ProjectSession (
   };
 
   recording_materializer_ = utils::make_qobject_unique<
-    controllers::RecordingMaterializer> (
+    engine::RecordingMaterializer> (
     *recording_coordinator_, *undo_stack (),
-    controllers::RecordingMaterializer::ArrangerObjectCreators{
+    engine::RecordingMaterializer::ArrangerObjectCreators{
       .audio_clip =
         [creator_ptr = QPointer<actions::ArrangerObjectCreator> (
            arranger_object_creator_.get ()),
          get_lane_info] (
           structure::tracks::TrackUuid track_id, units::sample_t start_position,
           const utils::audio::AudioBuffer &initial_frames, size_t lane_index)
-        -> controllers::RecordingMaterializer::ClipCreationResult {
+        -> engine::RecordingMaterializer::ClipCreationResult {
         if (creator_ptr.isNull ())
           return std::nullopt;
         auto info = get_lane_info (track_id, start_position, lane_index);
@@ -382,7 +382,7 @@ ProjectSession::ProjectSession (
           QObject::tr ("Recording %1").arg (track->name ()));
         auto clip_ref = creator_ptr->add_audio_clip_for_recording (
           *track, *lane, initial_frames, clip_name, start_ticks);
-        return controllers::RecordingMaterializer::CreatedClip{
+        return engine::RecordingMaterializer::CreatedClip{
           std::move (clip_ref), actual_lane_idx
         };
       },
@@ -391,8 +391,7 @@ ProjectSession::ProjectSession (
            arranger_object_creator_.get ()),
          get_lane_info] (
           structure::tracks::TrackUuid track_id, units::sample_t start_position,
-          size_t lane_index)
-        -> controllers::RecordingMaterializer::ClipCreationResult {
+          size_t lane_index) -> engine::RecordingMaterializer::ClipCreationResult {
         if (creator_ptr.isNull ())
           return std::nullopt;
         auto info = get_lane_info (track_id, start_position, lane_index);
@@ -402,7 +401,7 @@ ProjectSession::ProjectSession (
         auto * lane = track->lanes ()->lanes ().at (actual_lane_idx).get ();
         auto   clip_ref =
           creator_ptr->add_midi_clip_for_recording (*track, *lane, start_ticks);
-        return controllers::RecordingMaterializer::CreatedClip{
+        return engine::RecordingMaterializer::CreatedClip{
           std::move (clip_ref), actual_lane_idx
         };
       },
@@ -411,7 +410,7 @@ ProjectSession::ProjectSession (
            arranger_object_creator_.get ()),
          project_guard = QPointer<structure::project::Project> (project ())] (
           structure::tracks::TrackUuid track_id, units::sample_t start_position)
-        -> controllers::RecordingMaterializer::ClipCreationResult {
+        -> engine::RecordingMaterializer::ClipCreationResult {
         if (creator_ptr.isNull () || project_guard.isNull ())
           return std::nullopt;
         auto * track = project_guard->tracklist ()->get_track (track_id);
@@ -427,7 +426,7 @@ ProjectSession::ProjectSession (
           units::precise_sample_t (start_position));
         auto clip_ref = creator_ptr->add_chord_clip_for_recording (
           *chord_track, start_ticks.asQuantity ());
-        return controllers::RecordingMaterializer::CreatedClip{
+        return engine::RecordingMaterializer::CreatedClip{
           std::move (clip_ref), 0
         };
       },
@@ -490,7 +489,7 @@ ProjectSession::ProjectSession (
         },
     },
     [app_settings_ptr = &app_settings ()] () {
-      using controllers::recording::RecordingMode;
+      using engine::RecordingMode;
       return static_cast<RecordingMode> (std::clamp (
         app_settings_ptr->recordingMode (), 0,
         static_cast<int> (RecordingMode::TakesMuted)));
@@ -609,7 +608,7 @@ ProjectSession::selectionSource () const
   return selection_source_.get ();
 }
 
-controllers::RecordingCoordinator *
+engine::RecordingCoordinator *
 ProjectSession::recordingCoordinator () const
 {
   return recording_coordinator_.get ();
