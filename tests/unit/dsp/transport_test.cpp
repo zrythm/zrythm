@@ -597,25 +597,6 @@ TEST_F (TransportTest, EdgeCases)
   EXPECT_DOUBLE_EQ (transport_->playhead ()->ticks (), large_ticks.asDouble ());
 }
 
-// Test recording modes enum
-TEST_F (TransportTest, RecordingModesEnum)
-{
-  // Test that all recording modes are defined
-  EXPECT_TRUE (std::is_enum_v<Transport::RecordingMode>);
-
-  // Test enum values exist
-  EXPECT_NO_THROW ({
-    auto mode1 = Transport::RecordingMode::OverwriteEvents;
-    auto mode2 = Transport::RecordingMode::MergeEvents;
-    auto mode3 = Transport::RecordingMode::Takes;
-    auto mode4 = Transport::RecordingMode::TakesMuted;
-    (void) mode1;
-    (void) mode2;
-    (void) mode3;
-    (void) mode4;
-  });
-}
-
 // Test display enum
 TEST_F (TransportTest, DisplayEnum)
 {

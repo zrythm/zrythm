@@ -99,49 +99,6 @@ public:
   };
   Q_ENUM (Display)
 
-  /**
-   * Recording mode for MIDI and audio.
-   *
-   * In all cases, only objects created during the current recording cycle can
-   * be changed. Previous objects shall not be touched.
-   */
-  enum class RecordingMode
-  {
-    /**
-     * Overwrite events in first recorded clip.
-     *
-     * In the case of MIDI, this will remove existing MIDI notes during
-     * recording.
-     *
-     * In the case of audio, this will act exactly the same as @ref
-     * RECORDING_MODE_TAKES_MUTED.
-     */
-    OverwriteEvents,
-
-    /**
-     * Merge events in existing clip.
-     *
-     * In the case of MIDI, this will append MIDI notes.
-     *
-     * In the case of audio, this will act exactly the same as @ref
-     * RECORDING_MODE_TAKES.
-     */
-    MergeEvents,
-
-    /**
-     * Events get put in new lanes each time recording starts/resumes (eg,
-     * when looping or entering/leaving the punch range).
-     */
-    Takes,
-
-    /**
-     * Same as @ref RECORDING_MODE_TAKES, except previous takes (since
-     * recording started) are muted.
-     */
-    TakesMuted,
-  };
-  Q_ENUM (RecordingMode)
-
 public:
   struct ConfigProvider
   {
