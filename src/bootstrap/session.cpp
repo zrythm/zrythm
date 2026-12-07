@@ -438,15 +438,15 @@ public:
       }
     track_save (
       future,
-      [this, state_id_at_save_start, ended = std::move (ended)] (
+      [this, state_id_at_save_start, on_ended = std::move (ended)] (
         const utils::FutureOutcome &outcome, const QString &saved_path) {
         if (outcome.end == utils::FutureEnd::Succeeded)
           {
             set_saved_state (state_id_at_save_start);
           }
-        if (ended)
+        if (on_ended)
           {
-            ended (outcome, saved_path);
+            on_ended (outcome, saved_path);
           }
       });
     return future;

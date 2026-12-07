@@ -109,9 +109,9 @@ public:
     assert (!start_job_);
     // the id holds string views with static storage duration
     start_job_ =
-      [id = id_, work = std::move (work)] (
+      [id = id_, job_work = std::move (work)] (
         JobTracker &jobs, const OperationReport &started) {
-        return jobs.start (id, started, work);
+        return jobs.start (id, started, job_work);
       };
     return applied (std::move (result));
   }

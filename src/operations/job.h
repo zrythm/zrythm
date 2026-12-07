@@ -166,9 +166,9 @@ private:
     auto * watcher = new QFutureWatcher<T> (this);
     QObject::connect (
       watcher, &QFutureWatcherBase::finished, this,
-      [this, watcher, id = std::move (id), work] () mutable {
+      [this, watcher, job_id = std::move (id), work] () mutable {
         watcher->deleteLater ();
-        end_job (id, utils::future_outcome (work));
+        end_job (job_id, utils::future_outcome (work));
       });
     watcher->setFuture (std::move (work));
   }

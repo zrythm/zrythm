@@ -506,8 +506,8 @@ McpService::publish_jobs ()
     | std::ranges::to<std::vector> ();
   QMetaObject::invokeMethod (
     worker_,
-    [worker = worker_, jobs = std::move (jobs)] () mutable {
-      worker->set_jobs (std::move (jobs));
+    [worker = worker_, jobs_json = std::move (jobs)] () mutable {
+      worker->set_jobs (std::move (jobs_json));
     },
     Qt::QueuedConnection);
 }

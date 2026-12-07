@@ -462,11 +462,11 @@ ScriptService::Impl::report_later (
   report_pending = true;
   QTimer::singleShot (
     std::chrono::milliseconds{ 0 }, &report_context,
-    [this, on_ended = std::move (on_ended), result] {
+    [this, callback = std::move (on_ended), result] {
       // The callback may start the next run: the service is free
       // before the callback runs
       report_pending = false;
-      on_ended (result);
+      callback (result);
     });
 }
 
