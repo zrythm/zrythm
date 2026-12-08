@@ -331,6 +331,40 @@ interface ZrythmMidiAddControlEventArgs {
   value: number;
 }
 
+/** The arguments of `clip.get`. */
+interface ZrythmClipGetArgs {
+  /** UUID of the clip */
+  clip: string;
+  /** Maximum number of objects to return */
+  limit?: number;
+  /** Opaque pagination cursor from a previous response's next_cursor */
+  cursor?: string;
+}
+
+/** The arguments of `marker.list`. */
+interface ZrythmMarkerListArgs {
+  /** Maximum number of markers to return */
+  limit?: number;
+  /** Opaque pagination cursor from a previous response's next_cursor */
+  cursor?: string;
+}
+
+/** The arguments of `scale.list`. */
+interface ZrythmScaleListArgs {
+  /** Maximum number of scale objects to return */
+  limit?: number;
+  /** Opaque pagination cursor from a previous response's next_cursor */
+  cursor?: string;
+}
+
+/** The arguments of `tempo.list`. */
+interface ZrythmTempoListArgs {
+  /** Maximum number of events to return */
+  limit?: number;
+  /** Opaque pagination cursor from a previous response's next_cursor */
+  cursor?: string;
+}
+
 /** The arguments of `transport.set_playhead_position`. */
 interface ZrythmTransportSetPlayheadPositionArgs {
   /** Target position in ticks; 960 ticks per quarter note */
@@ -475,6 +509,8 @@ declare const zrythm: {
     add_chord (args: ZrythmClipAddChordArgs, expectedRevision: number): ZrythmOperationReport;
     /** Add an automation clip to an automation track. Kind: edit. */
     add_automation (args: ZrythmClipAddAutomationArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Describe a clip and list its objects. Kind: query. */
+    get (args: ZrythmClipGetArgs): ZrythmOperationReport;
   };
 
   history: {
@@ -494,6 +530,8 @@ declare const zrythm: {
   marker: {
     /** Add a custom marker to a marker track. Kind: edit. */
     add (args: ZrythmMarkerAddArgs, expectedRevision: number): ZrythmOperationReport;
+    /** List the markers of the project. Kind: query. */
+    list (args?: ZrythmMarkerListArgs): ZrythmOperationReport;
   };
 
   midi: {
@@ -536,6 +574,8 @@ declare const zrythm: {
   scale: {
     /** Add a scale to the chord track. Kind: edit. */
     add (args: ZrythmScaleAddArgs, expectedRevision: number): ZrythmOperationReport;
+    /** List the scale objects of the project. Kind: query. */
+    list (args?: ZrythmScaleListArgs): ZrythmOperationReport;
   };
 
   selection: {
@@ -548,6 +588,8 @@ declare const zrythm: {
     add (args: ZrythmTempoAddArgs, expectedRevision: number): ZrythmOperationReport;
     /** Add a time signature event to the tempo map. Kind: edit. */
     add_time_signature (args: ZrythmTempoAddTimeSignatureArgs, expectedRevision: number): ZrythmOperationReport;
+    /** List the tempo events and the time signature events of the project. Kind: query. */
+    list (args?: ZrythmTempoListArgs): ZrythmOperationReport;
   };
 
   track: {
@@ -581,7 +623,7 @@ declare const zrythm: {
     add (args: ZrythmTrackAddArgs, expectedRevision: number): ZrythmOperationReport;
     /** List the project's tracks. Kind: query. */
     list (args?: ZrythmTrackListArgs): ZrythmOperationReport;
-    /** Describe a track: its lanes, its clip slots and its automation tracks. Kind: query. */
+    /** Describe a track: its lanes, its clip slots, its automation tracks and the objects it owns. Kind: query. */
     get (args: ZrythmTrackGetArgs): ZrythmOperationReport;
   };
 

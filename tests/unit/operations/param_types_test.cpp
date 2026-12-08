@@ -85,6 +85,7 @@ protected:
     port_connections_manager_,
     arranger_parts_.arranger_object_factory (),
     arranger_parts_.tempo_object_manager (),
+    tempo_map_wrapper_,
     arranger_parts_.scenes ()
   };
 };

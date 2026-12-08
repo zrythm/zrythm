@@ -104,6 +104,19 @@ uuid_to_string (const QUuid &uuid)
 }
 
 /**
+ * Returns the UUID of @p object in the string form used in reports.
+ *
+ * @p object has `get_uuid ()`.
+ */
+template <typename T>
+  requires requires (const T &object) { object.get_uuid (); }
+std::string
+uuid_to_string (const T &object)
+{
+  return uuid_to_string (type_safe::get (object.get_uuid ()));
+}
+
+/**
  * Parses @p text as a UUID, in any of its string forms.
  *
  * Refuses with InvalidParameter a text that is not a UUID.
@@ -2220,6 +2233,7 @@ private:
 };
 
 using MidiClipParam = RegistryObjectParam<structure::arrangement::MidiClip>;
+using AudioClipParam = RegistryObjectParam<structure::arrangement::AudioClip>;
 using ChordClipParam = RegistryObjectParam<structure::arrangement::ChordClip>;
 using AutomationClipParam =
   RegistryObjectParam<structure::arrangement::AutomationClip>;
@@ -2370,9 +2384,20 @@ private:
   /** The schema of @p Kind as a branch, described by its kind. */
   template <typename Kind> static nlohmann::json describe_branch ()
   {
-    auto branch = Kind::describe ();
-    branch["description"] = fmt::format ("a {}", kind_label<Kind> ());
+    const auto label = kind_label<Kind> ();
+    auto       branch = Kind::describe ();
+    branch["description"] = fmt::format ("{} {}", article_of (label), label);
     return branch;
+  }
+
+  /** The indefinite article before @p label: "an" before a vowel. */
+  static std::string_view article_of (std::string_view label)
+  {
+    if (!label.empty () && std::string_view ("aeiou").contains (label.front ()))
+      {
+        return "an";
+      }
+    return "a";
   }
 
   /**
@@ -2385,7 +2410,9 @@ private:
     const auto names =
       std::array{ kind_label<Kinds> ()... }
       | std::views::transform ([&] (std::string_view label) {
-          return with_articles ? fmt::format ("a {}", label) : std::string (label);
+          return with_articles
+                   ? fmt::format ("{} {}", article_of (label), label)
+                   : std::string (label);
         })
       | std::ranges::to<std::vector> ();
     return fmt::format (
@@ -2402,5 +2429,10 @@ private:
  * in a lane, a lane of the track, or a clip slot.
  */
 using ClipOwnerParam = VariantParam<TrackParam, TrackLaneParam, ClipSlotParam>;
+
+/** A clip of any kind: a MIDI clip, an audio clip, a chord clip or an
+ * automation clip. */
+using ClipParam =
+  VariantParam<MidiClipParam, AudioClipParam, ChordClipParam, AutomationClipParam>;
 
 } // namespace zrythm::operations

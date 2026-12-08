@@ -228,8 +228,8 @@ and calls again with that revision.
 
 `OperationEnvironment` holds what every session has: the undo stack,
 the object registries, the track collection, the track factory, the
-transport and the job tracker. `SessionHooks` holds what a session may
-lack, as callables:
+tempo map, the transport and the job tracker. `SessionHooks` holds
+what a session may lack, as callables:
 
 - The queries that tell whether a send or a port connection is
   allowed.

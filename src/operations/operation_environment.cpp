@@ -88,6 +88,7 @@ OperationEnvironment::OperationEnvironment (
   structure::project::PortConnectionsManager    &port_connections_manager,
   structure::arrangement::ArrangerObjectFactory &arranger_object_factory,
   structure::arrangement::TempoObjectManager    &tempo_object_manager,
+  dsp::TempoMapWrapper                          &tempo_map,
   structure::scenes::SceneList                  &scenes,
   dsp::Transport *                               transport,
   SessionHooks                                   hooks)
@@ -99,8 +100,8 @@ OperationEnvironment::OperationEnvironment (
       singleton_tracks_ (singleton_tracks),
       port_connections_manager_ (port_connections_manager),
       arranger_object_factory_ (arranger_object_factory),
-      tempo_object_manager_ (tempo_object_manager), scenes_ (scenes),
-      transport_ (transport), hooks_ (std::move (hooks)),
+      tempo_object_manager_ (tempo_object_manager), tempo_map_ (tempo_map),
+      scenes_ (scenes), transport_ (transport), hooks_ (std::move (hooks)),
       jobs_ (utils::make_qobject_unique<JobTracker> ())
 {
 }
@@ -127,6 +128,12 @@ structure::arrangement::TempoObjectManager &
 OperationEnvironment::tempo_object_manager () const
 {
   return tempo_object_manager_;
+}
+
+dsp::TempoMapWrapper &
+OperationEnvironment::tempo_map () const
+{
+  return tempo_map_;
 }
 
 structure::scenes::SceneList &

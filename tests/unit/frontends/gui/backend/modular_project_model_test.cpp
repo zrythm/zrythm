@@ -1103,8 +1103,8 @@ TEST_F (ModularProjectModelTest, ConnectPortsOperatorRoundTripProducesEdge)
     *project->tracklist ()->channelSendRouting (),
     *project->tracklist ()->singletonTracks (),
     *project->port_connections_manager_, *project->arrangerObjectFactory (),
-    *project->tempoObjectManager (), *project->clipLauncher ()->scenes (),
-    project->getTransport (),
+    *project->tempoObjectManager (), *project->getTempoMap (),
+    *project->clipLauncher ()->scenes (), project->getTransport (),
     operations::SessionHooks{
       .port_connectivity_query =
         [&project] (const dsp::Port &src, const dsp::Port &dest) {

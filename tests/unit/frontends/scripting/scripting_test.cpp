@@ -155,8 +155,8 @@ protected:
       *track_factory_, *track_routing_, *channel_send_routing_,
       *singleton_tracks_, *port_connections_manager_,
       arranger_parts_->arranger_object_factory (),
-      arranger_parts_->tempo_object_manager (), arranger_parts_->scenes (),
-      transport_.get (),
+      arranger_parts_->tempo_object_manager (), tempo_map_wrapper_,
+      arranger_parts_->scenes (), transport_.get (),
       operations::SessionHooks{
         .status_message_sink = [this] (const utils::Utf8String &message) {
           messages_.push_back (message);

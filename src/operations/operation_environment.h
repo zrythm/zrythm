@@ -28,6 +28,7 @@
 namespace zrythm::dsp
 {
 class Port;
+class TempoMapWrapper;
 class Transport;
 }
 
@@ -242,6 +243,7 @@ public:
     structure::project::PortConnectionsManager    &port_connections_manager,
     structure::arrangement::ArrangerObjectFactory &arranger_object_factory,
     structure::arrangement::TempoObjectManager    &tempo_object_manager,
+    dsp::TempoMapWrapper                          &tempo_map,
     structure::scenes::SceneList                  &scenes,
     dsp::Transport *                               transport = nullptr,
     SessionHooks                                   hooks = {});
@@ -271,6 +273,13 @@ public:
 
   /** The owner of the project's tempo and time signature events. */
   structure::arrangement::TempoObjectManager &tempo_object_manager () const;
+
+  /**
+   * The tempo map of the project. It holds the base tempo and the
+   * base time signature, which hold from tick 0 up to the first tempo
+   * event and the first time signature event.
+   */
+  dsp::TempoMapWrapper &tempo_map () const;
 
   /** The scenes of the project; each holds one clip slot per track. */
   structure::scenes::SceneList &scenes () const;
@@ -351,6 +360,7 @@ private:
   structure::project::PortConnectionsManager    &port_connections_manager_;
   structure::arrangement::ArrangerObjectFactory &arranger_object_factory_;
   structure::arrangement::TempoObjectManager    &tempo_object_manager_;
+  dsp::TempoMapWrapper                          &tempo_map_;
   structure::scenes::SceneList                  &scenes_;
   dsp::Transport *                               transport_;
   SessionHooks                                   hooks_;

@@ -12,55 +12,14 @@
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_owner.h"
 #include "structure/scenes/scene.h"
+#include "structure/tracks/automation_track.h"
 #include "structure/tracks/automation_tracklist.h"
-#include "utils/utf8_string.h"
 
+#include "operations/arranger_object_queries.h"
 #include "operations/track_operations.h"
 
 namespace zrythm::operations::detail
 {
-
-namespace
-{
-
-/** The UUID of @p object in the string form of reports. */
-template <typename T>
-std::string
-uuid_of (const T &object)
-{
-  return uuid_to_string (type_safe::get (object.get_uuid ()));
-}
-
-/** @p text as a string in the string form of reports. */
-std::string
-utf8_of (const QString &text)
-{
-  return utils::Utf8String::from_qstring (text).str ();
-}
-
-/**
- * The clips of @p owner, each with its UUID, @p kind, and its start
- * and its length in ticks on the timeline.
- */
-template <structure::arrangement::LaneOwnedObject ClipT>
-std::vector<nlohmann::json>
-clips_of (
-  const structure::arrangement::ArrangerObjectOwner<ClipT> &owner,
-  std::string_view                                          kind)
-{
-  const auto describe_clip = [&] (const ClipT * clip) {
-    return nlohmann::json{
-      { "uuid",         uuid_of (*clip)                                            },
-      { "kind",         std::string (kind)                                         },
-      { "ticks",        structure::arrangement::timeline_ticks (*clip).asDouble () },
-      { "length_ticks", clip->length ()->ticks ()                                  },
-    };
-  };
-  return owner.get_sorted_children_view () | std::views::transform (describe_clip)
-         | std::ranges::to<std::vector> ();
-}
-
-} // namespace
 
 nlohmann::json
 describe_track (
@@ -79,13 +38,11 @@ describe_track (
         [&] (const structure::tracks::TrackLaneUuidReference &lane_ref) {
           const auto &lane = *lane_ref.get ();
           auto        clips = clips_of (
-            static_cast<const ArrangerObjectOwner<MidiClip> &> (lane),
-            "midi_clip");
+            static_cast<const ArrangerObjectOwner<MidiClip> &> (lane));
           clips.append_range (clips_of (
-            static_cast<const ArrangerObjectOwner<AudioClip> &> (lane),
-            "audio_clip"));
+            static_cast<const ArrangerObjectOwner<AudioClip> &> (lane)));
           return nlohmann::json{
-            { "uuid",  uuid_of (lane)         },
+            { "uuid",  uuid_to_string (lane)  },
             { "name",  utf8_of (lane.name ()) },
             { "clips", std::move (clips)      },
           };
@@ -105,12 +62,12 @@ describe_track (
       *scene->clipSlots ()->clip_slots ().at (track_index).get ();
     nlohmann::json described{
       { "scene_name", utf8_of (scene->name ()) },
-      { "uuid",       uuid_of (slot)           },
+      { "uuid",       uuid_to_string (slot)    },
     };
     const auto * clip = slot.clip ();
     described["clip"] =
       clip != nullptr
-        ? nlohmann::json (uuid_of (*clip))
+        ? nlohmann::json (uuid_to_string (*clip))
         : nlohmann::json (nullptr);
     return described;
   };
@@ -121,14 +78,15 @@ describe_track (
   const auto describe_automation_track =
     [&] (const structure::tracks::AutomationTrack * automation_track) {
       nlohmann::json described{
-        { "uuid", uuid_of (*automation_track) }
+        { "uuid",  uuid_to_string (*automation_track) },
+        { "clips", clips_of (*automation_track)       },
       };
       if (
         const auto * parameter = automation_track->parameter ();
         parameter != nullptr)
         {
           described["label"] = utf8_of (parameter->label ());
-          described["parameter"] = uuid_of (*parameter);
+          described["parameter"] = uuid_to_string (*parameter);
         }
       return described;
     };
@@ -143,12 +101,13 @@ describe_track (
 
   return nlohmann::json{
     { "track",
-     { { "uuid", uuid_of (track) },
+     { { "uuid", uuid_to_string (track) },
         { "name", utf8_of (track.name ()) },
-        { "type", track.type () } }                      },
-    { "lanes",             std::move (lanes)             },
-    { "clip_slots",        std::move (clip_slots)        },
-    { "automation_tracks", std::move (automation_tracks) },
+        { "type", track.type () } }                       },
+    { "lanes",             std::move (lanes)              },
+    { "clip_slots",        std::move (clip_slots)         },
+    { "automation_tracks", std::move (automation_tracks)  },
+    { "objects",           owned_objects_of_track (track) },
   };
 }
 

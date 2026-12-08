@@ -44,6 +44,7 @@
 
 #include <QUuid>
 
+#include "operations/arranger_object_kinds.h"
 #include "operations/operation_context.h"
 #include "operations/operation_registry.h"
 #include "operations/param_types.h"
@@ -78,22 +79,23 @@ using ContentTicksParam = TickParam<dsp::ContentTick, 0.0, kMaxTicks>;
 
 /**
  * The keys under which the reports of the operations on arranger
- * objects carry the UUID of the object each created or changed.
+ * objects carry the UUID of the object each created or changed. Each
+ * key is the kind of the object.
  */
 namespace result_keys
 {
-inline constexpr std::string_view marker = "marker";
-inline constexpr std::string_view tempo = "tempo";
-inline constexpr std::string_view time_signature = "time_signature";
-inline constexpr std::string_view midi_clip = "midi_clip";
-inline constexpr std::string_view audio_clip = "audio_clip";
-inline constexpr std::string_view chord_clip = "chord_clip";
-inline constexpr std::string_view automation_clip = "automation_clip";
-inline constexpr std::string_view scale = "scale";
-inline constexpr std::string_view midi_note = "midi_note";
-inline constexpr std::string_view automation_point = "automation_point";
-inline constexpr std::string_view chord_object = "chord_object";
-inline constexpr std::string_view midi_control_event = "midi_control_event";
+inline constexpr std::string_view marker = kinds::marker;
+inline constexpr std::string_view tempo = kinds::tempo;
+inline constexpr std::string_view time_signature = kinds::time_signature;
+inline constexpr std::string_view midi_clip = kinds::midi_clip;
+inline constexpr std::string_view audio_clip = kinds::audio_clip;
+inline constexpr std::string_view chord_clip = kinds::chord_clip;
+inline constexpr std::string_view automation_clip = kinds::automation_clip;
+inline constexpr std::string_view scale = kinds::scale;
+inline constexpr std::string_view midi_note = kinds::midi_note;
+inline constexpr std::string_view automation_point = kinds::automation_point;
+inline constexpr std::string_view chord_object = kinds::chord_object;
+inline constexpr std::string_view midi_control_event = kinds::midi_control_event;
 } // namespace result_keys
 
 /** The UUID of @p object in the string form of reports. */

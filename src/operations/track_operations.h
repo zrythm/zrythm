@@ -693,9 +693,11 @@ namespace detail
 
 /**
  * Describes @p track: the track (UUID, name, type), its lanes with
- * their clips, its clip slot in every scene of @p scenes and its
- * automation tracks. @p tracks holds @p track; the position of @p
- * track in it is the position of its clip slot in a scene.
+ * their clips, its clip slot in every scene of @p scenes, its
+ * automation tracks with their clips, and the objects the track owns
+ * itself (owned_objects_of_track()). @p tracks holds @p track; the
+ * position of @p track in it is the position of its clip slot in a
+ * scene.
  */
 [[nodiscard]] nlohmann::json
 describe_track (
@@ -707,18 +709,21 @@ describe_track (
 
 /**
  * Describes a track. Query; takes the track. Returns the track (UUID,
- * name, type), its lanes (UUID, name, and the UUID, kind, start and
- * length in ticks of each clip), its clip slot in every scene (name of the
- * scene, UUID of the slot, and the UUID of the clip it holds or null)
- * and its automation tracks (UUID, label and UUID of the parameter). A
- * track without lanes, clip slots or automation tracks has empty lists.
+ * name, type), its lanes (UUID, name, and the UUID, kind, name, start
+ * and length in ticks of each clip), its clip slot in every scene (name of
+ * the scene, UUID of the slot, and the UUID of the clip it holds or null),
+ * its automation tracks (UUID, label, UUID of the parameter, and the
+ * clips of the automation track) and the objects the track owns itself
+ * (objects: the markers of a marker track, the chord clips and the
+ * scale objects of a chord track). A track without lanes, clip slots,
+ * automation tracks or objects has empty lists.
  */
 inline const auto &
 track_get_operation ()
 {
   static const auto operation = TypedOperation (
     OperationKind::Query, OperationId{ "track", "get" },
-    "Describe a track: its lanes, its clip slots and its automation tracks",
+    "Describe a track: its lanes, its clip slots, its automation tracks and the objects it owns",
     std::array<ParamSpec, 1>{ { { "track", "UUID of the track" } } },
     [] (OperationContext &ctx, TrackParam track) -> OperationReport {
       return ctx.applied (

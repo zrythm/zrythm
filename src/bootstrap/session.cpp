@@ -247,6 +247,7 @@ public:
             *project_->port_connections_manager_,
             *project_->arrangerObjectFactory (),
             *project_->tempoObjectManager (),
+            *project_->getTempoMap (),
             *project_->clipLauncher ()->scenes (),
             project_->getTransport (),
             operations::SessionHooks{

@@ -61,6 +61,7 @@
 #include "helpers/sidechain_test_plugin.h"
 
 #include "operations/arranger_object_operations.h"
+#include "operations/arranger_object_queries.h"
 #include "operations/builtin_operations.h"
 #include "operations/job.h"
 #include "operations/job_operations.h"
@@ -338,18 +339,21 @@ protected:
 
   /**
    * An environment over the parts of this fixture, with @p transport
-   * and @p hooks.
+   * and @p hooks. Its singleton tracks are @p singletons, or those of
+   * this fixture when @p singletons is null.
    */
-  std::unique_ptr<OperationEnvironment>
-  make_environment (dsp::Transport * transport = nullptr, SessionHooks hooks = {})
+  std::unique_ptr<OperationEnvironment> make_environment (
+    dsp::Transport *                     transport = nullptr,
+    SessionHooks                         hooks = {},
+    structure::tracks::SingletonTracks * singletons = nullptr)
   {
     return std::make_unique<OperationEnvironment> (
       composite_registry_, registry_, *undo_stack_, *track_collection_,
       *track_factory_, *track_routing_, *channel_send_routing_,
-      *singleton_tracks_, *port_connections_manager_,
-      arranger_parts_->arranger_object_factory (),
-      arranger_parts_->tempo_object_manager (), arranger_parts_->scenes (),
-      transport, std::move (hooks));
+      singletons != nullptr ? *singletons : *singleton_tracks_,
+      *port_connections_manager_, arranger_parts_->arranger_object_factory (),
+      arranger_parts_->tempo_object_manager (), tempo_map_wrapper_,
+      arranger_parts_->scenes (), transport, std::move (hooks));
   }
 
   /**
@@ -477,13 +481,17 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "track",      "list"                      },
     { "track",      "get"                       },
     { "marker",     "add"                       },
+    { "marker",     "list"                      },
     { "tempo",      "add"                       },
     { "tempo",      "add_time_signature"        },
+    { "tempo",      "list"                      },
     { "clip",       "add_midi"                  },
     { "clip",       "add_audio"                 },
     { "clip",       "add_chord"                 },
     { "clip",       "add_automation"            },
+    { "clip",       "get"                       },
     { "scale",      "add"                       },
+    { "scale",      "list"                      },
     { "note",       "add"                       },
     { "automation", "add_point"                 },
     { "chord",      "add"                       },
@@ -5808,6 +5816,674 @@ TEST_F (OperationsTest, ChordObjectSetDescriptorRefusesAChordObjectNamedTwice)
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
   EXPECT_EQ (chord->chordDescriptor ()->rootNote (), dsp::MusicalNote::C);
   EXPECT_EQ (undo_stack_->count (), count);
+}
+
+// ============================================================================
+// clip.get
+// ============================================================================
+
+TEST_F (OperationsTest, ClipGetDescribesTheClipAndItsObjects)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto * track = add_midi_track (*track_factory_, *track_collection_);
+  track->setName ("Piano");
+  auto * lane = first_lane (*track);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_midi_operation (), lane, at (480.0), std::nullopt,
+        std::vector<dsp::MidiFile::Note>{
+          make_note (60, 240.0, 960.0), make_note (62, 120.0, 480.0) },
+        utils::Utf8String (u8"Verse"))
+      .applied ());
+  auto * clip = lane->MidiClips::get_children_view ().front ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        midi_add_control_event_operation (), clip, inside (200.0),
+        structure::arrangement::MidiControlEvent::EventType::ControlChange, 0,
+        1, 64)
+      .applied ());
+  const auto notes = clip->MidiNotes::get_sorted_children_view ();
+
+  const auto report = dispatch (
+    {
+      "clip", "get"
+  },
+    { { "clip", id_of (*clip) } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto &result = report.result;
+
+  const auto &described_clip = result.at ("clip");
+  EXPECT_EQ (described_clip.at ("uuid").get<std::string> (), id_of (*clip));
+  EXPECT_EQ (described_clip.at ("kind").get<std::string> (), "midi_clip");
+  EXPECT_EQ (described_clip.at ("name").get<std::string> (), "Verse");
+  EXPECT_DOUBLE_EQ (described_clip.at ("ticks").get<double> (), 480.0);
+  EXPECT_DOUBLE_EQ (described_clip.at ("length_ticks").get<double> (), 960.0);
+
+  // by position: the note at 120, the control event at 200, the note at 240
+  const auto &items = result.at ("items");
+  ASSERT_EQ (items.size (), 3u);
+  EXPECT_EQ (result.at ("total_count").get<int> (), 3);
+  EXPECT_TRUE (result.at ("next_cursor").is_null ());
+
+  EXPECT_EQ (
+    items.at (0).at ("uuid").get<std::string> (), id_of (*notes.front ()));
+  EXPECT_EQ (items.at (0).at ("kind").get<std::string> (), "midi_note");
+  EXPECT_DOUBLE_EQ (items.at (0).at ("ticks").get<double> (), 120.0);
+  EXPECT_DOUBLE_EQ (items.at (0).at ("length_ticks").get<double> (), 360.0);
+  EXPECT_EQ (items.at (0).at ("pitch").get<int> (), 62);
+  EXPECT_EQ (items.at (0).at ("velocity").get<int> (), 90);
+  EXPECT_EQ (items.at (0).at ("midi_channel").get<int> (), 0);
+
+  EXPECT_EQ (items.at (1).at ("kind").get<std::string> (), "midi_control_event");
+  EXPECT_DOUBLE_EQ (items.at (1).at ("ticks").get<double> (), 200.0);
+  EXPECT_EQ (
+    items.at (1).at ("event_type").get<std::string> (), "ControlChange");
+  EXPECT_EQ (items.at (1).at ("channel").get<int> (), 0);
+  EXPECT_EQ (items.at (1).at ("controller").get<int> (), 1);
+  EXPECT_EQ (items.at (1).at ("value").get<int> (), 64);
+
+  EXPECT_EQ (
+    items.at (2).at ("uuid").get<std::string> (), id_of (*notes.back ()));
+  EXPECT_EQ (items.at (2).at ("pitch").get<int> (), 60);
+  EXPECT_DOUBLE_EQ (items.at (2).at ("ticks").get<double> (), 240.0);
+}
+
+TEST_F (OperationsTest, ClipGetPaginatesItsObjects)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto * track = add_midi_track (*track_factory_, *track_collection_);
+  auto * lane = first_lane (*track);
+  std::vector<dsp::MidiFile::Note> notes;
+  for (const auto i : std::views::iota (0, 5))
+    {
+      notes.push_back (make_note (60 + i, i * 240.0, i * 240.0 + 120.0));
+    }
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_midi_operation (), lane, at (0.0), std::nullopt, notes,
+        std::nullopt)
+      .applied ());
+  auto *     clip = lane->MidiClips::get_children_view ().front ();
+  const auto expected =
+    clip->MidiNotes::get_sorted_children_view ()
+    | std::views::transform ([] (const auto * note) { return id_of (*note); })
+    | std::ranges::to<std::vector> ();
+  ASSERT_EQ (expected.size (), 5u);
+
+  std::vector<std::string> uuids;
+  auto                     report = dispatch (
+    {
+      "clip", "get"
+  },
+    { { "clip", id_of (*clip) }, { "limit", 2 } });
+  for (int page = 0;; ++page)
+    {
+      ASSERT_LT (page, 8) << "pagination did not terminate";
+      ASSERT_TRUE (report.applied ()) << report.message;
+      for (const auto &item : report.result.at ("items"))
+        {
+          uuids.push_back (item.at ("uuid").get<std::string> ());
+        }
+      EXPECT_EQ (
+        report.result.at ("clip").at ("uuid").get<std::string> (),
+        id_of (*clip));
+      if (report.result.at ("next_cursor").is_null ())
+        {
+          break;
+        }
+      report = dispatch (
+        {
+          "clip", "get"
+      },
+        { { "clip", id_of (*clip) },
+          { "limit", 2 },
+          { "cursor", report.result.at ("next_cursor").get<std::string> () } });
+    }
+
+  EXPECT_EQ (report.result.at ("total_count").get<int> (), 5);
+  EXPECT_FALSE (report.result.at ("revision_changed").get<bool> ());
+  EXPECT_EQ (uuids, expected);
+}
+
+TEST_F (OperationsTest, ClipGetDescribesTheChordObjectsOfAChordClip)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto * clip = add_chord_clip (dispatcher, singleton_tracks_->chordTrack ());
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        chord_add_operation (), clip, inside (0.0), dsp::MusicalNote::D,
+        dsp::ChordType::Minor, dsp::ChordAccent::Seventh, dsp::MusicalNote::A, 1)
+      .applied ());
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        chord_add_operation (), clip, inside (960.0), dsp::MusicalNote::C,
+        dsp::ChordType::Major, dsp::ChordAccent::None, std::nullopt, 0)
+      .applied ());
+  const auto chords = clip->ChordObjects::get_sorted_children_view ();
+
+  const auto report = dispatch (
+    {
+      "clip", "get"
+  },
+    { { "clip", id_of (*clip) } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (
+    report.result.at ("clip").at ("kind").get<std::string> (), "chord_clip");
+  const auto &items = report.result.at ("items");
+  ASSERT_EQ (items.size (), 2u);
+
+  EXPECT_EQ (
+    items.at (0).at ("uuid").get<std::string> (), id_of (*chords.front ()));
+  EXPECT_EQ (items.at (0).at ("kind").get<std::string> (), "chord_object");
+  EXPECT_DOUBLE_EQ (items.at (0).at ("ticks").get<double> (), 0.0);
+  EXPECT_EQ (items.at (0).at ("root_note").get<std::string> (), "D");
+  EXPECT_EQ (items.at (0).at ("chord_type").get<std::string> (), "Minor");
+  EXPECT_EQ (items.at (0).at ("chord_accent").get<std::string> (), "Seventh");
+  EXPECT_EQ (items.at (0).at ("bass_note").get<std::string> (), "A");
+  EXPECT_EQ (items.at (0).at ("inversion").get<int> (), 1);
+
+  EXPECT_EQ (
+    items.at (1).at ("uuid").get<std::string> (), id_of (*chords.back ()));
+  EXPECT_DOUBLE_EQ (items.at (1).at ("ticks").get<double> (), 960.0);
+  EXPECT_EQ (items.at (1).at ("chord_type").get<std::string> (), "Major");
+  EXPECT_TRUE (items.at (1).at ("bass_note").is_null ());
+}
+
+TEST_F (OperationsTest, ClipGetDescribesThePointsOfAnAutomationClip)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              track = add_audio_track_directly ();
+  auto * automation = track->automationTracklist ()->automation_track_at (0);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_automation_operation (), track, automation, at (480.0),
+        units::ticks (1920.0),
+        std::vector<AutomationPointSpec>{
+          { .ticks = units::ticks (0.0),    .value = 0.0 },
+          { .ticks = units::ticks (960.0),  .value = 0.5 },
+          { .ticks = units::ticks (1920.0), .value = 1.0 }
+  })
+      .applied ());
+  using structure::arrangement::ArrangerObjectOwner;
+  using structure::arrangement::AutomationClip;
+  using structure::arrangement::AutomationPoint;
+  auto * clip =
+    automation->ArrangerObjectOwner<AutomationClip>::get_children_view ()
+      .front ();
+  const auto points =
+    clip->ArrangerObjectOwner<AutomationPoint>::get_sorted_children_view ()
+    | std::ranges::to<std::vector> ();
+
+  const auto report = dispatch (
+    {
+      "clip", "get"
+  },
+    { { "clip", id_of (*clip) } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (
+    report.result.at ("clip").at ("kind").get<std::string> (),
+    "automation_clip");
+  EXPECT_DOUBLE_EQ (
+    report.result.at ("clip").at ("ticks").get<double> (), 480.0);
+  EXPECT_DOUBLE_EQ (
+    report.result.at ("clip").at ("length_ticks").get<double> (), 1920.0);
+  const auto &items = report.result.at ("items");
+  ASSERT_EQ (items.size (), 3u);
+  for (const auto i : std::views::iota (0uz, items.size ()))
+    {
+      EXPECT_EQ (
+        items.at (i).at ("uuid").get<std::string> (), id_of (*points[i]));
+      EXPECT_EQ (
+        items.at (i).at ("kind").get<std::string> (), "automation_point");
+      EXPECT_DOUBLE_EQ (
+        items.at (i).at ("ticks").get<double> (),
+        static_cast<double> (i) * 960.0);
+    }
+  EXPECT_DOUBLE_EQ (items.at (0).at ("value").get<double> (), 0.0);
+  EXPECT_DOUBLE_EQ (items.at (1).at ("value").get<double> (), 0.5);
+  EXPECT_DOUBLE_EQ (items.at (2).at ("value").get<double> (), 1.0);
+}
+
+TEST_F (OperationsTest, ClipGetOfAnAudioClipListsNoObjects)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto * track = add_audio_track (*track_factory_, *track_collection_);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_audio_operation (), first_lane (*track), at (960.0), std::nullopt)
+      .applied ());
+  auto * clip = first_lane (*track)->AudioClips::get_children_view ().front ();
+
+  const auto report = dispatch (
+    {
+      "clip", "get"
+  },
+    { { "clip", id_of (*clip) } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (
+    report.result.at ("clip").at ("kind").get<std::string> (), "audio_clip");
+  EXPECT_DOUBLE_EQ (
+    report.result.at ("clip").at ("ticks").get<double> (), 960.0);
+  EXPECT_TRUE (report.result.at ("items").empty ());
+  EXPECT_EQ (report.result.at ("total_count").get<int> (), 0);
+  EXPECT_TRUE (report.result.at ("next_cursor").is_null ());
+}
+
+TEST_F (OperationsTest, ClipGetRefusesAUUIDThatNamesNoClip)
+{
+  auto * track = add_midi_track (*track_factory_, *track_collection_);
+
+  auto report = dispatch (
+    {
+      "clip", "get"
+  },
+    { { "clip", id_of (*track) } });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
+
+  report = dispatch (
+    {
+      "clip", "get"
+  },
+    { { "clip", "not a uuid" } });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+}
+
+// ============================================================================
+// marker.list, scale.list, tempo.list
+// ============================================================================
+
+TEST_F (OperationsTest, MarkerListListsTheMarkersByPosition)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              marker_track = singleton_tracks_->markerTrack ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        marker_add_operation (), marker_track, utils::Utf8String (u8"Chorus"),
+        at (1920.0))
+      .applied ());
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        marker_add_operation (), marker_track, utils::Utf8String (u8"Verse"),
+        at (480.0))
+      .applied ());
+  const auto markers =
+    marker_track->get_sorted_children_view () | std::ranges::to<std::vector> ();
+  ASSERT_EQ (markers.size (), 2u);
+
+  auto report = dispatch ({ "marker", "list" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto &items = report.result.at ("items");
+  ASSERT_EQ (items.size (), 2u);
+  EXPECT_EQ (
+    items.at (0).at ("uuid").get<std::string> (), id_of (*markers.front ()));
+  EXPECT_EQ (items.at (0).at ("kind").get<std::string> (), "marker");
+  EXPECT_EQ (items.at (0).at ("name").get<std::string> (), "Verse");
+  EXPECT_DOUBLE_EQ (items.at (0).at ("ticks").get<double> (), 480.0);
+  EXPECT_EQ (items.at (0).at ("marker_type").get<std::string> (), "Custom");
+  EXPECT_EQ (items.at (1).at ("name").get<std::string> (), "Chorus");
+  EXPECT_EQ (report.result.at ("total_count").get<int> (), 2);
+  EXPECT_TRUE (report.result.at ("next_cursor").is_null ());
+
+  // one marker per page
+  report = dispatch (
+    {
+      "marker", "list"
+  },
+    { { "limit", 1 } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_EQ (report.result.at ("items").size (), 1u);
+  const auto cursor = report.result.at ("next_cursor").get<std::string> ();
+  report = dispatch (
+    {
+      "marker", "list"
+  },
+    { { "limit", 1 }, { "cursor", cursor } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_EQ (report.result.at ("items").size (), 1u);
+  EXPECT_EQ (
+    report.result.at ("items").at (0).at ("name").get<std::string> (), "Chorus");
+  EXPECT_TRUE (report.result.at ("next_cursor").is_null ());
+}
+
+TEST_F (OperationsTest, ScaleListListsTheScaleObjectsByPosition)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              chord_track = singleton_tracks_->chordTrack ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        scale_add_operation (), chord_track, at (1920.0), dsp::MusicalNote::D,
+        dsp::MusicalScale::ScaleType::Dorian)
+      .applied ());
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        scale_add_operation (), chord_track, at (480.0), dsp::MusicalNote::A,
+        dsp::MusicalScale::ScaleType::Aeolian)
+      .applied ());
+  const auto scales = chord_track->ScaleObjects::get_children_view ();
+  ASSERT_EQ (scales.size (), 2u);
+
+  const auto report = dispatch ({ "scale", "list" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto &items = report.result.at ("items");
+  ASSERT_EQ (items.size (), 2u);
+  EXPECT_EQ (
+    items.at (0).at ("uuid").get<std::string> (), id_of (*scales.back ()));
+  EXPECT_EQ (items.at (0).at ("kind").get<std::string> (), "scale");
+  EXPECT_DOUBLE_EQ (items.at (0).at ("ticks").get<double> (), 480.0);
+  EXPECT_EQ (items.at (0).at ("root_note").get<std::string> (), "A");
+  EXPECT_EQ (items.at (0).at ("scale_type").get<std::string> (), "Aeolian");
+  EXPECT_EQ (
+    items.at (1).at ("uuid").get<std::string> (), id_of (*scales.front ()));
+  EXPECT_EQ (items.at (1).at ("root_note").get<std::string> (), "D");
+  EXPECT_EQ (items.at (1).at ("scale_type").get<std::string> (), "Dorian");
+  EXPECT_EQ (report.result.at ("total_count").get<int> (), 2);
+
+  // one scale object per page
+  auto paged = dispatch (
+    {
+      "scale", "list"
+  },
+    { { "limit", 1 } });
+  ASSERT_TRUE (paged.applied ()) << paged.message;
+  ASSERT_EQ (paged.result.at ("items").size (), 1u);
+  paged = dispatch (
+    {
+      "scale", "list"
+  },
+    { { "limit", 1 },
+      { "cursor", paged.result.at ("next_cursor").get<std::string> () } });
+  ASSERT_TRUE (paged.applied ()) << paged.message;
+  ASSERT_EQ (paged.result.at ("items").size (), 1u);
+  EXPECT_TRUE (paged.result.at ("next_cursor").is_null ());
+}
+
+TEST_F (OperationsTest, TempoListListsTheEventsByPosition)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        tempo_add_operation (), at (1920.0), 140.0,
+        dsp::TempoEventWrapper::CurveType::Linear)
+      .applied ());
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        tempo_add_operation (), at (480.0), 110.0,
+        dsp::TempoEventWrapper::CurveType::Constant)
+      .applied ());
+  ASSERT_TRUE (
+    dispatcher.invoke (tempo_add_time_signature_operation (), at (3840.0), 6, 8)
+      .applied ());
+  auto      &manager = arranger_parts_->tempo_object_manager ();
+  const auto tempos =
+    manager.TempoObjects::get_children_view () | std::ranges::to<std::vector> ();
+  const auto signatures =
+    manager.TimeSignatureObjects::get_children_view ()
+    | std::ranges::to<std::vector> ();
+  ASSERT_EQ (tempos.size (), 2u);
+  ASSERT_EQ (signatures.size (), 1u);
+
+  const auto report = dispatch ({ "tempo", "list" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto &items = report.result.at ("items");
+  ASSERT_EQ (items.size (), 3u);
+  EXPECT_EQ (
+    items.at (0).at ("uuid").get<std::string> (), id_of (*tempos.back ()));
+  EXPECT_EQ (items.at (0).at ("kind").get<std::string> (), "tempo");
+  EXPECT_DOUBLE_EQ (items.at (0).at ("ticks").get<double> (), 480.0);
+  EXPECT_DOUBLE_EQ (items.at (0).at ("bpm").get<double> (), 110.0);
+  EXPECT_EQ (items.at (0).at ("curve_type").get<std::string> (), "Constant");
+  EXPECT_EQ (
+    items.at (1).at ("uuid").get<std::string> (), id_of (*tempos.front ()));
+  EXPECT_DOUBLE_EQ (items.at (1).at ("ticks").get<double> (), 1920.0);
+  EXPECT_DOUBLE_EQ (items.at (1).at ("bpm").get<double> (), 140.0);
+  EXPECT_EQ (items.at (1).at ("curve_type").get<std::string> (), "Linear");
+  EXPECT_EQ (
+    items.at (2).at ("uuid").get<std::string> (), id_of (*signatures.front ()));
+  EXPECT_EQ (items.at (2).at ("kind").get<std::string> (), "time_signature");
+  EXPECT_DOUBLE_EQ (items.at (2).at ("ticks").get<double> (), 3840.0);
+  EXPECT_EQ (items.at (2).at ("numerator").get<int> (), 6);
+  EXPECT_EQ (items.at (2).at ("denominator").get<int> (), 8);
+  EXPECT_EQ (report.result.at ("total_count").get<int> (), 3);
+
+  // two events per page, and the base on every page
+  auto paged = dispatch (
+    {
+      "tempo", "list"
+  },
+    { { "limit", 2 } });
+  ASSERT_TRUE (paged.applied ()) << paged.message;
+  ASSERT_EQ (paged.result.at ("items").size (), 2u);
+  EXPECT_TRUE (paged.result.at ("base").contains ("bpm"));
+  paged = dispatch (
+    {
+      "tempo", "list"
+  },
+    { { "limit", 2 },
+      { "cursor", paged.result.at ("next_cursor").get<std::string> () } });
+  ASSERT_TRUE (paged.applied ()) << paged.message;
+  ASSERT_EQ (paged.result.at ("items").size (), 1u);
+  EXPECT_TRUE (paged.result.at ("next_cursor").is_null ());
+}
+
+TEST_F (OperationsTest, TempoListReportsTheBaseTempoAndTheBaseTimeSignature)
+{
+  tempo_map_wrapper_.setBaseBpm (140.0);
+  tempo_map_wrapper_.setBaseTimeSignatureNumerator (6);
+  tempo_map_wrapper_.setBaseTimeSignatureDenominator (8);
+
+  const auto report = dispatch ({ "tempo", "list" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto &base = report.result.at ("base");
+  EXPECT_DOUBLE_EQ (base.at ("bpm").get<double> (), 140.0);
+  EXPECT_EQ (base.at ("numerator").get<int> (), 6);
+  EXPECT_EQ (base.at ("denominator").get<int> (), 8);
+  EXPECT_TRUE (report.result.at ("items").empty ());
+  EXPECT_EQ (report.result.at ("total_count").get<int> (), 0);
+}
+
+TEST_F (OperationsTest, TempoListOrdersEventsOfTheSameTickByUUID)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        tempo_add_operation (), at (1920.0), 140.0,
+        dsp::TempoEventWrapper::CurveType::Constant)
+      .applied ());
+  ASSERT_TRUE (
+    dispatcher.invoke (tempo_add_time_signature_operation (), at (1920.0), 6, 8)
+      .applied ());
+
+  const auto report = dispatch ({ "tempo", "list" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto &items = report.result.at ("items");
+  ASSERT_EQ (items.size (), 2u);
+  EXPECT_LT (
+    items.at (0).at ("uuid").get<std::string> (),
+    items.at (1).at ("uuid").get<std::string> ());
+}
+
+// ============================================================================
+// track.get: the clips of the automation tracks and the objects the track
+// owns
+// ============================================================================
+
+TEST_F (OperationsTest, TrackGetListsTheClipsOfTheAutomationTracks)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              track = add_audio_track_directly ();
+  track->setName ("Drums");
+  auto * automation = track->automationTracklist ()->automation_track_at (0);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_automation_operation (), track, automation, at (480.0),
+        units::ticks (960.0), std::nullopt)
+      .applied ());
+  using structure::arrangement::ArrangerObjectOwner;
+  using structure::arrangement::AutomationClip;
+  auto * clip =
+    automation->ArrangerObjectOwner<AutomationClip>::get_children_view ()
+      .front ();
+
+  const auto report = dispatch (
+    {
+      "track", "get"
+  },
+    { { "track", id_of (*track) } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto &automation_tracks = report.result.at ("automation_tracks");
+  const auto  described = std::ranges::find (
+    automation_tracks, id_of (*automation), [] (const nlohmann::json &entry) {
+      return entry.at ("uuid").get<std::string> ();
+    });
+  ASSERT_NE (described, automation_tracks.end ());
+  ASSERT_EQ (described->at ("clips").size (), 1u);
+  const auto &described_clip = described->at ("clips").at (0);
+  EXPECT_EQ (described_clip.at ("uuid").get<std::string> (), id_of (*clip));
+  EXPECT_EQ (described_clip.at ("kind").get<std::string> (), "automation_clip");
+  EXPECT_DOUBLE_EQ (described_clip.at ("ticks").get<double> (), 480.0);
+  EXPECT_DOUBLE_EQ (described_clip.at ("length_ticks").get<double> (), 960.0);
+
+  // an audio track owns no object itself
+  EXPECT_TRUE (report.result.at ("objects").empty ());
+}
+
+TEST_F (OperationsTest, TrackGetListsTheObjectsTheTrackOwns)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              chord_track = singleton_tracks_->chordTrack ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        scale_add_operation (), chord_track, at (480.0), dsp::MusicalNote::A,
+        dsp::MusicalScale::ScaleType::Aeolian)
+      .applied ());
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_chord_operation (), chord_track, at (1920.0),
+        units::ticks (960.0), std::nullopt)
+      .applied ());
+  const auto scales = chord_track->ScaleObjects::get_children_view ();
+  const auto clips = chord_track->ChordClips::get_children_view ();
+  ASSERT_EQ (scales.size (), 1u);
+  ASSERT_EQ (clips.size (), 1u);
+
+  auto report = dispatch (
+    {
+      "track", "get"
+  },
+    { { "track", id_of (*chord_track) } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto &objects = report.result.at ("objects");
+  ASSERT_EQ (objects.size (), 2u);
+  EXPECT_EQ (
+    objects.at (0).at ("uuid").get<std::string> (), id_of (*scales.front ()));
+  EXPECT_EQ (objects.at (0).at ("kind").get<std::string> (), "scale");
+  EXPECT_EQ (
+    objects.at (1).at ("uuid").get<std::string> (), id_of (*clips.front ()));
+  EXPECT_EQ (objects.at (1).at ("kind").get<std::string> (), "chord_clip");
+  EXPECT_DOUBLE_EQ (objects.at (1).at ("ticks").get<double> (), 1920.0);
+
+  auto * marker_track = singleton_tracks_->markerTrack ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        marker_add_operation (), marker_track, utils::Utf8String (u8"Verse"),
+        at (480.0))
+      .applied ());
+  report = dispatch (
+    {
+      "track", "get"
+  },
+    { { "track", id_of (*marker_track) } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto &markers = report.result.at ("objects");
+  ASSERT_EQ (markers.size (), 1u);
+  EXPECT_EQ (markers.at (0).at ("kind").get<std::string> (), "marker");
+  EXPECT_EQ (markers.at (0).at ("name").get<std::string> (), "Verse");
+}
+
+// ============================================================================
+// the lists of a session without a marker track or a chord track
+// ============================================================================
+
+TEST_F (OperationsTest, MarkerListRefusesASessionWithoutAMarkerTrack)
+{
+  auto singletons = std::make_unique<structure::tracks::SingletonTracks> ();
+  auto environment =
+    make_environment (nullptr, SessionHooks{}, singletons.get ());
+  OperationDispatcher dispatcher (operation_registry_, *environment);
+
+  const auto report =
+    dispatcher.invoke (marker_list_operation (), 1000, std::string ());
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+}
+
+TEST_F (OperationsTest, ScaleListRefusesASessionWithoutAChordTrack)
+{
+  auto singletons = std::make_unique<structure::tracks::SingletonTracks> ();
+  auto environment =
+    make_environment (nullptr, SessionHooks{}, singletons.get ());
+  OperationDispatcher dispatcher (operation_registry_, *environment);
+
+  const auto report =
+    dispatcher.invoke (scale_list_operation (), 1000, std::string ());
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+}
+
+// ============================================================================
+// clip.get: the length of a clip on the timeline
+// ============================================================================
+
+TEST_F (OperationsTest, ClipGetReportsTheLengthOfAStretchedClipOnTheTimeline)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto * track = add_midi_track (*track_factory_, *track_collection_);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_midi_operation (), first_lane (*track), at (0.0),
+        units::ticks (3840.0), std::nullopt, std::nullopt)
+      .applied ());
+  auto * clip = first_lane (*track)->MidiClips::get_children_view ().front ();
+  // in source mode the content follows the tempo of its source: at a
+  // project tempo twice as fast, the content takes twice the ticks on
+  // the timeline
+  clip->contentWarp ()->configure_as_source (units::bpm (120.0));
+  tempo_map_wrapper_.setBaseBpm (240.0);
+  ASSERT_DOUBLE_EQ (clip->length ()->ticks (), 3840.0);
+  ASSERT_NEAR (clip->timelineLengthTicks (), 7680.0, 5.0);
+
+  const auto report = dispatch (
+    {
+      "clip", "get"
+  },
+    { { "clip", id_of (*clip) } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_DOUBLE_EQ (
+    report.result.at ("clip").at ("length_ticks").get<double> (),
+    clip->timelineLengthTicks ());
 }
 
 } // namespace zrythm::operations

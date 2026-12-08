@@ -414,7 +414,7 @@
         }
       ],
       "requires_expected_revision": false,
-      "summary": "Describe a track: its lanes, its clip slots and its automation tracks"
+      "summary": "Describe a track: its lanes, its clip slots, its automation tracks and the objects it owns"
     },
     {
       "id": "marker.add",
@@ -1435,6 +1435,151 @@
       ],
       "requires_expected_revision": true,
       "summary": "Add a MIDI control event to a MIDI clip"
+    },
+    {
+      "id": "clip.get",
+      "kind": "query",
+      "parameters": [
+        {
+          "name": "clip",
+          "required": true,
+          "schema": {
+            "anyOf": [
+              {
+                "description": "a midi clip",
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "description": "an audio clip",
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "description": "a chord clip",
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "description": "an automation clip",
+                "format": "uuid",
+                "type": "string"
+              }
+            ],
+            "description": "UUID of the clip"
+          }
+        },
+        {
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "default": 1000,
+            "description": "Maximum number of objects to return",
+            "maximum": 5000,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "cursor",
+          "required": false,
+          "schema": {
+            "default": "",
+            "description": "Opaque pagination cursor from a previous response's next_cursor",
+            "maxLength": 256,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Describe a clip and list its objects"
+    },
+    {
+      "id": "marker.list",
+      "kind": "query",
+      "parameters": [
+        {
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "default": 1000,
+            "description": "Maximum number of markers to return",
+            "maximum": 5000,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "cursor",
+          "required": false,
+          "schema": {
+            "default": "",
+            "description": "Opaque pagination cursor from a previous response's next_cursor",
+            "maxLength": 256,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "List the markers of the project"
+    },
+    {
+      "id": "scale.list",
+      "kind": "query",
+      "parameters": [
+        {
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "default": 1000,
+            "description": "Maximum number of scale objects to return",
+            "maximum": 5000,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "cursor",
+          "required": false,
+          "schema": {
+            "default": "",
+            "description": "Opaque pagination cursor from a previous response's next_cursor",
+            "maxLength": 256,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "List the scale objects of the project"
+    },
+    {
+      "id": "tempo.list",
+      "kind": "query",
+      "parameters": [
+        {
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "default": 1000,
+            "description": "Maximum number of events to return",
+            "maximum": 5000,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "cursor",
+          "required": false,
+          "schema": {
+            "default": "",
+            "description": "Opaque pagination cursor from a previous response's next_cursor",
+            "maxLength": 256,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "List the tempo events and the time signature events of the project"
     },
     {
       "id": "transport.play",
