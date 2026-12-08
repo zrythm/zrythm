@@ -1,0 +1,1331 @@
+// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-License-Identifier: LicenseRef-ZrythmLicense
+
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <concepts>
+#include <expected>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "commands/add_arranger_object_command.h"
+#include "commands/add_clip_to_clip_slot_command.h"
+#include "commands/arranger_object_owner_ref.h"
+#include "commands/edit_chord_object_command.h"
+#include "dsp/chord_descriptor.h"
+#include "dsp/midi_file.h"
+#include "dsp/musical_scale.h"
+#include "dsp/tempo_map_qml_adapter.h"
+#include "dsp/tick_types.h"
+#include "structure/arrangement/arranger_object_all.h"
+#include "structure/arrangement/arranger_object_factory.h"
+#include "structure/arrangement/arranger_object_owner.h"
+#include "structure/scenes/clip_slot.h"
+#include "structure/tracks/automation_track.h"
+#include "structure/tracks/chord_track.h"
+#include "structure/tracks/marker_track.h"
+#include "structure/tracks/track.h"
+#include "structure/tracks/track_lane.h"
+#include "undo/undo_stack.h"
+#include "utils/exceptions.h"
+#include "utils/refusal.h"
+#include "utils/units.h"
+#include "utils/utf8_string.h"
+
+#include <QUuid>
+
+#include "operations/operation_context.h"
+#include "operations/operation_registry.h"
+#include "operations/param_types.h"
+#include <fmt/format.h>
+#include <nlohmann/json.hpp>
+#include <type_safe/strong_typedef.hpp>
+
+namespace zrythm::structure::scenes
+{
+class SceneList;
+}
+
+namespace zrythm::operations
+{
+
+namespace detail
+{
+
+/**
+ * A position on the timeline, in ticks.
+ *
+ * A quarter note is 960 ticks.
+ */
+using TimelineTicksParam = TickParam<dsp::TimelineTick, 0.0, kMaxTicks>;
+
+/**
+ * A position inside a clip, in ticks from the start of the clip.
+ *
+ * A quarter note is 960 ticks.
+ */
+using ContentTicksParam = TickParam<dsp::ContentTick, 0.0, kMaxTicks>;
+
+/**
+ * The keys under which the reports of the operations on arranger
+ * objects carry the UUID of the object each created or changed.
+ */
+namespace result_keys
+{
+inline constexpr std::string_view marker = "marker";
+inline constexpr std::string_view tempo = "tempo";
+inline constexpr std::string_view time_signature = "time_signature";
+inline constexpr std::string_view midi_clip = "midi_clip";
+inline constexpr std::string_view audio_clip = "audio_clip";
+inline constexpr std::string_view chord_clip = "chord_clip";
+inline constexpr std::string_view automation_clip = "automation_clip";
+inline constexpr std::string_view scale = "scale";
+inline constexpr std::string_view midi_note = "midi_note";
+inline constexpr std::string_view automation_point = "automation_point";
+inline constexpr std::string_view chord_object = "chord_object";
+inline constexpr std::string_view midi_control_event = "midi_control_event";
+} // namespace result_keys
+
+/** The UUID of @p object in the string form of reports. */
+[[nodiscard]] inline std::string
+uuid_of (const structure::arrangement::ArrangerObjectUuidReference &object)
+{
+  return uuid_to_string (type_safe::get (object.id ()));
+}
+
+/**
+ * Pushes the command that attaches @p object to @p owner, and notes
+ * @p object as an object the operation changed.
+ *
+ * @p kind names the type of @p object in reports.
+ *
+ * @pre @p owner is registered in the project registry and accepts
+ * objects of type @p ObjectT.
+ */
+template <
+  structure::arrangement::FinalArrangerObjectSubclass ObjectT,
+  typename OwnerT>
+void
+attach_object (
+  OperationContext                                          &ctx,
+  OwnerT                                                    &owner,
+  const structure::arrangement::ArrangerObjectUuidReference &object,
+  std::string_view                                           kind)
+{
+  ctx.push_command (
+    std::make_unique<commands::AddArrangerObjectCommand<ObjectT>> (
+      commands::make_owner_ref (
+        owner, ctx.environment ().project_object_registry ()),
+      object));
+  ctx.note_affected (uuid_of (object), std::string (kind));
+}
+
+/**
+ * Builds the applied report of an operation that added @p object.
+ *
+ * The report carries the UUID of @p object under @p key.
+ */
+[[nodiscard]] inline OperationReport
+added (
+  OperationContext                                          &ctx,
+  const structure::arrangement::ArrangerObjectUuidReference &object,
+  std::string_view                                           key)
+{
+  return ctx.applied (
+    nlohmann::json{
+      { std::string (key), uuid_of (object) }
+  });
+}
+
+/**
+ * The UUID of the object an applied report names under @p key, or no
+ * value when the report did not apply or carries no UUID under @p
+ * key.
+ */
+[[nodiscard]] inline std::optional<QUuid>
+added_uuid (const OperationReport &report, std::string_view key)
+{
+  if (!report.applied ())
+    {
+      return std::nullopt;
+    }
+  const auto it = report.result.find (std::string (key));
+  if (it == report.result.end () || !it->is_string ())
+    {
+      return std::nullopt;
+    }
+  const auto uuid = parse_uuid (it->get<std::string> ());
+  if (!uuid.has_value ())
+    {
+      return std::nullopt;
+    }
+  return *uuid;
+}
+
+/**
+ * Names the clip @p clip after @p track.
+ *
+ * @p automation_track is the automation track the clip belongs to; an
+ * automation clip takes its name from the track and the automation
+ * track together.
+ */
+template <structure::arrangement::ClipObject ClipT>
+void
+name_clip_after_track (
+  structure::tracks::Track            &track,
+  ClipT                               &clip,
+  structure::tracks::AutomationTrack * automation_track = nullptr)
+{
+  clip.name ()->setName (
+    track.generate_name_for_clip (clip, automation_track).to_qstring ());
+}
+
+/**
+ * Returns when @p path names an existing regular file: NotFound when
+ * nothing exists there, InvalidParameter when it is not a regular file
+ * or its status cannot be read.
+ */
+std::expected<void, Refusal>
+existing_file (const utils::Utf8String &path);
+
+/**
+ * Adds the notes of @p notes to @p clip.
+ *
+ * @pre @p notes holds at least one note.
+ */
+void
+populate_midi_clip (
+  structure::arrangement::ArrangerObjectFactory &factory,
+  structure::arrangement::MidiClip              &clip,
+  std::span<const dsp::MidiFile::Note>           notes);
+
+/**
+ * The largest end position of @p notes, in ticks from the start of
+ * their clip.
+ *
+ * @pre @p notes holds at least one note.
+ */
+[[nodiscard]] units::precise_tick_t
+end_of_last_note (std::span<const dsp::MidiFile::Note> notes);
+
+/**
+ * Adds the chord objects of @p chords to @p clip.
+ *
+ * @pre @p chords holds at least one chord object.
+ */
+void
+populate_chord_clip (
+  structure::arrangement::ArrangerObjectFactory &factory,
+  structure::arrangement::ChordClip             &clip,
+  std::span<const ChordSpec>                     chords);
+
+/**
+ * Adds the automation points of @p points to @p clip.
+ *
+ * @pre @p points holds at least one point.
+ */
+void
+populate_automation_clip (
+  structure::arrangement::ArrangerObjectFactory &factory,
+  structure::arrangement::AutomationClip        &clip,
+  std::span<const AutomationPointSpec>           points);
+
+/**
+ * Builds a clip of @p ClipT that starts at @p start and lasts @p
+ * length, or the default length of the factory when @p length is
+ * empty.
+ */
+template <structure::arrangement::ClipObject ClipT>
+[[nodiscard]] structure::arrangement::ArrangerObjectUuidReference
+build_clip (
+  structure::arrangement::ArrangerObjectFactory &factory,
+  units::precise_tick_t                          start,
+  const std::optional<units::precise_tick_t>    &length)
+{
+  auto builder =
+    std::move (factory.get_builder<ClipT> ().with_start_ticks (start));
+  if (length.has_value ())
+    {
+      builder.with_end_ticks (start + *length);
+    }
+  return builder.build_in_registry ();
+}
+
+/**
+ * The length @p length of the @p what that starts at @p start: no
+ * value when @p length is empty, or OutOfRange when the end lies past
+ * the largest position a parameter takes.
+ */
+[[nodiscard]] inline std::expected<std::optional<units::precise_tick_t>, Refusal>
+accepted_length (
+  units::precise_tick_t                       start,
+  const std::optional<units::precise_tick_t> &length,
+  std::string_view                            what)
+{
+  if (!length.has_value ())
+    {
+      return std::optional<units::precise_tick_t>{};
+    }
+  const auto end = bounded_end (start, *length, what);
+  if (!end.has_value ())
+    {
+      return std::unexpected (end.error ());
+    }
+  return length;
+}
+
+/**
+ * Returns the lane of @p track where a clip from @p start to @p end
+ * on the timeline overlaps no clip: the first such lane in order, or
+ * a new lane at the end when every lane has one there. Makes the
+ * lanes of the track visible when the lane is not the first.
+ *
+ * @pre @p track has lanes.
+ */
+structure::tracks::TrackLane &
+free_lane (
+  structure::tracks::Track &track,
+  dsp::TimelineTick         start,
+  dsp::TimelineTick         end);
+
+/**
+ * Returns the track of the clip slot @p slot, which @p scenes hold
+ * one of per track, or a refusal when no scene holds the slot.
+ */
+[[nodiscard]] std::expected<structure::tracks::Track *, Refusal>
+track_of_clip_slot (
+  const structure::scenes::ClipSlot  &slot,
+  const structure::scenes::SceneList &scenes);
+
+/**
+ * The type of the clips of @p ClipT, as
+ * @ref structure::tracks::Track::type_can_have_clip_type names it.
+ */
+template <structure::arrangement::LaneOwnedObject ClipT>
+consteval structure::arrangement::ArrangerObject::Type
+clip_type_of ()
+{
+  using structure::arrangement::ArrangerObject;
+  if constexpr (std::same_as<ClipT, structure::arrangement::MidiClip>)
+    return ArrangerObject::Type::MidiClip;
+  else
+    return ArrangerObject::Type::AudioClip;
+}
+
+/**
+ * The track a clip belongs to once it is added to @p target: the track
+ * of a clip slot, which @p scenes hold one of per track; the track a
+ * lane belongs to; or a track itself.
+ *
+ * Refuses a clip slot that is in no scene and a lane that belongs to
+ * no track.
+ */
+template <typename Target>
+[[nodiscard]] std::expected<structure::tracks::Track *, Refusal>
+track_of_owner (Target * target, const structure::scenes::SceneList &scenes)
+{
+  using structure::scenes::ClipSlot;
+  using structure::tracks::Track;
+  using structure::tracks::TrackLane;
+  if constexpr (std::same_as<Target, ClipSlot>)
+    {
+      return track_of_clip_slot (*target, scenes);
+    }
+  else if constexpr (std::same_as<Target, TrackLane>)
+    {
+      auto * list = target->owner_list ();
+      if (list == nullptr || list->track () == nullptr)
+        {
+          return std::unexpected (
+            Refusal{
+              utils::RefusalKind::Unsupported, "the lane belongs to no track" });
+        }
+      return list->track ();
+    }
+  else
+    {
+      return target;
+    }
+}
+
+/**
+ * Adds a clip of @p ClipT that @p build creates to @p owner.
+ *
+ * @p build receives the start of the clip on the timeline and returns
+ * the clip, or the refusal of the call. A lane owner receives the clip
+ * in that lane. A track owner receives it in the first lane where it
+ * overlaps no other clip, and the lanes of the track become visible
+ * when that is a later lane or a lane is added for the clip. Both
+ * start the clip at @p ticks, or at 0 when @p ticks is empty. A clip
+ * slot owner receives the clip in the slot, where the clip starts at 0
+ * and replaces the clip the slot held; a start given with a clip slot
+ * is refused. The clip takes its name from its track when @p build
+ * gave it none. The report carries the UUID of the clip under @p key.
+ *
+ * Refuses, before @p build runs, a lane that belongs to no track, a
+ * clip slot that is in no scene and an owner whose track takes no clip
+ * of @p ClipT.
+ */
+template <
+  structure::arrangement::LaneOwnedObject ClipT,
+  std::invocable<units::precise_tick_t>   Build>
+OperationReport
+add_clip_to_owner (
+  OperationContext                       &ctx,
+  const ClipOwnerParam                   &owner,
+  const std::optional<dsp::TimelineTick> &ticks,
+  std::string_view                        key,
+  Build                                 &&build)
+{
+  using structure::scenes::ClipSlot;
+  using structure::tracks::Track;
+  using structure::tracks::TrackLane;
+  return std::visit (
+    [&] (auto * target) -> OperationReport {
+      using Target = std::remove_pointer_t<decltype (target)>;
+      constexpr bool is_slot = std::same_as<Target, ClipSlot>;
+      constexpr bool is_lane = std::same_as<Target, TrackLane>;
+      if constexpr (is_slot)
+        {
+          if (ticks.has_value ())
+            {
+              return ctx.refused (
+                utils::RefusalKind::InvalidParameter,
+                "a clip slot takes no start position");
+            }
+        }
+      // The track is resolved and checked before the clip is built
+      const auto track = track_of_owner (target, ctx.environment ().scenes ());
+      if (!track.has_value ())
+        {
+          return ctx.refused (track.error ().kind, track.error ().reason);
+        }
+      constexpr auto clip_label =
+        std::same_as<ClipT, structure::arrangement::AudioClip> ? "audio" : "MIDI";
+      if (!Track::type_can_have_clip_type (
+            (*track)->type (), clip_type_of<ClipT> ()))
+        {
+          return ctx.refused (
+            utils::RefusalKind::Unsupported,
+            fmt::format ("the track takes no {} clips", clip_label));
+        }
+      const auto start =
+        is_slot
+          ? units::ticks (0.0)
+          : ticks.value_or (dsp::TimelineTick{ units::ticks (0.0) }).asQuantity ();
+      auto clip = build (start);
+      if (!clip.has_value ())
+        {
+          return ctx.refused (clip.error ().kind, clip.error ().reason);
+        }
+      auto * clip_object = clip->template get_object_as<ClipT> ();
+      if (clip_object->name ()->name ().isEmpty ())
+        {
+          name_clip_after_track (**track, *clip_object);
+        }
+      if constexpr (is_slot)
+        {
+          ctx.push_command (
+            std::make_unique<commands::AddClipToClipSlotCommand> (
+              structure::scenes::ClipSlotUuidReference{
+                target->get_uuid (),
+                ctx.environment ().project_object_registry () },
+              *clip));
+          ctx.note_affected (uuid_of (*clip), std::string (key));
+        }
+      else if constexpr (is_lane)
+        {
+          attach_object<ClipT> (ctx, *target, *clip, key);
+        }
+      else
+        {
+          attach_object<ClipT> (
+            ctx,
+            free_lane (
+              **track, structure::arrangement::timeline_ticks (*clip_object),
+              structure::arrangement::timeline_end_ticks (*clip_object)),
+            *clip, key);
+        }
+      return added (ctx, *clip, key);
+    },
+    owner.value ());
+}
+
+} // namespace zrythm::operations::detail
+
+/**
+ * Adds a custom marker to a marker track. Edit; takes the track, the
+ * name of the marker (1 to 128 bytes) and its position in ticks on the
+ * timeline. The start marker and the end marker of the song are created
+ * with the project. Refuses a track that is not a marker track. Returns
+ * the marker's UUID in result.marker.
+ */
+inline const auto &
+marker_add_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "marker", "add"
+  },
+    "Add a custom marker to a marker track",
+    std::array<ParamSpec, 3>{
+      { { "track", "UUID of the marker track" },
+        { "name", "Name of the marker (1 to 128 bytes)" },
+        { "ticks",
+          "Position on the timeline in ticks; 960 ticks per quarter "
+          "note" } } },
+    [] (
+      OperationContext &ctx, TrackParam track, StringParam<1, 128> name,
+      detail::TimelineTicksParam ticks) -> OperationReport {
+      auto * marker_track =
+        qobject_cast<structure::tracks::MarkerTrack *> (track.value ());
+      if (marker_track == nullptr)
+        {
+          return ctx.refused (
+            utils::RefusalKind::Unsupported, "the track is not a marker track");
+        }
+      auto marker_ref =
+        ctx.environment ()
+          .arranger_object_factory ()
+          .get_builder<structure::arrangement::Marker> ()
+          .with_start_ticks (ticks.value ().asQuantity ())
+          .with_name (name.value ().to_qstring ())
+          .with_marker_type (structure::arrangement::Marker::MarkerType::Custom)
+          .build_in_registry ();
+      constexpr auto key = detail::result_keys::marker;
+      detail::attach_object<structure::arrangement::Marker> (
+        ctx, *marker_track, marker_ref, key);
+      return detail::added (ctx, marker_ref, key);
+    });
+  return operation;
+}
+
+/** Smallest and largest tempo of a tempo event, in BPM. */
+inline constexpr double kMinBpm = 1.0;
+inline constexpr double kMaxBpm = 1000.0;
+
+/**
+ * Adds a tempo event to the tempo map of the project. Edit; takes the
+ * position of the event in ticks on the timeline, its tempo in BPM
+ * (1 to 1000) and the curve to the next event. Returns the event's
+ * UUID in result.tempo.
+ */
+inline const auto &
+tempo_add_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "tempo", "add"
+  },
+    "Add a tempo event to the tempo map",
+    std::array<ParamSpec, 3>{
+      { { "ticks",
+          "Position on the timeline in ticks; 960 ticks per quarter "
+          "note" },
+        { "bpm", "Tempo of the event in beats per minute (1 to 1000)" },
+        { "curve_type", "Curve from this event to the next one" } } },
+    [] (
+      OperationContext &ctx, detail::TimelineTicksParam ticks,
+      BoundedFloatParam<kMinBpm, kMaxBpm> bpm,
+      EnumParam<dsp::TempoEventWrapper::CurveType> curve_type) -> OperationReport {
+      auto tempo_ref =
+        ctx.environment ()
+          .arranger_object_factory ()
+          .get_builder<structure::arrangement::TempoObject> ()
+          .with_start_ticks (ticks.value ().asQuantity ())
+          .build_in_registry ();
+      auto * tempo =
+        tempo_ref.get_object_as<structure::arrangement::TempoObject> ();
+      tempo->setTempo (bpm.value ());
+      tempo->setCurve (curve_type.value ());
+      constexpr auto key = detail::result_keys::tempo;
+      detail::attach_object<structure::arrangement::TempoObject> (
+        ctx, ctx.environment ().tempo_object_manager (), tempo_ref, key);
+      return detail::added (ctx, tempo_ref, key);
+    });
+  return operation;
+}
+
+/**
+ * Adds a time signature event to the tempo map of the project. Edit;
+ * takes the position of the event in ticks on the timeline, the
+ * numerator (1 to 255) and the denominator (a power of two from 1 to
+ * 128). Returns the event's UUID in result.time_signature.
+ */
+inline const auto &
+tempo_add_time_signature_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "tempo", "add_time_signature"
+  },
+    "Add a time signature event to the tempo map",
+    std::array<ParamSpec, 3>{
+      { { "ticks",
+          "Position on the timeline in ticks; 960 ticks per quarter "
+          "note" },
+        { "numerator", "Number of beats per bar (1 to 255)" },
+        { "denominator",
+          "Note value of one beat: a power of two from 1 to 128" } } },
+    [] (
+      OperationContext &ctx, detail::TimelineTicksParam ticks,
+      BoundedIntParam<1, 255> numerator,
+      BoundedIntParam<1, 128> denominator) -> OperationReport {
+      const auto den = denominator.value ();
+      if ((den & (den - 1)) != 0)
+        {
+          return ctx.refused (
+            utils::RefusalKind::InvalidParameter,
+            "denominator must be a power of two from 1 to 128");
+        }
+      auto event_ref =
+        ctx.environment ()
+          .arranger_object_factory ()
+          .get_builder<structure::arrangement::TimeSignatureObject> ()
+          .with_start_ticks (ticks.value ().asQuantity ())
+          .build_in_registry ();
+      auto * event =
+        event_ref.get_object_as<structure::arrangement::TimeSignatureObject> ();
+      event->setNumerator (numerator.value ());
+      event->setDenominator (den);
+      constexpr auto key = detail::result_keys::time_signature;
+      detail::attach_object<structure::arrangement::TimeSignatureObject> (
+        ctx, ctx.environment ().tempo_object_manager (), event_ref, key);
+      return detail::added (ctx, event_ref, key);
+    });
+  return operation;
+}
+
+/** Most bytes the name of a new MIDI clip may hold. */
+inline constexpr std::size_t kMaxMidiClipNameBytes = 1024;
+
+/**
+ * Adds a MIDI clip to its owner. Edit; takes the owner and,
+ * optionally, the start of the clip on the timeline in ticks (0 when
+ * absent), its length in ticks, its notes (at least one, each with
+ * pitch, velocity, MIDI channel, start and length in ticks from the
+ * start of the clip) and its name; the track names the clip when the
+ * name is empty. The owner is the UUID of a track, a lane or a clip
+ * slot: a track puts the clip in its first lane where the clip
+ * overlaps no other clip and shows its lanes when that is a later
+ * lane, a lane puts the clip in that lane, and a clip slot holds the
+ * clip in place of the clip it held, starting at 0. With notes and no
+ * length the clip ends at its last note; with neither it gets the
+ * length of the last object created on the timeline (a setting of the
+ * application). Refuses a lane that belongs to no track, a clip slot
+ * that is in no scene, a start given with a clip slot, an owner whose
+ * track takes no MIDI clips, a length below one tick or past the tick
+ * bound, and a clip whose end lies past the tick bound. Returns the
+ * clip's UUID in result.midi_clip.
+ */
+inline const auto &
+clip_add_midi_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "clip", "add_midi"
+  },
+    "Add a MIDI clip to a track, a lane or a clip slot",
+    std::array<ParamSpec, 5>{
+      { { "owner",
+          "UUID of the track, the lane or the clip slot that receives the "
+          "clip" },
+        { "ticks",
+          "Start of the clip on the timeline in ticks; 960 ticks per "
+          "quarter note. 0 when absent; a clip slot takes none" },
+        { "length_ticks",
+          "Length of the clip in ticks; 960 ticks per quarter note. When "
+          "absent, the clip ends at its last note when notes are given, and "
+          "otherwise gets the length of the last object created on the "
+          "timeline (an application setting)" },
+        { "notes",
+          "Notes of the clip, each with its start and its length in ticks "
+          "from the start of the clip" },
+        { "name",
+          "Name of the clip (0 to 1024 bytes); the track names the clip "
+          "when it is absent or empty" } } },
+    [] (
+      OperationContext &ctx, ClipOwnerParam owner,
+      OptionalParam<detail::TimelineTicksParam>            ticks,
+      OptionalParam<TickLengthParam>                       length_ticks,
+      OptionalParam<MidiNotesParam>                        notes,
+      OptionalParam<StringParam<0, kMaxMidiClipNameBytes>> name)
+      -> OperationReport {
+      return detail::add_clip_to_owner<structure::arrangement::MidiClip> (
+        ctx, owner, ticks.value (), detail::result_keys::midi_clip,
+        [&] (units::precise_tick_t start)
+          -> std::expected<
+            structure::arrangement::ArrangerObjectUuidReference, Refusal> {
+          const auto &given_notes = notes.value ();
+          // with no length given, a clip with notes ends at its last note
+          const auto length = [&] () -> std::optional<units::precise_tick_t> {
+            if (length_ticks.value ().has_value ())
+              {
+                return *length_ticks.value ();
+              }
+            if (given_notes.has_value ())
+              {
+                return detail::end_of_last_note (*given_notes);
+              }
+            return std::nullopt;
+          }();
+          const auto accepted = detail::accepted_length (start, length, "clip");
+          if (!accepted.has_value ())
+            {
+              return std::unexpected (accepted.error ());
+            }
+          auto &factory = ctx.environment ().arranger_object_factory ();
+          auto clip_ref = detail::build_clip<structure::arrangement::MidiClip> (
+            factory, start, *accepted);
+          auto * clip =
+            clip_ref.get_object_as<structure::arrangement::MidiClip> ();
+          if (given_notes.has_value ())
+            {
+              detail::populate_midi_clip (factory, *clip, *given_notes);
+            }
+          const auto &given_name = name.value ();
+          if (given_name.has_value () && !given_name->empty ())
+            {
+              clip->name ()->setName (given_name->to_qstring ());
+            }
+          return std::expected<
+            structure::arrangement::ArrangerObjectUuidReference, Refusal> (
+            std::move (clip_ref));
+        });
+    });
+  return operation;
+}
+
+/**
+ * Adds an audio clip to its owner. Edit; takes the owner and,
+ * optionally, the start of the clip on the timeline in ticks (0 when
+ * absent) and the path of an audio file; the owner and the start are
+ * as in clip.add_midi. Without a path the clip has no audio, and
+ * frames can be appended to its source. With a path the clip plays
+ * the file. Refuses a path with no file with NotFound, a path that is
+ * not a regular file with InvalidParameter, a file that cannot be read
+ * with the reason of the reader, and what clip.add_midi refuses for
+ * audio clips. Returns the clip's UUID in result.audio_clip.
+ */
+inline const auto &
+clip_add_audio_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "clip", "add_audio"
+  },
+    "Add an audio clip to a track, a lane or a clip slot",
+    std::array<ParamSpec, 3>{
+      { { "owner",
+          "UUID of the track, the lane or the clip slot that receives the "
+          "clip" },
+        { "ticks",
+          "Start of the clip on the timeline in ticks; 960 ticks per "
+          "quarter note. 0 when absent; a clip slot takes none" },
+        { "path",
+          "Path of the audio file the clip plays; the clip has no audio "
+          "when absent" } } },
+    [] (
+      OperationContext &ctx, ClipOwnerParam owner,
+      OptionalParam<detail::TimelineTicksParam>    ticks,
+      OptionalParam<StringParam<1, kMaxPathBytes>> path) -> OperationReport {
+      if (path.value ().has_value ())
+        {
+          const auto file = detail::existing_file (*path.value ());
+          if (!file.has_value ())
+            {
+              return ctx.refused (file.error ().kind, file.error ().reason);
+            }
+        }
+      return detail::add_clip_to_owner<structure::arrangement::AudioClip> (
+        ctx, owner, ticks.value (), detail::result_keys::audio_clip,
+        [&] (units::precise_tick_t start)
+          -> std::expected<
+            structure::arrangement::ArrangerObjectUuidReference, Refusal> {
+          auto &factory = ctx.environment ().arranger_object_factory ();
+          if (!path.value ().has_value ())
+            {
+              return std::expected<
+                structure::arrangement::ArrangerObjectUuidReference, Refusal> (
+                factory.create_empty_audio_clip (start));
+            }
+          try
+            {
+              return std::expected<
+                structure::arrangement::ArrangerObjectUuidReference,
+                Refusal> (factory.create_audio_clip_from_file (
+                path.value ()->to_qstring (), start));
+            }
+          catch (const utils::ZrythmException &e)
+            {
+              return std::unexpected (
+                Refusal{
+                  utils::RefusalKind::InvalidParameter,
+                  utils::format_exception (e) });
+            }
+        });
+    });
+  return operation;
+}
+
+/**
+ * Adds a chord clip to the chord track. Edit; takes the chord track,
+ * the position of the clip in ticks on the timeline and, optionally,
+ * its length in ticks and its chord objects (at least one, each with
+ * its position in ticks from the start of the clip and the fields of
+ * the chord, as chord.add). Without a length the clip gets the length
+ * of the last object created on the timeline (a setting of the
+ * application). Refuses a track that is not the chord track, a length
+ * below one tick or past the tick bound, a clip whose end lies past
+ * the tick bound, and what chord.add refuses for a chord object. The
+ * clip takes its name from the track. Returns the clip's UUID in
+ * result.chord_clip.
+ */
+inline const auto &
+clip_add_chord_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "clip", "add_chord"
+  },
+    "Add a chord clip to the chord track",
+    std::array<ParamSpec, 4>{
+      { { "track", "UUID of the chord track" },
+        { "ticks",
+          "Position of the clip on the timeline in ticks; 960 ticks per "
+          "quarter note" },
+        { "length_ticks",
+          "Length of the clip in ticks; 960 ticks per quarter note. The "
+          "length of the last object created on the timeline (an "
+          "application setting) when absent" },
+        { "chords",
+          "Chord objects of the clip, each with its position in ticks from "
+          "the start of the clip" } } },
+    [] (
+      OperationContext &ctx, TrackParam track, detail::TimelineTicksParam ticks,
+      OptionalParam<TickLengthParam> length_ticks,
+      OptionalParam<ChordSpecsParam> chords) -> OperationReport {
+      auto * chord_track =
+        qobject_cast<structure::tracks::ChordTrack *> (track.value ());
+      if (chord_track == nullptr)
+        {
+          return ctx.refused (
+            utils::RefusalKind::Unsupported, "the track is not the chord track");
+        }
+      const auto start = ticks.value ().asQuantity ();
+      const auto length =
+        detail::accepted_length (start, length_ticks.value (), "clip");
+      if (!length.has_value ())
+        {
+          return ctx.refused (length.error ().kind, length.error ().reason);
+        }
+      auto &factory = ctx.environment ().arranger_object_factory ();
+      auto  clip_ref = detail::build_clip<structure::arrangement::ChordClip> (
+        factory, start, *length);
+      auto * clip = clip_ref.get_object_as<structure::arrangement::ChordClip> ();
+      if (chords.value ().has_value ())
+        {
+          detail::populate_chord_clip (factory, *clip, *chords.value ());
+        }
+      detail::name_clip_after_track (*chord_track, *clip);
+      constexpr auto key = detail::result_keys::chord_clip;
+      detail::attach_object<structure::arrangement::ChordClip> (
+        ctx, *chord_track, clip_ref, key);
+      return detail::added (ctx, clip_ref, key);
+    });
+  return operation;
+}
+
+/**
+ * Adds an automation clip to an automation track. Edit; takes the
+ * track that owns the automation track, the automation track, the
+ * position of the clip in ticks on the timeline and, optionally, its
+ * length in ticks and its automation points (at least one, each with
+ * its position in ticks from the start of the clip and its value from
+ * 0 to 1). Without a length the clip gets the length of the last
+ * object created on the timeline (a setting of the application).
+ * Refuses an automation track that is not one of the track or that has
+ * no parameter, a length below one tick or past the tick bound, and a
+ * clip whose end lies past the tick bound. The clip takes its name
+ * from the track and the automation track. Returns the clip's UUID in
+ * result.automation_clip.
+ */
+inline const auto &
+clip_add_automation_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "clip", "add_automation"
+  },
+    "Add an automation clip to an automation track",
+    std::array<ParamSpec, 5>{
+      { { "track", "UUID of the track that owns the automation track" },
+        { "automation_track", "UUID of the automation track" },
+        { "ticks",
+          "Position of the clip on the timeline in ticks; 960 ticks per "
+          "quarter note" },
+        { "length_ticks",
+          "Length of the clip in ticks; 960 ticks per quarter note. The "
+          "length of the last object created on the timeline (an "
+          "application setting) when absent" },
+        { "points",
+          "Automation points of the clip, each with its position in ticks "
+          "from the start of the clip and its value" } } },
+    [] (
+      OperationContext &ctx, TrackParam track,
+      AutomationTrackParam automation_track, detail::TimelineTicksParam ticks,
+      OptionalParam<TickLengthParam>           length_ticks,
+      OptionalParam<AutomationPointSpecsParam> points) -> OperationReport {
+      auto * automation = automation_track.value ();
+      auto * track_list = track.value ()->automationTracklist ();
+      if (
+        track_list == nullptr
+        || !std::ranges::contains (track_list->automation_tracks (), automation))
+        {
+          return ctx.refused (
+            utils::RefusalKind::InvalidParameter,
+            "the automation track is not an automation track of this track");
+        }
+      if (automation->parameter () == nullptr)
+        {
+          return ctx.refused (
+            utils::RefusalKind::Unsupported,
+            "the automation track has no parameter");
+        }
+      const auto start = ticks.value ().asQuantity ();
+      const auto length =
+        detail::accepted_length (start, length_ticks.value (), "clip");
+      if (!length.has_value ())
+        {
+          return ctx.refused (length.error ().kind, length.error ().reason);
+        }
+      auto &factory = ctx.environment ().arranger_object_factory ();
+      auto clip_ref = detail::build_clip<structure::arrangement::AutomationClip> (
+        factory, start, *length);
+      auto * clip =
+        clip_ref.get_object_as<structure::arrangement::AutomationClip> ();
+      if (points.value ().has_value ())
+        {
+          detail::populate_automation_clip (factory, *clip, *points.value ());
+        }
+      detail::name_clip_after_track (*track.value (), *clip, automation);
+      constexpr auto key = detail::result_keys::automation_clip;
+      detail::attach_object<structure::arrangement::AutomationClip> (
+        ctx, *automation, clip_ref, key);
+      return detail::added (ctx, clip_ref, key);
+    });
+  return operation;
+}
+
+/**
+ * Adds a scale object to the chord track. Edit; takes the chord track,
+ * the position of the scale object in ticks on the timeline, its root
+ * note and its scale type. Refuses a track that is not the chord
+ * track. Returns the scale object's UUID in result.scale.
+ */
+inline const auto &
+scale_add_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "scale", "add"
+  },
+    "Add a scale to the chord track",
+    std::array<ParamSpec, 4>{
+      { { "track", "UUID of the chord track" },
+        { "ticks",
+          "Position of the scale object on the timeline in ticks; 960 ticks "
+          "per quarter note" },
+        { "root_note", "Root note of the scale" },
+        { "scale_type", "Type of the scale" } } },
+    [] (
+      OperationContext &ctx, TrackParam track, detail::TimelineTicksParam ticks,
+      EnumParam<dsp::MusicalNote>             root_note,
+      EnumParam<dsp::MusicalScale::ScaleType> scale_type) -> OperationReport {
+      auto * chord_track =
+        qobject_cast<structure::tracks::ChordTrack *> (track.value ());
+      if (chord_track == nullptr)
+        {
+          return ctx.refused (
+            utils::RefusalKind::Unsupported, "the track is not the chord track");
+        }
+      auto scale_ref =
+        ctx.environment ()
+          .arranger_object_factory ()
+          .get_builder<structure::arrangement::ScaleObject> ()
+          .with_start_ticks (ticks.value ().asQuantity ())
+          .with_scale (
+            utils::make_qobject_unique<dsp::MusicalScale> (
+              scale_type.value (), root_note.value ()))
+          .build_in_registry ();
+      constexpr auto key = detail::result_keys::scale;
+      detail::attach_object<structure::arrangement::ScaleObject> (
+        ctx, *chord_track, scale_ref, key);
+      return detail::added (ctx, scale_ref, key);
+    });
+  return operation;
+}
+
+/**
+ * Adds a MIDI note to a MIDI clip. Edit; takes the clip, the start of
+ * the note in ticks from the start of the clip, its pitch (0 to 127)
+ * and, optionally, its length in ticks from the start of the note, its
+ * velocity (0 to 127) and its MIDI channel (0 to 15). A note without a
+ * length gets the length of the last object created in the editor (a
+ * setting of the application). Refuses a length below one tick or past
+ * the tick bound, and a note whose end lies past the tick bound.
+ * Returns the note's UUID in result.midi_note.
+ */
+inline const auto &
+note_add_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "note", "add"
+  },
+    "Add a MIDI note to a MIDI clip",
+    std::array<ParamSpec, 6>{
+      { { "clip", "UUID of the MIDI clip" },
+        { "ticks",
+          "Start of the note, in ticks from the start of the clip; "
+          "960 ticks per quarter note" },
+        { "pitch", "Pitch of the note (0 to 127)" },
+        { "length_ticks",
+          "Length of the note in ticks; 960 ticks per quarter note. The "
+          "length of the last object created in the editor (an application "
+          "setting) when absent" },
+        { "velocity", "Velocity of the note (0 to 127)" },
+        { "midi_channel", "MIDI channel of the note (0 to 15)" } } },
+    [] (
+      OperationContext &ctx, MidiClipParam clip, detail::ContentTicksParam ticks,
+      BoundedIntParam<0, 127> pitch, OptionalParam<TickLengthParam> length_ticks,
+      OptionalParam<BoundedIntParam<0, 127>> velocity,
+      OptionalParam<BoundedIntParam<0, 15>>  midi_channel) -> OperationReport {
+      const auto start = ticks.value ().asQuantity ();
+      const auto length = length_ticks.value ();
+      if (length.has_value ())
+        {
+          const auto end = detail::bounded_end (start, *length, "note");
+          if (!end.has_value ())
+            {
+              return ctx.refused (end.error ().kind, end.error ().reason);
+            }
+        }
+      auto builder = std::move (
+        ctx.environment ()
+          .arranger_object_factory ()
+          .get_builder<structure::arrangement::MidiNote> ()
+          .with_start_ticks (start)
+          .with_pitch (pitch.value ()));
+      if (length.has_value ())
+        {
+          builder.with_end_ticks (start + *length);
+        }
+      if (velocity.value ().has_value ())
+        {
+          builder.with_velocity (*velocity.value ());
+        }
+      if (midi_channel.value ().has_value ())
+        {
+          builder.with_midi_channel (*midi_channel.value ());
+        }
+      auto           note_ref = builder.build_in_registry ();
+      constexpr auto key = detail::result_keys::midi_note;
+      detail::attach_object<structure::arrangement::MidiNote> (
+        ctx, *clip.value (), note_ref, key);
+      return detail::added (ctx, note_ref, key);
+    });
+  return operation;
+}
+
+/**
+ * Adds an automation point to an automation clip. Edit; takes the
+ * clip, the position of the point in ticks from the start of the clip
+ * and its value (0 to 1). Returns the point's UUID in
+ * result.automation_point.
+ */
+inline const auto &
+automation_add_point_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "automation", "add_point"
+  },
+    "Add an automation point to an automation clip",
+    std::array<ParamSpec, 3>{
+      { { "clip", "UUID of the automation clip" },
+        { "ticks",
+          "Position of the point, in ticks from the start of the "
+          "clip; 960 ticks per quarter note" },
+        { "value", "Value of the point, from 0 to 1" } } },
+    [] (
+      OperationContext &ctx, AutomationClipParam clip,
+      detail::ContentTicksParam   ticks,
+      BoundedFloatParam<0.0, 1.0> value) -> OperationReport {
+      auto point_ref =
+        ctx.environment ()
+          .arranger_object_factory ()
+          .get_builder<structure::arrangement::AutomationPoint> ()
+          .with_start_ticks (ticks.value ().asQuantity ())
+          .with_automatable_value (value.value ())
+          .build_in_registry ();
+      constexpr auto key = detail::result_keys::automation_point;
+      detail::attach_object<structure::arrangement::AutomationPoint> (
+        ctx, *clip.value (), point_ref, key);
+      return detail::added (ctx, point_ref, key);
+    });
+  return operation;
+}
+
+/**
+ * Adds a chord object to a chord clip. Edit; takes the clip, the
+ * position of the chord in ticks from the start of the clip, the root
+ * note, the chord type, the chord accent, the bass note (optional: a
+ * chord without a bass note has none) and the inversion (0 to 16; a
+ * chord refuses one above its number of notes). Returns the chord
+ * object's UUID in result.chord_object.
+ */
+inline const auto &
+chord_add_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "chord", "add"
+  },
+    "Add a chord object to a chord clip",
+    std::array<ParamSpec, 7>{
+      { { "clip", "UUID of the chord clip" },
+        { "ticks",
+          "Position of the chord, in ticks from the start of the "
+          "clip; 960 ticks per quarter note" },
+        { "root_note", "Root note of the chord" },
+        { "chord_type", "Type of the chord" },
+        { "chord_accent", "Accent of the chord" },
+        { "bass_note",
+          "Bass note of the chord; the chord has none when "
+          "absent" },
+        { "inversion", "Inversion of the chord (0 to 16)" } } },
+    [] (
+      OperationContext &ctx, ChordClipParam clip,
+      detail::ContentTicksParam ticks, EnumParam<dsp::MusicalNote> root_note,
+      EnumParam<dsp::ChordType>                  chord_type,
+      EnumParam<dsp::ChordAccent>                chord_accent,
+      OptionalParam<EnumParam<dsp::MusicalNote>> bass_note,
+      BoundedIntParam<0, kMaxInversion>          inversion) -> OperationReport {
+      const auto checked = detail::check_chord_inversion (
+        root_note.value (), chord_type.value (), chord_accent.value (),
+        inversion.value ());
+      if (!checked.has_value ())
+        {
+          return ctx.refused (checked.error ().kind, checked.error ().reason);
+        }
+      auto chord_ref =
+        ctx.environment ()
+          .arranger_object_factory ()
+          .get_builder<structure::arrangement::ChordObject> ()
+          .with_start_ticks (ticks.value ().asQuantity ())
+          .with_chord_descriptor (
+            root_note.value (), chord_type.value (), chord_accent.value (),
+            inversion.value (), bass_note.value ())
+          .build_in_registry ();
+      constexpr auto key = detail::result_keys::chord_object;
+      detail::attach_object<structure::arrangement::ChordObject> (
+        ctx, *clip.value (), chord_ref, key);
+      return detail::added (ctx, chord_ref, key);
+    });
+  return operation;
+}
+
+/**
+ * Sets the chord of one or more chord objects. Edit; takes the chord
+ * objects (at least one, each named once), the root note, the chord
+ * type, the chord accent, the bass note and the inversion, as
+ * chord.add, and refuses an inversion above the number of notes of the
+ * chord. An edit of one chord object merges with the edit before it;
+ * an edit of several is one undo step.
+ */
+inline const auto &
+chord_set_descriptor_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "chord", "set_descriptor"
+  },
+    "Set the chord of one or more chord objects",
+    std::array<ParamSpec, 6>{
+      { { "chord_objects", "UUIDs of the chord objects (1 to 100000)" },
+        { "root_note", "Root note of the chord" },
+        { "chord_type", "Type of the chord" },
+        { "chord_accent", "Accent of the chord" },
+        { "bass_note",
+          "Bass note of the chord; the chord has none when "
+          "absent" },
+        { "inversion", "Inversion of the chord (0 to 16)" } } },
+    [] (
+      OperationContext                                        &ctx,
+      ArrayParam<ChordObjectParam, 1, kMaxChordObjectsPerCall> chord_objects,
+      EnumParam<dsp::MusicalNote> root_note, EnumParam<dsp::ChordType> chord_type,
+      EnumParam<dsp::ChordAccent>                chord_accent,
+      OptionalParam<EnumParam<dsp::MusicalNote>> bass_note,
+      BoundedIntParam<0, kMaxInversion>          inversion) -> OperationReport {
+      const auto &objects = chord_objects.value ();
+      auto        sorted = objects | std::ranges::to<std::vector> ();
+      std::ranges::sort (sorted, std::less{});
+      if (std::ranges::adjacent_find (sorted) != sorted.end ())
+        {
+          return ctx.refused (
+            utils::RefusalKind::InvalidParameter,
+            "chord_objects names a chord object twice");
+        }
+      const auto checked = detail::check_chord_inversion (
+        root_note.value (), chord_type.value (), chord_accent.value (),
+        inversion.value ());
+      if (!checked.has_value ())
+        {
+          return ctx.refused (checked.error ().kind, checked.error ().reason);
+        }
+      dsp::ChordDescriptor target;
+      target.setRootNote (root_note.value ());
+      target.setChordType (chord_type.value ());
+      target.setChordAccent (chord_accent.value ());
+      target.setInversion (inversion.value ());
+      if (bass_note.value ().has_value ())
+        {
+          target.setBassNote (*bass_note.value ());
+        }
+      else
+        {
+          target.setHasBass (false);
+        }
+      // Every command is built before the first one is pushed: a
+      // command that throws leaves the history unchanged
+      auto edits =
+        objects
+        | std::views::transform (
+          [&] (structure::arrangement::ChordObject * object) {
+            return std::make_unique<commands::EditChordObjectCommand> (
+              object, target);
+          })
+        | std::ranges::to<std::vector> ();
+      // One edit pushes no macro, so it merges with the edit before
+      // it; several edits form one undo step
+      std::optional<undo::UndoStack::ScopedMacro> macro;
+      if (edits.size () > 1)
+        {
+          macro.emplace (
+            ctx.environment ().undo_stack (), QObject::tr ("Edit chord"));
+        }
+      for (auto &edit : edits)
+        {
+          ctx.push_command (std::move (edit));
+        }
+      constexpr auto key = detail::result_keys::chord_object;
+      for (auto * object : objects)
+        {
+          ctx.note_affected (
+            uuid_to_string (type_safe::get (object->get_uuid ())),
+            std::string (key));
+        }
+      return ctx.applied ();
+    });
+  return operation;
+}
+
+/**
+ * Adds a MIDI control event to a MIDI clip. Edit; takes the clip, the
+ * position of the event in ticks from the start of the clip, its type,
+ * its MIDI channel (0 to 15), its controller (0 to 127) and its value
+ * (0 to 127; 0 to 16383 for a pitch bend). Refuses a value above the
+ * limit of its type. Returns the event's UUID in
+ * result.midi_control_event.
+ */
+inline const auto &
+midi_add_control_event_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "midi", "add_control_event"
+  },
+    "Add a MIDI control event to a MIDI clip",
+    std::array<ParamSpec, 6>{
+      { { "clip", "UUID of the MIDI clip" },
+        { "ticks",
+          "Position of the event, in ticks from the start of the "
+          "clip; 960 ticks per quarter note" },
+        { "event_type", "Type of the event" },
+        { "channel", "MIDI channel of the event (0 to 15)" },
+        { "controller", "Controller number of the event (0 to 127)" },
+        { "value",
+          "Value of the event (0 to 127; 0 to 16383 for a pitch "
+          "bend)" } } },
+    [] (
+      OperationContext &ctx, MidiClipParam clip, detail::ContentTicksParam ticks,
+      EnumParam<structure::arrangement::MidiControlEvent::EventType> event_type,
+      BoundedIntParam<0, structure::arrangement::MidiControlEvent::kMaxChannel>
+        channel,
+      BoundedIntParam<
+        0, structure::arrangement::MidiControlEvent::kMaxController> controller,
+      BoundedIntParam<
+        0, structure::arrangement::MidiControlEvent::kMaxValuePitchBend> value)
+      -> OperationReport {
+      using EventType = structure::arrangement::MidiControlEvent::EventType;
+      const auto max_value =
+        event_type.value () == EventType::PitchBend
+          ? structure::arrangement::MidiControlEvent::kMaxValuePitchBend
+          : structure::arrangement::MidiControlEvent::kMaxValue7Bit;
+      if (value.value () > max_value)
+        {
+          return ctx.refused (
+            utils::RefusalKind::OutOfRange,
+            fmt::format (
+              "value must be at most {} for this event type", max_value));
+        }
+      auto event_ref =
+        ctx.environment ()
+          .arranger_object_factory ()
+          .get_builder<structure::arrangement::MidiControlEvent> ()
+          .with_start_ticks (ticks.value ().asQuantity ())
+          .build_in_registry ();
+      auto * event =
+        event_ref.get_object_as<structure::arrangement::MidiControlEvent> ();
+      event->setControlType (event_type.value ());
+      event->setChannel (channel.value ());
+      event->setController (controller.value ());
+      event->setValue (value.value ());
+      constexpr auto key = detail::result_keys::midi_control_event;
+      detail::attach_object<structure::arrangement::MidiControlEvent> (
+        ctx, *clip.value (), event_ref, key);
+      return detail::added (ctx, event_ref, key);
+    });
+  return operation;
+}
+
+/** The operations on arranger objects: markers, tempo events, clips,
+ * clip content, scales and chords. */
+std::vector<Operation>
+make_arranger_object_operations ();
+
+} // namespace zrythm::operations

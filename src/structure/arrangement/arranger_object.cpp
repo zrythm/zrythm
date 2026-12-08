@@ -35,7 +35,7 @@ ArrangerObject::ArrangerObject (
     {
       length_ = utils::make_qobject_unique<dsp::ContentPosition> (
         [] (units::precise_tick_t ticks) {
-          return max (ticks, units::ticks (1.0));
+          return max (ticks, units::ticks (kMinArrangerObjectTicks));
         },
         this);
       QObject::connect (

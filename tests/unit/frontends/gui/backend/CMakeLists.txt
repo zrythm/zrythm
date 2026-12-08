@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 add_executable(zrythm_frontends_gui_backend_unit_tests
+  arranger_object_creator_test.cpp
   device_manager_test.cpp
   editor_arranger_objects_model_test.cpp
   mcp_settings_controller_test.cpp

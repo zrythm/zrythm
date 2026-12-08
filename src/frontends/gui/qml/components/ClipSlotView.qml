@@ -105,7 +105,7 @@ Control {
 
       onDoubleTapped: {
         console.log("double tapped");
-        let midiRegion = root.objectCreator.addEmptyMidiClipToClip(root.track, root.clipSlot) as MidiClip;
+        let midiRegion = root.objectCreator.addEmptyMidiClipToClip(root.clipSlot) as MidiClip;
         root.objectCreator.addMidiNote(midiRegion, 0, 64);
         root.objectCreator.addMidiNote(midiRegion, 120, 68);
       }

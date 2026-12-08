@@ -77,17 +77,20 @@ static_assert (
   "the values");
 
 OperationEnvironment::OperationEnvironment (
-  utils::CompositeObjectRegistry             &object_registry,
-  utils::IObjectRegistry                     &project_object_registry,
-  undo::UndoStack                            &undo_stack,
-  structure::tracks::TrackCollection         &track_collection,
-  structure::tracks::TrackFactory            &track_factory,
-  structure::tracks::TrackRouting            &track_routing,
-  structure::tracks::ChannelSendRouting      &channel_send_routing,
-  structure::tracks::SingletonTracks         &singleton_tracks,
-  structure::project::PortConnectionsManager &port_connections_manager,
-  dsp::Transport *                            transport,
-  SessionHooks                                hooks)
+  utils::CompositeObjectRegistry                &object_registry,
+  utils::IObjectRegistry                        &project_object_registry,
+  undo::UndoStack                               &undo_stack,
+  structure::tracks::TrackCollection            &track_collection,
+  structure::tracks::TrackFactory               &track_factory,
+  structure::tracks::TrackRouting               &track_routing,
+  structure::tracks::ChannelSendRouting         &channel_send_routing,
+  structure::tracks::SingletonTracks            &singleton_tracks,
+  structure::project::PortConnectionsManager    &port_connections_manager,
+  structure::arrangement::ArrangerObjectFactory &arranger_object_factory,
+  structure::arrangement::TempoObjectManager    &tempo_object_manager,
+  structure::scenes::SceneList                  &scenes,
+  dsp::Transport *                               transport,
+  SessionHooks                                   hooks)
     : object_registry_ (object_registry),
       project_object_registry_ (project_object_registry),
       undo_stack_ (undo_stack), track_collection_ (track_collection),
@@ -95,6 +98,8 @@ OperationEnvironment::OperationEnvironment (
       channel_send_routing_ (channel_send_routing),
       singleton_tracks_ (singleton_tracks),
       port_connections_manager_ (port_connections_manager),
+      arranger_object_factory_ (arranger_object_factory),
+      tempo_object_manager_ (tempo_object_manager), scenes_ (scenes),
       transport_ (transport), hooks_ (std::move (hooks)),
       jobs_ (utils::make_qobject_unique<JobTracker> ())
 {
@@ -110,6 +115,24 @@ utils::IObjectRegistry &
 OperationEnvironment::project_object_registry () const
 {
   return project_object_registry_;
+}
+
+structure::arrangement::ArrangerObjectFactory &
+OperationEnvironment::arranger_object_factory () const
+{
+  return arranger_object_factory_;
+}
+
+structure::arrangement::TempoObjectManager &
+OperationEnvironment::tempo_object_manager () const
+{
+  return tempo_object_manager_;
+}
+
+structure::scenes::SceneList &
+OperationEnvironment::scenes () const
+{
+  return scenes_;
 }
 
 undo::UndoStack &

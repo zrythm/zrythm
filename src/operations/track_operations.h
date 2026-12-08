@@ -35,7 +35,13 @@
 #include "operations/operation_registry.h"
 #include "operations/pagination.h"
 #include "operations/param_types.h"
+#include <nlohmann/json_fwd.hpp>
 #include <type_safe/strong_typedef.hpp>
+
+namespace zrythm::structure::scenes
+{
+class SceneList;
+}
 
 namespace zrythm::operations
 {
@@ -678,6 +684,47 @@ track_list_operation ()
           });
         }
       return ctx.applied (page.finish (collection.track_count ()));
+    });
+  return operation;
+}
+
+namespace detail
+{
+
+/**
+ * Describes @p track: the track (UUID, name, type), its lanes with
+ * their clips, its clip slot in every scene of @p scenes and its
+ * automation tracks. @p tracks holds @p track; the position of @p
+ * track in it is the position of its clip slot in a scene.
+ */
+[[nodiscard]] nlohmann::json
+describe_track (
+  const structure::tracks::Track           &track,
+  const structure::scenes::SceneList       &scenes,
+  const structure::tracks::TrackCollection &tracks);
+
+} // namespace detail
+
+/**
+ * Describes a track. Query; takes the track. Returns the track (UUID,
+ * name, type), its lanes (UUID, name, and the UUID, kind, start and
+ * length in ticks of each clip), its clip slot in every scene (name of the
+ * scene, UUID of the slot, and the UUID of the clip it holds or null)
+ * and its automation tracks (UUID, label and UUID of the parameter). A
+ * track without lanes, clip slots or automation tracks has empty lists.
+ */
+inline const auto &
+track_get_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Query, OperationId{ "track", "get" },
+    "Describe a track: its lanes, its clip slots and its automation tracks",
+    std::array<ParamSpec, 1>{ { { "track", "UUID of the track" } } },
+    [] (OperationContext &ctx, TrackParam track) -> OperationReport {
+      return ctx.applied (
+        detail::describe_track (
+          *track.value (), ctx.environment ().scenes (),
+          ctx.environment ().track_collection ()));
     });
   return operation;
 }

@@ -63,7 +63,9 @@ protected:
       *project_->tracklist ()->trackRouting (),
       *project_->tracklist ()->channelSendRouting (),
       *project_->tracklist ()->singletonTracks (),
-      *project_->port_connections_manager_, project_->getTransport ());
+      *project_->port_connections_manager_, *project_->arrangerObjectFactory (),
+      *project_->tempoObjectManager (), *project_->clipLauncher ()->scenes (),
+      project_->getTransport ());
     dispatcher_ = std::make_unique<operations::OperationDispatcher> (
       operation_registry_, *environment_);
     operator_ = std::make_unique<ProcessorParameterOperator> (*dispatcher_);

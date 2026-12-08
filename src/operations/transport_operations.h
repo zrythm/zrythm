@@ -80,7 +80,7 @@ transport_set_playhead_position_operation ()
       { { "ticks", "Target position in ticks; 960 ticks per quarter note" },
         { "set_cue_point", "Whether the cue point moves with the playhead" } } },
     [] (
-      OperationContext &ctx, TickParam<dsp::TimelineTick, 0.0, 1e12> ticks,
+      OperationContext &ctx, TickParam<dsp::TimelineTick, 0.0, kMaxTicks> ticks,
       BoolParam set_cue_point) -> OperationReport {
       auto * transport = ctx.environment ().transport ();
       if (transport == nullptr)

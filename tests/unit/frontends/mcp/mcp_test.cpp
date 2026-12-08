@@ -32,6 +32,7 @@
 #include <QSignalSpy>
 #include <QTcpServer>
 
+#include "helpers/arranger_object_parts.h"
 #include "helpers/job_helpers.h"
 #include "helpers/mcp_http_test_client.h"
 #include "helpers/scoped_env_var.h"
@@ -145,10 +146,15 @@ protected:
 
     port_connections_manager_ =
       std::make_unique<structure::project::PortConnectionsManager> ();
+    arranger_parts_ = std::make_unique<test_helpers::ArrangerObjectParts> (
+      tempo_map_wrapper_, registry_, *track_collection_);
     environment_ = std::make_unique<operations::OperationEnvironment> (
       composite_registry_, registry_, *undo_stack_, *track_collection_,
       *track_factory_, *track_routing_, *channel_send_routing_,
-      *singleton_tracks_, *port_connections_manager_, transport_.get ());
+      *singleton_tracks_, *port_connections_manager_,
+      arranger_parts_->arranger_object_factory (),
+      arranger_parts_->tempo_object_manager (), arranger_parts_->scenes (),
+      transport_.get ());
 
     register_builtin_operations (operation_registry_);
     dispatcher_ = std::make_unique<operations::OperationDispatcher> (
@@ -387,13 +393,14 @@ protected:
   std::unique_ptr<structure::tracks::ChannelSendRouting> channel_send_routing_;
   std::unique_ptr<structure::tracks::TrackFactory>       track_factory_;
   std::unique_ptr<structure::project::PortConnectionsManager>
-                                                    port_connections_manager_;
-  std::unique_ptr<undo::UndoStack>                  undo_stack_;
-  dsp::Transport::ConfigProvider                    transport_config_;
-  std::unique_ptr<dsp::Transport>                   transport_;
-  std::unique_ptr<operations::OperationEnvironment> environment_;
-  operations::OperationRegistry                     operation_registry_;
-  std::unique_ptr<operations::OperationDispatcher>  dispatcher_;
+                                                     port_connections_manager_;
+  std::unique_ptr<undo::UndoStack>                   undo_stack_;
+  dsp::Transport::ConfigProvider                     transport_config_;
+  std::unique_ptr<dsp::Transport>                    transport_;
+  std::unique_ptr<test_helpers::ArrangerObjectParts> arranger_parts_;
+  std::unique_ptr<operations::OperationEnvironment>  environment_;
+  operations::OperationRegistry                      operation_registry_;
+  std::unique_ptr<operations::OperationDispatcher>   dispatcher_;
 
   /** Declared last so the endpoint stops before the state it touches. */
   std::unique_ptr<McpService> service_;

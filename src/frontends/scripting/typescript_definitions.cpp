@@ -4,11 +4,17 @@
 #include <algorithm>
 #include <cctype>
 #include <map>
+#include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "frontends/scripting/typescript_definitions.h"
+#include "utils/views.h"
+
+#include <fmt/format.h>
+#include <fmt/ranges.h>
 
 namespace zrythm::frontends::scripting
 {
@@ -169,11 +175,65 @@ type_named (std::string_view name)
   return "unknown";
 }
 
+std::string
+type_of (const nlohmann::json &schema);
+
+/**
+ * The TypeScript type of a value that matches one of the schemas @p
+ * schemas: a union of their distinct types.
+ */
+std::string
+union_of (const nlohmann::json &schemas)
+{
+  const auto types =
+    schemas | std::views::transform (type_of) | std::ranges::to<std::vector> ();
+  // each type once, in the order of its first branch
+  const auto first_of_each_type =
+    types | utils::views::enumerate
+    | std::views::filter ([&] (const auto &indexed) {
+        const auto &[index, type] = indexed;
+        return !std::ranges::contains (std::span (types).first (index), type);
+      })
+    | std::views::values | std::ranges::to<std::vector> ();
+  return fmt::format ("{}", fmt::join (first_of_each_type, " | "));
+}
+
+/**
+ * The TypeScript type of the values of an object schema @p schema: an
+ * inline type with one member per property. A property the schema
+ * does not require is optional.
+ */
+std::string
+object_type_of (const nlohmann::json &schema)
+{
+  if (!schema.contains ("properties"))
+    {
+      return "unknown";
+    }
+  const auto  required = schema.value ("required", nlohmann::json::array ());
+  std::string type = "{ ";
+  bool        first = true;
+  for (const auto &[name, property] : schema.at ("properties").items ())
+    {
+      if (!first)
+        {
+          type += "; ";
+        }
+      first = false;
+      type += name;
+      type +=
+        std::ranges::contains (required, nlohmann::json (name)) ? ": " : "?: ";
+      type += type_of (property);
+    }
+  return type + " }";
+}
+
 /**
  * The TypeScript type of the values of a parameter with @p schema.
  *
- * A list of types gives a union, and an array takes the type of its
- * items.
+ * A list of types gives a union, anyOf a union of the distinct types
+ * of its branches, an array takes the type of its items and an object
+ * takes an inline type of its properties.
  */
 std::string
 type_of (const nlohmann::json &schema)
@@ -191,6 +251,10 @@ type_of (const nlohmann::json &schema)
           type += value.dump ();
         }
       return type;
+    }
+  if (schema.contains ("anyOf"))
+    {
+      return union_of (schema.at ("anyOf"));
     }
   if (!schema.contains ("type"))
     {
@@ -211,6 +275,10 @@ type_of (const nlohmann::json &schema)
       return union_type;
     }
   const auto name = type.get<std::string> ();
+  if (name == "object")
+    {
+      return object_type_of (schema);
+    }
   if (name != "array")
     {
       return type_named (name);

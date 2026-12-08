@@ -400,6 +400,1043 @@
       "summary": "List the project's tracks"
     },
     {
+      "id": "track.get",
+      "kind": "query",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the track",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Describe a track: its lanes, its clip slots and its automation tracks"
+    },
+    {
+      "id": "marker.add",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the marker track",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "description": "Name of the marker (1 to 128 bytes)",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Position on the timeline in ticks; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Add a custom marker to a marker track"
+    },
+    {
+      "id": "tempo.add",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Position on the timeline in ticks; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "bpm",
+          "required": true,
+          "schema": {
+            "description": "Tempo of the event in beats per minute (1 to 1000)",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "curve_type",
+          "required": true,
+          "schema": {
+            "description": "Curve from this event to the next one",
+            "enum": [
+              "Constant",
+              "Linear"
+            ],
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Add a tempo event to the tempo map"
+    },
+    {
+      "id": "tempo.add_time_signature",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Position on the timeline in ticks; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "numerator",
+          "required": true,
+          "schema": {
+            "description": "Number of beats per bar (1 to 255)",
+            "maximum": 255,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "denominator",
+          "required": true,
+          "schema": {
+            "description": "Note value of one beat: a power of two from 1 to 128",
+            "maximum": 128,
+            "minimum": 1,
+            "type": "integer"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Add a time signature event to the tempo map"
+    },
+    {
+      "id": "clip.add_midi",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "owner",
+          "required": true,
+          "schema": {
+            "anyOf": [
+              {
+                "description": "a track",
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "description": "a track lane",
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "description": "a clip slot",
+                "format": "uuid",
+                "type": "string"
+              }
+            ],
+            "description": "UUID of the track, the lane or the clip slot that receives the clip"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": false,
+          "schema": {
+            "description": "Start of the clip on the timeline in ticks; 960 ticks per quarter note. 0 when absent; a clip slot takes none",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "length_ticks",
+          "required": false,
+          "schema": {
+            "description": "Length of the clip in ticks; 960 ticks per quarter note. When absent, the clip ends at its last note when notes are given, and otherwise gets the length of the last object created on the timeline (an application setting)",
+            "maximum": 1000000000000.0,
+            "minimum": 1.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "notes",
+          "required": false,
+          "schema": {
+            "description": "Notes of the clip, each with its start and its length in ticks from the start of the clip",
+            "items": {
+              "properties": {
+                "length_ticks": {
+                  "maximum": 1000000000000.0,
+                  "minimum": 1.0,
+                  "type": "number"
+                },
+                "midi_channel": {
+                  "maximum": 15,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "pitch": {
+                  "maximum": 127,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "start_ticks": {
+                  "maximum": 1000000000000.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "velocity": {
+                  "maximum": 127,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "pitch",
+                "velocity",
+                "midi_channel",
+                "start_ticks",
+                "length_ticks"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "name",
+          "required": false,
+          "schema": {
+            "description": "Name of the clip (0 to 1024 bytes); the track names the clip when it is absent or empty",
+            "maxLength": 1024,
+            "minLength": 0,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Add a MIDI clip to a track, a lane or a clip slot"
+    },
+    {
+      "id": "clip.add_audio",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "owner",
+          "required": true,
+          "schema": {
+            "anyOf": [
+              {
+                "description": "a track",
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "description": "a track lane",
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "description": "a clip slot",
+                "format": "uuid",
+                "type": "string"
+              }
+            ],
+            "description": "UUID of the track, the lane or the clip slot that receives the clip"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": false,
+          "schema": {
+            "description": "Start of the clip on the timeline in ticks; 960 ticks per quarter note. 0 when absent; a clip slot takes none",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "path",
+          "required": false,
+          "schema": {
+            "description": "Path of the audio file the clip plays; the clip has no audio when absent",
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Add an audio clip to a track, a lane or a clip slot"
+    },
+    {
+      "id": "clip.add_chord",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the chord track",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Position of the clip on the timeline in ticks; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "length_ticks",
+          "required": false,
+          "schema": {
+            "description": "Length of the clip in ticks; 960 ticks per quarter note. The length of the last object created on the timeline (an application setting) when absent",
+            "maximum": 1000000000000.0,
+            "minimum": 1.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "chords",
+          "required": false,
+          "schema": {
+            "description": "Chord objects of the clip, each with its position in ticks from the start of the clip",
+            "items": {
+              "properties": {
+                "bass_note": {
+                  "enum": [
+                    "C",
+                    "CSharp",
+                    "D",
+                    "DSharp",
+                    "E",
+                    "F",
+                    "FSharp",
+                    "G",
+                    "GSharp",
+                    "A",
+                    "ASharp",
+                    "B"
+                  ],
+                  "type": "string"
+                },
+                "chord_accent": {
+                  "enum": [
+                    "None",
+                    "Seventh",
+                    "MajorSeventh",
+                    "FlatNinth",
+                    "Ninth",
+                    "SharpNinth",
+                    "Eleventh",
+                    "FlatFifthSharpEleventh",
+                    "SharpFifthFlatThirteenth",
+                    "SixthThirteenth"
+                  ],
+                  "type": "string"
+                },
+                "chord_type": {
+                  "enum": [
+                    "None",
+                    "Major",
+                    "Minor",
+                    "Diminished",
+                    "SuspendedFourth",
+                    "SuspendedSecond",
+                    "Augmented",
+                    "Custom"
+                  ],
+                  "type": "string"
+                },
+                "inversion": {
+                  "maximum": 16,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "root_note": {
+                  "enum": [
+                    "C",
+                    "CSharp",
+                    "D",
+                    "DSharp",
+                    "E",
+                    "F",
+                    "FSharp",
+                    "G",
+                    "GSharp",
+                    "A",
+                    "ASharp",
+                    "B"
+                  ],
+                  "type": "string"
+                },
+                "ticks": {
+                  "maximum": 1000000000000.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "ticks",
+                "root_note",
+                "chord_type",
+                "chord_accent",
+                "inversion"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Add a chord clip to the chord track"
+    },
+    {
+      "id": "clip.add_automation",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the track that owns the automation track",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "automation_track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the automation track",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Position of the clip on the timeline in ticks; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "length_ticks",
+          "required": false,
+          "schema": {
+            "description": "Length of the clip in ticks; 960 ticks per quarter note. The length of the last object created on the timeline (an application setting) when absent",
+            "maximum": 1000000000000.0,
+            "minimum": 1.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "points",
+          "required": false,
+          "schema": {
+            "description": "Automation points of the clip, each with its position in ticks from the start of the clip and its value",
+            "items": {
+              "properties": {
+                "ticks": {
+                  "maximum": 1000000000000.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "value": {
+                  "maximum": 1.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "ticks",
+                "value"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Add an automation clip to an automation track"
+    },
+    {
+      "id": "scale.add",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": true,
+          "schema": {
+            "description": "UUID of the chord track",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Position of the scale object on the timeline in ticks; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "root_note",
+          "required": true,
+          "schema": {
+            "description": "Root note of the scale",
+            "enum": [
+              "C",
+              "CSharp",
+              "D",
+              "DSharp",
+              "E",
+              "F",
+              "FSharp",
+              "G",
+              "GSharp",
+              "A",
+              "ASharp",
+              "B"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "scale_type",
+          "required": true,
+          "schema": {
+            "description": "Type of the scale",
+            "enum": [
+              "Chromatic",
+              "Major",
+              "Minor",
+              "Ionian",
+              "Dorian",
+              "Phrygian",
+              "Lydian",
+              "Mixolydian",
+              "Aeolian",
+              "Locrian",
+              "MelodicMinor",
+              "HarmonicMinor",
+              "WholeTone",
+              "MajorPentatonic",
+              "MinorPentatonic",
+              "OctatonicHalfWhole",
+              "OctatonicWholeHalf",
+              "Acoustic",
+              "HarmonicMajor",
+              "PhrygianDominant",
+              "MajorLocrian",
+              "Algerian",
+              "Augmented",
+              "DoubleHarmonic",
+              "Chinese",
+              "Diminished",
+              "DominantDiminished",
+              "Egyptian",
+              "EightToneSpanish",
+              "Enigmatic",
+              "Geez",
+              "Hindu",
+              "Hirajoshi",
+              "HungarianGypsy",
+              "Insen",
+              "NeapolitanMajor",
+              "NeapolitanMinor",
+              "Oriental",
+              "RomanianMinor",
+              "Altered",
+              "Maqam",
+              "Yo",
+              "BebopLocrian",
+              "BebopDominant",
+              "BebopMajor",
+              "SuperLocrian",
+              "EnigmaticMinor",
+              "Composite",
+              "Bhairav",
+              "HungarianMinor",
+              "Persian",
+              "Iwato",
+              "Kumoi",
+              "Pelog",
+              "Prometheus",
+              "PrometheusNeapolitan",
+              "PrometheusLiszt",
+              "Balinese",
+              "Ragatodi",
+              "Japanese1",
+              "Japanese2",
+              "Blues",
+              "Flamenco",
+              "Gypsy",
+              "HalfDiminished",
+              "In",
+              "Istrian",
+              "LydianAugmented",
+              "Tritone",
+              "UkranianDorian"
+            ],
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Add a scale to the chord track"
+    },
+    {
+      "id": "note.add",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clip",
+          "required": true,
+          "schema": {
+            "description": "UUID of the MIDI clip",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Start of the note, in ticks from the start of the clip; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "pitch",
+          "required": true,
+          "schema": {
+            "description": "Pitch of the note (0 to 127)",
+            "maximum": 127,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "length_ticks",
+          "required": false,
+          "schema": {
+            "description": "Length of the note in ticks; 960 ticks per quarter note. The length of the last object created in the editor (an application setting) when absent",
+            "maximum": 1000000000000.0,
+            "minimum": 1.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "velocity",
+          "required": false,
+          "schema": {
+            "description": "Velocity of the note (0 to 127)",
+            "maximum": 127,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "midi_channel",
+          "required": false,
+          "schema": {
+            "description": "MIDI channel of the note (0 to 15)",
+            "maximum": 15,
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Add a MIDI note to a MIDI clip"
+    },
+    {
+      "id": "automation.add_point",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clip",
+          "required": true,
+          "schema": {
+            "description": "UUID of the automation clip",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Position of the point, in ticks from the start of the clip; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "value",
+          "required": true,
+          "schema": {
+            "description": "Value of the point, from 0 to 1",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Add an automation point to an automation clip"
+    },
+    {
+      "id": "chord.add",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clip",
+          "required": true,
+          "schema": {
+            "description": "UUID of the chord clip",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Position of the chord, in ticks from the start of the clip; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "root_note",
+          "required": true,
+          "schema": {
+            "description": "Root note of the chord",
+            "enum": [
+              "C",
+              "CSharp",
+              "D",
+              "DSharp",
+              "E",
+              "F",
+              "FSharp",
+              "G",
+              "GSharp",
+              "A",
+              "ASharp",
+              "B"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "chord_type",
+          "required": true,
+          "schema": {
+            "description": "Type of the chord",
+            "enum": [
+              "None",
+              "Major",
+              "Minor",
+              "Diminished",
+              "SuspendedFourth",
+              "SuspendedSecond",
+              "Augmented",
+              "Custom"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "chord_accent",
+          "required": true,
+          "schema": {
+            "description": "Accent of the chord",
+            "enum": [
+              "None",
+              "Seventh",
+              "MajorSeventh",
+              "FlatNinth",
+              "Ninth",
+              "SharpNinth",
+              "Eleventh",
+              "FlatFifthSharpEleventh",
+              "SharpFifthFlatThirteenth",
+              "SixthThirteenth"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "bass_note",
+          "required": false,
+          "schema": {
+            "description": "Bass note of the chord; the chord has none when absent",
+            "enum": [
+              "C",
+              "CSharp",
+              "D",
+              "DSharp",
+              "E",
+              "F",
+              "FSharp",
+              "G",
+              "GSharp",
+              "A",
+              "ASharp",
+              "B"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "inversion",
+          "required": true,
+          "schema": {
+            "description": "Inversion of the chord (0 to 16)",
+            "maximum": 16,
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Add a chord object to a chord clip"
+    },
+    {
+      "id": "chord.set_descriptor",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "chord_objects",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the chord objects (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "root_note",
+          "required": true,
+          "schema": {
+            "description": "Root note of the chord",
+            "enum": [
+              "C",
+              "CSharp",
+              "D",
+              "DSharp",
+              "E",
+              "F",
+              "FSharp",
+              "G",
+              "GSharp",
+              "A",
+              "ASharp",
+              "B"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "chord_type",
+          "required": true,
+          "schema": {
+            "description": "Type of the chord",
+            "enum": [
+              "None",
+              "Major",
+              "Minor",
+              "Diminished",
+              "SuspendedFourth",
+              "SuspendedSecond",
+              "Augmented",
+              "Custom"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "chord_accent",
+          "required": true,
+          "schema": {
+            "description": "Accent of the chord",
+            "enum": [
+              "None",
+              "Seventh",
+              "MajorSeventh",
+              "FlatNinth",
+              "Ninth",
+              "SharpNinth",
+              "Eleventh",
+              "FlatFifthSharpEleventh",
+              "SharpFifthFlatThirteenth",
+              "SixthThirteenth"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "bass_note",
+          "required": false,
+          "schema": {
+            "description": "Bass note of the chord; the chord has none when absent",
+            "enum": [
+              "C",
+              "CSharp",
+              "D",
+              "DSharp",
+              "E",
+              "F",
+              "FSharp",
+              "G",
+              "GSharp",
+              "A",
+              "ASharp",
+              "B"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "inversion",
+          "required": true,
+          "schema": {
+            "description": "Inversion of the chord (0 to 16)",
+            "maximum": 16,
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set the chord of one or more chord objects"
+    },
+    {
+      "id": "midi.add_control_event",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clip",
+          "required": true,
+          "schema": {
+            "description": "UUID of the MIDI clip",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Position of the event, in ticks from the start of the clip; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "event_type",
+          "required": true,
+          "schema": {
+            "description": "Type of the event",
+            "enum": [
+              "ControlChange",
+              "PitchBend",
+              "ChannelPressure",
+              "PolyKeyPressure",
+              "ProgramChange"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "channel",
+          "required": true,
+          "schema": {
+            "description": "MIDI channel of the event (0 to 15)",
+            "maximum": 15,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "controller",
+          "required": true,
+          "schema": {
+            "description": "Controller number of the event (0 to 127)",
+            "maximum": 127,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "value",
+          "required": true,
+          "schema": {
+            "description": "Value of the event (0 to 127; 0 to 16383 for a pitch bend)",
+            "maximum": 16383,
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Add a MIDI control event to a MIDI clip"
+    },
+    {
       "id": "transport.play",
       "kind": "control",
       "parameters": [],

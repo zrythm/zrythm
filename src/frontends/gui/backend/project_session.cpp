@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <optional>
+#include <string_view>
+
+#include "dsp/tick_types.h"
 #include "frontends/gui/backend/notification_center.h"
 #include "frontends/gui/backend/project_session.h"
 #include "frontends/gui/dsp/quantize_options.h"
@@ -8,10 +12,14 @@
 #include "plugins/modulators/modulator.h"
 #include "structure/tracks/track_processor.h"
 #include "utils/app_settings.h"
+#include "utils/units.h"
 #include "utils/utf8_string.h"
 
 #include <QPointer>
 #include <QQmlEngine>
+#include <QString>
+
+#include "operations/arranger_object_operations.h"
 
 namespace zrythm::frontends::gui
 {
@@ -67,12 +75,8 @@ ProjectSession::ProjectSession (
         std::make_unique<old_dsp::QuantizeOptions> (
           dsp::notes::NoteLength::Note_1_1)),
       arranger_object_creator_ (
-        utils::make_qobject_unique<actions::ArrangerObjectCreator> (
-          *undo_stack (),
-          *project ()->arrangerObjectFactory (),
-          *ui_state ()->snapGridTimeline (),
-          *ui_state ()->snapGridEditor (),
-          this)),
+        utils::make_qobject_unique<
+          ArrangerObjectCreator> (*operation_dispatcher (), this)),
       clip_operator_ (
         utils::make_qobject_unique<actions::ClipOperator> (
           project ()->get_registry (),
@@ -203,7 +207,7 @@ ProjectSession::ProjectSession (
       file_importer_ (
         utils::make_qobject_unique<actions::FileImporter> (
           *undo_stack (),
-          *arranger_object_creator_,
+          *operation_dispatcher (),
           *track_creator_,
           *project ()->tracklist ()->collection (),
           project ()->tempo_map (),
@@ -228,6 +232,17 @@ ProjectSession::ProjectSession (
 
   processor_parameter_operator_ = utils::make_qobject_unique<
     actions::ProcessorParameterOperator> (*operation_dispatcher (), this);
+
+  // Posts a refused creation as a warning notification.
+  QObject::connect (
+    arranger_object_creator_.get (), &ArrangerObjectCreator::refused, this,
+    [center_guard = QPointer<NotificationCenter> (&notification_center)] (
+      const QString &message) {
+      if (center_guard != nullptr)
+        {
+          center_guard->post (Notification::Warning, message);
+        }
+    });
 
   timeline_arranger_objects_ =
     utils::make_qobject_unique<TimelineArrangerObjectsModel> (this);
@@ -360,58 +375,94 @@ ProjectSession::ProjectSession (
     return std::tuple{ track, actual_lane_idx, start_ticks.asQuantity () };
   };
 
+  auto * dispatcher = operation_dispatcher ();
+
+  // Logs the refusal of an operation of the recording.
+  auto report_failure =
+    [] (std::string_view what, const operations::OperationReport &report) {
+      if (!report.applied ())
+        {
+          z_warning ("Recording: {} failed: {}", what, report.message);
+        }
+    };
+
+  // The created clip and its lane, or empty when the report did not
+  // apply or the project is gone.
+  auto to_clip =
+    [report_failure,
+     project_guard = QPointer<structure::project::Project> (project ())] (
+      const operations::OperationReport &report, std::string_view key,
+      size_t lane_index) -> engine::RecordingMaterializer::ClipCreationResult {
+    report_failure ("Adding the recorded clip", report);
+    if (project_guard.isNull ())
+      return std::nullopt;
+    const auto uuid = operations::detail::added_uuid (report, key);
+    if (!uuid.has_value ())
+      return std::nullopt;
+    return engine::RecordingMaterializer::CreatedClip{
+      structure::arrangement::ArrangerObjectUuidReference{
+                                                          structure::arrangement::ArrangerObject::Uuid{ *uuid },
+                                                          project_guard->get_registry () },
+      lane_index
+    };
+  };
+
   recording_materializer_ = utils::make_qobject_unique<
     engine::RecordingMaterializer> (
     *recording_coordinator_, *undo_stack (),
     engine::RecordingMaterializer::ArrangerObjectCreators{
       .audio_clip =
-        [creator_ptr = QPointer<actions::ArrangerObjectCreator> (
-           arranger_object_creator_.get ()),
-         get_lane_info] (
+        [dispatcher, to_clip, get_lane_info] (
           structure::tracks::TrackUuid track_id, units::sample_t start_position,
           const utils::audio::AudioBuffer &initial_frames, size_t lane_index)
         -> engine::RecordingMaterializer::ClipCreationResult {
-        if (creator_ptr.isNull ())
-          return std::nullopt;
-        auto info = get_lane_info (track_id, start_position, lane_index);
-        if (!info.has_value ())
-          return std::nullopt;
-        auto [track, actual_lane_idx, start_ticks] = *info;
-        auto *     lane = track->lanes ()->lanes ().at (actual_lane_idx).get ();
-        const auto clip_name = utils::Utf8String::from_qstring (
-          QObject::tr ("Recording %1").arg (track->name ()));
-        auto clip_ref = creator_ptr->add_audio_clip_for_recording (
-          *track, *lane, initial_frames, clip_name, start_ticks);
-        return engine::RecordingMaterializer::CreatedClip{
-          std::move (clip_ref), actual_lane_idx
-        };
-      },
-      .midi_clip =
-        [creator_ptr = QPointer<actions::ArrangerObjectCreator> (
-           arranger_object_creator_.get ()),
-         get_lane_info] (
-          structure::tracks::TrackUuid track_id, units::sample_t start_position,
-          size_t lane_index) -> engine::RecordingMaterializer::ClipCreationResult {
-        if (creator_ptr.isNull ())
-          return std::nullopt;
         auto info = get_lane_info (track_id, start_position, lane_index);
         if (!info.has_value ())
           return std::nullopt;
         auto [track, actual_lane_idx, start_ticks] = *info;
         auto * lane = track->lanes ()->lanes ().at (actual_lane_idx).get ();
-        auto   clip_ref =
-          creator_ptr->add_midi_clip_for_recording (*track, *lane, start_ticks);
-        return engine::RecordingMaterializer::CreatedClip{
-          std::move (clip_ref), actual_lane_idx
-        };
+        auto   created = to_clip (
+          dispatcher->invoke (
+            operations::clip_add_audio_operation (), lane,
+            dsp::TimelineTick{ start_ticks }, std::nullopt),
+          operations::detail::result_keys::audio_clip, actual_lane_idx);
+        if (!created.has_value ())
+          return std::nullopt;
+        // The clip is created without frames: the first block of the
+        // take is written to its source here.
+        auto &source =
+          created->clip.get_object_as<structure::arrangement::AudioClip> ()
+            ->get_children_view ()
+            .front ()
+            ->file_audio_source ();
+        source.set_name (
+          utils::Utf8String::from_qstring (
+            QObject::tr ("Recording %1").arg (track->name ())));
+        source.append_frames (initial_frames);
+        return created;
+      },
+      .midi_clip =
+        [dispatcher, to_clip, get_lane_info] (
+          structure::tracks::TrackUuid track_id, units::sample_t start_position,
+          size_t lane_index) -> engine::RecordingMaterializer::ClipCreationResult {
+        auto info = get_lane_info (track_id, start_position, lane_index);
+        if (!info.has_value ())
+          return std::nullopt;
+        auto [track, actual_lane_idx, start_ticks] = *info;
+        auto * lane = track->lanes ()->lanes ().at (actual_lane_idx).get ();
+        return to_clip (
+          dispatcher->invoke (
+            operations::clip_add_midi_operation (), lane,
+            dsp::TimelineTick{ start_ticks }, std::nullopt, std::nullopt,
+            std::nullopt),
+          operations::detail::result_keys::midi_clip, actual_lane_idx);
       },
       .chord_clip =
-        [creator_ptr = QPointer<actions::ArrangerObjectCreator> (
-           arranger_object_creator_.get ()),
+        [dispatcher, to_clip,
          project_guard = QPointer<structure::project::Project> (project ())] (
           structure::tracks::TrackUuid track_id, units::sample_t start_position)
         -> engine::RecordingMaterializer::ClipCreationResult {
-        if (creator_ptr.isNull () || project_guard.isNull ())
+        if (project_guard.isNull ())
           return std::nullopt;
         auto * track = project_guard->tracklist ()->get_track (track_id);
         if (
@@ -424,59 +475,61 @@ ProjectSession::ProjectSession (
           return std::nullopt;
         const auto start_ticks = project_guard->tempo_map ().samples_to_tick (
           units::precise_sample_t (start_position));
-        auto clip_ref = creator_ptr->add_chord_clip_for_recording (
-          *chord_track, start_ticks.asQuantity ());
-        return engine::RecordingMaterializer::CreatedClip{
-          std::move (clip_ref), 0
-        };
+        return to_clip (
+          dispatcher->invoke (
+            operations::clip_add_chord_operation (), chord_track,
+            dsp::TimelineTick{ start_ticks.asQuantity () }, std::nullopt,
+            std::nullopt),
+          operations::detail::result_keys::chord_clip, 0);
       },
       .midi_note =
-        [creator_ptr = QPointer<actions::ArrangerObjectCreator> (
-           arranger_object_creator_.get ()),
+        [dispatcher, report_failure,
          project_guard = QPointer<structure::project::Project> (project ())] (
           structure::arrangement::MidiClip &clip, units::sample_t start_position,
           units::sample_t end_position, int pitch, int velocity, int channel) {
-          if (creator_ptr.isNull () || project_guard.isNull ())
+          if (project_guard.isNull ())
             return;
-          const auto start_ticks = project_guard->tempo_map ().samples_to_tick (
+          const auto &tempo_map = project_guard->tempo_map ();
+          const auto  start_ticks = tempo_map.samples_to_tick (
             units::precise_sample_t (start_position));
-          const auto end_ticks = project_guard->tempo_map ().samples_to_tick (
-            units::precise_sample_t (end_position));
-          auto * note =
-            creator_ptr->addMidiNote (&clip, start_ticks.asDouble (), pitch);
-          if (note != nullptr)
-            {
-              note->setVelocity (velocity);
-              note->setMidiChannel (channel);
-              note->length ()->setTicks (
-                end_ticks.asDouble () - start_ticks.asDouble ());
-            }
+          const auto end_ticks =
+            tempo_map.samples_to_tick (units::precise_sample_t (end_position));
+          const auto length = (end_ticks - start_ticks).asQuantity ();
+          report_failure (
+            "Adding the recorded note",
+            dispatcher->invoke (
+              operations::note_add_operation (), &clip,
+              dsp::ContentTick{ start_ticks.asQuantity () }, pitch, length,
+              velocity, channel));
         },
       .midi_control_event =
-        [creator_ptr = QPointer<actions::ArrangerObjectCreator> (
-           arranger_object_creator_.get ()),
+        [dispatcher, report_failure,
          project_guard = QPointer<structure::project::Project> (project ())] (
           structure::arrangement::MidiClip &clip, units::sample_t position,
           structure::arrangement::MidiControlEvent::EventType type, int channel,
           int controller, int value) {
-          if (creator_ptr.isNull () || project_guard.isNull ())
+          if (project_guard.isNull ())
             return;
           const auto ticks = project_guard->tempo_map ().samples_to_tick (
             units::precise_sample_t (position));
-          creator_ptr->add_midi_control_event (
-            clip, ticks.asQuantity (), type, channel, controller, value);
+          report_failure (
+            "Adding the recorded MIDI event",
+            dispatcher->invoke (
+              operations::midi_add_control_event_operation (), &clip,
+              dsp::ContentTick{ ticks.asQuantity () }, type, channel,
+              controller, value));
         },
       .chord_object =
-        [creator_ptr = QPointer<actions::ArrangerObjectCreator> (
-           arranger_object_creator_.get ()),
+        [creator =
+           QPointer<ArrangerObjectCreator> (arranger_object_creator_.get ()),
          project_guard = QPointer<structure::project::Project> (project ()),
          pad_bank_ptr = QPointer<structure::project::ChordPadBank> (
            ui_state ()->chordPadBank ())] (
           structure::arrangement::ChordClip &clip,
           units::sample_t start_position, int note_number) {
           if (
-            creator_ptr.isNull () || project_guard.isNull ()
-            || pad_bank_ptr.isNull ())
+            project_guard.isNull () || pad_bank_ptr.isNull ()
+            || creator.isNull ())
             return;
           auto * descriptor = pad_bank_ptr->chord_for_note (
             static_cast<midi_byte_t> (note_number));
@@ -484,7 +537,7 @@ ProjectSession::ProjectSession (
             return;
           const auto ticks = project_guard->tempo_map ().samples_to_tick (
             units::precise_sample_t (start_position));
-          creator_ptr->addChordObjectFromDescriptor (
+          creator->addChordObjectFromDescriptor (
             &clip, ticks.asDouble (), descriptor);
         },
     },
@@ -524,7 +577,7 @@ ProjectSession::editorFunctions () const
   return editor_functions_.get ();
 }
 
-zrythm::actions::ArrangerObjectCreator *
+ArrangerObjectCreator *
 ProjectSession::arrangerObjectCreator () const
 {
   return arranger_object_creator_.get ();

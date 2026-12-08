@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cassert>
+#include <concepts>
 #include <cstddef>
 #include <functional>
 #include <optional>
@@ -14,6 +15,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include "operations/operation.h"
 #include "operations/operation_context.h"
@@ -46,8 +48,67 @@ using callable_args_t = typename member_function_traits<
 
 } // namespace zrythm::operations::detail
 
+namespace zrythm::operations::detail
+{
+
+/** The type an optional parameter holds; void for every other type. */
+template <typename T> struct optional_value_type
+{
+  using type = void;
+};
+
+template <typename T> struct optional_value_type<std::optional<T>>
+{
+  using type = T;
+};
+
+/** Whether @p T is the value type of an optional parameter. */
+template <typename T>
+inline constexpr bool is_optional_v =
+  !std::same_as<typename optional_value_type<T>::type, void>;
+
+/**
+ * Whether @p Value is a pointer to @p Object or to a class derived
+ * from it.
+ */
+template <typename Value, typename Object>
+concept PointerTo =
+  std::is_pointer_v<Value>
+  && std::is_base_of_v<Object, std::remove_pointer_t<Value>>;
+
+/**
+ * Whether @p Value is a pointer to one of the alternatives of the
+ * variant @p Variant or to a class derived from it.
+ */
+template <typename Value, typename Variant>
+inline constexpr bool is_variant_alternative_v = false;
+
+template <typename Value, typename... Alternatives>
+inline constexpr bool
+  is_variant_alternative_v<Value, std::variant<Alternatives...>> =
+    ((std::is_pointer_v<Alternatives>
+      && PointerTo<Value, std::remove_pointer_t<Alternatives>>)
+     || ...);
+
+} // namespace zrythm::operations::detail
+
 namespace zrythm::operations
 {
+
+/**
+ * Whether @p Value can be passed for a parameter whose value type is
+ * @p ValueType: the value type itself, a pointer to a class derived
+ * from the pointee of a pointer value type, for an optional parameter
+ * an absent value or the contained type, and for a variant of pointer
+ * types a pointer to one of them or to a class derived from it.
+ */
+template <typename Value, typename ValueType>
+concept ParamValue =
+  std::same_as<Value, ValueType>
+  || (std::is_pointer_v<ValueType> && detail::PointerTo<Value, std::remove_pointer_t<ValueType>>)
+  || (std::same_as<Value, std::nullopt_t> && detail::is_optional_v<ValueType>)
+  || std::same_as<Value, typename detail::optional_value_type<ValueType>::type>
+  || detail::is_variant_alternative_v<Value, ValueType>;
 
 /**
  * An operation declaration: a typed handler plus its metadata.
@@ -137,9 +198,10 @@ public:
   /**
    * Validates the given values and runs the handler, without JSON.
    *
-   * Each argument must be the corresponding parameter type's ValueType,
-   * in declaration order; anything else is a compile error. A value a
-   * parameter type rejects is refused before the handler runs.
+   * Each argument must be a value its parameter type accepts (see
+   * ParamValue), in declaration order; anything else is a compile
+   * error. A value a parameter type rejects is refused before the
+   * handler runs.
    */
   template <typename... Values>
   OperationReport
@@ -299,13 +361,13 @@ private:
     Values... values) const
   {
     static_assert (
-      (std::is_same_v<Values, typename param_at<I>::ValueType> && ...),
-      "each argument must be its parameter's ValueType, in declaration "
+      (ParamValue<Values, typename param_at<I>::ValueType> && ...),
+      "each argument must be its parameter's value type, in declaration "
       "order");
     std::optional<Refusal> failure;
-    [[maybe_unused]] auto  parsed = std::tuple{
-      from_value_one<param_at<I>> (std::move (values), specs_[I], failure)...
-    };
+    [[maybe_unused]] auto  parsed = std::tuple{ from_value_one<param_at<I>> (
+      typename param_at<I>::ValueType{ std::move (values) }, specs_[I],
+      failure)... };
     if (failure.has_value ())
       {
         return ctx.refused (failure->kind, std::move (failure->reason));

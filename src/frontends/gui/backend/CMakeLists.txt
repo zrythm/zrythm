@@ -4,6 +4,7 @@
 target_sources(zrythm_frontends_gui_lib
   PRIVATE
     action_controller.cpp
+    arranger_object_creator.cpp
     chord_preset_manager.cpp
     cursor_manager.cpp
     curve_preset.cpp
@@ -44,6 +45,7 @@ target_sources(zrythm_frontends_gui_lib
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES
       action_controller.h
+      arranger_object_creator.h
       chord_preset_manager.h
       cursor_manager.h
       curve_preset.h

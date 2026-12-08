@@ -376,6 +376,21 @@ public:
   }
 
   /**
+   * @brief Creates and registers a new AudioClip whose source holds
+   * no frames.
+   *
+   * Frames can be appended to the source of the clip.
+   */
+  auto create_empty_audio_clip (units::precise_tick_t startTicks)
+  {
+    auto source = utils::create_object<dsp::FileAudioSource> (
+      dependencies_.registry_, utils::audio::BitDepth::BIT_DEPTH_32,
+      sample_rate_provider_ (), bpm_provider_ (), u8"");
+    attach_store_and_flush (source);
+    return create_audio_clip_with_clip (std::move (source), startTicks);
+  }
+
+  /**
    * @brief Creates and registers a new AudioClip and then creates and returns
    * an AudioClip from it.
    *

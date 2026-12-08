@@ -157,6 +157,180 @@ interface ZrythmTrackListArgs {
   cursor?: string;
 }
 
+/** The arguments of `track.get`. */
+interface ZrythmTrackGetArgs {
+  /** UUID of the track */
+  track: string;
+}
+
+/** The arguments of `marker.add`. */
+interface ZrythmMarkerAddArgs {
+  /** UUID of the marker track */
+  track: string;
+  /** Name of the marker (1 to 128 bytes) */
+  name: string;
+  /** Position on the timeline in ticks; 960 ticks per quarter note */
+  ticks: number;
+}
+
+/** The arguments of `tempo.add`. */
+interface ZrythmTempoAddArgs {
+  /** Position on the timeline in ticks; 960 ticks per quarter note */
+  ticks: number;
+  /** Tempo of the event in beats per minute (1 to 1000) */
+  bpm: number;
+  /** Curve from this event to the next one */
+  curve_type: "Constant" | "Linear";
+}
+
+/** The arguments of `tempo.add_time_signature`. */
+interface ZrythmTempoAddTimeSignatureArgs {
+  /** Position on the timeline in ticks; 960 ticks per quarter note */
+  ticks: number;
+  /** Number of beats per bar (1 to 255) */
+  numerator: number;
+  /** Note value of one beat: a power of two from 1 to 128 */
+  denominator: number;
+}
+
+/** The arguments of `clip.add_midi`. */
+interface ZrythmClipAddMidiArgs {
+  /** UUID of the track, the lane or the clip slot that receives the clip */
+  owner: string;
+  /** Start of the clip on the timeline in ticks; 960 ticks per quarter note. 0 when absent; a clip slot takes none */
+  ticks?: number;
+  /** Length of the clip in ticks; 960 ticks per quarter note. When absent, the clip ends at its last note when notes are given, and otherwise gets the length of the last object created on the timeline (an application setting) */
+  length_ticks?: number;
+  /** Notes of the clip, each with its start and its length in ticks from the start of the clip */
+  notes?: { length_ticks: number; midi_channel: number; pitch: number; start_ticks: number; velocity: number }[];
+  /** Name of the clip (0 to 1024 bytes); the track names the clip when it is absent or empty */
+  name?: string;
+}
+
+/** The arguments of `clip.add_audio`. */
+interface ZrythmClipAddAudioArgs {
+  /** UUID of the track, the lane or the clip slot that receives the clip */
+  owner: string;
+  /** Start of the clip on the timeline in ticks; 960 ticks per quarter note. 0 when absent; a clip slot takes none */
+  ticks?: number;
+  /** Path of the audio file the clip plays; the clip has no audio when absent */
+  path?: string;
+}
+
+/** The arguments of `clip.add_chord`. */
+interface ZrythmClipAddChordArgs {
+  /** UUID of the chord track */
+  track: string;
+  /** Position of the clip on the timeline in ticks; 960 ticks per quarter note */
+  ticks: number;
+  /** Length of the clip in ticks; 960 ticks per quarter note. The length of the last object created on the timeline (an application setting) when absent */
+  length_ticks?: number;
+  /** Chord objects of the clip, each with its position in ticks from the start of the clip */
+  chords?: ({ bass_note?: "C" | "CSharp" | "D" | "DSharp" | "E" | "F" | "FSharp" | "G" | "GSharp" | "A" | "ASharp" | "B"; chord_accent: "None" | "Seventh" | "MajorSeventh" | "FlatNinth" | "Ninth" | "SharpNinth" | "Eleventh" | "FlatFifthSharpEleventh" | "SharpFifthFlatThirteenth" | "SixthThirteenth"; chord_type: "None" | "Major" | "Minor" | "Diminished" | "SuspendedFourth" | "SuspendedSecond" | "Augmented" | "Custom"; inversion: number; root_note: "C" | "CSharp" | "D" | "DSharp" | "E" | "F" | "FSharp" | "G" | "GSharp" | "A" | "ASharp" | "B"; ticks: number })[];
+}
+
+/** The arguments of `clip.add_automation`. */
+interface ZrythmClipAddAutomationArgs {
+  /** UUID of the track that owns the automation track */
+  track: string;
+  /** UUID of the automation track */
+  automation_track: string;
+  /** Position of the clip on the timeline in ticks; 960 ticks per quarter note */
+  ticks: number;
+  /** Length of the clip in ticks; 960 ticks per quarter note. The length of the last object created on the timeline (an application setting) when absent */
+  length_ticks?: number;
+  /** Automation points of the clip, each with its position in ticks from the start of the clip and its value */
+  points?: { ticks: number; value: number }[];
+}
+
+/** The arguments of `scale.add`. */
+interface ZrythmScaleAddArgs {
+  /** UUID of the chord track */
+  track: string;
+  /** Position of the scale object on the timeline in ticks; 960 ticks per quarter note */
+  ticks: number;
+  /** Root note of the scale */
+  root_note: "C" | "CSharp" | "D" | "DSharp" | "E" | "F" | "FSharp" | "G" | "GSharp" | "A" | "ASharp" | "B";
+  /** Type of the scale */
+  scale_type: "Chromatic" | "Major" | "Minor" | "Ionian" | "Dorian" | "Phrygian" | "Lydian" | "Mixolydian" | "Aeolian" | "Locrian" | "MelodicMinor" | "HarmonicMinor" | "WholeTone" | "MajorPentatonic" | "MinorPentatonic" | "OctatonicHalfWhole" | "OctatonicWholeHalf" | "Acoustic" | "HarmonicMajor" | "PhrygianDominant" | "MajorLocrian" | "Algerian" | "Augmented" | "DoubleHarmonic" | "Chinese" | "Diminished" | "DominantDiminished" | "Egyptian" | "EightToneSpanish" | "Enigmatic" | "Geez" | "Hindu" | "Hirajoshi" | "HungarianGypsy" | "Insen" | "NeapolitanMajor" | "NeapolitanMinor" | "Oriental" | "RomanianMinor" | "Altered" | "Maqam" | "Yo" | "BebopLocrian" | "BebopDominant" | "BebopMajor" | "SuperLocrian" | "EnigmaticMinor" | "Composite" | "Bhairav" | "HungarianMinor" | "Persian" | "Iwato" | "Kumoi" | "Pelog" | "Prometheus" | "PrometheusNeapolitan" | "PrometheusLiszt" | "Balinese" | "Ragatodi" | "Japanese1" | "Japanese2" | "Blues" | "Flamenco" | "Gypsy" | "HalfDiminished" | "In" | "Istrian" | "LydianAugmented" | "Tritone" | "UkranianDorian";
+}
+
+/** The arguments of `note.add`. */
+interface ZrythmNoteAddArgs {
+  /** UUID of the MIDI clip */
+  clip: string;
+  /** Start of the note, in ticks from the start of the clip; 960 ticks per quarter note */
+  ticks: number;
+  /** Pitch of the note (0 to 127) */
+  pitch: number;
+  /** Length of the note in ticks; 960 ticks per quarter note. The length of the last object created in the editor (an application setting) when absent */
+  length_ticks?: number;
+  /** Velocity of the note (0 to 127) */
+  velocity?: number;
+  /** MIDI channel of the note (0 to 15) */
+  midi_channel?: number;
+}
+
+/** The arguments of `automation.add_point`. */
+interface ZrythmAutomationAddPointArgs {
+  /** UUID of the automation clip */
+  clip: string;
+  /** Position of the point, in ticks from the start of the clip; 960 ticks per quarter note */
+  ticks: number;
+  /** Value of the point, from 0 to 1 */
+  value: number;
+}
+
+/** The arguments of `chord.add`. */
+interface ZrythmChordAddArgs {
+  /** UUID of the chord clip */
+  clip: string;
+  /** Position of the chord, in ticks from the start of the clip; 960 ticks per quarter note */
+  ticks: number;
+  /** Root note of the chord */
+  root_note: "C" | "CSharp" | "D" | "DSharp" | "E" | "F" | "FSharp" | "G" | "GSharp" | "A" | "ASharp" | "B";
+  /** Type of the chord */
+  chord_type: "None" | "Major" | "Minor" | "Diminished" | "SuspendedFourth" | "SuspendedSecond" | "Augmented" | "Custom";
+  /** Accent of the chord */
+  chord_accent: "None" | "Seventh" | "MajorSeventh" | "FlatNinth" | "Ninth" | "SharpNinth" | "Eleventh" | "FlatFifthSharpEleventh" | "SharpFifthFlatThirteenth" | "SixthThirteenth";
+  /** Bass note of the chord; the chord has none when absent */
+  bass_note?: "C" | "CSharp" | "D" | "DSharp" | "E" | "F" | "FSharp" | "G" | "GSharp" | "A" | "ASharp" | "B";
+  /** Inversion of the chord (0 to 16) */
+  inversion: number;
+}
+
+/** The arguments of `chord.set_descriptor`. */
+interface ZrythmChordSetDescriptorArgs {
+  /** UUIDs of the chord objects (1 to 100000) */
+  chord_objects: string[];
+  /** Root note of the chord */
+  root_note: "C" | "CSharp" | "D" | "DSharp" | "E" | "F" | "FSharp" | "G" | "GSharp" | "A" | "ASharp" | "B";
+  /** Type of the chord */
+  chord_type: "None" | "Major" | "Minor" | "Diminished" | "SuspendedFourth" | "SuspendedSecond" | "Augmented" | "Custom";
+  /** Accent of the chord */
+  chord_accent: "None" | "Seventh" | "MajorSeventh" | "FlatNinth" | "Ninth" | "SharpNinth" | "Eleventh" | "FlatFifthSharpEleventh" | "SharpFifthFlatThirteenth" | "SixthThirteenth";
+  /** Bass note of the chord; the chord has none when absent */
+  bass_note?: "C" | "CSharp" | "D" | "DSharp" | "E" | "F" | "FSharp" | "G" | "GSharp" | "A" | "ASharp" | "B";
+  /** Inversion of the chord (0 to 16) */
+  inversion: number;
+}
+
+/** The arguments of `midi.add_control_event`. */
+interface ZrythmMidiAddControlEventArgs {
+  /** UUID of the MIDI clip */
+  clip: string;
+  /** Position of the event, in ticks from the start of the clip; 960 ticks per quarter note */
+  ticks: number;
+  /** Type of the event */
+  event_type: "ControlChange" | "PitchBend" | "ChannelPressure" | "PolyKeyPressure" | "ProgramChange";
+  /** MIDI channel of the event (0 to 15) */
+  channel: number;
+  /** Controller number of the event (0 to 127) */
+  controller: number;
+  /** Value of the event (0 to 127; 0 to 16383 for a pitch bend) */
+  value: number;
+}
+
 /** The arguments of `transport.set_playhead_position`. */
 interface ZrythmTransportSetPlayheadPositionArgs {
   /** Target position in ticks; 960 ticks per quarter note */
@@ -280,6 +454,29 @@ declare const zrythm: {
     quit (): ZrythmOperationReport;
   };
 
+  automation: {
+    /** Add an automation point to an automation clip. Kind: edit. */
+    add_point (args: ZrythmAutomationAddPointArgs, expectedRevision: number): ZrythmOperationReport;
+  };
+
+  chord: {
+    /** Add a chord object to a chord clip. Kind: edit. */
+    add (args: ZrythmChordAddArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Set the chord of one or more chord objects. Kind: edit. */
+    set_descriptor (args: ZrythmChordSetDescriptorArgs, expectedRevision: number): ZrythmOperationReport;
+  };
+
+  clip: {
+    /** Add a MIDI clip to a track, a lane or a clip slot. Kind: edit. */
+    add_midi (args: ZrythmClipAddMidiArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Add an audio clip to a track, a lane or a clip slot. Kind: edit. */
+    add_audio (args: ZrythmClipAddAudioArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Add a chord clip to the chord track. Kind: edit. */
+    add_chord (args: ZrythmClipAddChordArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Add an automation clip to an automation track. Kind: edit. */
+    add_automation (args: ZrythmClipAddAutomationArgs, expectedRevision: number): ZrythmOperationReport;
+  };
+
   history: {
     /** Undo the last edit. Kind: control. */
     undo (expectedRevision: number): ZrythmOperationReport;
@@ -292,6 +489,21 @@ declare const zrythm: {
     get (args: ZrythmJobGetArgs): ZrythmOperationReport;
     /** List the jobs of the session. Kind: query. */
     list (args?: ZrythmJobListArgs): ZrythmOperationReport;
+  };
+
+  marker: {
+    /** Add a custom marker to a marker track. Kind: edit. */
+    add (args: ZrythmMarkerAddArgs, expectedRevision: number): ZrythmOperationReport;
+  };
+
+  midi: {
+    /** Add a MIDI control event to a MIDI clip. Kind: edit. */
+    add_control_event (args: ZrythmMidiAddControlEventArgs, expectedRevision: number): ZrythmOperationReport;
+  };
+
+  note: {
+    /** Add a MIDI note to a MIDI clip. Kind: edit. */
+    add (args: ZrythmNoteAddArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   parameter: {
@@ -321,9 +533,21 @@ declare const zrythm: {
     load (args: ZrythmProjectLoadArgs): ZrythmOperationReport;
   };
 
+  scale: {
+    /** Add a scale to the chord track. Kind: edit. */
+    add (args: ZrythmScaleAddArgs, expectedRevision: number): ZrythmOperationReport;
+  };
+
   selection: {
     /** Return the objects the user selected in a view. Kind: query. */
     get (args: ZrythmSelectionGetArgs): ZrythmOperationReport;
+  };
+
+  tempo: {
+    /** Add a tempo event to the tempo map. Kind: edit. */
+    add (args: ZrythmTempoAddArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Add a time signature event to the tempo map. Kind: edit. */
+    add_time_signature (args: ZrythmTempoAddTimeSignatureArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   track: {
@@ -357,6 +581,8 @@ declare const zrythm: {
     add (args: ZrythmTrackAddArgs, expectedRevision: number): ZrythmOperationReport;
     /** List the project's tracks. Kind: query. */
     list (args?: ZrythmTrackListArgs): ZrythmOperationReport;
+    /** Describe a track: its lanes, its clip slots and its automation tracks. Kind: query. */
+    get (args: ZrythmTrackGetArgs): ZrythmOperationReport;
   };
 
   transport: {

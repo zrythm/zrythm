@@ -15,6 +15,7 @@
 #include "utils/registry_utils.h"
 #include "utils/utf8_string.h"
 
+#include "helpers/arranger_object_parts.h"
 #include "helpers/sidechain_test_plugin.h"
 
 #include "operations/builtin_operations.h"
@@ -96,10 +97,14 @@ protected:
     track_collection_->add_track (track_ref);
 
     operations::register_builtin_operations (registry_);
+    arranger_parts_ = std::make_unique<test_helpers::ArrangerObjectParts> (
+      tempo_map_wrapper_, object_registry_, *track_collection_);
     environment_ = std::make_unique<operations::OperationEnvironment> (
       composite_registry_, object_registry_, *undo_stack_, *track_collection_,
       *track_factory_, *track_routing_, *channel_send_routing_,
-      singleton_tracks_, *port_connections_manager_);
+      singleton_tracks_, *port_connections_manager_,
+      arranger_parts_->arranger_object_factory (),
+      arranger_parts_->tempo_object_manager (), arranger_parts_->scenes ());
     dispatcher_ = std::make_unique<operations::OperationDispatcher> (
       registry_, *environment_);
 
@@ -125,13 +130,14 @@ protected:
   std::unique_ptr<structure::tracks::TrackRouting>       track_routing_;
   std::unique_ptr<structure::tracks::ChannelSendRouting> channel_send_routing_;
   std::unique_ptr<structure::project::PortConnectionsManager>
-                                                    port_connections_manager_;
-  std::unique_ptr<undo::UndoStack>                  undo_stack_;
-  operations::OperationRegistry                     registry_;
-  std::unique_ptr<operations::OperationEnvironment> environment_;
-  std::unique_ptr<operations::OperationDispatcher>  dispatcher_;
-  std::unique_ptr<TrackOperator>                    track_operator_;
-  structure::tracks::Track *                        track_{};
+                                                     port_connections_manager_;
+  std::unique_ptr<undo::UndoStack>                   undo_stack_;
+  operations::OperationRegistry                      registry_;
+  std::unique_ptr<test_helpers::ArrangerObjectParts> arranger_parts_;
+  std::unique_ptr<operations::OperationEnvironment>  environment_;
+  std::unique_ptr<operations::OperationDispatcher>   dispatcher_;
+  std::unique_ptr<TrackOperator>                     track_operator_;
+  structure::tracks::Track *                         track_{};
 };
 
 // Test rename through the registry, with undo and redo

@@ -194,7 +194,9 @@ TEST (TypeScriptDefinitionsTest, DeclaresAnEditWithOptionalArguments)
 }
 
 // Each schema type has its TypeScript type, a list of types and an
-// enumeration become unions, and an array takes the type of its items
+// enumeration become unions, an array takes the type of its items, an
+// object takes an inline type of its properties and anyOf a union of the
+// distinct types of its branches
 TEST (TypeScriptDefinitionsTest, TypesTheValuesOfEachSchema)
 {
   const auto text = make_typescript_definitions (dump_of (
@@ -220,8 +222,32 @@ TEST (TypeScriptDefinitionsTest, TypesTheValuesOfEachSchema)
                             described_parameter ("anything", false, nlohmann::json::object ()),
                             described_parameter (
                 "timebase", true,
-                            { { "type", "string" },
-                  { "enum", { "Musical", "Absolute" } } }) }
+                            { { "type", "string" }, { "enum", { "Musical", "Absolute" } } }),
+                            described_parameter (
+                "notes", true,
+                            { { "type", "array" },
+                  { "items",
+                    { { "type", "object" },
+                      { "properties",
+                        { { "pitch", { { "type", "integer" } } },
+                          { "velocity", { { "type", "integer" } } } } },
+                      { "required", { "pitch" } } } } }),
+                            described_parameter (
+                "owner", true,
+                            { { "anyOf",
+                    nlohmann::json::array (
+                      {
+                        nlohmann::json{ { "type", "string" }, { "format", "uuid" } },
+                        nlohmann::json{ { "type", "string" }, { "format", "uuid" } },
+                      }) } }),
+                            described_parameter (
+                "target", false,
+                            { { "anyOf",
+                    nlohmann::json::array (
+                      {
+                        nlohmann::json{ { "type", "string" } },
+                        nlohmann::json{ { "type", "integer" } },
+                      }) } }) }
              ))
   })));
   expect_holds (text, R"ts(interface ZrythmDemoValuesArgs {
@@ -235,6 +261,9 @@ TEST (TypeScriptDefinitionsTest, TypesTheValuesOfEachSchema)
   selection?: null;
   anything?: unknown;
   timebase: "Musical" | "Absolute";
+  notes: { pitch: number; velocity?: number }[];
+  owner: string;
+  target?: string | number;
 }
 )ts");
 }

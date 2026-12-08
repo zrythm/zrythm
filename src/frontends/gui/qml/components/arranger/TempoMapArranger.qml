@@ -51,9 +51,9 @@ Arranger {
     if (coordinates.y > laneHeight) {
       const musicalPosition = root.tempoMap.getMusicalPosition(tickPosition);
       const adjustedTickPosition = root.tempoMap.getTickFromMusicalPosition(musicalPosition.bar, 1, 1, 0);
-      return objectCreator.addTimeSignatureObject(tempoObjectManager, 4, 4, adjustedTickPosition);
+      return objectCreator.addTimeSignatureObject(4, 4, adjustedTickPosition);
     }
-    return objectCreator.addTempoObject(tempoObjectManager, 140, TempoEventWrapper.Linear, tickPosition);
+    return objectCreator.addTempoObject(140, TempoEventWrapper.Linear, tickPosition);
   }
 
   function getTempoObjectY(obj: ArrangerObject): real {

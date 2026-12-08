@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 add_executable(zrythm_actions_unit_tests
-  arranger_object_creator_test.cpp
   arranger_object_selection_operator_test.h
   arranger_object_selection_operator_test.cpp
   chord_pad_bank_operator_test.cpp
@@ -29,6 +28,7 @@ target_link_libraries(zrythm_actions_unit_tests PRIVATE
   GTest::gmock_main
   zrythm_actions_lib
   zrythm_test_helpers_lib
+  zrythm_arranger_test_helpers_lib
   zrythm_plugin_test_helpers_lib
   zrythm_test_warning_suppressions_link_last
 )

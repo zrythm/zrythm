@@ -6,6 +6,7 @@ qt_add_library(zrythm_operations_lib STATIC)
 target_sources(zrythm_operations_lib
   PRIVATE
     app_operations.cpp
+    arranger_object_operations.cpp
     builtin_operations.cpp
     history_operations.cpp
     job.cpp
@@ -25,6 +26,7 @@ target_sources(zrythm_operations_lib
     BASE_DIRS ".."
     FILES
       app_operations.h
+      arranger_object_operations.h
       builtin_operations.h
       history_operations.h
       job.h
@@ -57,9 +59,11 @@ target_precompile_headers(zrythm_operations_lib REUSE_FROM zrythm_undo_lib)
 target_link_libraries(zrythm_operations_lib
   PUBLIC
     ${zrythm_link_libs}
+    zrythm_arrangement_lib
     zrythm_commands_lib
     zrythm_dsp_lib
     zrythm_structure_project_lib
+    zrythm_structure_scenes_lib
     zrythm_structure_tracks_lib
     zrythm_undo_lib
     zrythm::include_dirs

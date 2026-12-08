@@ -4,23 +4,33 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstdint>
 #include <expected>
+#include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "utils/format_qt.h"
 
+#include "dsp/chord_descriptor.h"
+#include "dsp/midi_file.h"
 #include "dsp/parameter.h"
 #include "dsp/port.h"
 #include "dsp/tick_types.h"
+#include "structure/arrangement/arranger_object_all.h"
+#include "structure/scenes/clip_slot.h"
+#include "structure/tracks/automation_track.h"
 #include "structure/tracks/channel_send.h"
 #include "structure/tracks/track.h"
+#include "structure/tracks/track_lane.h"
 #include "utils/color.h"
 #include "utils/enum_utils.h"
 #include "utils/iobject_registry.h"
@@ -34,6 +44,7 @@
 #include "operations/operation.h"
 #include "operations/operation_environment.h"
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <nlohmann/json.hpp>
 #include <type_safe/strong_typedef.hpp>
 
@@ -140,6 +151,54 @@ resolve_registry_object (
           fmt::format ("no {} with UUID {}", type_label, uuid_string) });
     }
   return object;
+}
+
+/**
+ * Parses @p value as an integer between @p min and @p max, both
+ * inclusive.
+ *
+ * @p what names the value in the reason of a refusal. A value that is
+ * not an integer is refused with InvalidParameter, one outside the
+ * bounds with OutOfRange.
+ */
+[[nodiscard]] inline std::expected<int, Refusal>
+parse_bounded_integer (
+  const nlohmann::json &value,
+  std::string_view      what,
+  std::int64_t          min,
+  std::int64_t          max)
+{
+  if (!value.is_number_integer () && !value.is_number_unsigned ())
+    {
+      return std::unexpected (
+        Refusal{
+          utils::RefusalKind::InvalidParameter,
+          fmt::format ("expected {} between {} and {}", what, min, max) });
+    }
+  const auto out_of_range = [&] {
+    return std::unexpected (
+      Refusal{
+        utils::RefusalKind::OutOfRange,
+        fmt::format ("{} must be between {} and {}", what, min, max) });
+  };
+  // The range check runs on the 64-bit value; the narrowing to int
+  // comes after it
+  if (value.is_number_unsigned ())
+    {
+      // a number above INT64_MAX would wrap in the conversion to int64
+      const auto number = value.get<std::uint64_t> ();
+      if (max < 0 || number > static_cast<std::uint64_t> (max))
+        {
+          return out_of_range ();
+        }
+      return static_cast<int> (number);
+    }
+  const auto number = value.get<std::int64_t> ();
+  if (number < min || number > max)
+    {
+      return out_of_range ();
+    }
+  return static_cast<int> (number);
 }
 
 /**
@@ -458,25 +517,13 @@ public:
       {
         return LimitParam{ default_value };
       }
-    if (!value.is_number_integer () && !value.is_number_unsigned ())
+    const auto number =
+      parse_bounded_integer (value, "the limit", minimum, maximum);
+    if (!number.has_value ())
       {
-        return std::unexpected (
-          Refusal{
-            utils::RefusalKind::InvalidParameter,
-            fmt::format (
-              "expected an integer between {} and {}", minimum, maximum) });
+        return std::unexpected (number.error ());
       }
-    const auto number = value.get<std::int64_t> ();
-    // Check before narrowing: values outside int's range would otherwise
-    // wrap into it
-    if (number < minimum || number > maximum)
-      {
-        return std::unexpected (
-          Refusal{
-            utils::RefusalKind::OutOfRange,
-            fmt::format ("must be between {} and {}", minimum, maximum) });
-      }
-    return from_value (static_cast<int> (number));
+    return from_value (*number);
   }
 
   /** Validates a value directly, with the same range as parse(). */
@@ -487,7 +534,8 @@ public:
         return std::unexpected (
           Refusal{
             utils::RefusalKind::OutOfRange,
-            fmt::format ("must be between {} and {}", minimum, maximum) });
+            fmt::format (
+              "the limit must be between {} and {}", minimum, maximum) });
       }
     return LimitParam{ value };
   }
@@ -604,6 +652,12 @@ private:
 };
 
 /**
+ * The largest position, on the timeline or inside a clip, that a
+ * parameter takes, in ticks.
+ */
+inline constexpr double kMaxTicks = 1e12;
+
+/**
  * A required number of ticks in one tick space, between Min and Max;
  * a quarter note is 960 ticks.
  *
@@ -667,6 +721,71 @@ public:
 private:
   explicit TickParam (Tick value) : value_ (value) { }
   Tick value_;
+};
+
+/**
+ * A required number of ticks that an arranger object lasts: from the
+ * smallest length of an arranger object to the largest position a
+ * parameter takes. A quarter note is 960 ticks.
+ */
+class TickLengthParam
+{
+public:
+  using ValueType = units::precise_tick_t;
+
+  /** Smallest and largest length, in ticks. */
+  static constexpr double kMin = structure::arrangement::kMinArrangerObjectTicks;
+  static constexpr double kMax = kMaxTicks;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    return {
+      { "type",    "number" },
+      { "minimum", kMin     },
+      { "maximum", kMax     },
+    };
+  }
+
+  static std::expected<TickLengthParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    if (!value.is_number ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter, "expected a number of ticks" });
+      }
+    return from_value (units::ticks (value.get<double> ()));
+  }
+
+  /** Validates a value directly, with the same bounds as parse(). */
+  static std::expected<TickLengthParam, Refusal>
+  from_value (units::precise_tick_t value)
+  {
+    // a NaN fails both comparisons
+    if (!(value >= units::ticks (kMin) && value <= units::ticks (kMax)))
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::OutOfRange,
+            fmt::format ("must be between {} and {} ticks", kMin, kMax) });
+      }
+    return TickLengthParam{ value };
+  }
+
+  units::precise_tick_t value () const { return value_; }
+
+private:
+  explicit TickLengthParam (units::precise_tick_t value) : value_ (value) { }
+  units::precise_tick_t value_;
 };
 
 /**
@@ -1223,5 +1342,1065 @@ private:
   }
   std::vector<ObjectRef> items_;
 };
+
+/** Longest path an operation accepts, in bytes. */
+inline constexpr std::size_t kMaxPathBytes = 4096;
+
+/**
+ * A required integer parameter with inclusive bounds.
+ */
+template <std::int64_t Min, std::int64_t Max> class BoundedIntParam
+{
+public:
+  using ValueType = int;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    return {
+      { "type",    "integer" },
+      { "minimum", Min       },
+      { "maximum", Max       },
+    };
+  }
+
+  static std::expected<BoundedIntParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    const auto number = parse_bounded_integer (value, "an integer", Min, Max);
+    if (!number.has_value ())
+      {
+        return std::unexpected (number.error ());
+      }
+    return from_value (*number);
+  }
+
+  /** Validates a value directly, with the same bounds as parse(). */
+  static std::expected<BoundedIntParam, Refusal> from_value (int value)
+  {
+    if (value < Min || value > Max)
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::OutOfRange,
+            fmt::format ("must be between {} and {}", Min, Max) });
+      }
+    return BoundedIntParam{ value };
+  }
+
+  int value () const { return value_; }
+
+private:
+  explicit BoundedIntParam (int value) : value_ (value) { }
+  int value_;
+};
+
+namespace detail
+{
+
+/**
+ * The value of @p inner in the value type of its parameter type: the
+ * value itself, or, for an array parameter, its values in their
+ * container.
+ */
+template <ParamType Inner>
+typename Inner::ValueType
+value_of (const Inner &inner)
+{
+  using Value = typename Inner::ValueType;
+  if constexpr (std::constructible_from<Value, decltype (inner.value ())>)
+    {
+      return Value (inner.value ());
+    }
+  else
+    {
+      return inner.value () | std::ranges::to<Value> ();
+    }
+}
+
+} // namespace detail
+
+/**
+ * An optional parameter: the caller may leave out the value of @p Inner.
+ *
+ * The schema is that of @p Inner. A value a caller gives is validated
+ * by @p Inner; an absent value is an empty optional.
+ */
+template <ParamType Inner> class OptionalParam
+{
+public:
+  using ValueType = std::optional<typename Inner::ValueType>;
+
+  static constexpr bool is_required () { return false; }
+
+  static nlohmann::json describe () { return Inner::describe (); }
+
+  static std::expected<OptionalParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &env)
+  {
+    if (value.is_null ())
+      {
+        return OptionalParam{ std::nullopt };
+      }
+    auto inner = Inner::parse (value, env);
+    if (!inner.has_value ())
+      {
+        return std::unexpected (inner.error ());
+      }
+    return OptionalParam{ detail::value_of (*inner) };
+  }
+
+  /**
+   * Validates the given values directly. An empty optional is an
+   * absent value.
+   */
+  static std::expected<OptionalParam, Refusal> from_value (ValueType value)
+  {
+    if (!value.has_value ())
+      {
+        return OptionalParam{ std::nullopt };
+      }
+    auto inner = Inner::from_value (std::move (*value));
+    if (!inner.has_value ())
+      {
+        return std::unexpected (inner.error ());
+      }
+    return OptionalParam{ detail::value_of (*inner) };
+  }
+
+  /** The value, or an empty optional when the caller gave none. */
+  const ValueType &value () const { return value_; }
+
+private:
+  explicit OptionalParam (ValueType value) : value_ (std::move (value)) { }
+  ValueType value_;
+};
+
+/**
+ * A required parameter holding between @p Min and @p Max values, each
+ * one a value of @p Element.
+ *
+ * The reason of an element's refusal starts with the index of the
+ * element.
+ */
+template <ParamType Element, std::size_t Min, std::size_t Max> class ArrayParam
+{
+public:
+  using ValueType = std::vector<typename Element::ValueType>;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    return {
+      { "type",     "array"              },
+      { "items",    Element::describe () },
+      { "minItems", Min                  },
+      { "maxItems", Max                  },
+    };
+  }
+
+  static std::expected<ArrayParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &env)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    if (!value.is_array ())
+      {
+        return std::unexpected (
+          Refusal{ utils::RefusalKind::InvalidParameter, "expected an array" });
+      }
+    ValueType items;
+    for (const auto &element : value)
+      {
+        auto parsed = Element::parse (element, env);
+        if (!parsed.has_value ())
+          {
+            return std::unexpected (with_index (parsed.error (), items.size ()));
+          }
+        items.push_back (parsed->value ());
+      }
+    return finish (std::move (items));
+  }
+
+  /** Validates the given values directly, with the same rules as parse(). */
+  static std::expected<ArrayParam, Refusal> from_value (ValueType value)
+  {
+    ValueType items;
+    for (const auto index : std::views::iota (0uz, value.size ()))
+      {
+        auto parsed = Element::from_value (std::move (value[index]));
+        if (!parsed.has_value ())
+          {
+            return std::unexpected (with_index (parsed.error (), items.size ()));
+          }
+        items.push_back (parsed->value ());
+      }
+    return finish (std::move (items));
+  }
+
+  /** The values, in the order the caller gave them. */
+  std::span<const typename Element::ValueType> value () const { return items_; }
+
+private:
+  static Refusal with_index (Refusal refusal, std::size_t index)
+  {
+    refusal.reason = fmt::format ("element {}: {}", index, refusal.reason);
+    return refusal;
+  }
+
+  static std::expected<ArrayParam, Refusal> finish (ValueType &&items)
+  {
+    if (items.size () < Min || items.size () > Max)
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::OutOfRange,
+            fmt::format ("must hold between {} and {} elements", Min, Max) });
+      }
+    return ArrayParam{ std::move (items) };
+  }
+
+  explicit ArrayParam (ValueType items) : items_ (std::move (items)) { }
+  ValueType items_;
+};
+
+namespace detail
+{
+
+/** A position inside a clip, from its start to the tick bound. */
+using ClipTicks = TickParam<dsp::ContentTick, 0.0, kMaxTicks>;
+
+/**
+ * Returns when @p end, the end of the @p what, lies within the
+ * largest position a parameter takes, or OutOfRange when it lies past
+ * it.
+ */
+inline std::expected<void, Refusal>
+check_end (units::precise_tick_t end, std::string_view what)
+{
+  if (end > units::ticks (kMaxTicks))
+    {
+      return std::unexpected (
+        Refusal{
+          utils::RefusalKind::OutOfRange,
+          fmt::format (
+            "the end of the {} must be at most {} ticks", what, kMaxTicks) });
+    }
+  return {};
+}
+
+/**
+ * The end of the @p what that starts at @p start and lasts @p length,
+ * or the refusal of check_end() when the end lies past the tick
+ * bound.
+ */
+[[nodiscard]] inline std::expected<units::precise_tick_t, Refusal>
+bounded_end (
+  units::precise_tick_t start,
+  units::precise_tick_t length,
+  std::string_view      what)
+{
+  const auto end = start + length;
+  if (const auto checked = check_end (end, what); !checked.has_value ())
+    {
+      return std::unexpected (checked.error ());
+    }
+  return end;
+}
+
+/**
+ * Returns when the chord with @p root_note, @p chord_type and @p
+ * chord_accent has @p inversion or more notes, or OutOfRange for an
+ * inversion above its number of notes; the reason names the largest
+ * inversion the chord takes.
+ */
+inline std::expected<void, Refusal>
+check_chord_inversion (
+  dsp::MusicalNote root_note,
+  dsp::ChordType   chord_type,
+  dsp::ChordAccent chord_accent,
+  int              inversion)
+{
+  // the descriptor clamps an inversion above the number of notes
+  const dsp::ChordDescriptor chord (
+    root_note, chord_type, chord_accent, inversion);
+  if (chord.inversion () != inversion)
+    {
+      return std::unexpected (
+        Refusal{
+          utils::RefusalKind::OutOfRange,
+          fmt::format (
+            "inversion must be at most {} for this chord", chord.inversion ()) });
+    }
+  return {};
+}
+
+/** The refusal of @p result, or no value when @p result holds one. */
+template <typename T>
+std::optional<Refusal>
+refusal_of (const std::expected<T, Refusal> &result)
+{
+  if (result.has_value ())
+    {
+      return std::nullopt;
+    }
+  return result.error ();
+}
+
+/** One field of an object a parameter takes. */
+struct ObjectField
+{
+  std::string_view name;
+  nlohmann::json   schema;
+  /** Whether the caller must supply the field. */
+  bool required = true;
+};
+
+/** The schema of an object with the fields @p fields. */
+inline nlohmann::json
+object_schema (std::span<const ObjectField> fields)
+{
+  auto properties = nlohmann::json::object ();
+  auto required = nlohmann::json::array ();
+  for (const auto &field : fields)
+    {
+      properties[std::string (field.name)] = field.schema;
+      if (field.required)
+        {
+          required.push_back (std::string (field.name));
+        }
+    }
+  return nlohmann::json::object (
+    {
+      { "type",       "object"               },
+      { "properties", std::move (properties) },
+      { "required",   std::move (required)   }
+  });
+}
+
+/**
+ * Reads the fields of an object a parameter takes, in the order the
+ * parameter asks for them, and keeps the first refusal.
+ */
+class ObjectReader
+{
+public:
+  ObjectReader (const nlohmann::json &object, const OperationEnvironment &env)
+      : object_ (object), env_ (env)
+  {
+  }
+
+  /**
+   * The value of the field @p name, parsed with @p Field. A required
+   * field that is missing, or a value @p Field refuses, is the first
+   * refusal; a field read after a refusal answers a default value.
+   */
+  template <ParamType Field>
+  typename Field::ValueType read (std::string_view name)
+  {
+    using Value = typename Field::ValueType;
+    if (failure_.has_value ())
+      {
+        return Value{};
+      }
+    const auto key = std::string (name);
+    const bool supplied = object_.contains (key);
+    if (!supplied && Field::is_required ())
+      {
+        failure_ = Refusal{
+          utils::RefusalKind::MissingParameter,
+          fmt::format ("the field '{}' is required", name)
+        };
+        return Value{};
+      }
+    const auto parsed =
+      Field::parse (supplied ? object_.at (key) : nlohmann::json{}, env_);
+    if (!parsed.has_value ())
+      {
+        failure_ = Refusal{
+          parsed.error ().kind,
+          fmt::format ("the field '{}': {}", name, parsed.error ().reason)
+        };
+        return Value{};
+      }
+    return parsed->value ();
+  }
+
+  /** The first refusal, when a field is missing or was refused. */
+  [[nodiscard]] std::optional<Refusal> failure () const { return failure_; }
+
+private:
+  const nlohmann::json       &object_;
+  const OperationEnvironment &env_;
+  std::optional<Refusal>      failure_;
+};
+
+} // namespace detail
+
+/**
+ * A required parameter describing one MIDI note of a clip: its pitch
+ * (0 to 127), its velocity (0 to 127), its MIDI channel (0 to 15), and
+ * its start and its length in ticks from the start of the clip.
+ */
+class MidiNoteSpecParam
+{
+public:
+  using ValueType = dsp::MidiFile::Note;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    const auto integer = [] (std::int64_t max) {
+      return nlohmann::json::object (
+        {
+          { "type",    "integer" },
+          { "minimum", 0         },
+          { "maximum", max       }
+      });
+    };
+    const detail::ObjectField fields[]{
+      { "pitch",        integer (127)                  },
+      { "velocity",     integer (127)                  },
+      { "midi_channel", integer (15)                   },
+      { "start_ticks",  detail::ClipTicks::describe () },
+      { "length_ticks", TickLengthParam::describe ()   },
+    };
+    return detail::object_schema (fields);
+  }
+
+  static std::expected<MidiNoteSpecParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &env)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    if (!value.is_object ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            "expected an object with pitch, velocity, midi_channel, "
+            "start_ticks and length_ticks" });
+      }
+    detail::ObjectReader read{ value, env };
+    dsp::MidiFile::Note  note;
+    note.pitch =
+      static_cast<midi_byte_t> (read.read<BoundedIntParam<0, 127>> ("pitch"));
+    note.velocity = static_cast<midi_byte_t> (
+      read.read<BoundedIntParam<0, 127>> ("velocity"));
+    note.midi_channel = static_cast<std::uint8_t> (
+      read.read<BoundedIntParam<0, 15>> ("midi_channel"));
+    note.start_ticks =
+      read.read<detail::ClipTicks> ("start_ticks").asQuantity ();
+    const auto length = read.read<TickLengthParam> ("length_ticks");
+    if (const auto refusal = read.failure ())
+      {
+        return std::unexpected (*refusal);
+      }
+    note.end_ticks = note.start_ticks + length;
+    return from_value (note);
+  }
+
+  /**
+   * Validates a note directly. Refuses a pitch above 127, a velocity
+   * above 127, a channel above 15, a position outside the bounds of
+   * the tick parameter, a length outside the bounds of the length
+   * parameter and an end past the tick bound.
+   */
+  static std::expected<MidiNoteSpecParam, Refusal>
+  from_value (dsp::MidiFile::Note note)
+  {
+    if (note.pitch > 127)
+      {
+        return std::unexpected (
+          Refusal{ utils::RefusalKind::OutOfRange, "pitch must be at most 127" });
+      }
+    if (note.velocity > 127)
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::OutOfRange, "velocity must be at most 127" });
+      }
+    if (note.midi_channel > 15)
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::OutOfRange, "midi_channel must be at most 15" });
+      }
+    const auto start =
+      detail::ClipTicks::from_value (dsp::ContentTick (note.start_ticks));
+    if (!start.has_value ())
+      {
+        return std::unexpected (start.error ());
+      }
+    const auto length =
+      TickLengthParam::from_value (note.end_ticks - note.start_ticks);
+    if (!length.has_value ())
+      {
+        return std::unexpected (length.error ());
+      }
+    if (
+      const auto checked = detail::check_end (note.end_ticks, "note");
+      !checked.has_value ())
+      {
+        return std::unexpected (checked.error ());
+      }
+    return MidiNoteSpecParam{ note };
+  }
+
+  dsp::MidiFile::Note value () const { return note_; }
+
+private:
+  explicit MidiNoteSpecParam (dsp::MidiFile::Note note) : note_ (note) { }
+  dsp::MidiFile::Note note_;
+};
+
+/** The most notes one call takes. */
+inline constexpr std::size_t kMaxNotesPerCall = 100000;
+
+/** The notes of a MIDI clip; at least one. */
+using MidiNotesParam = ArrayParam<MidiNoteSpecParam, 1, kMaxNotesPerCall>;
+
+/** A chord object of a chord clip: its position and its chord. */
+struct ChordSpec
+{
+  /** The position of the chord object, in ticks from the start of the clip. */
+  units::precise_tick_t ticks{};
+  dsp::MusicalNote      root_note{};
+  dsp::ChordType        chord_type{};
+  dsp::ChordAccent      chord_accent{};
+  /** The chord has no bass note when this is empty. */
+  std::optional<dsp::MusicalNote> bass_note;
+  int                             inversion{};
+};
+
+/** Largest inversion a call takes; a chord refuses one above its number of
+ * notes. */
+inline constexpr int kMaxInversion = 16;
+
+/**
+ * A required parameter describing one chord object of a clip: its
+ * position in ticks from the start of the clip and its chord, with the
+ * fields of the chord of chord.add.
+ */
+class ChordSpecParam
+{
+public:
+  using ValueType = ChordSpec;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    const detail::ObjectField fields[]{
+      { "ticks", detail::ClipTicks::describe () },
+      { "root_note", EnumParam<dsp::MusicalNote>::describe () },
+      { "chord_type", EnumParam<dsp::ChordType>::describe () },
+      { "chord_accent", EnumParam<dsp::ChordAccent>::describe () },
+      { "bass_note", EnumParam<dsp::MusicalNote>::describe (), false },
+      { "inversion", BoundedIntParam<0, kMaxInversion>::describe () },
+    };
+    return detail::object_schema (fields);
+  }
+
+  static std::expected<ChordSpecParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &env)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    if (!value.is_object ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            "expected an object with the fields of a chord object" });
+      }
+    detail::ObjectReader read{ value, env };
+    ChordSpec            chord;
+    chord.ticks = read.read<detail::ClipTicks> ("ticks").asQuantity ();
+    chord.root_note = read.read<EnumParam<dsp::MusicalNote>> ("root_note");
+    chord.chord_type = read.read<EnumParam<dsp::ChordType>> ("chord_type");
+    chord.chord_accent = read.read<EnumParam<dsp::ChordAccent>> ("chord_accent");
+    chord.bass_note =
+      read.read<OptionalParam<EnumParam<dsp::MusicalNote>>> ("bass_note");
+    chord.inversion = read.read<BoundedIntParam<0, kMaxInversion>> ("inversion");
+    if (const auto refusal = read.failure ())
+      {
+        return std::unexpected (*refusal);
+      }
+    return from_value (std::move (chord));
+  }
+
+  /**
+   * Validates a chord object directly. Refuses an enumerator outside
+   * its enumeration, a position outside the bounds of the tick
+   * parameter, an inversion outside 0 to kMaxInversion and an
+   * inversion above the number of notes of the chord.
+   */
+  static std::expected<ChordSpecParam, Refusal> from_value (ChordSpec chord)
+  {
+    // the first invalid field is the refusal
+    const auto refusals = std::array{
+      detail::refusal_of (
+        detail::ClipTicks::from_value (dsp::ContentTick (chord.ticks))),
+      detail::refusal_of (
+        EnumParam<dsp::MusicalNote>::from_value (chord.root_note)),
+      detail::refusal_of (
+        EnumParam<dsp::ChordType>::from_value (chord.chord_type)),
+      detail::refusal_of (
+        EnumParam<dsp::ChordAccent>::from_value (chord.chord_accent)),
+      chord.bass_note.has_value ()
+        ? detail::refusal_of (
+            EnumParam<dsp::MusicalNote>::from_value (*chord.bass_note))
+        : std::nullopt,
+      detail::refusal_of (
+        BoundedIntParam<0, kMaxInversion>::from_value (chord.inversion)),
+      detail::refusal_of (
+        detail::check_chord_inversion (
+          chord.root_note, chord.chord_type, chord.chord_accent,
+          chord.inversion)),
+    };
+    for (const auto &refusal : refusals)
+      {
+        if (refusal.has_value ())
+          {
+            return std::unexpected (*refusal);
+          }
+      }
+    return ChordSpecParam{ std::move (chord) };
+  }
+
+  const ChordSpec &value () const { return chord_; }
+
+private:
+  explicit ChordSpecParam (ChordSpec chord) : chord_ (std::move (chord)) { }
+  ChordSpec chord_;
+};
+
+/** An automation point of an automation clip: its position and its value. */
+struct AutomationPointSpec
+{
+  /** The position of the point, in ticks from the start of the clip. */
+  units::precise_tick_t ticks{};
+  double                value{};
+};
+
+/**
+ * A required parameter describing one automation point of a clip: its
+ * position in ticks from the start of the clip and its value (0 to 1).
+ */
+class AutomationPointSpecParam
+{
+public:
+  using ValueType = AutomationPointSpec;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    const detail::ObjectField fields[]{
+      { "ticks", detail::ClipTicks::describe () },
+      { "value", BoundedFloatParam<0.0, 1.0>::describe () },
+    };
+    return detail::object_schema (fields);
+  }
+
+  static std::expected<AutomationPointSpecParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &env)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    if (!value.is_object ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            "expected an object with the fields of an automation point" });
+      }
+    detail::ObjectReader read{ value, env };
+    AutomationPointSpec  point;
+    point.ticks = read.read<detail::ClipTicks> ("ticks").asQuantity ();
+    point.value = read.read<BoundedFloatParam<0.0, 1.0>> ("value");
+    if (const auto refusal = read.failure ())
+      {
+        return std::unexpected (*refusal);
+      }
+    return from_value (point);
+  }
+
+  /**
+   * Validates a point directly. Refuses a position outside the bounds
+   * of the tick parameter and a value outside 0 to 1.
+   */
+  static std::expected<AutomationPointSpecParam, Refusal>
+  from_value (AutomationPointSpec point)
+  {
+    const auto ticks =
+      detail::ClipTicks::from_value (dsp::ContentTick (point.ticks));
+    if (!ticks.has_value ())
+      {
+        return std::unexpected (ticks.error ());
+      }
+    const auto value = BoundedFloatParam<0.0, 1.0>::from_value (point.value);
+    if (!value.has_value ())
+      {
+        return std::unexpected (value.error ());
+      }
+    return AutomationPointSpecParam{ point };
+  }
+
+  AutomationPointSpec value () const { return point_; }
+
+private:
+  explicit AutomationPointSpecParam (AutomationPointSpec point) : point_ (point)
+  {
+  }
+  AutomationPointSpec point_;
+};
+
+/** The most chord objects one call takes. */
+inline constexpr std::size_t kMaxChordObjectsPerCall = 100000;
+
+/** The most automation points one call takes. */
+inline constexpr std::size_t kMaxAutomationPointsPerCall = 100000;
+
+/** The chord objects of a chord clip; at least one. */
+using ChordSpecsParam = ArrayParam<ChordSpecParam, 1, kMaxChordObjectsPerCall>;
+
+/** The automation points of an automation clip; at least one. */
+using AutomationPointSpecsParam =
+  ArrayParam<AutomationPointSpecParam, 1, kMaxAutomationPointsPerCall>;
+
+/**
+ * The name of the objects of @p T in the reasons of refusals, for
+ * example "midi clip".
+ */
+template <typename T> struct ObjectLabel;
+template <> struct ObjectLabel<structure::tracks::Track>
+{
+  static constexpr std::string_view value = "track";
+};
+template <> struct ObjectLabel<structure::arrangement::MidiClip>
+{
+  static constexpr std::string_view value = "midi clip";
+};
+template <> struct ObjectLabel<structure::arrangement::AudioClip>
+{
+  static constexpr std::string_view value = "audio clip";
+};
+template <> struct ObjectLabel<structure::arrangement::ChordClip>
+{
+  static constexpr std::string_view value = "chord clip";
+};
+template <> struct ObjectLabel<structure::arrangement::AutomationClip>
+{
+  static constexpr std::string_view value = "automation clip";
+};
+template <> struct ObjectLabel<structure::arrangement::ChordObject>
+{
+  static constexpr std::string_view value = "chord object";
+};
+template <> struct ObjectLabel<structure::tracks::TrackLane>
+{
+  static constexpr std::string_view value = "track lane";
+};
+template <> struct ObjectLabel<structure::tracks::AutomationTrack>
+{
+  static constexpr std::string_view value = "automation track";
+};
+template <> struct ObjectLabel<structure::scenes::ClipSlot>
+{
+  static constexpr std::string_view value = "clip slot";
+};
+
+/**
+ * A required parameter identifying an object of @p T of the project by
+ * its UUID.
+ *
+ * Parses the UUID and resolves it against the project registry; a
+ * value that is not a UUID, or a UUID that names no registered object of
+ * that type, is refused.
+ */
+template <typename T> class RegistryObjectParam
+{
+public:
+  using ValueType = T *;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    return {
+      { "type",   "string" },
+      { "format", "uuid"   },
+    };
+  }
+
+  static std::expected<RegistryObjectParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &env)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    if (!value.is_string ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            fmt::format (
+              "expected the {} UUID as a string", ObjectLabel<T>::value) });
+      }
+    const auto str = value.get<std::string> ();
+    auto       object = resolve_registry_object<T> (
+      env.project_object_registry (), str, ObjectLabel<T>::value);
+    if (!object.has_value ())
+      {
+        return std::unexpected (object.error ());
+      }
+    return RegistryObjectParam{ object.value (), str };
+  }
+
+  /**
+   * Takes a live object; the UUID string reported in results is
+   * derived from the object itself.
+   */
+  static std::expected<RegistryObjectParam, Refusal> from_value (T * object)
+  {
+    if (object == nullptr)
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter,
+            fmt::format ("the {} is required", ObjectLabel<T>::value) });
+      }
+    return RegistryObjectParam{
+      object, uuid_to_string (type_safe::get (object->get_uuid ()))
+    };
+  }
+
+  T * value () const { return object_; }
+
+  /** The UUID string identifying the object in reports. */
+  const std::string &uuid_string () const { return uuid_; }
+
+private:
+  explicit RegistryObjectParam (T * object, std::string uuid)
+      : object_ (object), uuid_ (std::move (uuid))
+  {
+  }
+  T *         object_;
+  std::string uuid_;
+};
+
+using MidiClipParam = RegistryObjectParam<structure::arrangement::MidiClip>;
+using ChordClipParam = RegistryObjectParam<structure::arrangement::ChordClip>;
+using AutomationClipParam =
+  RegistryObjectParam<structure::arrangement::AutomationClip>;
+using ChordObjectParam =
+  RegistryObjectParam<structure::arrangement::ChordObject>;
+using TrackLaneParam = RegistryObjectParam<structure::tracks::TrackLane>;
+using AutomationTrackParam =
+  RegistryObjectParam<structure::tracks::AutomationTrack>;
+using ClipSlotParam = RegistryObjectParam<structure::scenes::ClipSlot>;
+
+namespace detail
+{
+/** Whether @p Types holds no type twice. */
+template <typename... Types> inline constexpr bool are_distinct_v = true;
+template <typename Type, typename... Rest>
+inline constexpr bool are_distinct_v<Type, Rest...> =
+  (!std::is_same_v<Type, Rest> && ...) && are_distinct_v<Rest...>;
+} // namespace detail
+
+/**
+ * A required parameter naming an object of one of the kinds @p Kinds,
+ * each a parameter type whose value is a pointer to its object.
+ *
+ * The schema has one anyOf branch per kind. A value is the UUID of an
+ * object of one of the kinds; a UUID that names no such object is
+ * refused. Each kind is checked when the value is parsed.
+ */
+template <ParamType... Kinds> class VariantParam
+{
+  static_assert (
+    (std::is_pointer_v<typename Kinds::ValueType> && ...),
+    "the value of every kind is a pointer to its object");
+  static_assert (sizeof...(Kinds) > 0, "a variant takes at least one kind");
+  static_assert (
+    detail::are_distinct_v<typename Kinds::ValueType...>,
+    "every kind takes a distinct value type");
+
+public:
+  using ValueType = std::variant<typename Kinds::ValueType...>;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    auto branches = nlohmann::json::array ();
+    (branches.push_back (describe_branch<Kinds> ()), ...);
+    return {
+      { "anyOf", std::move (branches) }
+    };
+  }
+
+  static std::expected<VariantParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &env)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    if (!value.is_string ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            fmt::format (
+              "expected the UUID of {} as a string", kinds_label (true)) });
+      }
+    // A value that is not a UUID is refused by every kind before any
+    // lookup; that refusal names the cause
+    std::optional<Refusal>   cause;
+    std::optional<ValueType> object;
+    (([&]<typename Kind> {
+       if (object.has_value ())
+         {
+           return;
+         }
+       auto parsed = Kind::parse (value, env);
+       if (parsed.has_value ())
+         {
+           object.emplace (parsed->value ());
+         }
+       else if (
+         parsed.error ().kind != utils::RefusalKind::NotFound
+         && !cause.has_value ())
+         {
+           cause = parsed.error ();
+         }
+     }).template operator()<Kinds> (),
+     ...);
+    if (!object.has_value ())
+      {
+        return std::unexpected (
+          cause.has_value ()
+            ? *cause
+            : Refusal{
+                utils::RefusalKind::NotFound,
+                fmt::format (
+                  "no {} with UUID {}", kinds_label (false),
+                  value.get<std::string> ()) });
+      }
+    return VariantParam{ std::move (*object) };
+  }
+
+  /**
+   * Takes a live object as a pointer to its kind; a null pointer is
+   * refused by the kind it belongs to.
+   */
+  static std::expected<VariantParam, Refusal> from_value (ValueType value)
+  {
+    const auto refusal = std::visit (
+      [&] (auto * pointer) -> std::optional<Refusal> {
+        std::optional<Refusal> failure;
+        (([&]<typename Kind> {
+           if constexpr (
+             std::same_as<decltype (pointer), typename Kind::ValueType>)
+             {
+               auto checked = Kind::from_value (pointer);
+               if (!checked.has_value ())
+                 {
+                   failure = checked.error ();
+                 }
+             }
+         }).template operator()<Kinds> (),
+         ...);
+        return failure;
+      },
+      value);
+    if (refusal.has_value ())
+      {
+        return std::unexpected (*refusal);
+      }
+    return VariantParam{ std::move (value) };
+  }
+
+  /** The object, as a pointer to the kind it is of. */
+  const ValueType &value () const { return value_; }
+
+private:
+  template <typename Kind>
+  using KindObject = std::remove_pointer_t<typename Kind::ValueType>;
+
+  template <typename Kind> static constexpr std::string_view kind_label ()
+  {
+    return ObjectLabel<KindObject<Kind>>::value;
+  }
+
+  /** The schema of @p Kind as a branch, described by its kind. */
+  template <typename Kind> static nlohmann::json describe_branch ()
+  {
+    auto branch = Kind::describe ();
+    branch["description"] = fmt::format ("a {}", kind_label<Kind> ());
+    return branch;
+  }
+
+  /**
+   * The kinds joined for a sentence: with articles "a track, a track
+   * lane or a clip slot", without them "track, track lane or clip
+   * slot".
+   */
+  static std::string kinds_label (bool with_articles)
+  {
+    const auto names =
+      std::array{ kind_label<Kinds> ()... }
+      | std::views::transform ([&] (std::string_view label) {
+          return with_articles ? fmt::format ("a {}", label) : std::string (label);
+        })
+      | std::ranges::to<std::vector> ();
+    return fmt::format (
+      "{}{}{}", fmt::join (names | std::views::take (names.size () - 1), ", "),
+      names.size () > 1 ? " or " : "", names.back ());
+  }
+
+  explicit VariantParam (ValueType value) : value_ (std::move (value)) { }
+  ValueType value_;
+};
+
+/**
+ * The owner of a new MIDI or audio clip: the track, which receives it
+ * in a lane, a lane of the track, or a clip slot.
+ */
+using ClipOwnerParam = VariantParam<TrackParam, TrackLaneParam, ClipSlotParam>;
 
 } // namespace zrythm::operations

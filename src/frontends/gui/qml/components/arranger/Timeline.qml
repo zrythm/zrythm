@@ -108,10 +108,10 @@ Arranger {
       }
       return objectCreator.addEmptyChordClip(track, tickPosition);
     case Track.Marker:
-      return objectCreator.addMarker(Marker.Custom, track, qsTr("Custom Marker"), tickPosition);
+      return objectCreator.addMarker(track, qsTr("Custom Marker"), tickPosition);
     case Track.Midi:
     case Track.Instrument:
-      return objectCreator.addEmptyMidiClip(track, trackLane ? trackLane : track.lanes.getFirstLane(), tickPosition);
+      return objectCreator.addEmptyMidiClip(trackLane ? trackLane : track.lanes.getFirstLane(), tickPosition);
     default:
       return null;
     }

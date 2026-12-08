@@ -23,6 +23,7 @@ target_link_libraries(zrythm_frontends_scripting_unit_tests PRIVATE
   Qt6::Test
   zrythm_frontends_scripting_lib
   zrythm_test_helpers_lib
+  zrythm_arranger_test_helpers_lib
   zrythm_test_warning_suppressions_link_last
 )
 

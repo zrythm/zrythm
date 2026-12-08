@@ -1,8 +1,13 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
 #include <concepts>
+#include <cstdint>
+#include <limits>
+#include <variant>
 
+#include "dsp/chord_descriptor.h"
 #include "dsp/cv_port.h"
 #include "dsp/midi_port.h"
 #include "dsp/tick_types.h"
@@ -22,6 +27,8 @@
 
 #include <QUuid>
 
+#include "helpers/arranger_object_parts.h"
+
 #include "operations/operation_environment.h"
 #include "operations/param_types.h"
 #include <gtest/gtest.h>
@@ -31,8 +38,7 @@ namespace zrythm::operations
 {
 
 /**
- * A minimal but real environment, enough for parameter types that do not
- * resolve references.
+ * A real environment around an empty project.
  */
 class ParamTypesTest : public ::testing::Test
 {
@@ -64,10 +70,22 @@ protected:
   };
   undo::UndoStack undo_stack_{ [] (auto callback, bool) { callback (); } };
   structure::project::PortConnectionsManager port_connections_manager_;
-  OperationEnvironment                       environment_{
-    composite_registry_,   registry_,         undo_stack_,
-    track_collection_,     track_factory_,    track_routing_,
-    channel_send_routing_, singleton_tracks_, port_connections_manager_
+  test_helpers::ArrangerObjectParts          arranger_parts_{
+    tempo_map_wrapper_, registry_, track_collection_
+  };
+  OperationEnvironment environment_{
+    composite_registry_,
+    registry_,
+    undo_stack_,
+    track_collection_,
+    track_factory_,
+    track_routing_,
+    channel_send_routing_,
+    singleton_tracks_,
+    port_connections_manager_,
+    arranger_parts_.arranger_object_factory (),
+    arranger_parts_.tempo_object_manager (),
+    arranger_parts_.scenes ()
   };
 };
 
@@ -543,6 +561,364 @@ TEST_F (ParamTypesTest, SelectionScopeParamRejectsAValueOutsideTheEnumeration)
       ASSERT_TRUE (accepted.has_value ());
       EXPECT_EQ (accepted->value (), scope);
     }
+}
+
+TEST_F (ParamTypesTest, BoundedIntParamValidatesItsRange)
+{
+  using Param = BoundedIntParam<1, 128>;
+  const auto parsed = Param::parse (nlohmann::json (8), environment_);
+  ASSERT_TRUE (parsed.has_value ());
+  EXPECT_EQ (parsed->value (), 8);
+
+  const auto outside = Param::parse (nlohmann::json (129), environment_);
+  ASSERT_FALSE (outside.has_value ());
+  EXPECT_EQ (outside.error ().kind, utils::RefusalKind::OutOfRange);
+
+  const auto not_a_number = Param::parse (nlohmann::json ("8"), environment_);
+  ASSERT_FALSE (not_a_number.has_value ());
+  EXPECT_EQ (not_a_number.error ().kind, utils::RefusalKind::InvalidParameter);
+
+  const auto absent = Param::parse (nlohmann::json{}, environment_);
+  ASSERT_FALSE (absent.has_value ());
+  EXPECT_EQ (absent.error ().kind, utils::RefusalKind::MissingParameter);
+
+  // An unsigned number above INT64_MAX is refused as out of range
+  const auto huge = Param::parse (
+    nlohmann::json (std::uint64_t{ 18446744073709551615ULL }), environment_);
+  ASSERT_FALSE (huge.has_value ());
+  EXPECT_EQ (huge.error ().kind, utils::RefusalKind::OutOfRange);
+
+  EXPECT_FALSE ((Param::from_value (0).has_value ()));
+}
+
+TEST_F (ParamTypesTest, OptionalParamTakesAnAbsentValue)
+{
+  using Param = OptionalParam<BoundedIntParam<0, 127>>;
+  const auto absent = Param::parse (nlohmann::json{}, environment_);
+  ASSERT_TRUE (absent.has_value ());
+  EXPECT_FALSE (absent->value ().has_value ());
+
+  const auto given = Param::parse (nlohmann::json (90), environment_);
+  ASSERT_TRUE (given.has_value ());
+  ASSERT_TRUE (given->value ().has_value ());
+  EXPECT_EQ (*given->value (), 90);
+
+  const auto outside = Param::parse (nlohmann::json (128), environment_);
+  ASSERT_FALSE (outside.has_value ());
+  EXPECT_EQ (outside.error ().kind, utils::RefusalKind::OutOfRange);
+
+  EXPECT_FALSE (Param::is_required ());
+  EXPECT_EQ (Param::describe (), (BoundedIntParam<0, 127>::describe ()));
+}
+
+TEST_F (ParamTypesTest, ArrayParamValidatesEachElement)
+{
+  using Param = ArrayParam<BoundedIntParam<0, 127>, 1, 3>;
+  const auto parsed =
+    Param::parse (nlohmann::json::array ({ 1, 2, 3 }), environment_);
+  ASSERT_TRUE (parsed.has_value ());
+  ASSERT_EQ (parsed->value ().size (), 3u);
+  EXPECT_EQ (parsed->value ().back (), 3);
+
+  const auto too_many =
+    Param::parse (nlohmann::json::array ({ 1, 2, 3, 4 }), environment_);
+  ASSERT_FALSE (too_many.has_value ());
+  EXPECT_EQ (too_many.error ().kind, utils::RefusalKind::OutOfRange);
+
+  const auto empty = Param::parse (nlohmann::json::array (), environment_);
+  ASSERT_FALSE (empty.has_value ());
+  EXPECT_EQ (empty.error ().kind, utils::RefusalKind::OutOfRange);
+
+  const auto bad_element =
+    Param::parse (nlohmann::json::array ({ 1, 200 }), environment_);
+  ASSERT_FALSE (bad_element.has_value ());
+  EXPECT_NE (bad_element.error ().reason.find ("element 1"), std::string::npos);
+
+  const auto not_an_array = Param::parse (nlohmann::json (1), environment_);
+  ASSERT_FALSE (not_an_array.has_value ());
+}
+
+TEST_F (ParamTypesTest, MidiNoteSpecParamParsesItsFieldsAndValidatesTheNote)
+{
+  const nlohmann::json note{
+    { "pitch",        60    },
+    { "velocity",     90    },
+    { "midi_channel", 0     },
+    { "start_ticks",  0.0   },
+    { "length_ticks", 480.0 }
+  };
+  const auto parsed = MidiNoteSpecParam::parse (note, environment_);
+  ASSERT_TRUE (parsed.has_value ()) << parsed.error ().reason;
+  EXPECT_EQ (parsed->value ().pitch, 60);
+  // the value of the parameter holds the end of the note
+  EXPECT_DOUBLE_EQ (parsed->value ().end_ticks.in (units::ticks), 480.0);
+
+  auto without_velocity = note;
+  without_velocity.erase ("velocity");
+  const auto missing = MidiNoteSpecParam::parse (without_velocity, environment_);
+  ASSERT_FALSE (missing.has_value ());
+  EXPECT_EQ (missing.error ().kind, utils::RefusalKind::MissingParameter);
+
+  // a length below one tick is refused on the JSON path and on the typed
+  // path
+  auto no_length = note;
+  no_length["length_ticks"] = 0.0;
+  const auto zero = MidiNoteSpecParam::parse (no_length, environment_);
+  ASSERT_FALSE (zero.has_value ());
+  EXPECT_EQ (zero.error ().kind, utils::RefusalKind::OutOfRange);
+  dsp::MidiFile::Note no_length_note;
+  no_length_note.pitch = 60;
+  no_length_note.velocity = 90;
+  const auto zero_typed = MidiNoteSpecParam::from_value (no_length_note);
+  ASSERT_FALSE (zero_typed.has_value ());
+  EXPECT_EQ (zero_typed.error ().kind, utils::RefusalKind::OutOfRange);
+
+  // A position outside the bounds of the tick parameters is refused on
+  // the typed path too, as it is on the JSON path
+  dsp::MidiFile::Note too_far = no_length_note;
+  too_far.start_ticks = units::ticks (480.0);
+  too_far.end_ticks = units::ticks (1e12 + 1);
+  EXPECT_FALSE (MidiNoteSpecParam::from_value (too_far).has_value ());
+  dsp::MidiFile::Note not_a_number = no_length_note;
+  not_a_number.end_ticks =
+    units::ticks (std::numeric_limits<double>::quiet_NaN ());
+  EXPECT_FALSE (MidiNoteSpecParam::from_value (not_a_number).has_value ());
+  const nlohmann::json too_far_note{
+    { "pitch",        60         },
+    { "velocity",     90         },
+    { "midi_channel", 0          },
+    { "start_ticks",  1e12 - 480 },
+    { "length_ticks", 960        }
+  };
+  const auto too_far_parsed = MidiNotesParam::parse (
+    nlohmann::json::array ({ too_far_note }), environment_);
+  ASSERT_FALSE (too_far_parsed.has_value ());
+  EXPECT_EQ (too_far_parsed.error ().kind, utils::RefusalKind::OutOfRange);
+
+  // The schema states the bounds of every field
+  const auto  schema = MidiNoteSpecParam::describe ();
+  const auto &start = schema.at ("properties").at ("start_ticks");
+  EXPECT_EQ (start.at ("type").get<std::string> (), "number");
+  EXPECT_DOUBLE_EQ (start.at ("minimum").get<double> (), 0.0);
+  EXPECT_DOUBLE_EQ (start.at ("maximum").get<double> (), 1e12);
+  const auto &length = schema.at ("properties").at ("length_ticks");
+  EXPECT_DOUBLE_EQ (length.at ("minimum").get<double> (), 1.0);
+  EXPECT_DOUBLE_EQ (length.at ("maximum").get<double> (), 1e12);
+  EXPECT_EQ (
+    schema.at ("required"),
+    (nlohmann::json::array (
+      { "pitch", "velocity", "midi_channel", "start_ticks", "length_ticks" })));
+}
+
+TEST_F (ParamTypesTest, TickLengthParamTakesALengthFromOneTickToTheTickBound)
+{
+  for (const auto accepted : { 1.0, 480.5 })
+    {
+      const auto parsed =
+        TickLengthParam::parse (nlohmann::json (accepted), environment_);
+      ASSERT_TRUE (parsed.has_value ());
+      EXPECT_DOUBLE_EQ (parsed->value ().in (units::ticks), accepted);
+    }
+
+  // one tick is the smallest length of an arranger object
+  for (const auto length : { 0.0, 0.5, -1.0, 1e12 + 1 })
+    {
+      const auto refused = TickLengthParam::from_value (units::ticks (length));
+      ASSERT_FALSE (refused.has_value ()) << length;
+      EXPECT_EQ (refused.error ().kind, utils::RefusalKind::OutOfRange);
+    }
+  const auto not_a_number = TickLengthParam::from_value (
+    units::ticks (std::numeric_limits<double>::quiet_NaN ()));
+  EXPECT_FALSE (not_a_number.has_value ());
+  EXPECT_FALSE (
+    TickLengthParam::parse (nlohmann::json ("long"), environment_).has_value ());
+  const auto schema = TickLengthParam::describe ();
+  EXPECT_EQ (schema.at ("type").get<std::string> (), "number");
+  EXPECT_DOUBLE_EQ (schema.at ("minimum").get<double> (), 1.0);
+  EXPECT_DOUBLE_EQ (schema.at ("maximum").get<double> (), 1e12);
+}
+
+TEST_F (ParamTypesTest, ChordSpecParamParsesItsFieldsAndValidatesTheChord)
+{
+  // D minor 7 with the bass note A, first inversion
+  const nlohmann::json chord{
+    { "ticks",        480       },
+    { "root_note",    "D"       },
+    { "chord_type",   "Minor"   },
+    { "chord_accent", "Seventh" },
+    { "bass_note",    "A"       },
+    { "inversion",    1         }
+  };
+  const auto parsed = ChordSpecParam::parse (chord, environment_);
+  ASSERT_TRUE (parsed.has_value ()) << parsed.error ().reason;
+  const auto &value = parsed->value ();
+  EXPECT_DOUBLE_EQ (value.ticks.in (units::ticks), 480.0);
+  EXPECT_EQ (value.root_note, dsp::MusicalNote::D);
+  EXPECT_EQ (value.chord_type, dsp::ChordType::Minor);
+  EXPECT_EQ (value.chord_accent, dsp::ChordAccent::Seventh);
+  EXPECT_EQ (value.bass_note, dsp::MusicalNote::A);
+  EXPECT_EQ (value.inversion, 1);
+
+  // the bass note is optional
+  auto without_bass = chord;
+  without_bass.erase ("bass_note");
+  const auto no_bass = ChordSpecParam::parse (without_bass, environment_);
+  ASSERT_TRUE (no_bass.has_value ());
+  EXPECT_FALSE (no_bass->value ().bass_note.has_value ());
+
+  // a missing field and an unknown name are refused with the name of the
+  // field
+  auto without_type = chord;
+  without_type.erase ("chord_type");
+  const auto missing = ChordSpecParam::parse (without_type, environment_);
+  ASSERT_FALSE (missing.has_value ());
+  EXPECT_EQ (missing.error ().kind, utils::RefusalKind::MissingParameter);
+  EXPECT_NE (missing.error ().reason.find ("chord_type"), std::string::npos);
+  auto unknown_root = chord;
+  unknown_root["root_note"] = "H";
+  const auto unknown = ChordSpecParam::parse (unknown_root, environment_);
+  ASSERT_FALSE (unknown.has_value ());
+  EXPECT_EQ (unknown.error ().kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (unknown.error ().reason.find ("root_note"), std::string::npos);
+
+  // An inversion above the number of notes of the chord is refused on
+  // both paths
+  auto too_high = chord;
+  too_high["inversion"] = 16;
+  const auto high = ChordSpecParam::parse (too_high, environment_);
+  ASSERT_FALSE (high.has_value ());
+  EXPECT_EQ (high.error ().kind, utils::RefusalKind::OutOfRange);
+  auto typed = value;
+  typed.inversion = 16;
+  const auto high_typed = ChordSpecParam::from_value (typed);
+  ASSERT_FALSE (high_typed.has_value ());
+  EXPECT_EQ (high_typed.error ().kind, utils::RefusalKind::OutOfRange);
+
+  // the schema names the required fields
+  const auto required = ChordSpecParam::describe ().at ("required");
+  EXPECT_FALSE (std::ranges::contains (required, nlohmann::json ("bass_note")));
+  EXPECT_TRUE (std::ranges::contains (required, nlohmann::json ("inversion")));
+}
+
+TEST_F (
+  ParamTypesTest,
+  AutomationPointSpecParamParsesItsFieldsAndValidatesThePoint)
+{
+  const nlohmann::json point{
+    { "ticks", 240  },
+    { "value", 0.25 }
+  };
+  const auto parsed = AutomationPointSpecParam::parse (point, environment_);
+  ASSERT_TRUE (parsed.has_value ());
+  EXPECT_DOUBLE_EQ (parsed->value ().ticks.in (units::ticks), 240.0);
+  EXPECT_DOUBLE_EQ (parsed->value ().value, 0.25);
+
+  auto too_much = point;
+  too_much["value"] = 1.5;
+  const auto refused = AutomationPointSpecParam::parse (too_much, environment_);
+  ASSERT_FALSE (refused.has_value ());
+  EXPECT_EQ (refused.error ().kind, utils::RefusalKind::OutOfRange);
+  EXPECT_FALSE (
+    AutomationPointSpecParam::from_value (
+      { .ticks = units::ticks (0.0), .value = 1.5 })
+      .has_value ());
+}
+
+TEST_F (ParamTypesTest, RegistryObjectParamResolvesARegisteredObjectOfItsType)
+{
+  auto clip_ref = utils::create_object<structure::arrangement::MidiClip> (
+    registry_, tempo_map_wrapper_, registry_);
+  auto * clip = clip_ref.get ();
+
+  const auto by_value = MidiClipParam::from_value (clip);
+  ASSERT_TRUE (by_value.has_value ());
+  EXPECT_EQ (by_value->value (), clip);
+
+  const auto parsed = MidiClipParam::parse (
+    nlohmann::json (by_value->uuid_string ()), environment_);
+  ASSERT_TRUE (parsed.has_value ());
+  EXPECT_EQ (parsed->value (), clip);
+
+  auto track_ref =
+    track_factory_.create_empty_track<structure::tracks::AudioTrack> ();
+  const auto other_type = MidiClipParam::parse (
+    nlohmann::json (
+      uuid_to_string (type_safe::get (track_ref.get ()->get_uuid ()))),
+    environment_);
+  ASSERT_FALSE (other_type.has_value ());
+  EXPECT_NE (other_type.error ().reason.find ("midi clip"), std::string::npos);
+
+  EXPECT_FALSE ((MidiClipParam::from_value (nullptr).has_value ()));
+}
+
+TEST_F (ParamTypesTest, VariantParamTakesAnObjectOfEachKindAndRefusesAnother)
+{
+  using Owner = ClipOwnerParam;
+  auto track_ref =
+    track_factory_.create_empty_track<structure::tracks::AudioTrack> ();
+  auto * track = track_ref.get ();
+  track_collection_.add_track (track_ref);
+  track->lanes ()->create_missing_lanes (0);
+  auto * lane = track->lanes ()->at (0);
+  auto   slot_ref =
+    utils::create_object<structure::scenes::ClipSlot> (registry_, registry_);
+  auto * slot = slot_ref.get ();
+  auto   clip_ref = utils::create_object<structure::arrangement::MidiClip> (
+    registry_, tempo_map_wrapper_, registry_);
+  const auto clip_id =
+    uuid_to_string (type_safe::get (clip_ref.get ()->get_uuid ()));
+
+  // the schema has one branch per kind
+  const auto  schema = Owner::describe ();
+  const auto &branches = schema.at ("anyOf");
+  ASSERT_EQ (branches.size (), 3u);
+  EXPECT_EQ (branches.at (0).at ("description").get<std::string> (), "a track");
+  EXPECT_EQ (
+    branches.at (1).at ("description").get<std::string> (), "a track lane");
+  EXPECT_EQ (branches.at (2).at ("format").get<std::string> (), "uuid");
+
+  const auto parsed = [&] (const auto &object) {
+    return Owner::parse (
+      nlohmann::json (uuid_to_string (type_safe::get (object.get_uuid ()))),
+      environment_);
+  };
+  const auto track_value = parsed (*track);
+  ASSERT_TRUE (track_value.has_value ()) << track_value.error ().reason;
+  EXPECT_EQ (
+    std::get<structure::tracks::Track *> (track_value->value ()), track);
+  const auto lane_value = parsed (*lane);
+  ASSERT_TRUE (lane_value.has_value ());
+  EXPECT_EQ (
+    std::get<structure::tracks::TrackLane *> (lane_value->value ()), lane);
+  const auto slot_value = parsed (*slot);
+  ASSERT_TRUE (slot_value.has_value ());
+  EXPECT_EQ (
+    std::get<structure::scenes::ClipSlot *> (slot_value->value ()), slot);
+
+  // a registered object of another kind
+  const auto other_kind = parsed (*clip_ref.get ());
+  ASSERT_FALSE (other_kind.has_value ());
+  EXPECT_EQ (other_kind.error ().kind, utils::RefusalKind::NotFound);
+  EXPECT_EQ (
+    other_kind.error ().reason,
+    "no track, track lane or clip slot with UUID " + clip_id);
+  // A value that is not a UUID names the cause
+  const auto no_uuid = Owner::parse (nlohmann::json ("piano"), environment_);
+  ASSERT_FALSE (no_uuid.has_value ());
+  EXPECT_EQ (no_uuid.error ().kind, utils::RefusalKind::InvalidParameter);
+  const auto missing = Owner::parse (nlohmann::json (nullptr), environment_);
+  ASSERT_FALSE (missing.has_value ());
+  EXPECT_EQ (missing.error ().kind, utils::RefusalKind::MissingParameter);
+
+  // a pointer given directly
+  const auto by_value = Owner::from_value (Owner::ValueType (lane));
+  ASSERT_TRUE (by_value.has_value ());
+  EXPECT_EQ (
+    std::get<structure::tracks::TrackLane *> (by_value->value ()), lane);
+  const auto null = Owner::from_value (
+    Owner::ValueType (static_cast<structure::tracks::TrackLane *> (nullptr)));
+  ASSERT_FALSE (null.has_value ());
+  EXPECT_EQ (null.error ().kind, utils::RefusalKind::MissingParameter);
 }
 
 } // namespace zrythm::operations

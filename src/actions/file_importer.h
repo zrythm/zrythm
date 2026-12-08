@@ -8,11 +8,11 @@
 #include <optional>
 #include <vector>
 
-#include "actions/arranger_object_creator.h"
 #include "actions/track_creator.h"
 #include "dsp/midi_file.h"
 #include "structure/scenes/scene.h"
 
+#include "operations/operation_dispatcher.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 
 namespace zrythm::actions
@@ -27,7 +27,7 @@ class FileImporter : public QObject
 public:
   explicit FileImporter (
     undo::UndoStack                    &undo_stack,
-    ArrangerObjectCreator              &arranger_object_creator,
+    operations::OperationDispatcher    &operation_dispatcher,
     TrackCreator                       &track_creator,
     structure::tracks::TrackCollection &track_collection,
     const dsp::TempoMap                &tempo_map,
@@ -169,11 +169,11 @@ private:
     structure::tracks::Track    &track,
     const std::filesystem::path &filePath);
 
-  ::zrythm::actions::TrackCreator          &track_creator_;
-  ::zrythm::actions::ArrangerObjectCreator &arranger_object_creator_;
-  structure::tracks::TrackCollection       &track_collection_;
-  undo::UndoStack                          &undo_stack_;
-  const dsp::TempoMap                      &tempo_map_;
+  ::zrythm::actions::TrackCreator    &track_creator_;
+  operations::OperationDispatcher    &operation_dispatcher_;
+  structure::tracks::TrackCollection &track_collection_;
+  undo::UndoStack                    &undo_stack_;
+  const dsp::TempoMap                &tempo_map_;
 
   /** Audio format manager for detecting audio files. */
   mutable juce::AudioFormatManager audio_format_manager_;

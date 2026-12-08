@@ -94,6 +94,24 @@ public:
     const utils::Utf8String         &name,
     QObject *                        parent = nullptr);
 
+  /**
+   * Creates an empty stereo source that frames can be appended to.
+   *
+   * @param bit_depth The bit depth the source is recorded at.
+   * @param project_sample_rate The sample rate of the project; must be
+   *   above zero.
+   * @param source_bpm The clip's permanent source BPM.
+   * @param name A name for this clip.
+   *
+   * @see append_frames()
+   */
+  FileAudioSource (
+    utils::audio::BitDepth   bit_depth,
+    units::sample_rate_t     project_sample_rate,
+    units::bpm_t             source_bpm,
+    const utils::Utf8String &name,
+    QObject *                parent = nullptr);
+
   // ========================================================================
   // QML Interface
   // ========================================================================

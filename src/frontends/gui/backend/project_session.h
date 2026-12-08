@@ -7,7 +7,6 @@
 #include <filesystem>
 #include <functional>
 
-#include "actions/arranger_object_creator.h"
 #include "actions/arranger_object_selection_operator.h"
 #include "actions/clip_operator.h"
 #include "actions/file_importer.h"
@@ -21,6 +20,7 @@
 #include "bootstrap/session.h"
 #include "engine/recording_coordinator.h"
 #include "engine/recording_materializer.h"
+#include "frontends/gui/backend/arranger_object_creator.h"
 #include "frontends/gui/backend/editor_arranger_objects_model.h"
 #include "frontends/gui/backend/editor_function_registry.h"
 #include "frontends/gui/backend/modular_project_model.h"
@@ -87,7 +87,7 @@ class ProjectSession : public bootstrap::Session
     zrythm::frontends::gui::EditorFunctionRegistry * editorFunctions READ
       editorFunctions CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::actions::ArrangerObjectCreator * arrangerObjectCreator READ
+    zrythm::frontends::gui::ArrangerObjectCreator * arrangerObjectCreator READ
       arrangerObjectCreator CONSTANT FINAL)
   Q_PROPERTY (
     zrythm::actions::ClipOperator * clipOperator READ clipOperator CONSTANT FINAL)
@@ -188,7 +188,7 @@ public:
   TimelineArrangerObjectsModel *             timelineArrangerObjects () const;
   EditorArrangerObjectsModel *               editorArrangerObjects () const;
   EditorFunctionRegistry *                   editorFunctions () const;
-  zrythm::actions::ArrangerObjectCreator *   arrangerObjectCreator () const;
+  ArrangerObjectCreator *                    arrangerObjectCreator () const;
   zrythm::actions::ClipOperator *            clipOperator () const;
   zrythm::actions::TrackCreator *            trackCreator () const;
   zrythm::actions::TrackCollectionOperator * trackCollectionOperator () const;
@@ -269,8 +269,7 @@ private:
   std::unique_ptr<old_dsp::QuantizeOptions> quantize_opts_timeline_;
 
   // Action handlers for user operations
-  utils::QObjectUniquePtr<actions::ArrangerObjectCreator>
-                                                 arranger_object_creator_;
+  utils::QObjectUniquePtr<ArrangerObjectCreator> arranger_object_creator_;
   utils::QObjectUniquePtr<actions::ClipOperator> clip_operator_;
   utils::QObjectUniquePtr<actions::ArrangerObjectSelectionOperator>
     arranger_object_selection_operator_;

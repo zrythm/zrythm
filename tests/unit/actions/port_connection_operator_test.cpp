@@ -110,7 +110,9 @@ protected:
       *project_->tracklist ()->trackRouting (),
       *project_->tracklist ()->channelSendRouting (),
       *project_->tracklist ()->singletonTracks (),
-      *project_->port_connections_manager_, project_->getTransport (),
+      *project_->port_connections_manager_, *project_->arrangerObjectFactory (),
+      *project_->tempoObjectManager (), *project_->clipLauncher ()->scenes (),
+      project_->getTransport (),
       operations::SessionHooks{
         .port_connectivity_query =
           [this] (const dsp::Port &src, const dsp::Port &dest) {

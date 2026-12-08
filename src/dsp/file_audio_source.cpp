@@ -145,6 +145,23 @@ FileAudioSource::FileAudioSource (
   bpm_ = source_bpm;
 }
 
+FileAudioSource::FileAudioSource (
+  BitDepth                 bit_depth,
+  units::sample_rate_t     project_sample_rate,
+  units::bpm_t             source_bpm,
+  const utils::Utf8String &name,
+  QObject *                parent)
+    : utils::UuidIdentifiableObject (parent)
+{
+  samplerate_ = project_sample_rate;
+  assert (samplerate_ > units::sample_rate (0));
+  name_ = name;
+  bit_depth_ = bit_depth;
+  // every source the project plays is stereo
+  channels_ = 2;
+  bpm_ = source_bpm;
+}
+
 void
 init_from (
   FileAudioSource       &obj,

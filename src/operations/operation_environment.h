@@ -47,6 +47,17 @@ class TrackRouting;
 class SingletonTracks;
 } // namespace zrythm::structure::tracks
 
+namespace zrythm::structure::arrangement
+{
+class ArrangerObjectFactory;
+class TempoObjectManager;
+} // namespace zrythm::structure::arrangement
+
+namespace zrythm::structure::scenes
+{
+class SceneList;
+} // namespace zrythm::structure::scenes
+
 namespace zrythm::undo
 {
 class UndoStack;
@@ -220,17 +231,20 @@ class OperationEnvironment
 {
 public:
   OperationEnvironment (
-    utils::CompositeObjectRegistry             &object_registry,
-    utils::IObjectRegistry                     &project_object_registry,
-    undo::UndoStack                            &undo_stack,
-    structure::tracks::TrackCollection         &track_collection,
-    structure::tracks::TrackFactory            &track_factory,
-    structure::tracks::TrackRouting            &track_routing,
-    structure::tracks::ChannelSendRouting      &channel_send_routing,
-    structure::tracks::SingletonTracks         &singleton_tracks,
-    structure::project::PortConnectionsManager &port_connections_manager,
-    dsp::Transport *                            transport = nullptr,
-    SessionHooks                                hooks = {});
+    utils::CompositeObjectRegistry                &object_registry,
+    utils::IObjectRegistry                        &project_object_registry,
+    undo::UndoStack                               &undo_stack,
+    structure::tracks::TrackCollection            &track_collection,
+    structure::tracks::TrackFactory               &track_factory,
+    structure::tracks::TrackRouting               &track_routing,
+    structure::tracks::ChannelSendRouting         &channel_send_routing,
+    structure::tracks::SingletonTracks            &singleton_tracks,
+    structure::project::PortConnectionsManager    &port_connections_manager,
+    structure::arrangement::ArrangerObjectFactory &arranger_object_factory,
+    structure::arrangement::TempoObjectManager    &tempo_object_manager,
+    structure::scenes::SceneList                  &scenes,
+    dsp::Transport *                               transport = nullptr,
+    SessionHooks                                   hooks = {});
 
   utils::CompositeObjectRegistry &object_registry () const;
 
@@ -250,6 +264,16 @@ public:
   structure::tracks::ChannelSendRouting      &channel_send_routing () const;
   structure::tracks::SingletonTracks         &singleton_tracks () const;
   structure::project::PortConnectionsManager &port_connections_manager () const;
+
+  /** The factory that builds the arranger objects of the project. */
+  structure::arrangement::ArrangerObjectFactory &
+  arranger_object_factory () const;
+
+  /** The owner of the project's tempo and time signature events. */
+  structure::arrangement::TempoObjectManager &tempo_object_manager () const;
+
+  /** The scenes of the project; each holds one clip slot per track. */
+  structure::scenes::SceneList &scenes () const;
 
   /** The jobs of the session: the asynchronous work its operations
    * started. */
@@ -316,18 +340,21 @@ public:
   structure::tracks::Track * find_track (const QUuid &uuid) const;
 
 private:
-  utils::CompositeObjectRegistry             &object_registry_;
-  utils::IObjectRegistry                     &project_object_registry_;
-  undo::UndoStack                            &undo_stack_;
-  structure::tracks::TrackCollection         &track_collection_;
-  structure::tracks::TrackFactory            &track_factory_;
-  structure::tracks::TrackRouting            &track_routing_;
-  structure::tracks::ChannelSendRouting      &channel_send_routing_;
-  structure::tracks::SingletonTracks         &singleton_tracks_;
-  structure::project::PortConnectionsManager &port_connections_manager_;
-  dsp::Transport *                            transport_;
-  SessionHooks                                hooks_;
-  utils::QObjectUniquePtr<JobTracker>         jobs_;
+  utils::CompositeObjectRegistry                &object_registry_;
+  utils::IObjectRegistry                        &project_object_registry_;
+  undo::UndoStack                               &undo_stack_;
+  structure::tracks::TrackCollection            &track_collection_;
+  structure::tracks::TrackFactory               &track_factory_;
+  structure::tracks::TrackRouting               &track_routing_;
+  structure::tracks::ChannelSendRouting         &channel_send_routing_;
+  structure::tracks::SingletonTracks            &singleton_tracks_;
+  structure::project::PortConnectionsManager    &port_connections_manager_;
+  structure::arrangement::ArrangerObjectFactory &arranger_object_factory_;
+  structure::arrangement::TempoObjectManager    &tempo_object_manager_;
+  structure::scenes::SceneList                  &scenes_;
+  dsp::Transport *                               transport_;
+  SessionHooks                                   hooks_;
+  utils::QObjectUniquePtr<JobTracker>            jobs_;
 };
 
 } // namespace zrythm::operations

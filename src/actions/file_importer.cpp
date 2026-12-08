@@ -1,11 +1,18 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <optional>
+
 #include "utils/format_qt.h"
 
 #include "actions/file_importer.h"
 #include "commands/rename_track_command.h"
+#include "dsp/tick_types.h"
 #include "utils/exceptions.h"
+#include "utils/units.h"
+#include "utils/utf8_string.h"
+
+#include "operations/arranger_object_operations.h"
 
 namespace zrythm::actions
 {
@@ -16,17 +23,44 @@ path_to_qstring (const std::filesystem::path &path)
 {
   return utils::Utf8String::from_path (path).to_qstring ();
 }
+
+/** The notes of @p note_tracks, in the order of the tracks. */
+std::vector<dsp::MidiFile::Note>
+all_notes (const std::vector<dsp::MidiFile::NoteTrack> &note_tracks)
+{
+  return note_tracks | std::views::transform (&dsp::MidiFile::NoteTrack::notes)
+         | std::views::join | std::ranges::to<std::vector> ();
+}
+
+/** The name of the first of @p note_tracks that has one, or empty. */
+utils::Utf8String
+clip_name (const std::vector<dsp::MidiFile::NoteTrack> &note_tracks)
+{
+  const auto named = std::ranges::find_if (
+    note_tracks, [] (const dsp::MidiFile::NoteTrack &note_track) {
+      return !note_track.name.empty ();
+    });
+  return named == note_tracks.end () ? utils::Utf8String () : named->name;
+}
+
+/** The reason of a report that did not apply. */
+QString
+failure_reason (const operations::OperationReport &report)
+{
+  return utils::Utf8String::from_utf8_encoded_string (report.message)
+    .to_qstring ();
+}
 }
 
 FileImporter::FileImporter (
-  undo::UndoStack                          &undo_stack,
-  ::zrythm::actions::ArrangerObjectCreator &arranger_object_creator,
-  ::zrythm::actions::TrackCreator          &track_creator,
-  structure::tracks::TrackCollection       &track_collection,
-  const dsp::TempoMap                      &tempo_map,
-  QObject *                                 parent)
+  undo::UndoStack                    &undo_stack,
+  operations::OperationDispatcher    &operation_dispatcher,
+  ::zrythm::actions::TrackCreator    &track_creator,
+  structure::tracks::TrackCollection &track_collection,
+  const dsp::TempoMap                &tempo_map,
+  QObject *                           parent)
     : QObject (parent), track_creator_ (track_creator),
-      arranger_object_creator_ (arranger_object_creator),
+      operation_dispatcher_ (operation_dispatcher),
       track_collection_ (track_collection), undo_stack_ (undo_stack),
       tempo_map_ (tempo_map)
 {
@@ -171,15 +205,15 @@ FileImporter::importFileToClipSlot (
               return;
             }
 
-          const auto clip =
-            arranger_object_creator_.add_midi_clip_to_clip_slot_from_note_tracks (
-              track, clipSlot, *note_tracks);
-          if (!clip)
+          const auto report = operation_dispatcher_.invoke (
+            operations::clip_add_midi_operation (), clipSlot, std::nullopt,
+            std::nullopt, all_notes (*note_tracks), clip_name (*note_tracks));
+          if (!report.applied ())
             {
               Q_EMIT importFailed (
                 filePath,
                 tr ("Failed to import MIDI file (%1)")
-                  .arg (clip.error ().to_qstring ()));
+                  .arg (failure_reason (report)));
             }
         }
       else if (isAudioFile (filePath))
@@ -191,23 +225,15 @@ FileImporter::importFileToClipSlot (
                 tr ("Audio files can only be imported into audio tracks"));
               return;
             }
-          try
-            {
-              if (
-                arranger_object_creator_.addAudioClipToClipSlotFromFile (
-                  track, clipSlot, filePath)
-                == nullptr)
-                {
-                  Q_EMIT importFailed (
-                    filePath, tr ("Failed to import audio file"));
-                }
-            }
-          catch (const ZrythmException &e)
+          const auto report = operation_dispatcher_.invoke (
+            operations::clip_add_audio_operation (), clipSlot, std::nullopt,
+            utils::Utf8String::from_qstring (filePath));
+          if (!report.applied ())
             {
               Q_EMIT importFailed (
                 filePath,
                 tr ("Failed to import audio file (%1)")
-                  .arg (e.what_string ().to_qstring ()));
+                  .arg (failure_reason (report)));
             }
         }
       else
@@ -259,33 +285,25 @@ FileImporter::import_audio_file (
 
   const auto target_lane_index = lane_index.value_or (0);
   audio_track->lanes ()->create_missing_lanes (target_lane_index);
-  auto * target_lane = audio_track->lanes ()->at (target_lane_index);
-  try
-    {
-      if (
-        arranger_object_creator_.addAudioClipFromFile (
-          audio_track, target_lane, path_to_qstring (filePath), startTicks)
-        != nullptr)
-        {
-          // show the lanes so clips beyond the first lane are visible
-          if (target_lane_index > 0)
-            {
-              audio_track->lanes ()->setLanesVisible (true);
-            }
-          return 1;
-        }
-    }
-  catch (const ZrythmException &e)
+  auto *     target_lane = audio_track->lanes ()->at (target_lane_index);
+  const auto report = operation_dispatcher_.invoke (
+    operations::clip_add_audio_operation (), target_lane,
+    dsp::TimelineTick{ units::ticks (startTicks) },
+    utils::Utf8String::from_path (filePath));
+  if (!report.applied ())
     {
       Q_EMIT importFailed (
         path_to_qstring (filePath),
-        tr ("Failed to import audio file (%1)")
-          .arg (e.what_string ().to_qstring ()));
+        tr ("Failed to import audio file (%1)").arg (failure_reason (report)));
       return 0;
     }
-  Q_EMIT importFailed (
-    path_to_qstring (filePath), tr ("Failed to import audio file"));
-  return 0;
+
+  // show the lanes so clips beyond the first lane are visible
+  if (target_lane_index > 0)
+    {
+      audio_track->lanes ()->setLanesVisible (true);
+    }
+  return 1;
 }
 
 size_t
@@ -340,16 +358,20 @@ FileImporter::import_midi_file (
   for (const auto i : std::views::iota (0uz, note_tracks->size ()))
     {
       lanes->create_missing_lanes (first_lane_index + i);
-      const auto clip = arranger_object_creator_.add_midi_clip_from_note_tracks (
-        midi_track, lanes->at (first_lane_index + i), startTicks,
-        std::span<const dsp::MidiFile::NoteTrack>{ &(*note_tracks)[i], 1 });
-      if (!clip)
+      const auto &note_track = (*note_tracks)[i];
+      const auto  notes = std::vector<dsp::MidiFile::Note> (note_track.notes);
+      const auto  name = note_track.name;
+      const auto  report = operation_dispatcher_.invoke (
+        operations::clip_add_midi_operation (), lanes->at (first_lane_index + i),
+        dsp::TimelineTick{ units::ticks (startTicks) }, std::nullopt, notes,
+        name);
+      if (!report.applied ())
         {
           Q_EMIT importFailed (
             path_to_qstring (filePath),
             tr ("Failed to import MIDI track %1 (%2)")
               .arg (static_cast<int> (i) + 1)
-              .arg (clip.error ().to_qstring ()));
+              .arg (failure_reason (report)));
           return i;
         }
       // show the lanes so clips beyond the first lane are visible

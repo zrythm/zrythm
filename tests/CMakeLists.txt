@@ -128,6 +128,30 @@ set_target_properties(zrythm_plugin_test_helpers_lib PROPERTIES
   VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
 )
 
+# The parts of a project that operations on arranger objects need: the
+# tempo object manager, the object factory and the clip launcher. They
+# need the arrangement and scene libraries, so only the suites that
+# use them link this library.
+add_library(zrythm_arranger_test_helpers_lib STATIC)
+target_sources(zrythm_arranger_test_helpers_lib
+  PUBLIC
+    FILE_SET HEADERS
+    FILES
+      helpers/arranger_object_parts.h
+)
+target_link_libraries(zrythm_arranger_test_helpers_lib
+  PUBLIC
+    zrythm_arrangement_lib
+    zrythm_structure_scenes_lib
+)
+target_include_directories(zrythm_arranger_test_helpers_lib
+  INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+set_target_properties(zrythm_arranger_test_helpers_lib PROPERTIES
+  VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
+)
+
 # Test targets must link this as their LAST library: gcc applies the last
 # -W flag in the compile command, so these options must sort after the
 # warning flags carried by zrythm::all_compile_options (-Wall and the

@@ -3,6 +3,9 @@
 
 #pragma once
 
+#include <algorithm>
+#include <iterator>
+
 #include "dsp/timebase.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/clip.h"
@@ -162,6 +165,28 @@ public:
   // ========================================================================
 
   auto &clip_slots () const { return clip_slots_; }
+
+  /**
+   * @brief Returns the track of the clip slot @p slot, or null when
+   * @p slot is not one of this list's slots or the track collection
+   * holds no track at the position of the slot.
+   */
+  tracks::Track * track_for_clip_slot (const ClipSlot * slot) const
+  {
+    const auto it =
+      std::ranges::find (clip_slots_, slot, &ClipSlotUuidReference::get);
+    if (it == clip_slots_.end ())
+      {
+        return nullptr;
+      }
+    const auto index =
+      static_cast<size_t> (std::ranges::distance (clip_slots_.begin (), it));
+    if (index >= track_collection_.track_count ())
+      {
+        return nullptr;
+      }
+    return track_collection_.get_track_at_index (index);
+  }
 
 private:
   friend void to_json (nlohmann::json &j, const ClipSlotList &list);

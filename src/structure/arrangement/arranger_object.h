@@ -24,6 +24,10 @@ namespace zrythm::structure::arrangement
 {
 
 class ArrangerObjectListModel;
+
+/** Smallest length of an arranger object, in ticks. */
+inline constexpr double kMinArrangerObjectTicks = 1.0;
+
 /**
  * @brief Base class for all objects in the arranger.
  *

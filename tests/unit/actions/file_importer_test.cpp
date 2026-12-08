@@ -3,20 +3,27 @@
 
 #include "actions/file_importer.h"
 #include "actions/track_creator.h"
+#include "structure/project/port_connections_manager.h"
 #include "structure/scenes/scene.h"
+#include "structure/tracks/channel_send_routing.h"
 #include "structure/tracks/track_factory.h"
 #include "structure/tracks/track_routing.h"
 #include "structure/tracks/tracklist.h"
 #include "undo/undo_stack.h"
 #include "utils/app_settings.h"
+#include "utils/composite_object_registry.h"
 #include "utils/io_utils.h"
 #include "utils/object_registry.h"
 
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 
+#include "helpers/arranger_object_parts.h"
 #include "helpers/in_memory_settings_backend.h"
 
+#include "operations/operation_dispatcher.h"
+#include "operations/operation_environment.h"
+#include "operations/operation_registry.h"
 #include "unit/actions/mock_undo_stack.h"
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
@@ -76,45 +83,36 @@ protected:
     track_collection_->add_track (chord_track_ref);
     track_collection_->add_track (marker_track_ref);
 
-    // Create mock snap grids
-    snap_grid_timeline = std::make_unique<dsp::SnapGrid> (
-      tempo_map_, dsp::notes::NoteLength::Note_1_4, [] () { return 100.0; });
-    snap_grid_editor = std::make_unique<dsp::SnapGrid> (
-      tempo_map_, dsp::notes::NoteLength::Note_1_4, [] () { return 50.0; });
+    arranger_parts_ = std::make_unique<test_helpers::ArrangerObjectParts> (
+      tempo_map_wrapper_, registry_, *track_collection_);
 
-    // Create arranger object factory with proper dependencies
     app_settings_ = std::make_unique<utils::AppSettings> (
       std::make_unique<test_helpers::InMemorySettingsBackend> (),
       utils::UserDirectories{});
 
-    structure::arrangement::ArrangerObjectFactory::Dependencies obj_factory_deps{
-      .tempo_map_ = tempo_map_wrapper_,
-      .registry_ = registry_,
-      .last_timeline_obj_len_provider_ = [] () { return 100.0; },
-      .last_editor_obj_len_provider_ = [] () { return 50.0; },
-      .automation_curve_algorithm_provider_ =
-        [] () { return dsp::CurveOptions::Algorithm::Exponent; }
-    };
-
-    arranger_object_factory = std::make_unique<
-      structure::arrangement::ArrangerObjectFactory> (
-      obj_factory_deps, [] () { return units::sample_rate (44100); },
-      [] () { return units::bpm (120.0); });
+    // The operation environment and dispatcher of the importer.
+    channel_send_routing_ = std::make_unique<
+      structure::tracks::ChannelSendRouting> (*track_collection_);
+    composite_registry_ = std::make_unique<utils::CompositeObjectRegistry> (
+      registry_, app_registry_);
+    environment_ = std::make_unique<operations::OperationEnvironment> (
+      *composite_registry_, registry_, *undo_stack_, *track_collection_,
+      *track_factory_, *track_routing_, *channel_send_routing_,
+      *singleton_tracks_, port_connections_manager_,
+      arranger_parts_->arranger_object_factory (),
+      arranger_parts_->tempo_object_manager (), arranger_parts_->scenes ());
+    operation_dispatcher_ = std::make_unique<operations::OperationDispatcher> (
+      operation_registry_, *environment_);
 
     // Create track creator
     track_creator_ = std::make_unique<TrackCreator> (
       *undo_stack_, *track_factory_, *track_collection_, *track_routing_,
       *singleton_tracks_);
 
-    // Create arranger object creator
-    arranger_object_creator_ = std::make_unique<ArrangerObjectCreator> (
-      *undo_stack_, *arranger_object_factory, *snap_grid_timeline,
-      *snap_grid_editor);
-
     // Create file importer
     file_importer_ = std::make_unique<FileImporter> (
-      *undo_stack_, *arranger_object_creator_, *track_creator_,
-      *track_collection_, tempo_map_);
+      *undo_stack_, *operation_dispatcher_, *track_creator_, *track_collection_,
+      tempo_map_);
 
     // Create test files
     setupTestFiles ();
@@ -123,15 +121,16 @@ protected:
   void TearDown () override
   {
     file_importer_.reset ();
-    arranger_object_creator_.reset ();
     track_creator_.reset ();
-    snap_grid_editor.reset ();
-    snap_grid_timeline.reset ();
-    arranger_object_factory.reset ();
+    operation_dispatcher_.reset ();
+    environment_.reset ();
     undo_stack_.reset ();
     track_factory_.reset ();
     track_routing_.reset ();
+    arranger_parts_.reset ();
     track_collection_.reset ();
+    channel_send_routing_.reset ();
+    composite_registry_.reset ();
     singleton_tracks_.reset ();
   }
 
@@ -251,24 +250,27 @@ protected:
   dsp::TempoMap                  tempo_map_{ units::sample_rate (44100.0) };
   dsp::TempoMapWrapper           tempo_map_wrapper_{ tempo_map_ };
   utils::ObjectRegistry          registry_;
+  utils::ObjectRegistry          app_registry_;
   dsp::graph_test::MockTransport transport_;
   structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter_{ [] {
     return false;
   } };
 
-  std::unique_ptr<structure::tracks::SingletonTracks> singleton_tracks_;
-  std::unique_ptr<structure::tracks::TrackCollection> track_collection_;
-  std::unique_ptr<structure::tracks::TrackRouting>    track_routing_;
-  std::unique_ptr<structure::tracks::TrackFactory>    track_factory_;
-  std::unique_ptr<undo::UndoStack>                    undo_stack_;
-  std::unique_ptr<dsp::SnapGrid>                      snap_grid_timeline;
-  std::unique_ptr<dsp::SnapGrid>                      snap_grid_editor;
-  std::unique_ptr<utils::AppSettings>                 app_settings_;
-  std::unique_ptr<structure::arrangement::ArrangerObjectFactory>
-                                         arranger_object_factory;
-  std::unique_ptr<TrackCreator>          track_creator_;
-  std::unique_ptr<ArrangerObjectCreator> arranger_object_creator_;
-  std::unique_ptr<FileImporter>          file_importer_;
+  std::unique_ptr<structure::tracks::SingletonTracks>    singleton_tracks_;
+  std::unique_ptr<structure::tracks::TrackCollection>    track_collection_;
+  std::unique_ptr<structure::tracks::TrackRouting>       track_routing_;
+  std::unique_ptr<structure::tracks::TrackFactory>       track_factory_;
+  std::unique_ptr<undo::UndoStack>                       undo_stack_;
+  std::unique_ptr<utils::AppSettings>                    app_settings_;
+  std::unique_ptr<structure::tracks::ChannelSendRouting> channel_send_routing_;
+  structure::project::PortConnectionsManager         port_connections_manager_;
+  std::unique_ptr<utils::CompositeObjectRegistry>    composite_registry_;
+  std::unique_ptr<test_helpers::ArrangerObjectParts> arranger_parts_;
+  operations::OperationRegistry                      operation_registry_;
+  std::unique_ptr<operations::OperationEnvironment>  environment_;
+  std::unique_ptr<operations::OperationDispatcher>   operation_dispatcher_;
+  std::unique_ptr<TrackCreator>                      track_creator_;
+  std::unique_ptr<FileImporter>                      file_importer_;
 
   // Test files
   std::unique_ptr<QTemporaryDir> temp_dir_;
@@ -681,54 +683,50 @@ TEST_F (FileImporterTest, UndoRedoFileImport)
 // Test importing file to clip slot
 TEST_F (FileImporterTest, ImportFileToClipSlot)
 {
-  // Create a test track and scene
+  // The slot of the track in a scene of the clip launcher
   auto track_result = track_creator_->addEmptyTrackFromType (
     structure::tracks::Track::Type::Audio);
   auto * audio_track = track_result.value<structure::tracks::AudioTrack *> ();
-
-  auto scene = utils::make_qobject_unique<structure::scenes::Scene> (
-    registry_, *track_collection_);
-  const auto &clip_slot = scene->clipSlots ()->clip_slots ()[0];
+  auto * scene = arranger_parts_->clip_launcher ().addScene ();
+  auto * clip_slot = scene->clipSlots ()->clipSlotForTrack (audio_track);
 
   const auto initial_undo_count = undo_stack_->count ();
 
   // Import audio file to clip slot
   file_importer_->importFileToClipSlot (
     utils::Utf8String::from_path (audio_file_path_).to_qstring (), audio_track,
-    scene.get (), clip_slot.get ());
+    scene, clip_slot);
 
   // Should have pushed commands to undo stack
   EXPECT_GT (undo_stack_->count (), initial_undo_count);
 
   // Clip slot should now have a clip
-  EXPECT_NE (clip_slot.get ()->clip (), nullptr);
+  EXPECT_NE (clip_slot->clip (), nullptr);
 }
 
 // Test importing MIDI file to clip slot
 TEST_F (FileImporterTest, ImportMidiFileToClipSlot)
 {
-  // Create a test track and scene
+  // The slot of the track in a scene of the clip launcher
   auto track_result = track_creator_->addEmptyTrackFromType (
     structure::tracks::Track::Type::Midi);
   auto * midi_track = track_result.value<structure::tracks::MidiTrack *> ();
-
-  auto scene = utils::make_qobject_unique<structure::scenes::Scene> (
-    registry_, *track_collection_);
-  const auto &clip_slot = scene->clipSlots ()->clip_slots ()[0];
+  auto * scene = arranger_parts_->clip_launcher ().addScene ();
+  auto * clip_slot = scene->clipSlots ()->clipSlotForTrack (midi_track);
 
   const auto initial_undo_count = undo_stack_->count ();
 
   // Import MIDI file to clip slot
   file_importer_->importFileToClipSlot (
     utils::Utf8String::from_path (midi_file_path_).to_qstring (), midi_track,
-    scene.get (), clip_slot.get ());
+    scene, clip_slot);
 
   // Should have pushed commands to undo stack
   EXPECT_GT (undo_stack_->count (), initial_undo_count);
 
   // Clip slot should now have a clip with the mock file's note
-  const auto * midi_clip = qobject_cast<structure::arrangement::MidiClip *> (
-    clip_slot.get ()->clip ());
+  const auto * midi_clip =
+    qobject_cast<structure::arrangement::MidiClip *> (clip_slot->clip ());
   ASSERT_NE (midi_clip, nullptr);
   const auto notes = midi_clip->structure::arrangement::ArrangerObjectOwner<
     structure::arrangement::MidiNote>::get_sorted_children_view ();
@@ -744,8 +742,7 @@ TEST_F (FileImporterTest, ImportToMissingClipSlotIsRefused)
     structure::tracks::Track::Type::Midi);
   auto * midi_track = track_result.value<structure::tracks::MidiTrack *> ();
 
-  auto scene = utils::make_qobject_unique<structure::scenes::Scene> (
-    registry_, *track_collection_);
+  auto * scene = arranger_parts_->clip_launcher ().addScene ();
 
   QStringList failed_files;
   QObject::connect (
@@ -756,7 +753,7 @@ TEST_F (FileImporterTest, ImportToMissingClipSlotIsRefused)
 
   file_importer_->importFileToClipSlot (
     utils::Utf8String::from_path (midi_file_path_).to_qstring (), midi_track,
-    scene.get (), nullptr);
+    scene, nullptr);
 
   EXPECT_EQ (failed_files.size (), 1);
 }
@@ -767,10 +764,8 @@ TEST_F (FileImporterTest, ImportAudioToMidiClipSlotIsRefused)
   auto track_result = track_creator_->addEmptyTrackFromType (
     structure::tracks::Track::Type::Midi);
   auto * midi_track = track_result.value<structure::tracks::MidiTrack *> ();
-
-  auto scene = utils::make_qobject_unique<structure::scenes::Scene> (
-    registry_, *track_collection_);
-  const auto &clip_slot = scene->clipSlots ()->clip_slots ()[0];
+  auto * scene = arranger_parts_->clip_launcher ().addScene ();
+  auto * clip_slot = scene->clipSlots ()->clipSlotForTrack (midi_track);
 
   QStringList failed_files;
   QObject::connect (
@@ -781,10 +776,10 @@ TEST_F (FileImporterTest, ImportAudioToMidiClipSlotIsRefused)
 
   file_importer_->importFileToClipSlot (
     utils::Utf8String::from_path (audio_file_path_).to_qstring (), midi_track,
-    scene.get (), clip_slot.get ());
+    scene, clip_slot);
 
   EXPECT_EQ (failed_files.size (), 1);
-  EXPECT_EQ (clip_slot.get ()->clip (), nullptr);
+  EXPECT_EQ (clip_slot->clip (), nullptr);
 }
 
 // Importing a MIDI file into an audio track's clip slot is refused
@@ -793,10 +788,8 @@ TEST_F (FileImporterTest, ImportMidiToAudioClipSlotIsRefused)
   auto track_result = track_creator_->addEmptyTrackFromType (
     structure::tracks::Track::Type::Audio);
   auto * audio_track = track_result.value<structure::tracks::AudioTrack *> ();
-
-  auto scene = utils::make_qobject_unique<structure::scenes::Scene> (
-    registry_, *track_collection_);
-  const auto &clip_slot = scene->clipSlots ()->clip_slots ()[0];
+  auto * scene = arranger_parts_->clip_launcher ().addScene ();
+  auto * clip_slot = scene->clipSlots ()->clipSlotForTrack (audio_track);
 
   QStringList failed_files;
   QObject::connect (
@@ -807,36 +800,34 @@ TEST_F (FileImporterTest, ImportMidiToAudioClipSlotIsRefused)
 
   file_importer_->importFileToClipSlot (
     utils::Utf8String::from_path (midi_file_path_).to_qstring (), audio_track,
-    scene.get (), clip_slot.get ());
+    scene, clip_slot);
 
   EXPECT_EQ (failed_files.size (), 1);
-  EXPECT_EQ (clip_slot.get ()->clip (), nullptr);
+  EXPECT_EQ (clip_slot->clip (), nullptr);
 }
 
 // Test importing unsupported file to clip slot
 TEST_F (FileImporterTest, ImportUnsupportedFileToClipSlot)
 {
-  // Create a test track and scene
+  // The slot of the track in a scene of the clip launcher
   auto track_result = track_creator_->addEmptyTrackFromType (
     structure::tracks::Track::Type::Audio);
   auto * audio_track = track_result.value<structure::tracks::AudioTrack *> ();
-
-  auto scene = utils::make_qobject_unique<structure::scenes::Scene> (
-    registry_, *track_collection_);
-  const auto &clip_slot = scene->clipSlots ()->clip_slots ()[0];
+  auto * scene = arranger_parts_->clip_launcher ().addScene ();
+  auto * clip_slot = scene->clipSlots ()->clipSlotForTrack (audio_track);
 
   const auto initial_undo_count = undo_stack_->count ();
 
   // Import unsupported file to clip slot
   file_importer_->importFileToClipSlot (
     utils::Utf8String::from_path (unsupported_file_path_).to_qstring (),
-    audio_track, scene.get (), clip_slot.get ());
+    audio_track, scene, clip_slot);
 
   // Should not have pushed any commands for unsupported file
   EXPECT_EQ (undo_stack_->count (), initial_undo_count);
 
   // Clip slot should still be empty
-  EXPECT_EQ (clip_slot.get ()->clip (), nullptr);
+  EXPECT_EQ (clip_slot->clip (), nullptr);
 }
 
 // Test file type detection priority

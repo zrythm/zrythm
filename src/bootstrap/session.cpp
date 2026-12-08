@@ -245,6 +245,9 @@ public:
             *project_->tracklist ()->channelSendRouting (),
             *project_->tracklist ()->singletonTracks (),
             *project_->port_connections_manager_,
+            *project_->arrangerObjectFactory (),
+            *project_->tempoObjectManager (),
+            *project_->clipLauncher ()->scenes (),
             project_->getTransport (),
             operations::SessionHooks{
               .send_connectivity_query =

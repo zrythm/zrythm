@@ -5,7 +5,6 @@ qt_add_library(zrythm_actions_lib STATIC)
 
 target_sources(zrythm_actions_lib
   PRIVATE
-    arranger_object_creator.cpp
     arranger_object_selection_operator.cpp
     chord_pad_bank_operator.cpp
     clip_operator.cpp
@@ -23,7 +22,6 @@ target_sources(zrythm_actions_lib
     FILE_SET HEADERS
     BASE_DIRS ".."
     FILES
-      arranger_object_creator.h
       arranger_object_selection_operator.h
       chord_pad_bank_operator.h
       clip_operator.h
