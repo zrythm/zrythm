@@ -14,6 +14,7 @@ target_link_libraries(zrythm_structure_tracks_lib
 )
 target_sources(zrythm_structure_tracks_lib
   PRIVATE
+    arranger_object_owner_lookup.cpp
     audio_bus_track.cpp
     audio_group_track.cpp
     audio_track.cpp
@@ -48,6 +49,7 @@ target_sources(zrythm_structure_tracks_lib
     FILE_SET HEADERS
     BASE_DIRS ".."
     FILES
+      arranger_object_owner_lookup.h
       audio_bus_track.h
       audio_group_track.h
       audio_track.h

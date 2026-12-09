@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 add_executable(zrythm_structure_tracks_unit_tests
+  arranger_object_owner_lookup_test.cpp
   automation_track_test.cpp
   automation_tracklist_test.cpp
   channel_test.cpp
@@ -20,6 +21,7 @@ add_executable(zrythm_structure_tracks_unit_tests
   track_collection_test.h
   track_color_test.cpp
   track_factory_test.cpp
+  tracklist_test.cpp
   track_lane_test.cpp
   track_lane_list_test.cpp
   track_processor_test.cpp

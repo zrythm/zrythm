@@ -17,11 +17,17 @@
 #include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/automation_function.h"
 #include "structure/arrangement/midi_function.h"
+#include "structure/project/port_connections_manager.h"
 #include "structure/project/project_registry.h"
+#include "structure/tracks/channel_send_routing.h"
+#include "structure/tracks/singleton_tracks.h"
 #include "structure/tracks/track_all.h"
+#include "structure/tracks/track_collection.h"
 #include "structure/tracks/track_factory.h"
+#include "structure/tracks/track_routing.h"
 #include "utils/app_settings.h"
 #include "utils/audio.h"
+#include "utils/composite_object_registry.h"
 #include "utils/io_utils.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
@@ -30,16 +36,24 @@
 
 #include <QSignalSpy>
 
+#include "helpers/arranger_object_parts.h"
 #include "helpers/in_memory_settings_backend.h"
 #include "helpers/mock_plugin_host_window.h"
+#include "helpers/ramp_audio_source.h"
 #include "helpers/scoped_qcoreapplication.h"
 
+#include "operations/builtin_operations.h"
+#include "operations/operation_dispatcher.h"
+#include "operations/operation_environment.h"
+#include "operations/operation_registry.h"
 #include "unit/actions/arranger_object_selection_operator_test.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 namespace zrythm::actions
 {
+
+using test_helpers::attach_ramp_source;
 
 namespace AudioFunction = structure::arrangement::AudioFunction;
 using structure::arrangement::AutomationFunction;
@@ -51,6 +65,45 @@ function_id (std::string_view id)
 {
   return utils::Utf8String::from_utf8_encoded_string (id).to_qstring ();
 }
+
+/**
+ * The operations of one registry: what an operator needs to call its
+ * operations.
+ */
+struct OperationParts
+{
+  OperationParts (
+    utils::IObjectRegistry          &registry,
+    dsp::TempoMapWrapper            &tempo_map_wrapper,
+    structure::tracks::TrackFactory &track_factory,
+    undo::UndoStack                 &undo_stack)
+      : composite_registry (registry, app_registry), track_collection (registry),
+        track_routing (registry), channel_send_routing (track_collection),
+        arranger_parts (tempo_map_wrapper, registry, track_collection)
+  {
+    operations::register_builtin_operations (operation_registry);
+    environment = std::make_unique<operations::OperationEnvironment> (
+      composite_registry, registry, undo_stack, track_collection, track_factory,
+      track_routing, channel_send_routing, singleton_tracks,
+      port_connections_manager, arranger_parts.arranger_object_factory (),
+      arranger_parts.tempo_object_manager (), tempo_map_wrapper,
+      arranger_parts.scenes ());
+    dispatcher = std::make_unique<operations::OperationDispatcher> (
+      operation_registry, *environment);
+  }
+
+  utils::ObjectRegistry                             app_registry;
+  utils::CompositeObjectRegistry                    composite_registry;
+  structure::tracks::TrackCollection                track_collection;
+  structure::tracks::TrackRouting                   track_routing;
+  structure::tracks::ChannelSendRouting             channel_send_routing;
+  structure::tracks::SingletonTracks                singleton_tracks;
+  structure::project::PortConnectionsManager        port_connections_manager;
+  test_helpers::ArrangerObjectParts                 arranger_parts;
+  operations::OperationRegistry                     operation_registry;
+  std::unique_ptr<operations::OperationEnvironment> environment;
+  std::unique_ptr<operations::OperationDispatcher>  dispatcher;
+};
 
 class ArrangerObjectSelectionOperatorTest : public ::testing::Test
 {
@@ -293,8 +346,10 @@ protected:
             visitor (obj_ref);
           }
       };
+    operation_parts_ = std::make_unique<OperationParts> (
+      registry_, *tempo_map_wrapper, *track_factory_, *undo_stack_);
     operator_ = std::make_unique<ArrangerObjectSelectionOperator> (
-      *undo_stack_, mock_owner_provider,
+      *undo_stack_, *operation_parts_->dispatcher, mock_owner_provider,
       [] (structure::arrangement::ArrangerObject *)
         -> structure::tracks::Track * { return nullptr; },
       *factory, registry_, clipboard_,
@@ -353,7 +408,7 @@ protected:
         obj_var);
     };
     return std::make_unique<ArrangerObjectSelectionOperator> (
-      *undo_stack_, lane_owner_provider,
+      *undo_stack_, *operation_parts_->dispatcher, lane_owner_provider,
       [lane] (structure::arrangement::ArrangerObject *)
         -> structure::tracks::Track * { return lane->owner_list ()->track (); },
       *factory, registry_, clipboard_, [this] () { return current_project_id_; },
@@ -436,6 +491,7 @@ protected:
   // Declared before operator_ so destruction (reverse order) destroys
   // the operator while the clipboard it references still exists
   services::Clipboard                              clipboard_;
+  std::unique_ptr<OperationParts>                  operation_parts_;
   std::unique_ptr<ArrangerObjectSelectionOperator> operator_;
   structure::arrangement::ArrangerObjectListModel  list_model_{ test_objects_ };
   std::unique_ptr<QItemSelectionModel>             selection_model_;
@@ -481,6 +537,7 @@ protected:
     std::unique_ptr<structure::tracks::TrackFactory> track_factory;
     std::unique_ptr<plugins::PluginFactory>          plugin_factory;
     undo::UndoStack                                  undo_stack;
+    std::unique_ptr<OperationParts>                  operation_parts;
     std::optional<ArrangerObjectSelectionOperator>   op;
 
     TargetProject (
@@ -530,8 +587,10 @@ protected:
         .main_thread_dispatcher_ = main_thread_dispatcher });
       registry.set_deserialization_dependencies (
         { *track_factory, arranger_factory, *plugin_factory, tempo_map_wrapper });
+      operation_parts = std::make_unique<OperationParts> (
+        registry, tempo_map_wrapper, *track_factory, undo_stack);
       op.emplace (
-        undo_stack,
+        undo_stack, *operation_parts->dispatcher,
         [] (structure::arrangement::ArrangerObjectPtrVariant)
           -> ArrangerObjectSelectionOperator::ArrangerObjectOwnerPtrVariant {
           return static_cast<structure::arrangement::ArrangerObjectOwner<
@@ -975,76 +1034,6 @@ TEST_F (
   EXPECT_EQ (undo_stack_->index (), 0);
 }
 
-// Test deleteObjects with valid selection
-TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsValidSelection)
-{
-  // Select marker and note for testing
-  select_object (marker_ref);
-  select_object (note_ref);
-
-  // Store initial undo stack count
-  const int initial_count = undo_stack_->count ();
-
-  // Store the UUIDs of the selected objects (marker and note)
-  const auto marker_id = marker_ref.id ();
-  const auto note_id = note_ref.id ();
-
-  // Verify objects exist before deletion
-  bool marker_found_before =
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::Marker>::contains_object (marker_id);
-  bool note_found_before =
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::MidiNote>::contains_object (note_id);
-  EXPECT_TRUE (marker_found_before);
-  EXPECT_TRUE (note_found_before);
-
-  // Delete selected objects
-  bool result = operator_->deleteObjects (selection_model_.get ());
-  EXPECT_TRUE (result);
-
-  // Should have created a macro command with individual remove commands
-  EXPECT_GT (undo_stack_->count (), initial_count);
-
-  // Verify objects are no longer in their owners
-  bool marker_found_after =
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::Marker>::contains_object (marker_id);
-  bool note_found_after =
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::MidiNote>::contains_object (note_id);
-  EXPECT_FALSE (marker_found_after) << "Marker should have been deleted";
-  EXPECT_FALSE (note_found_after) << "Note should have been deleted";
-}
-
-// Test deleteObject (eraser tool): deletes a single object directly, without
-// involving the selection
-TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectRemovesOwnedObject)
-{
-  const int  initial_count = undo_stack_->count ();
-  const auto note_id = note_ref.id ();
-
-  EXPECT_TRUE (
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::MidiNote>::contains_object (note_id));
-
-  EXPECT_TRUE (operator_->deleteObject (note_ref.get ()));
-
-  // Exactly one command pushed
-  EXPECT_EQ (undo_stack_->count (), initial_count + 1);
-  EXPECT_FALSE (
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::MidiNote>::contains_object (note_id))
-    << "Note should have been deleted";
-
-  // Undo restores the object
-  undo_stack_->undo ();
-  EXPECT_TRUE (
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::MidiNote>::contains_object (note_id))
-    << "Undo should restore the deleted note";
-}
-
 TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectNullReturnsFalse)
 {
   const int initial_count = undo_stack_->count ();
@@ -1060,10 +1049,14 @@ TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectUndeletableReturnsFalse
     registry_, *tempo_map_wrapper,
     structure::arrangement::Marker::MarkerType::Start);
 
-  const int initial_count = undo_stack_->count ();
+  const int  initial_count = undo_stack_->count ();
+  QSignalSpy refused_spy (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
 
   EXPECT_FALSE (operator_->deleteObject (start_marker_ref.get ()));
   EXPECT_EQ (undo_stack_->count (), initial_count);
+  // No macro is open, so the refusal is reported
+  EXPECT_EQ (refused_spy.count (), 1);
 }
 
 TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectNotInOwnerReturnsFalse)
@@ -1072,67 +1065,14 @@ TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectNotInOwnerReturnsFalse)
   auto orphan_note_ref = utils::create_object<structure::arrangement::MidiNote> (
     registry_, *tempo_map_wrapper);
 
-  const int initial_count = undo_stack_->count ();
+  const int  initial_count = undo_stack_->count ();
+  QSignalSpy refused_spy (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
 
   EXPECT_FALSE (operator_->deleteObject (orphan_note_ref.get ()));
   EXPECT_EQ (undo_stack_->count (), initial_count);
-}
-
-// Test deleteObject with an automation clip (owned by an AutomationTrack in
-// the project, not directly by a track — the mock owner mirrors that
-// indirection)
-TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectAutomationClip)
-{
-  const int  initial_count = undo_stack_->count ();
-  const auto clip_id = automation_clip_ref.id ();
-
-  EXPECT_TRUE (
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::AutomationClip>::contains_object (clip_id));
-
-  EXPECT_TRUE (operator_->deleteObject (automation_clip_ref.get ()));
-
-  EXPECT_EQ (undo_stack_->count (), initial_count + 1);
-  EXPECT_FALSE (
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::AutomationClip>::contains_object (clip_id))
-    << "Automation clip should have been deleted";
-
-  undo_stack_->undo ();
-  EXPECT_TRUE (
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::AutomationClip>::contains_object (clip_id))
-    << "Undo should restore the deleted automation clip";
-}
-
-// Test deleting tempo/time-signature objects (owned by TempoObjectManager, not
-// a track) — guards the TempoObject/TimeSignatureObject owner dispatch.
-TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsTempoAndTimeSignature)
-{
-  // tempo_ref is index 4, time_signature_ref is index 5 in the list model.
-  select_object (tempo_ref);
-  select_object (time_signature_ref);
-
-  const auto tempo_id = tempo_ref.id ();
-  const auto ts_id = time_signature_ref.id ();
-
-  EXPECT_TRUE (
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::TempoObject>::contains_object (tempo_id));
-  EXPECT_TRUE (
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::TimeSignatureObject>::contains_object (ts_id));
-
-  EXPECT_TRUE (operator_->deleteObjects (selection_model_.get ()));
-
-  EXPECT_FALSE (
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::TempoObject>::contains_object (tempo_id))
-    << "Tempo object should have been deleted";
-  EXPECT_FALSE (
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::TimeSignatureObject>::contains_object (ts_id))
-    << "Time-signature object should have been deleted";
+  // No macro is open, so the refusal is reported
+  EXPECT_EQ (refused_spy.count (), 1);
 }
 
 // The undo stack must recognize tempo/time-signature object removals as
@@ -1186,21 +1126,6 @@ TEST_F (
     << "Cloning a tempo object must request an engine pause";
 }
 
-// Deleting a tempo object via deleteObjects() must request an engine pause
-// (end-to-end check through the selection operator + macro-wrapped removes).
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  DeleteTempoObjectRequestsEnginePauseViaDeleteObjects)
-{
-  // tempo_ref is index 4 in the list model.
-  select_object (tempo_ref);
-
-  EXPECT_TRUE (operator_->deleteObjects (selection_model_.get ()));
-  EXPECT_TRUE (engine_pause_requested_)
-    << "Deleting a tempo object via deleteObjects() must request an engine "
-       "pause";
-}
-
 // Test deleteObjects with no selection
 TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsNoSelection)
 {
@@ -1235,7 +1160,9 @@ TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsUndeletableObject)
   select_object (start_marker_ref);
 
   // Store initial undo stack count
-  const int initial_count = undo_stack_->count ();
+  const int  initial_count = undo_stack_->count ();
+  QSignalSpy refused_spy (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
 
   // Attempt to delete non-deletable object
   bool result = operator_->deleteObjects (selection_model_.get ());
@@ -1243,110 +1170,8 @@ TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsUndeletableObject)
 
   // No commands should be pushed for undeletable objects
   EXPECT_EQ (undo_stack_->index (), initial_count);
-}
-
-// Test deleteObjects with mixed deletable and undeletable objects
-TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsMixedObjects)
-{
-  // Create a non-deletable marker (start marker)
-  auto start_marker_ref = utils::create_object<structure::arrangement::Marker> (
-    registry_, *tempo_map_wrapper,
-    structure::arrangement::Marker::MarkerType::Start);
-
-  // Add non-deletable marker to existing objects and to mock owner
-  test_objects_.get<structure::arrangement::random_access_index> ().push_back (
-    start_marker_ref);
-  mock_owner_->structure::arrangement::ArrangerObjectOwner<
-    structure::arrangement::Marker>::add_object (start_marker_ref);
-
-  // Update selection to include multiple objects
-  select_object (marker_ref);
-  select_object (note_ref);
-  select_object (start_marker_ref);
-
-  // Store initial undo stack count
-  const int initial_count = undo_stack_->count ();
-
-  // Attempt to delete mixed objects
-  bool result = operator_->deleteObjects (selection_model_.get ());
-  EXPECT_FALSE (result);
-
-  // No commands should be pushed when any object is undeletable
-  EXPECT_EQ (undo_stack_->index (), initial_count);
-}
-
-// Test deleteObjects undo/redo functionality
-TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsUndoRedo)
-{
-  // Select marker and note for testing
-  select_object (marker_ref);
-  select_object (note_ref);
-
-  // Store the UUIDs of the selected objects (marker and note)
-  const auto marker_id = marker_ref.id ();
-  const auto note_id = note_ref.id ();
-
-  // Verify objects exist before deletion
-  bool marker_found_before =
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::Marker>::contains_object (marker_id);
-  bool note_found_before =
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::MidiNote>::contains_object (note_id);
-  EXPECT_TRUE (marker_found_before);
-  EXPECT_TRUE (note_found_before);
-
-  // Store initial undo stack count
-  const int initial_count = undo_stack_->count ();
-
-  // Delete objects
-  bool result = operator_->deleteObjects (selection_model_.get ());
-  EXPECT_TRUE (result);
-
-  const int after_delete_count = undo_stack_->count ();
-  EXPECT_GT (after_delete_count, initial_count);
-
-  // Verify objects are deleted
-  bool marker_found_after_delete =
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::Marker>::contains_object (marker_id);
-  bool note_found_after_delete =
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::MidiNote>::contains_object (note_id);
-  EXPECT_FALSE (marker_found_after_delete) << "Marker should have been deleted";
-  EXPECT_FALSE (note_found_after_delete) << "Note should have been deleted";
-
-  // Undo the deletion
-  undo_stack_->undo ();
-  EXPECT_EQ (undo_stack_->index (), after_delete_count - 1);
-
-  // Verify objects are restored after undo
-  bool marker_found_after_undo =
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::Marker>::contains_object (marker_id);
-  bool note_found_after_undo =
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::MidiNote>::contains_object (note_id);
-  EXPECT_TRUE (marker_found_after_undo)
-    << "Marker should have been restored after undo";
-  EXPECT_TRUE (note_found_after_undo)
-    << "Note should have been restored after undo";
-
-  // Redo the deletion
-  undo_stack_->redo ();
-  EXPECT_EQ (undo_stack_->index (), after_delete_count);
-
-  // Verify objects are deleted again after redo
-  bool marker_found_after_redo =
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::Marker>::contains_object (marker_id);
-  bool note_found_after_redo =
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::MidiNote>::contains_object (note_id);
-  EXPECT_FALSE (marker_found_after_redo)
-    << "Marker should have been deleted again after redo";
-  EXPECT_FALSE (note_found_after_redo)
-    << "Note should have been deleted again after redo";
+  // The call is refused once
+  EXPECT_EQ (refused_spy.count (), 1);
 }
 
 // Test resizeObjects with bounds resize from end
@@ -2981,7 +2806,7 @@ TEST_F (ArrangerObjectSelectionOperatorTest, CutObjectsAtWithMissingOwnerIsNoOp)
       structure::arrangement::MidiClip> *> (nullptr);
   };
   ArrangerObjectSelectionOperator op_with_no_owner (
-    *undo_stack_, null_owner_provider,
+    *undo_stack_, *operation_parts_->dispatcher, null_owner_provider,
     [] (structure::arrangement::ArrangerObject *) -> structure::tracks::Track * {
       return nullptr;
     },
@@ -3702,7 +3527,7 @@ TEST_F (
       obj_var);
   };
   ArrangerObjectSelectionOperator lane_operator (
-    *undo_stack_, lane_owner_provider,
+    *undo_stack_, *operation_parts_->dispatcher, lane_owner_provider,
     [lane] (structure::arrangement::ArrangerObject *)
       -> structure::tracks::Track * { return lane->owner_list ()->track (); },
     *factory, registry_, clipboard_, [this] () { return current_project_id_; },
@@ -3726,120 +3551,6 @@ TEST_F (
           .toStdString ())
       .get<int> (),
     0);
-}
-
-// Deleting the last clip of a track collapses the list to a single
-// empty lane, and undo restores the lanes with the clip
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  DeleteObjectsCollapseTrackWithoutContentToSingleLane)
-{
-  const auto   setup = make_single_lane_audio_track ();
-  auto * const lane_2 = setup.lanes->addLane ();
-  lane_2->structure::arrangement::ArrangerObjectOwner<
-    structure::arrangement::AudioClip>::add_object (audio_clip_ref);
-  // The attach appended a trailing empty lane below lane 2
-  ASSERT_EQ (setup.lanes->size (), 3);
-  auto lane_operator = make_lane_operator (lane_2);
-
-  selection_model_->clear ();
-  select_object (audio_clip_ref);
-  EXPECT_TRUE (lane_operator->deleteObjects (selection_model_.get ()));
-  // The track has no content left, so a single empty lane remains
-  EXPECT_EQ (setup.lanes->size (), 1);
-  EXPECT_TRUE (setup.lanes->at (0)->is_empty ());
-
-  undo_stack_->undo ();
-  EXPECT_EQ (setup.lanes->size (), 3);
-  EXPECT_EQ (
-    lane_2
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::AudioClip>::get_children_vector ()
-      .size (),
-    1u);
-}
-
-// A single delete that collapses the tail is one undo step, and a redo
-// cycle collapses it again
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  DeleteObjectTrimsEmptiedTrailingLaneInOneStep)
-{
-  const auto   setup = make_single_lane_audio_track ();
-  auto * const lane_2 = setup.lanes->addLane ();
-  lane_2->structure::arrangement::ArrangerObjectOwner<
-    structure::arrangement::AudioClip>::add_object (audio_clip_ref);
-  // The attach appended a trailing empty lane below lane 2
-  ASSERT_EQ (setup.lanes->size (), 3);
-  auto lane_operator = make_lane_operator (lane_2);
-
-  EXPECT_TRUE (lane_operator->deleteObject (audio_clip_ref.get ()));
-  EXPECT_EQ (setup.lanes->size (), 1);
-  EXPECT_EQ (undo_stack_->count (), 1);
-
-  undo_stack_->undo ();
-  EXPECT_EQ (setup.lanes->size (), 3);
-  EXPECT_EQ (
-    lane_2
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::AudioClip>::get_children_vector ()
-      .size (),
-    1u);
-
-  undo_stack_->redo ();
-  EXPECT_EQ (setup.lanes->size (), 1);
-}
-
-// Deleting the only clip of the last lane with content keeps that lane
-// as the trailing empty lane and removes the spare below it
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  DeleteObjectKeepsEmptiedLaneAsTrailingEmpty)
-{
-  const auto   setup = make_single_lane_audio_track ();
-  auto * const lane_1 = setup.lanes->getFirstLane ();
-  auto * const lane_2 = setup.lanes->addLane ();
-  const auto   clip_1_ref =
-    utils::create_object<structure::arrangement::AudioClip> (
-      registry_, *tempo_map_wrapper, registry_);
-  lane_1->structure::arrangement::ArrangerObjectOwner<
-    structure::arrangement::AudioClip>::add_object (clip_1_ref);
-  lane_2->structure::arrangement::ArrangerObjectOwner<
-    structure::arrangement::AudioClip>::add_object (audio_clip_ref);
-  // The attach on lane 2 appended a trailing empty lane below it
-  ASSERT_EQ (setup.lanes->size (), 3);
-  auto lane_operator = make_lane_operator (lane_2);
-
-  EXPECT_TRUE (lane_operator->deleteObject (audio_clip_ref.get ()));
-  EXPECT_EQ (setup.lanes->size (), 2);
-  EXPECT_EQ (setup.lanes->at (1), lane_2);
-  EXPECT_TRUE (lane_2->is_empty ());
-  EXPECT_EQ (undo_stack_->count (), 1);
-
-  undo_stack_->undo ();
-  EXPECT_EQ (setup.lanes->size (), 3);
-  EXPECT_EQ (
-    lane_2
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::AudioClip>::get_children_vector ()
-      .size (),
-    1u);
-}
-
-// A track always keeps its last lane, even when its last clip is
-// deleted
-TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsKeepsLastLane)
-{
-  const auto   setup = make_single_lane_audio_track ();
-  auto * const lane_1 = setup.lanes->getFirstLane ();
-  lane_1->structure::arrangement::ArrangerObjectOwner<
-    structure::arrangement::AudioClip>::add_object (audio_clip_ref);
-  auto lane_operator = make_lane_operator (lane_1);
-
-  selection_model_->clear ();
-  select_object (audio_clip_ref);
-  EXPECT_TRUE (lane_operator->deleteObjects (selection_model_.get ()));
-  EXPECT_EQ (setup.lanes->size (), 1);
 }
 
 // A null selection model (e.g. a pane without a usable selection model)
@@ -4261,39 +3972,13 @@ TEST_F (ArrangerObjectSelectionOperatorTest, ApplyMidiFunctionNoOpPushesNothing)
   EXPECT_EQ (undo_stack_->index (), 0);
 }
 
-// Attaches a 2-channel source whose samples count up from 0 on both
-// channels, and returns the source's pool id
-static dsp::FileAudioSource::Uuid
-attach_ramp_source (
-  structure::project::ProjectRegistry    &registry,
-  dsp::TempoMapWrapper                   &tempo_map_wrapper,
-  structure::arrangement::ArrangerObject &clip,
-  int                                     num_frames)
-{
-  utils::audio::AudioBuffer frames{ 2, num_frames };
-  for (const auto ch : std::views::iota (0, 2))
-    {
-      for (const auto i : std::views::iota (0, num_frames))
-        {
-          frames.setSample (ch, i, static_cast<float> (i));
-        }
-    }
-  auto source_ref = utils::create_object<dsp::FileAudioSource> (
-    registry, frames, utils::audio::BitDepth::BIT_DEPTH_32,
-    units::sample_rate (44100), units::bpm (120.0), u8"OperatorAudioSource");
-  auto source_object_ref =
-    utils::create_object<structure::arrangement::AudioSourceObject> (
-      registry, tempo_map_wrapper, registry, source_ref);
-  qobject_cast<structure::arrangement::AudioClip *> (&clip)->set_source (
-    source_object_ref);
-  return source_ref.id ();
-}
-
 TEST_F (
   ArrangerObjectSelectionOperatorTest,
   ApplyAudioFunctionAppendsWholeClipInvertEntry)
 {
-  attach_ramp_source (registry_, *tempo_map_wrapper, *audio_clip_ref.get (), 8);
+  attach_ramp_source (
+    registry_, *tempo_map_wrapper,
+    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
   const auto audio_clip =
     audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
   QSignalSpy rendered_spy (
@@ -4344,7 +4029,8 @@ TEST_F (
   ApplyAudioFunctionFadeUsesSelectedRangeAndOptions)
 {
   attach_ramp_source (
-    registry_, *tempo_map_wrapper, *audio_clip_ref.get (), 88200);
+    registry_, *tempo_map_wrapper,
+    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 88200);
   const auto audio_clip =
     audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
 
@@ -4370,7 +4056,9 @@ TEST_F (
   ArrangerObjectSelectionOperatorTest,
   ApplyAudioFunctionNormalizeFreezesGainOverRange)
 {
-  attach_ramp_source (registry_, *tempo_map_wrapper, *audio_clip_ref.get (), 8);
+  attach_ramp_source (
+    registry_, *tempo_map_wrapper,
+    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
   const auto audio_clip =
     audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
 
@@ -4393,7 +4081,8 @@ TEST_F (
   ApplyAudioFunctionNormalizeDefaultRangeClampsToLoopEndOnLoopedClips)
 {
   attach_ramp_source (
-    registry_, *tempo_map_wrapper, *audio_clip_ref.get (), 2000);
+    registry_, *tempo_map_wrapper,
+    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 2000);
   const auto audio_clip =
     audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
   // Loop positions after the length, or the length change overrides them
@@ -4429,7 +4118,9 @@ TEST_F (
   ArrangerObjectSelectionOperatorTest,
   MoveAudioTransformEntryReordersTheList)
 {
-  attach_ramp_source (registry_, *tempo_map_wrapper, *audio_clip_ref.get (), 8);
+  attach_ramp_source (
+    registry_, *tempo_map_wrapper,
+    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
   const auto audio_clip =
     audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
   EXPECT_TRUE (operator_->applyAudioFunction (
@@ -4467,7 +4158,9 @@ TEST_F (
   ArrangerObjectSelectionOperatorTest,
   RemoveAudioTransformEntryDeletesFromTheList)
 {
-  attach_ramp_source (registry_, *tempo_map_wrapper, *audio_clip_ref.get (), 8);
+  attach_ramp_source (
+    registry_, *tempo_map_wrapper,
+    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
   const auto audio_clip =
     audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
   EXPECT_TRUE (operator_->applyAudioFunction (
@@ -4492,7 +4185,9 @@ TEST_F (
   ArrangerObjectSelectionOperatorTest,
   SetAudioTransformEntryEnabledTogglesTheEntry)
 {
-  attach_ramp_source (registry_, *tempo_map_wrapper, *audio_clip_ref.get (), 8);
+  attach_ramp_source (
+    registry_, *tempo_map_wrapper,
+    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
   const auto audio_clip =
     audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
   EXPECT_TRUE (operator_->applyAudioFunction (
@@ -4526,7 +4221,9 @@ TEST_F (
     registry_, [pool_dir] () { return pool_dir; },
     [] () { return units::sample_rate (44100); });
 
-  attach_ramp_source (registry_, *tempo_map_wrapper, *audio_clip_ref.get (), 8);
+  attach_ramp_source (
+    registry_, *tempo_map_wrapper,
+    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
   auto * audio_clip =
     audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
   audio_clip->get_children_view ().front ()->file_audio_source ().set_store (
@@ -4575,7 +4272,9 @@ TEST_F (
     registry_, [pool_dir] () { return pool_dir; },
     [] () { return units::sample_rate (44100); });
 
-  attach_ramp_source (registry_, *tempo_map_wrapper, *audio_clip_ref.get (), 8);
+  attach_ramp_source (
+    registry_, *tempo_map_wrapper,
+    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
   auto * audio_clip =
     audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
   audio_clip->get_children_view ().front ()->file_audio_source ().set_store (
@@ -4602,7 +4301,9 @@ TEST_F (
   ArrangerObjectSelectionOperatorTest,
   ApplyAudioFunctionFadeWithoutSelectionIsRefused)
 {
-  attach_ramp_source (registry_, *tempo_map_wrapper, *audio_clip_ref.get (), 8);
+  attach_ramp_source (
+    registry_, *tempo_map_wrapper,
+    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
   QSignalSpy refused_spy (
     operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
 
@@ -4617,7 +4318,9 @@ TEST_F (
   ArrangerObjectSelectionOperatorTest,
   ApplyAudioFunctionUnknownFunctionIdIsRefused)
 {
-  attach_ramp_source (registry_, *tempo_map_wrapper, *audio_clip_ref.get (), 8);
+  attach_ramp_source (
+    registry_, *tempo_map_wrapper,
+    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
   QSignalSpy refused_spy (
     operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
 
@@ -4732,51 +4435,6 @@ TEST_F (
   EXPECT_FALSE (operator_->applyAutomationFunction (
     selection_model_.get (), function_id (AutomationFunction::Flatten::kId)));
   EXPECT_EQ (refused_spy.count (), 1);
-}
-
-// A deleted clip stays in the registry through the undo command's
-// reference, so the pool's garbage collection must keep its blocks until
-// the command leaves the stack
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  DeleteAudioClipKeepsBlocksThroughSaveAndUndo)
-{
-  auto       temp_dir_obj = zrythm::utils::io::make_tmp_dir ();
-  const auto pool_dir =
-    utils::Utf8String::from_qstring (temp_dir_obj->path ()).to_path () / "pool";
-  dsp::AudioPool pool (
-    registry_, [pool_dir] () { return pool_dir; },
-    [] () { return units::sample_rate (44100); });
-
-  attach_ramp_source (registry_, *tempo_map_wrapper, *audio_clip_ref.get (), 8);
-  auto * audio_clip =
-    audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
-  auto &source =
-    audio_clip
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::AudioSourceObject>::get_children_view ()
-      .front ()
-      ->file_audio_source ();
-  source.set_store (pool.get_block_store ());
-  source.flush_tail ();
-  ASSERT_EQ (source.get_spans ().size (), 1);
-  const auto block_path =
-    pool.get_block_store ()->get_blocks_directory ()
-    / source.get_spans ().front ().block.hex;
-  ASSERT_TRUE (std::filesystem::exists (block_path));
-
-  EXPECT_TRUE (operator_->deleteObject (audio_clip_ref.get ()));
-
-  // The sweep the project save runs must keep the deleted clip's block:
-  // the clip is detached from its owner but still registered.
-  pool.sweep_unused_blocks ();
-  EXPECT_TRUE (std::filesystem::exists (block_path));
-
-  undo_stack_->undo ();
-  utils::audio::AudioBuffer samples (source.get_num_channels (), 8);
-  source.read_span (units::samples (0), units::samples (8), samples);
-  EXPECT_FLOAT_EQ (samples.getSample (0, 3), 3.f);
-  EXPECT_FLOAT_EQ (samples.getSample (1, 7), 7.f);
 }
 
 // Selecting only objects without a color feature refuses color operations

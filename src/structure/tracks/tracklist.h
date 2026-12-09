@@ -62,8 +62,17 @@ public:
     return singleton_tracks_.get ();
   }
 
+  /**
+   * Returns the track that owns @p timelineObject, or null when no
+   * track owns it.
+   */
   Q_INVOKABLE Track * getTrackForTimelineObject (
     const arrangement::ArrangerObject * timelineObject) const;
+
+  /**
+   * Returns the lane that owns @p timelineObject, or null when no lane
+   * owns it.
+   */
   Q_INVOKABLE TrackLane * getTrackLaneForObject (
     const arrangement::ArrangerObject * timelineObject) const;
 

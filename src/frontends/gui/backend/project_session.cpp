@@ -10,6 +10,7 @@
 #include "frontends/gui/dsp/quantize_options.h"
 #include "frontends/gui/qquick/qfuture_qml_wrapper.h"
 #include "plugins/modulators/modulator.h"
+#include "structure/tracks/arranger_object_owner_lookup.h"
 #include "structure/tracks/track_processor.h"
 #include "utils/app_settings.h"
 #include "utils/units.h"
@@ -85,53 +86,13 @@ ProjectSession::ProjectSession (
       arranger_object_selection_operator_ (
         utils::make_qobject_unique<actions::ArrangerObjectSelectionOperator> (
           *undo_stack (),
-          [this] (structure::arrangement::ArrangerObjectPtrVariant obj_var) {
-            return std::visit (
-              [&] (const auto &obj)
-                -> actions::ArrangerObjectSelectionOperator::ArrangerObjectOwnerPtrVariant {
-                using ObjT = utils::base_type<decltype (obj)>;
-                if constexpr (structure::arrangement::LaneOwnedObject<ObjT>)
-                  {
-                    return static_cast<
-                      structure::arrangement::ArrangerObjectOwner<ObjT> *> (
-                      project ()->tracklist ()->getTrackLaneForObject (obj));
-                  }
-                else if constexpr (
-                  std::is_same_v<ObjT, structure::arrangement::TempoObject>
-                  || std::is_same_v<
-                    ObjT, structure::arrangement::TimeSignatureObject>)
-                  {
-                    // Tempo/time-signature objects live on the timeline but
-                    // are owned by the project's TempoObjectManager, not by a
-                    // track
-                    return static_cast<
-                      structure::arrangement::ArrangerObjectOwner<ObjT> *> (
-                      project ()->tempoObjectManager ());
-                  }
-                else if constexpr (
-                  std::is_same_v<ObjT, structure::arrangement::AutomationClip>)
-                  {
-                    // Automation clips are owned by automation tracks, not
-                    // directly by tracks
-                    return static_cast<
-                      structure::arrangement::ArrangerObjectOwner<ObjT> *> (
-                      project ()->tracklist ()->getAutomationTrackForObject (
-                        obj));
-                  }
-                else if constexpr (structure::arrangement::TimelineObject<ObjT>)
-                  {
-                    return dynamic_cast<
-                      structure::arrangement::ArrangerObjectOwner<ObjT> *> (
-                      project ()->tracklist ()->getTrackForTimelineObject (obj));
-                  }
-                else
-                  {
-                    return dynamic_cast<
-                      structure::arrangement::ArrangerObjectOwner<ObjT> *> (
-                      obj->parentObject ());
-                  }
-              },
-              obj_var);
+          *operation_dispatcher (),
+          [this] (structure::arrangement::ArrangerObjectPtrVariant obj_var)
+            -> actions::ArrangerObjectSelectionOperator::ArrangerObjectOwnerPtrVariant {
+            return structure::tracks::find_arranger_object_owner (
+              *project ()->tracklist ()->collection (),
+              *project ()->tracklist ()->singletonTracks (),
+              *project ()->tempoObjectManager (), obj_var);
           },
           [this] (structure::arrangement::ArrangerObject * obj) {
             return project ()->tracklist ()->getTrackForTimelineObject (obj);

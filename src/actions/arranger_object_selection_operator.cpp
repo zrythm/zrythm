@@ -10,7 +10,6 @@
 #include "commands/change_arranger_object_color_command.h"
 #include "commands/change_timebase_override_command.h"
 #include "commands/change_uuid_identifiable_object_property_command.h"
-#include "commands/delete_lane_command.h"
 #include "commands/move_arranger_objects_command.h"
 #include "commands/remove_arranger_object_command.h"
 #include "commands/resize_arranger_objects_command.h"
@@ -30,7 +29,13 @@
 #include "utils/logger.h"
 #include "utils/math_utils.h"
 #include "utils/ranges.h"
+#include "utils/utf8_string.h"
 #include "utils/variant_helpers.h"
+#include "utils/views.h"
+
+#include "operations/arranger_operations.h"
+#include "operations/operation.h"
+#include "operations/operation_dispatcher.h"
 
 namespace zrythm::actions
 {
@@ -139,8 +144,18 @@ next_chord_content_position (const structure::arrangement::ChordObject &chord)
   return next;
 }
 
+/** The reason of a removal report that did not apply, as text for a
+ * signal. */
+static QString
+removal_reason_of (const operations::OperationReport &report)
+{
+  return utils::Utf8String::from_utf8_encoded_string (report.message)
+    .to_qstring ();
+}
+
 ArrangerObjectSelectionOperator::ArrangerObjectSelectionOperator (
   undo::UndoStack                               &undoStack,
+  operations::OperationDispatcher               &operation_dispatcher,
   ObjectOwnerProvider                            objectOwnerProvider,
   TrackForObjectProvider                         trackForObjectProvider,
   structure::arrangement::ArrangerObjectFactory &objectFactory,
@@ -150,6 +165,7 @@ ArrangerObjectSelectionOperator::ArrangerObjectSelectionOperator (
   TimelineObjectsEnumerator                      timelineObjectsEnumerator,
   QObject *                                      parent)
     : QObject (parent), undo_stack_ (undoStack),
+      operation_dispatcher_ (operation_dispatcher),
       object_owner_provider_ (std::move (objectOwnerProvider)),
       track_for_object_provider_ (std::move (trackForObjectProvider)),
       object_factory_ (objectFactory), project_registry_ (projectRegistry),
@@ -160,6 +176,13 @@ ArrangerObjectSelectionOperator::ArrangerObjectSelectionOperator (
   QObject::connect (
     &clipboard_, &services::Clipboard::payloadChanged, this,
     [this] () { Q_EMIT canPasteObjectsChanged (); });
+  // The undo stack reports each closed macro, so the next macro reports
+  // its first refused deletion again
+  QObject::connect (
+    &undo_stack_, &undo::UndoStack::canUndoChanged, this, [this] () {
+      if (!undo_stack_.macroActive ())
+        delete_refusal_emitted_ = false;
+    });
 }
 
 bool
@@ -863,34 +886,22 @@ ArrangerObjectSelectionOperator::deleteObjects (
       return false;
     }
 
-  // Validate before opening the macro: a refusal never opens one
-  OwnerResolver resolver{ object_owner_provider_ };
-  if (!can_delete_objects (selected_objects, resolver))
+  // A reference whose object is gone names nothing to remove
+  auto objects =
+    selected_objects | std::views::transform ([] (const auto &obj_ref) {
+      return obj_ref.get ();
+    })
+    | utils::views::filter_null | std::ranges::to<std::vector> ();
+  if (objects.empty ())
     {
-      z_warning ("Some selected objects cannot be deleted");
+      z_debug ("No objects selected to delete");
       return false;
     }
-
-  // Create and push command
-  undo::UndoStack::ScopedMacro macro (
-    undo_stack_,
-    QObject::tr ("Delete %1 Objects").arg (selected_objects.size ()));
-  return delete_objects (selected_objects, resolver);
-}
-
-bool
-ArrangerObjectSelectionOperator::all_objects_deletable (
-  const SelectedObjectsVector &objects)
-{
-  return std::ranges::all_of (objects, [] (const auto &obj_ref) {
-    auto obj_var = utils::convert_to_variant_qobj<
-      structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-    return std::visit (
-      [] (const auto &obj) {
-        return structure::arrangement::is_arranger_object_deletable (*obj);
-      },
-      obj_var);
-  });
+  const auto report = remove_objects (std::move (objects));
+  if (report.applied ())
+    return true;
+  report_removal_problem (report);
+  return false;
 }
 
 bool
@@ -970,93 +981,6 @@ ArrangerObjectSelectionOperator::remove_commands_for (
     }
 }
 
-void
-ArrangerObjectSelectionOperator::trim_trailing_empty_lanes (
-  const SelectedObjectsVector &objects,
-  OwnerResolver               &resolver)
-{
-  std::set<structure::tracks::TrackLaneList *> lane_lists;
-  for (const auto &obj_ref : objects)
-    {
-      auto obj_var = utils::convert_to_variant_qobj<
-        structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-      auto owner_var = resolver.resolve (obj_var);
-      std::visit (
-        [&] (const auto &owner) {
-          if (owner == nullptr)
-            return;
-          auto * lane = dynamic_cast<structure::tracks::TrackLane *> (owner);
-          if (lane != nullptr)
-            {
-              if (auto * list = lane->owner_list (); list != nullptr)
-                lane_lists.insert (list);
-            }
-        },
-        owner_var);
-    }
-  trim_trailing_empty_lanes (lane_lists);
-}
-
-void
-ArrangerObjectSelectionOperator::trim_trailing_empty_lanes (
-  const std::set<structure::tracks::TrackLaneList *> &lane_lists)
-{
-  for (auto * lane_list : lane_lists)
-    {
-      // Each push removes the lane it deletes, so the loop re-checks
-      // the new last two lanes until a single trailing empty lane (or
-      // the minimum of one lane) remains
-      while (
-        lane_list->size () > 1
-        && lane_list->at (lane_list->size () - 1)->is_empty ()
-        && lane_list->at (lane_list->size () - 2)->is_empty ())
-        {
-          try
-            {
-              auto * last_lane = lane_list->at (lane_list->size () - 1);
-              undo_stack_.push (
-                std::make_unique<commands::DeleteLaneCommand> (
-                  *lane_list,
-                  structure::tracks::TrackLaneUuidReference (
-                    last_lane->get_uuid (), project_registry_)));
-            }
-          catch (const std::exception &e)
-            {
-              z_error ("Failed to trim empty lane: {}", e.what ());
-              break;
-            }
-        }
-    }
-}
-
-bool
-ArrangerObjectSelectionOperator::delete_objects (
-  const SelectedObjectsVector &objects,
-  OwnerResolver               &resolver)
-{
-  if (!all_objects_deletable (objects))
-    {
-      z_warning ("Some selected objects cannot be deleted");
-      return false;
-    }
-
-  auto remove_commands = remove_commands_for (objects, resolver);
-  if (!remove_commands.has_value ())
-    {
-      refuse_operation (remove_commands.error ());
-      return false;
-    }
-
-  for (auto &command : *remove_commands)
-    {
-      undo_stack_.push (std::move (command));
-    }
-
-  trim_trailing_empty_lanes (objects, resolver);
-
-  return true;
-}
-
 bool
 ArrangerObjectSelectionOperator::deleteObject (
   structure::arrangement::ArrangerObject * object)
@@ -1066,120 +990,38 @@ ArrangerObjectSelectionOperator::deleteObject (
       z_warning ("No object given to delete");
       return false;
     }
-
-  auto obj_var = utils::convert_to_variant_qobj<
-    structure::arrangement::ArrangerObjectPtrVariant> (object);
-
-  const auto deletable = std::visit (
-    [] (const auto &obj) {
-      return structure::arrangement::is_arranger_object_deletable (*obj);
-    },
-    obj_var);
-  if (!deletable)
+  const auto report = remove_objects ({ object });
+  if (report.applied ())
+    return true;
+  if (report.failed ())
     {
-      z_warning ("Object {} cannot be deleted", object->get_uuid ());
+      report_removal_problem (report);
       return false;
     }
+  z_warning ("Removing objects was refused: {}", report.message);
+  // One refusal is emitted per open macro; the others are logged only
+  if (undo_stack_.macroActive () && delete_refusal_emitted_)
+    return false;
+  delete_refusal_emitted_ = true;
+  Q_EMIT operationRefused (removal_reason_of (report));
+  return false;
+}
 
-  auto owner_var = object_owner_provider_ (obj_var);
+operations::OperationReport
+ArrangerObjectSelectionOperator::remove_objects (
+  std::vector<structure::arrangement::ArrangerObject *> objects)
+{
+  return operation_dispatcher_.invoke (
+    operations::arranger_remove_operation (), std::move (objects));
+}
 
-  // Predict whether this removal leaves a tail of empty lanes behind,
-  // so the removal and the trim share one macro (one undo step)
-  auto * owner_lane = std::visit (
-    [] (const auto &owner) -> structure::tracks::TrackLane * {
-      return dynamic_cast<structure::tracks::TrackLane *> (owner);
-    },
-    owner_var);
-  auto * owner_lane_list =
-    owner_lane != nullptr ? owner_lane->owner_list () : nullptr;
-  const bool trims_tail = [&] () {
-    if (owner_lane == nullptr || owner_lane_list == nullptr)
-      return false;
-    if (owner_lane_list->size () <= 1)
-      return false;
-    const auto lane_index = owner_lane_list->indexOfLane (owner_lane);
-    if (!lane_index.has_value ())
-      return false;
-    // Only clip removals can empty a lane
-    const bool lane_empties = std::visit (
-      [lane = owner_lane] (const auto * obj) {
-        using ObjectT = utils::base_type<decltype (obj)>;
-        if constexpr (std::is_same_v<ObjectT, structure::arrangement::MidiClip>)
-          {
-            return lane->midiClips ()->rowCount () == 1
-                   && lane->audioClips ()->rowCount () == 0;
-          }
-        else if constexpr (
-          std::is_same_v<ObjectT, structure::arrangement::AudioClip>)
-          {
-            return lane->audioClips ()->rowCount () == 1
-                   && lane->midiClips ()->rowCount () == 0;
-          }
-        else
-          {
-            return false;
-          }
-      },
-      obj_var);
-    if (!lane_empties)
-      return false;
-    // A last lane keeps its place: it becomes the trailing empty lane
-    if (*lane_index + 1 == owner_lane_list->size ())
-      return false;
-    return std::ranges::all_of (
-      std::views::iota (*lane_index + 1, owner_lane_list->size ()),
-      [list = owner_lane_list] (size_t i) { return list->at (i)->is_empty (); });
-  }();
-
-  try
-    {
-      return std::visit (
-        [&] (auto &owner) {
-          if (owner == nullptr)
-            {
-              z_warning ("No owner found for object {}", object->get_uuid ());
-              return false;
-            }
-          const auto &children = owner->get_children_vector ();
-          const auto  it = std::ranges::find (
-            children, object->get_uuid (),
-            &structure::arrangement::ArrangerObjectUuidReference::id);
-          if (it == children.end ())
-            {
-              z_warning (
-                "Object {} not found in its owner", object->get_uuid ());
-              return false;
-            }
-          std::visit (
-            [&] (auto * obj) {
-              using ObjectT = utils::base_type<decltype (obj)>;
-              auto owner_ref =
-                commands::to_owner_ref (owner_var, project_registry_);
-              std::optional<undo::UndoStack::ScopedMacro> macro;
-              if (trims_tail)
-                macro.emplace (undo_stack_, QObject::tr ("Delete Object"));
-              undo_stack_.push (
-                std::make_unique<commands::RemoveArrangerObjectCommand<ObjectT>> (
-                  std::move (owner_ref), *it));
-              if (trims_tail)
-                {
-                  trim_trailing_empty_lanes (
-                    std::set<structure::tracks::TrackLaneList *>{
-                      owner_lane_list });
-                  macro.reset ();
-                }
-            },
-            obj_var);
-          return true;
-        },
-        owner_var);
-    }
-  catch (const std::exception &e)
-    {
-      z_error ("Failed to construct delete command: {}", e.what ());
-      refuse_operation (QObject::tr ("The object could not be deleted"));
-      return false;
-    }
+void
+ArrangerObjectSelectionOperator::report_removal_problem (
+  const operations::OperationReport &report)
+{
+  if (report.failed ())
+    z_error ("Removing objects failed: {}", report.message);
+  refuse_operation (removal_reason_of (report));
 }
 
 bool
@@ -1761,7 +1603,6 @@ ArrangerObjectSelectionOperator::cutObjects (
     {
       undo_stack_.push (std::move (command));
     }
-  trim_trailing_empty_lanes (copyable, resolver);
   return true;
 }
 

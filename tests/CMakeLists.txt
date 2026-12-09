@@ -138,6 +138,7 @@ target_sources(zrythm_arranger_test_helpers_lib
     FILE_SET HEADERS
     FILES
       helpers/arranger_object_parts.h
+      helpers/ramp_audio_source.h
 )
 target_link_libraries(zrythm_arranger_test_helpers_lib
   PUBLIC

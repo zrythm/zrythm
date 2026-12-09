@@ -1,0 +1,402 @@
+// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-License-Identifier: LicenseRef-ZrythmLicense
+
+#include <ranges>
+#include <utility>
+#include <vector>
+
+#include "actions/arranger_object_selection_operator.h"
+#include "services/clipboard.h"
+#include "structure/arrangement/arranger_object_all.h"
+#include "structure/arrangement/arranger_object_list_model.h"
+#include "structure/arrangement/arranger_object_owner.h"
+#include "structure/project/project.h"
+#include "undo/undo_stack.h"
+#include "utils/composite_object_registry.h"
+#include "utils/registry_utils.h"
+
+#include <QItemSelectionModel>
+#include <QSignalSpy>
+#include <QUuid>
+
+#include "helpers/project_fixture.h"
+
+#include "operations/builtin_operations.h"
+#include "operations/operation_dispatcher.h"
+#include "operations/operation_environment.h"
+#include "operations/operation_registry.h"
+#include <gtest/gtest.h>
+
+namespace zrythm::actions
+{
+
+using structure::arrangement::ArrangerObject;
+using structure::arrangement::ArrangerObjectOwner;
+using structure::arrangement::ArrangerObjectUuidReference;
+using structure::arrangement::Marker;
+using structure::arrangement::MidiClip;
+using structure::arrangement::MidiNote;
+using structure::tracks::Track;
+
+/**
+ * The removal methods of the operator on a project. Each one hands its
+ * objects to the arranger.remove operation.
+ */
+class ArrangerObjectSelectionOperatorShellTest
+    : public test_helpers::ProjectTestFixture
+{
+protected:
+  void SetUp () override
+  {
+    ProjectTestFixture::SetUp ();
+    project_ = create_minimal_project ();
+    // gives the project its chord track, marker track and master track
+    project_->add_default_tracks ();
+    undo_stack_ = std::make_unique<undo::UndoStack> ([] (auto action, bool) {
+      action ();
+    });
+    operations::register_builtin_operations (operation_registry_);
+    composite_registry_ = std::make_unique<utils::CompositeObjectRegistry> (
+      project_->get_registry (), app_registry_);
+    environment_ = std::make_unique<operations::OperationEnvironment> (
+      *composite_registry_, project_->get_registry (), *undo_stack_,
+      *project_->tracklist ()->collection (), *project_->track_factory_,
+      *project_->tracklist ()->trackRouting (),
+      *project_->tracklist ()->channelSendRouting (),
+      *project_->tracklist ()->singletonTracks (),
+      *project_->port_connections_manager_, *project_->arrangerObjectFactory (),
+      *project_->tempoObjectManager (), *project_->getTempoMap (),
+      *project_->clipLauncher ()->scenes (), project_->getTransport ());
+    dispatcher_ = std::make_unique<operations::OperationDispatcher> (
+      operation_registry_, *environment_);
+    operator_ = std::make_unique<ArrangerObjectSelectionOperator> (
+      *undo_stack_, *dispatcher_,
+      [] (structure::arrangement::ArrangerObjectPtrVariant)
+        -> ArrangerObjectSelectionOperator::ArrangerObjectOwnerPtrVariant {
+        return static_cast<ArrangerObjectOwner<MidiClip> *> (nullptr);
+      },
+      [] (ArrangerObject *) -> Track * { return nullptr; },
+      *project_->arrangerObjectFactory (), project_->projectRegistry (),
+      clipboard_,
+      [this] () {
+        return project_->project_id ().toString (QUuid::WithoutBraces);
+      },
+      [] (ArrangerObjectSelectionOperator::ArrangerObjectVisitor) { });
+  }
+
+  void TearDown () override
+  {
+    operator_.reset ();
+    dispatcher_.reset ();
+    environment_.reset ();
+    undo_stack_.reset ();
+    composite_registry_.reset ();
+    // The references point into the registry of the project, and the
+    // project references the hardware the base fixture owns
+    object_refs_.clear ();
+    track_refs_.clear ();
+    project_.reset ();
+  }
+
+  /** A list model over the given objects, with a selection model. */
+  struct ObjectSelection
+  {
+    explicit ObjectSelection (
+      std::initializer_list<ArrangerObjectUuidReference> refs)
+    {
+      for (const auto &ref : refs)
+        {
+          objects.get<structure::arrangement::random_access_index> ()
+            .push_back (ref);
+        }
+    }
+
+    /** Selects the row of @p object. */
+    void select (const ArrangerObject &object) const
+    {
+      const int rows = model.rowCount ();
+      for (const auto row : std::views::iota (0, rows))
+        {
+          const auto variant = model.data (
+            model.index (row, 0),
+            structure::arrangement::ArrangerObjectListModel::
+              ArrangerObjectUuidReferenceRole);
+          const auto * ref = variant.value<
+            structure::arrangement::ArrangerObjectUuidReference *> ();
+          if (ref != nullptr && ref->id () == object.get_uuid ())
+            {
+              selection.select (
+                model.index (row, 0), QItemSelectionModel::Select);
+              return;
+            }
+        }
+      FAIL () << "Object not found in the list model";
+    }
+
+    structure::arrangement::ArrangerObjectRefMultiIndexContainer objects;
+    structure::arrangement::ArrangerObjectListModel model{ objects };
+    mutable QItemSelectionModel                     selection{ &model };
+  };
+
+  /** Adds a custom marker to the marker track and returns it. */
+  Marker * add_custom_marker ()
+  {
+    object_refs_.push_back (
+      utils::create_object<Marker> (
+        project_->get_registry (), *project_->getTempoMap (),
+        Marker::MarkerType::Custom));
+    marker_track ()->ArrangerObjectOwner<Marker>::add_object (
+      object_refs_.back ());
+    return object_refs_.back ().get_object_as<Marker> ();
+  }
+
+  /** The start marker of the song, which the project creates. */
+  Marker * start_marker ()
+  {
+    for (
+      auto * marker :
+      marker_track ()->ArrangerObjectOwner<Marker>::get_children_view ())
+      {
+        if (marker->markerType () == Marker::MarkerType::Start)
+          return marker;
+      }
+    return nullptr;
+  }
+
+  /**
+   * Adds a MIDI track whose first lane holds a MIDI clip with one
+   * note, and returns the clip and the note.
+   */
+  std::pair<MidiClip *, MidiNote *> add_track_with_clip_and_note ()
+  {
+    track_refs_.push_back (
+      project_->track_factory_
+        ->create_empty_track<structure::tracks::MidiTrack> ());
+    project_->tracklist ()->collection ()->add_track (track_refs_.back ());
+    auto * track =
+      track_refs_.back ().get_object_as<structure::tracks::MidiTrack> ();
+    track->lanes ()->create_missing_lanes (0);
+    object_refs_.push_back (
+      utils::create_object<MidiClip> (
+        project_->get_registry (), *project_->getTempoMap (),
+        project_->get_registry ()));
+    auto * clip = object_refs_.back ().get_object_as<MidiClip> ();
+    track->lanes ()->getFirstLane ()->ArrangerObjectOwner<MidiClip>::add_object (
+      object_refs_.back ());
+    object_refs_.push_back (
+      utils::create_object<MidiNote> (
+        project_->get_registry (), *project_->getTempoMap ()));
+    auto * note = object_refs_.back ().get_object_as<MidiNote> ();
+    clip->ArrangerObjectOwner<MidiNote>::add_object (object_refs_.back ());
+    return { clip, note };
+  }
+
+  /** A reference that keeps @p object registered for the test. */
+  ArrangerObjectUuidReference reference_of (const ArrangerObject &object) const
+  {
+    return ArrangerObjectUuidReference{
+      object.get_uuid (), project_->get_registry ()
+    };
+  }
+
+  structure::tracks::MarkerTrack * marker_track () const
+  {
+    return project_->tracklist ()->singletonTracks ()->markerTrack ();
+  }
+
+  std::unique_ptr<structure::project::Project>       project_;
+  utils::ObjectRegistry                              app_registry_;
+  std::unique_ptr<utils::CompositeObjectRegistry>    composite_registry_;
+  std::unique_ptr<undo::UndoStack>                   undo_stack_;
+  operations::OperationRegistry                      operation_registry_;
+  std::unique_ptr<operations::OperationEnvironment>  environment_;
+  std::unique_ptr<operations::OperationDispatcher>   dispatcher_;
+  services::Clipboard                                clipboard_;
+  std::unique_ptr<ArrangerObjectSelectionOperator>   operator_;
+  std::vector<structure::tracks::TrackUuidReference> track_refs_;
+  std::vector<ArrangerObjectUuidReference>           object_refs_;
+};
+
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  DeleteObjectsRemovesTheSelectedObjectsAsOneUndoStep)
+{
+  auto * marker = add_custom_marker ();
+  auto [clip, note] = add_track_with_clip_and_note ();
+  ObjectSelection selection{ reference_of (*note), reference_of (*marker) };
+  selection.select (*note);
+  selection.select (*marker);
+
+  EXPECT_TRUE (operator_->deleteObjects (&selection.selection));
+
+  EXPECT_FALSE (
+    marker_track ()->ArrangerObjectOwner<Marker>::contains_object (
+      marker->get_uuid ()));
+  EXPECT_FALSE (
+    clip->ArrangerObjectOwner<MidiNote>::contains_object (note->get_uuid ()));
+  EXPECT_EQ (undo_stack_->count (), 1);
+
+  undo_stack_->undo ();
+  EXPECT_TRUE (
+    marker_track ()->ArrangerObjectOwner<Marker>::contains_object (
+      marker->get_uuid ()));
+  EXPECT_TRUE (
+    clip->ArrangerObjectOwner<MidiNote>::contains_object (note->get_uuid ()));
+}
+
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  DeleteObjectsRefusesTheStartMarkerAndSaysWhy)
+{
+  Marker * start = start_marker ();
+  ASSERT_NE (start, nullptr);
+  ObjectSelection selection{ reference_of (*start) };
+  selection.select (*start);
+  QSignalSpy refused (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
+
+  EXPECT_FALSE (operator_->deleteObjects (&selection.selection));
+
+  EXPECT_EQ (refused.count (), 1);
+  EXPECT_TRUE (
+    marker_track ()->ArrangerObjectOwner<Marker>::contains_object (
+      start->get_uuid ()));
+  EXPECT_EQ (undo_stack_->count (), 0);
+}
+
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  DeleteObjectsWithoutASelectionReturnsFalse)
+{
+  EXPECT_FALSE (operator_->deleteObjects (nullptr));
+  EXPECT_EQ (undo_stack_->count (), 0);
+}
+
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  DeleteObjectRemovesTheObjectItIsGiven)
+{
+  auto [clip, note] = add_track_with_clip_and_note ();
+
+  EXPECT_TRUE (operator_->deleteObject (note));
+
+  EXPECT_FALSE (
+    clip->ArrangerObjectOwner<MidiNote>::contains_object (note->get_uuid ()));
+  EXPECT_EQ (undo_stack_->count (), 1);
+  EXPECT_FALSE (operator_->deleteObject (nullptr));
+}
+
+// The eraser tool opens one undo macro and calls deleteObject() for each
+// object it erases
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  DeleteObjectCallsInsideOneMacroAreOneUndoStep)
+{
+  auto * marker = add_custom_marker ();
+  auto [clip, note] = add_track_with_clip_and_note ();
+
+  undo_stack_->beginMacro (QString ("Erase Objects"));
+  EXPECT_TRUE (operator_->deleteObject (note));
+  EXPECT_TRUE (operator_->deleteObject (marker));
+  undo_stack_->endMacro ();
+
+  EXPECT_EQ (undo_stack_->count (), 1);
+  EXPECT_EQ (undo_stack_->text (0), QString ("Erase Objects"));
+  EXPECT_FALSE (
+    clip->ArrangerObjectOwner<MidiNote>::contains_object (note->get_uuid ()));
+  EXPECT_FALSE (
+    marker_track ()->ArrangerObjectOwner<Marker>::contains_object (
+      marker->get_uuid ()));
+
+  undo_stack_->undo ();
+  EXPECT_TRUE (
+    clip->ArrangerObjectOwner<MidiNote>::contains_object (note->get_uuid ()));
+  EXPECT_TRUE (
+    marker_track ()->ArrangerObjectOwner<Marker>::contains_object (
+      marker->get_uuid ()));
+}
+
+// A selection that holds the start marker is refused as a whole: the
+// removable objects of the selection stay
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  DeleteObjectsRefusesASelectionThatHoldsTheStartMarker)
+{
+  auto * marker = add_custom_marker ();
+  auto [clip, note] = add_track_with_clip_and_note ();
+  Marker * start = start_marker ();
+  ASSERT_NE (start, nullptr);
+  ObjectSelection selection{
+    reference_of (*marker), reference_of (*note), reference_of (*start)
+  };
+  selection.select (*marker);
+  selection.select (*note);
+  selection.select (*start);
+  QSignalSpy refused (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
+
+  EXPECT_FALSE (operator_->deleteObjects (&selection.selection));
+
+  EXPECT_EQ (refused.count (), 1);
+  EXPECT_TRUE (
+    marker_track ()->ArrangerObjectOwner<Marker>::contains_object (
+      marker->get_uuid ()));
+  EXPECT_TRUE (
+    clip->ArrangerObjectOwner<MidiNote>::contains_object (note->get_uuid ()));
+  EXPECT_EQ (undo_stack_->count (), 0);
+}
+
+// Inside one open macro the refusal is emitted once, and each later
+// macro reports its first refusal again
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  DeleteObjectEmitsOneRefusalPerOpenMacro)
+{
+  auto [clip, note] = add_track_with_clip_and_note ();
+  Marker * start = start_marker ();
+  ASSERT_NE (start, nullptr);
+  QSignalSpy refused (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
+
+  // A macro that receives no command
+  undo_stack_->beginMacro (QString ("Erase Objects"));
+  EXPECT_FALSE (operator_->deleteObject (start));
+  EXPECT_FALSE (operator_->deleteObject (start));
+  undo_stack_->endMacro ();
+  EXPECT_EQ (refused.count (), 1);
+
+  // A macro that receives a command
+  undo_stack_->beginMacro (QString ("Erase Objects"));
+  EXPECT_TRUE (operator_->deleteObject (note));
+  EXPECT_FALSE (operator_->deleteObject (start));
+  EXPECT_FALSE (operator_->deleteObject (start));
+  undo_stack_->endMacro ();
+  EXPECT_EQ (refused.count (), 2);
+  EXPECT_EQ (undo_stack_->count (), 1);
+
+  EXPECT_EQ (
+    refused.at (0).at (0).toString (),
+    QString ("the start marker of the song cannot be removed"));
+  EXPECT_TRUE (
+    marker_track ()->ArrangerObjectOwner<Marker>::contains_object (
+      start->get_uuid ()));
+}
+
+// Outside a macro every refused call is reported
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  DeleteObjectOutsideAMacroEmitsEachRefusal)
+{
+  Marker * start = start_marker ();
+  ASSERT_NE (start, nullptr);
+  QSignalSpy refused (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
+
+  EXPECT_FALSE (operator_->deleteObject (start));
+  EXPECT_FALSE (operator_->deleteObject (start));
+
+  EXPECT_EQ (refused.count (), 2);
+  EXPECT_EQ (undo_stack_->count (), 0);
+}
+
+} // namespace zrythm::actions

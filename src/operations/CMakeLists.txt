@@ -8,6 +8,7 @@ target_sources(zrythm_operations_lib
     app_operations.cpp
     arranger_object_operations.cpp
     arranger_object_queries.cpp
+    arranger_operations.cpp
     builtin_operations.cpp
     history_operations.cpp
     job.cpp
@@ -30,6 +31,7 @@ target_sources(zrythm_operations_lib
       arranger_object_operations.h
       arranger_object_kinds.h
       arranger_object_queries.h
+      arranger_operations.h
       builtin_operations.h
       history_operations.h
       job.h

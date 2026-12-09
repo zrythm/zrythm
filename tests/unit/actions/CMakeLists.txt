@@ -4,6 +4,7 @@
 add_executable(zrythm_actions_unit_tests
   arranger_object_selection_operator_test.h
   arranger_object_selection_operator_test.cpp
+  arranger_object_selection_operator_shell_test.cpp
   chord_pad_bank_operator_test.cpp
   clip_operator_test.cpp
   file_importer_test.cpp

@@ -6,7 +6,6 @@
 #include <expected>
 #include <functional>
 #include <memory>
-#include <set>
 #include <unordered_map>
 
 #include "commands/change_qobject_property_command.h"
@@ -23,9 +22,10 @@
 #include <QItemSelectionModel>
 #include <QtQmlIntegration/qqmlintegration.h>
 
-namespace zrythm::structure::tracks
+namespace zrythm::operations
 {
-class TrackLaneList;
+class OperationDispatcher;
+struct OperationReport;
 }
 
 namespace zrythm::actions
@@ -79,12 +79,16 @@ public:
   /**
    * @brief Constructs a session-scoped selection operator.
    *
+   * @p operation_dispatcher runs the operations the methods of this
+   * class call.
+   *
    * The selection model is passed per operation, so this object holds no
    * view state. Parent it to an object that outlives everything the
    * callbacks capture (in the application, the owning session).
    */
   explicit ArrangerObjectSelectionOperator (
     undo::UndoStack                               &undoStack,
+    operations::OperationDispatcher               &operation_dispatcher,
     ObjectOwnerProvider                            objectOwnerProvider,
     TrackForObjectProvider                         trackForObjectProvider,
     structure::arrangement::ArrangerObjectFactory &objectFactory,
@@ -281,14 +285,16 @@ public:
   Q_INVOKABLE bool deleteObjects (QItemSelectionModel * selectionModel);
 
   /**
-   * @brief Deletes the given object (eraser tool).
+   * @brief Deletes the given object.
    *
-   * Unlike deleteObjects(), this does not operate on the selection. Pushes a
-   * single remove command; wrap calls in an undo macro to erase multiple
-   * objects in one undo step.
+   * Unlike deleteObjects(), this does not operate on the selection.
+   * The removal is one undo step of its own. Inside an undo macro the
+   * caller opened, it joins that macro, so deleting several objects
+   * under one macro is one undo step.
    *
-   * @return false if the object is null, not deletable, or not found in its
-   * owner.
+   * @return false if @p object is null or the removal did not apply.
+   * A refusal is logged, and operationRefused() carries its reason
+   * once per open undo macro and once per call outside a macro.
    */
   Q_INVOKABLE bool
   deleteObject (structure::arrangement::ArrangerObject * object);
@@ -490,8 +496,6 @@ private:
     const structure::arrangement::ArrangerObjectUuidReference &obj_ref,
     double                                                     ticks);
 
-  static bool all_objects_deletable (const SelectedObjectsVector &objects);
-
   /**
    * @brief Returns whether is_arranger_object_copyable() holds for every
    * object.
@@ -574,37 +578,28 @@ private:
     OwnerResolver               &resolver);
 
   /**
-   * @brief Pushes DeleteLaneCommands for the trailing empty lanes of
-   * every lane list containing a lane that owns one of @p objects,
-   * keeping a single trailing empty lane per list.
-   *
-   * Called after the removal commands for @p objects were pushed, with
-   * the same @p resolver that built them: it answers from the
-   * pre-removal owner resolutions it memoized, where the objects still
-   * had their owners.
+   * @brief Returns whether every object in @p objects is deletable and
+   * has an owner. @p resolver is shared across the phases of the
+   * operation.
    */
-  void trim_trailing_empty_lanes (
-    const SelectedObjectsVector &objects,
-    OwnerResolver               &resolver);
-
-  /**
-   * @brief Pushes DeleteLaneCommands removing the trailing empty lanes
-   * of each list in @p lane_lists, keeping a single trailing empty
-   * lane per list.
-   */
-  void trim_trailing_empty_lanes (
-    const std::set<structure::tracks::TrackLaneList *> &lane_lists);
-
-  /**
-   * @brief Owner-resolving overloads used inside one operation: @p resolver
-   * is shared across the operation's phases.
-   */
-  [[nodiscard]] bool
-  delete_objects (const SelectedObjectsVector &objects, OwnerResolver &resolver);
-
   [[nodiscard]] bool can_delete_objects (
     const SelectedObjectsVector &objects,
     OwnerResolver               &resolver) const;
+
+  /**
+   * @brief Removes @p objects through the arranger.remove operation.
+   *
+   * @return The report of the call.
+   */
+  [[nodiscard]] operations::OperationReport
+  remove_objects (std::vector<structure::arrangement::ArrangerObject *> objects);
+
+  /**
+   * @brief Logs the report of a removal that did not apply and emits
+   * operationRefused() with its reason. A failed call is logged as an
+   * error.
+   */
+  void report_removal_problem (const operations::OperationReport &report);
 
   /**
    * @brief Logs @p reason and emits operationRefused().
@@ -746,6 +741,7 @@ private:
 
 private:
   undo::UndoStack                               &undo_stack_;
+  operations::OperationDispatcher               &operation_dispatcher_;
   ObjectOwnerProvider                            object_owner_provider_;
   TrackForObjectProvider                         track_for_object_provider_;
   structure::arrangement::ArrangerObjectFactory &object_factory_;
@@ -753,6 +749,12 @@ private:
   services::Clipboard                           &clipboard_;
   ProjectIdProvider                              project_id_provider_;
   TimelineObjectsEnumerator                      timeline_objects_enumerator_;
+
+  /**
+   * Whether operationRefused() was emitted for a refusal of
+   * deleteObject() inside the undo macro that is open.
+   */
+  bool delete_refusal_emitted_{};
 };
 
 } // namespace zrythm::actions

@@ -365,6 +365,12 @@ interface ZrythmTempoListArgs {
   cursor?: string;
 }
 
+/** The arguments of `arranger.remove`. */
+interface ZrythmArrangerRemoveArgs {
+  /** UUIDs of the arranger objects to remove (1 to 100000) */
+  objects: string[];
+}
+
 /** The arguments of `transport.set_playhead_position`. */
 interface ZrythmTransportSetPlayheadPositionArgs {
   /** Target position in ticks; 960 ticks per quarter note */
@@ -486,6 +492,11 @@ declare const zrythm: {
     notify (args: ZrythmAppNotifyArgs): ZrythmOperationReport;
     /** Ask the application to quit. Kind: control. */
     quit (): ZrythmOperationReport;
+  };
+
+  arranger: {
+    /** Remove one or more arranger objects. Kind: edit. */
+    remove (args: ZrythmArrangerRemoveArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   automation: {

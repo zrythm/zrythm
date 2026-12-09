@@ -2101,6 +2101,9 @@ inline constexpr std::size_t kMaxChordObjectsPerCall = 100000;
 /** The most automation points one call takes. */
 inline constexpr std::size_t kMaxAutomationPointsPerCall = 100000;
 
+/** The most arranger objects one call takes. */
+inline constexpr std::size_t kMaxArrangerObjectsPerCall = 100000;
+
 /** The chord objects of a chord clip; at least one. */
 using ChordSpecsParam = ArrayParam<ChordSpecParam, 1, kMaxChordObjectsPerCall>;
 
@@ -2148,6 +2151,10 @@ template <> struct ObjectLabel<structure::tracks::AutomationTrack>
 template <> struct ObjectLabel<structure::scenes::ClipSlot>
 {
   static constexpr std::string_view value = "clip slot";
+};
+template <> struct ObjectLabel<structure::arrangement::ArrangerObject>
+{
+  static constexpr std::string_view value = "arranger object";
 };
 
 /**
@@ -2243,6 +2250,12 @@ using TrackLaneParam = RegistryObjectParam<structure::tracks::TrackLane>;
 using AutomationTrackParam =
   RegistryObjectParam<structure::tracks::AutomationTrack>;
 using ClipSlotParam = RegistryObjectParam<structure::scenes::ClipSlot>;
+using ArrangerObjectParam =
+  RegistryObjectParam<structure::arrangement::ArrangerObject>;
+
+/** The arranger objects one call takes; at least one. */
+using ArrangerObjectsParam =
+  ArrayParam<ArrangerObjectParam, 1, kMaxArrangerObjectsPerCall>;
 
 namespace detail
 {

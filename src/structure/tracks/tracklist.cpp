@@ -1,8 +1,12 @@
 // SPDX-FileCopyrightText: © 2018-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <variant>
+
+#include "structure/tracks/arranger_object_owner_lookup.h"
 #include "structure/tracks/track_all.h"
 #include "structure/tracks/tracklist.h"
+#include "utils/variant_helpers.h"
 
 namespace zrythm::structure::tracks
 {
@@ -76,215 +80,60 @@ Tracklist::for_each_arranger_object (
     }
 }
 
+namespace
+{
+
+/**
+ * Returns the owner of @p object among the tracks with the track that
+ * holds it, or a null owner when @p object is null or no track holds
+ * the owner.
+ */
+ArrangerObjectTrackOwner
+owner_in (
+  const TrackCollection              &tracks,
+  const SingletonTracks              &singleton_tracks,
+  const arrangement::ArrangerObject * object)
+{
+  if (object == nullptr)
+    return {};
+  return find_arranger_object_owner_in_tracks (
+    tracks, singleton_tracks,
+    utils::convert_to_variant_qobj<arrangement::ArrangerObjectPtrVariant> (
+      object));
+}
+
+/** Returns the owner @p found names as a pointer to @p T, or null. */
+template <typename T>
+T *
+owner_as (const ArrangerObjectTrackOwner &found)
+{
+  return std::visit (
+    [] (auto * owner) -> T * { return dynamic_cast<T *> (owner); }, found.owner);
+}
+
+} // namespace
+
 Track *
 Tracklist::getTrackForTimelineObject (
   const arrangement::ArrangerObject * arrangerObject) const
 {
-  switch (arrangerObject->type ())
-    {
-    case arrangement::ArrangerObject::Type::ChordClip:
-      {
-        // Search through chord track for this chord clip
-        auto * chord_track = singleton_tracks_->chordTrack ();
-        if (chord_track != nullptr)
-          {
-            if (
-              chord_track->arrangement::
-                ArrangerObjectOwner<arrangement::ChordClip>::contains_object (
-                  arrangerObject->get_uuid ()))
-              {
-                return chord_track;
-              }
-          }
-        break;
-      }
-    case arrangement::ArrangerObject::Type::ScaleObject:
-      {
-        // Search through chord track for this scale object
-        auto * chord_track = singleton_tracks_->chordTrack ();
-        if (chord_track != nullptr)
-          {
-            if (
-              chord_track->arrangement::
-                ArrangerObjectOwner<arrangement::ScaleObject>::contains_object (
-                  arrangerObject->get_uuid ()))
-              {
-                return chord_track;
-              }
-          }
-        break;
-      }
-    case arrangement::ArrangerObject::Type::Marker:
-      {
-        // Search through marker track for this marker
-        auto * marker_track = singleton_tracks_->markerTrack ();
-        if (marker_track != nullptr)
-          {
-            if (
-              marker_track->arrangement::ArrangerObjectOwner<arrangement::Marker>::
-                contains_object (arrangerObject->get_uuid ()))
-              {
-                return marker_track;
-              }
-          }
-        break;
-      }
-    case arrangement::ArrangerObject::Type::MidiClip:
-    case arrangement::ArrangerObject::Type::AudioClip:
-      {
-        // Search through all tracks with lanes for this clip
-        for (const auto &track_ref : collection ()->tracks ())
-          {
-            auto * track = track_ref.get ();
-            if (track->lanes () != nullptr)
-              {
-                for (auto * lane : track->lanes ()->lanes_view ())
-                  {
-                    // Check MIDI clips
-                    if (
-                      lane->arrangement::ArrangerObjectOwner<
-                        arrangement::MidiClip>::
-                        contains_object (arrangerObject->get_uuid ()))
-                      {
-                        return track;
-                      }
-                    // Check Audio clips
-                    if (
-                      lane->arrangement::ArrangerObjectOwner<
-                        arrangement::AudioClip>::
-                        contains_object (arrangerObject->get_uuid ()))
-                      {
-                        return track;
-                      }
-                  }
-              }
-          }
-        break;
-      }
-    case arrangement::ArrangerObject::Type::AutomationClip:
-      {
-        // Search through all tracks with automation tracklists for this clip
-        for (const auto &track_ref : collection ()->tracks ())
-          {
-            auto * track = track_ref.get ();
-            if (track->automationTracklist () != nullptr)
-              {
-                for (
-                  auto * automation_track :
-                  track->automationTracklist ()->automation_tracks ())
-                  {
-                    if (
-                      automation_track->arrangement::ArrangerObjectOwner<
-                        arrangement::AutomationClip>::
-                        contains_object (arrangerObject->get_uuid ()))
-                      {
-                        return track;
-                      }
-                  }
-              }
-          }
-        break;
-      }
-    case arrangement::ArrangerObject::Type::MidiControlEvent:
-      {
-        // MIDI control events are contained within MIDI clips
-        break;
-      }
-    case arrangement::ArrangerObject::Type::MidiNote:
-      {
-        // Midi notes are contained within MIDI clips, so we need to find
-        // the parent clip first, then find the track that contains that
-        // clip This is more complex and may require additional infrastructure
-        break;
-      }
-    case arrangement::ArrangerObject::Type::ChordObject:
-      {
-        // Chord objects are contained within chord clips, so we need to find
-        // the parent clip first, then find the chord track that contains that
-        // clip This is more complex and may require additional infrastructure
-        break;
-      }
-    case arrangement::ArrangerObject::Type::AutomationPoint:
-      {
-        // Automation points are contained within automation clips, so we need
-        // to find the parent clip first, then find the track that contains
-        // that clip This is more complex and may require additional
-        // infrastructure
-        break;
-      }
-    // Special objects that may not be directly owned by a track
-    case arrangement::ArrangerObject::Type::AudioSourceObject:
-    case arrangement::ArrangerObject::Type::TimeSignatureObject:
-    case arrangement::ArrangerObject::Type::TempoObject:
-      break;
-    }
-  return nullptr;
+  return owner_in (*track_collection_, *singleton_tracks_, arrangerObject).track;
 }
 
 TrackLane *
 Tracklist::getTrackLaneForObject (
   const arrangement::ArrangerObject * timelineObject) const
 {
-  switch (timelineObject->type ())
-    {
-    case arrangement::ArrangerObject::Type::MidiClip:
-    case arrangement::ArrangerObject::Type::AudioClip:
-      {
-        // Search through all tracks with lanes for this clip
-        for (const auto &track_ref : collection ()->tracks ())
-          {
-            auto * track = track_ref.get ();
-            if (track->lanes () != nullptr)
-              {
-                for (auto * lane : track->lanes ()->lanes_view ())
-                  {
-                    // Check MIDI clips
-                    if (
-                      lane->arrangement::ArrangerObjectOwner<
-                        arrangement::MidiClip>::
-                        contains_object (timelineObject->get_uuid ()))
-                      {
-                        return lane;
-                      }
-                    // Check Audio clips
-                    if (
-                      lane->arrangement::ArrangerObjectOwner<
-                        arrangement::AudioClip>::
-                        contains_object (timelineObject->get_uuid ()))
-                      {
-                        return lane;
-                      }
-                  }
-              }
-          }
-        break;
-      }
-    default:
-      break;
-    }
-  return nullptr;
+  return owner_as<TrackLane> (
+    owner_in (*track_collection_, *singleton_tracks_, timelineObject));
 }
 
 AutomationTrack *
 Tracklist::getAutomationTrackForObject (
   const arrangement::AutomationClip * clip) const
 {
-  for (const auto &track_ref : collection ()->tracks ())
-    {
-      const auto * atl = track_ref.get ()->automationTracklist ();
-      if (atl == nullptr)
-        continue;
-      for (auto * automation_track : atl->automation_tracks ())
-        {
-          if (
-            automation_track->arrangement::ArrangerObjectOwner<
-              arrangement::AutomationClip>::contains_object (clip->get_uuid ()))
-            {
-              return automation_track;
-            }
-        }
-    }
-  return nullptr;
+  return owner_as<AutomationTrack> (
+    owner_in (*track_collection_, *singleton_tracks_, clip));
 }
 
 // ========================================================================

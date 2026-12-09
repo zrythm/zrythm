@@ -1582,6 +1582,28 @@
       "summary": "List the tempo events and the time signature events of the project"
     },
     {
+      "id": "arranger.remove",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "objects",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the arranger objects to remove (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Remove one or more arranger objects"
+    },
+    {
       "id": "transport.play",
       "kind": "control",
       "parameters": [],

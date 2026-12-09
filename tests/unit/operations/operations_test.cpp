@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "commands/add_track_command.h"
+#include "dsp/audio_pool.h"
 #include "dsp/cv_port.h"
 #include "dsp/midi_port.h"
 #include "dsp/parameter.h"
@@ -39,6 +40,7 @@
 #include "structure/tracks/track_routing.h"
 #include "structure/tracks/tracklist.h"
 #include "undo/undo_stack.h"
+#include "utils/audio.h"
 #include "utils/composite_object_registry.h"
 #include "utils/io_utils.h"
 #include "utils/logger.h"
@@ -56,12 +58,14 @@
 
 #include "helpers/arranger_object_parts.h"
 #include "helpers/job_helpers.h"
+#include "helpers/ramp_audio_source.h"
 #include "helpers/scoped_qcoreapplication.h"
 #include "helpers/scoped_working_directory.h"
 #include "helpers/sidechain_test_plugin.h"
 
 #include "operations/arranger_object_operations.h"
 #include "operations/arranger_object_queries.h"
+#include "operations/arranger_operations.h"
 #include "operations/builtin_operations.h"
 #include "operations/job.h"
 #include "operations/job_operations.h"
@@ -287,6 +291,18 @@ protected:
     return ref.get ();
   }
 
+  /** Adds a marker of @p type to the marker track and returns it. */
+  structure::arrangement::Marker *
+  add_marker_of_type (structure::arrangement::Marker::MarkerType type)
+  {
+    auto ref = utils::create_object<structure::arrangement::Marker> (
+      registry_, tempo_map_wrapper_, type);
+    singleton_tracks_->markerTrack ()->structure::arrangement::
+      ArrangerObjectOwner<structure::arrangement::Marker>::add_object (ref);
+    marker_refs_.push_back (std::move (ref));
+    return marker_refs_.back ().get_object_as<structure::arrangement::Marker> ();
+  }
+
   std::string uuid_of (const structure::tracks::Track &track) const
   {
     return std::string (
@@ -408,7 +424,8 @@ protected:
   OperationRegistry                                  operation_registry_;
   std::vector<utils::UuidReference>                  port_refs_;
   std::vector<utils::UuidReference>                  parameter_refs_;
-  std::array<std::vector<ObjectRef>, kSelectionScopes.size ()> selection_;
+  std::vector<structure::arrangement::ArrangerObjectUuidReference> marker_refs_;
+  std::array<std::vector<ObjectRef>, kSelectionScopes.size ()>     selection_;
   std::vector<utils::Utf8String> notified_messages_;
 
   /** Number of times the fixture's host was asked to quit. */
@@ -497,6 +514,7 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "chord",      "add"                       },
     { "chord",      "set_descriptor"            },
     { "midi",       "add_control_event"         },
+    { "arranger",   "remove"                    },
     { "transport",  "play"                      },
     { "transport",  "pause"                     },
     { "transport",  "set_playhead_position"     },
@@ -4182,6 +4200,19 @@ add_audio_track (
   return track;
 }
 
+/** Removes every lane of @p track but the first. */
+void
+keep_first_lane_only (structure::tracks::Track &track)
+{
+  auto * lanes = track.lanes ();
+  for (
+    const auto index :
+    std::views::iota (size_t{ 1 }, lanes->size ()) | std::views::reverse)
+    {
+      lanes->removeLane (index);
+    }
+}
+
 } // namespace
 
 TEST_F (OperationsTest, MarkerAddPutsAMarkerOnTheMarkerTrack)
@@ -6484,6 +6515,482 @@ TEST_F (OperationsTest, ClipGetReportsTheLengthOfAStretchedClipOnTheTimeline)
   EXPECT_DOUBLE_EQ (
     report.result.at ("clip").at ("length_ticks").get<double> (),
     clip->timelineLengthTicks ());
+}
+
+// ============================================================================
+// arranger.remove
+// ============================================================================
+
+namespace
+{
+
+using Markers =
+  structure::arrangement::ArrangerObjectOwner<structure::arrangement::Marker>;
+using AutomationClips = structure::arrangement::ArrangerObjectOwner<
+  structure::arrangement::AutomationClip>;
+
+/** Removes @p objects through arranger.remove and returns the report. */
+OperationReport
+remove_objects (
+  OperationDispatcher                                  &dispatcher,
+  std::vector<structure::arrangement::ArrangerObject *> objects)
+{
+  return dispatcher.invoke (arranger_remove_operation (), std::move (objects));
+}
+
+/** The text of the newest entry of the history. */
+std::string
+newest_history_text (const undo::UndoStack &stack)
+{
+  return utils::Utf8String::from_qstring (stack.text (stack.count () - 1)).str ();
+}
+
+} // namespace
+
+TEST_F (OperationsTest, ArrangerRemoveRemovesObjectsOfEveryKindOfOwner)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              midi_lane =
+    first_lane (*add_midi_track (*track_factory_, *track_collection_));
+  auto * audio_lane =
+    first_lane (*add_audio_track (*track_factory_, *track_collection_));
+  auto * midi_clip = add_midi_clip (dispatcher, *midi_lane);
+  ASSERT_NE (midi_clip, nullptr);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        note_add_operation (), midi_clip, inside (0.0), 60, std::nullopt,
+        std::nullopt, std::nullopt)
+      .applied ());
+  auto * note = midi_clip->MidiNotes::get_children_view ().front ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (clip_add_audio_operation (), audio_lane, at (0.0), std::nullopt)
+      .applied ());
+  auto * audio_clip = audio_lane->AudioClips::get_children_view ().front ();
+  auto * audio_track = audio_lane->owner_list ()->track ();
+  auto * automation_track =
+    audio_track->automationTracklist ()->automation_track_at (0);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_automation_operation (), audio_track, automation_track,
+        at (0.0), units::ticks (960.0), std::nullopt)
+      .applied ());
+  auto * automation_clip =
+    automation_track->AutomationClips::get_children_view ().front ();
+  auto * chord_track = singleton_tracks_->chordTrack ();
+  auto * marker_track = singleton_tracks_->markerTrack ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_chord_operation (), chord_track, at (1920.0),
+        units::ticks (960.0), std::nullopt)
+      .applied ());
+  auto * chord_clip = chord_track->ChordClips::get_children_view ().front ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        scale_add_operation (), chord_track, at (480.0), dsp::MusicalNote::A,
+        dsp::MusicalScale::ScaleType::Aeolian)
+      .applied ());
+  auto * scale = chord_track->ScaleObjects::get_children_view ().front ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        marker_add_operation (), marker_track, utils::Utf8String (u8"Verse"),
+        at (480.0))
+      .applied ());
+  auto * marker = marker_track->Markers::get_children_view ().front ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        tempo_add_operation (), at (1920.0), 140.0,
+        dsp::TempoEventWrapper::CurveType::Constant)
+      .applied ());
+  ASSERT_TRUE (
+    dispatcher.invoke (tempo_add_time_signature_operation (), at (3840.0), 6, 8)
+      .applied ());
+  auto  &manager = arranger_parts_->tempo_object_manager ();
+  auto * tempo = manager.TempoObjects::get_children_view ().front ();
+  auto * time_signature =
+    manager.TimeSignatureObjects::get_children_view ().front ();
+
+  const int  count = undo_stack_->count ();
+  const auto report = remove_objects (
+    dispatcher,
+    { midi_clip, audio_clip, note, automation_clip, chord_clip, scale, marker,
+      tempo, time_signature });
+  ASSERT_TRUE (report.applied ()) << report.message;
+
+  // Whether every owner holds its object
+  const auto owners_hold = [&] (bool expected) {
+    EXPECT_EQ (
+      midi_lane->MidiClips::contains_object (midi_clip->get_uuid ()), expected);
+    EXPECT_EQ (
+      audio_lane->AudioClips::contains_object (audio_clip->get_uuid ()),
+      expected);
+    EXPECT_EQ (
+      midi_clip->MidiNotes::contains_object (note->get_uuid ()), expected);
+    EXPECT_EQ (
+      automation_track->AutomationClips::contains_object (
+        automation_clip->get_uuid ()),
+      expected);
+    EXPECT_EQ (
+      chord_track->ChordClips::contains_object (chord_clip->get_uuid ()),
+      expected);
+    EXPECT_EQ (
+      chord_track->ScaleObjects::contains_object (scale->get_uuid ()), expected);
+    EXPECT_EQ (
+      marker_track->Markers::contains_object (marker->get_uuid ()), expected);
+    EXPECT_EQ (
+      manager.TempoObjects::contains_object (tempo->get_uuid ()), expected);
+    EXPECT_EQ (
+      manager.TimeSignatureObjects::contains_object (time_signature->get_uuid ()),
+      expected);
+  };
+
+  owners_hold (false);
+
+  // The report names each removed object with its kind
+  const std::vector<ObjectRef> expected_affected{
+    { id_of (*midi_clip),       "midi_clip"       },
+    { id_of (*audio_clip),      "audio_clip"      },
+    { id_of (*note),            "midi_note"       },
+    { id_of (*automation_clip), "automation_clip" },
+    { id_of (*chord_clip),      "chord_clip"      },
+    { id_of (*scale),           "scale"           },
+    { id_of (*marker),          "marker"          },
+    { id_of (*tempo),           "tempo"           },
+    { id_of (*time_signature),  "time_signature"  },
+  };
+  EXPECT_EQ (report.affected_objects, expected_affected);
+
+  // The whole call is one undo step
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Delete 9 Object(s)");
+
+  undo_stack_->undo ();
+  owners_hold (true);
+  undo_stack_->redo ();
+  owners_hold (false);
+}
+
+TEST_F (OperationsTest, ArrangerRemoveRefusesTheMarkersThatBoundTheSong)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              marker_track = singleton_tracks_->markerTrack ();
+
+  for (
+    const auto type :
+    { structure::arrangement::Marker::MarkerType::Start,
+      structure::arrangement::Marker::MarkerType::End })
+    {
+      auto *    marker = add_marker_of_type (type);
+      const int count = undo_stack_->count ();
+
+      auto report = remove_objects (dispatcher, { marker });
+      ASSERT_TRUE (report.refused ()) << report.message;
+      EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unsupported);
+
+      // A list that also holds a removable marker is refused as a whole
+      auto * custom =
+        add_marker_of_type (structure::arrangement::Marker::MarkerType::Custom);
+      report = remove_objects (dispatcher, { custom, marker });
+      ASSERT_TRUE (report.refused ()) << report.message;
+      EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unsupported);
+      EXPECT_TRUE (marker_track->Markers::contains_object (marker->get_uuid ()));
+      EXPECT_TRUE (marker_track->Markers::contains_object (custom->get_uuid ()));
+      EXPECT_EQ (undo_stack_->count (), count);
+    }
+}
+
+TEST_F (OperationsTest, ArrangerRemoveRefusesAnObjectNamedTwice)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              marker_track = singleton_tracks_->markerTrack ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        marker_add_operation (), marker_track, utils::Utf8String (u8"Verse"),
+        at (480.0))
+      .applied ());
+  auto *     marker = marker_track->Markers::get_children_view ().front ();
+  const auto count = undo_stack_->count ();
+
+  const auto report = remove_objects (dispatcher, { marker, marker });
+
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_TRUE (marker_track->Markers::contains_object (marker->get_uuid ()));
+  EXPECT_EQ (undo_stack_->count (), count);
+}
+
+TEST_F (OperationsTest, ArrangerRemoveRefusesAValueThatIsNoArrangerObject)
+{
+  add_audio_track_directly ();
+
+  // the UUID of a track
+  auto report = dispatch (
+    {
+      "arranger", "remove"
+  },
+    { { "objects",
+        nlohmann::json::array (
+          { uuid_of (*track_collection_->tracks ().front ().get ()) }) } });
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
+
+  // a string that is no UUID
+  report = dispatch (
+    {
+      "arranger", "remove"
+  },
+    { { "objects", nlohmann::json::array ({ "not a UUID" }) } });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  // an empty list
+  report = dispatch (
+    {
+      "arranger", "remove"
+  },
+    { { "objects", nlohmann::json::array () } });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+}
+
+TEST_F (OperationsTest, ArrangerRemoveRefusesAnObjectThatHasNoOwner)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+
+  // A note that is attached to nothing
+  const auto orphan_note = utils::create_object<
+    structure::arrangement::MidiNote> (registry_, tempo_map_wrapper_);
+  // A clip held by a clip slot: no lane, automation track or track holds it
+  auto * track = add_midi_track (*track_factory_, *track_collection_);
+  auto * slot = add_clip_slot_for (*track);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_midi_operation (), slot, std::nullopt, std::nullopt,
+        std::nullopt, std::nullopt)
+      .applied ());
+  const int count = undo_stack_->count ();
+
+  const std::array<structure::arrangement::ArrangerObject *, 2> objects{
+    orphan_note.get (), slot->clip ()
+  };
+  for (auto * object : objects)
+    {
+      const auto report = remove_objects (dispatcher, { object });
+      ASSERT_TRUE (report.refused ()) << report.message;
+      EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+      EXPECT_NE (report.message.find ("has no owner"), std::string::npos);
+    }
+  EXPECT_NE (slot->clip (), nullptr);
+  EXPECT_EQ (undo_stack_->count (), count);
+}
+
+// Removing the last clip of a track leaves a single empty lane, and undo
+// brings the lanes and the clip back
+TEST_F (OperationsTest, ArrangerRemoveCollapsesATrackWithoutContentToASingleLane)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto * track = add_audio_track (*track_factory_, *track_collection_);
+  keep_first_lane_only (*track);
+  auto * lanes = track->lanes ();
+  auto * lane_2 = lanes->addLane ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (clip_add_audio_operation (), lane_2, at (0.0), std::nullopt)
+      .applied ());
+  // Attaching a clip to lane 2 appended a trailing empty lane below it
+  ASSERT_EQ (lanes->size (), 3);
+  auto * clip = lane_2->AudioClips::get_children_view ().front ();
+
+  ASSERT_TRUE (remove_objects (dispatcher, { clip }).applied ());
+  // The track has no content left, so a single empty lane remains
+  EXPECT_EQ (lanes->size (), 1);
+  EXPECT_TRUE (lanes->at (0)->is_empty ());
+
+  undo_stack_->undo ();
+  EXPECT_EQ (lanes->size (), 3);
+  EXPECT_TRUE (lane_2->AudioClips::contains_object (clip->get_uuid ()));
+
+  undo_stack_->redo ();
+  EXPECT_EQ (lanes->size (), 1);
+}
+
+// Removing the only clip of the last lane with content keeps that lane as
+// the trailing empty lane and removes the spare lane below it
+TEST_F (OperationsTest, ArrangerRemoveKeepsAnEmptiedLaneAsTheTrailingEmptyLane)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto * track = add_audio_track (*track_factory_, *track_collection_);
+  keep_first_lane_only (*track);
+  auto * lanes = track->lanes ();
+  auto * lane_1 = lanes->getFirstLane ();
+  auto * lane_2 = lanes->addLane ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (clip_add_audio_operation (), lane_1, at (0.0), std::nullopt)
+      .applied ());
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (clip_add_audio_operation (), lane_2, at (0.0), std::nullopt)
+      .applied ());
+  // Attaching a clip to lane 2 appended a trailing empty lane below it
+  ASSERT_EQ (lanes->size (), 3);
+  auto * clip_2 = lane_2->AudioClips::get_children_view ().front ();
+
+  ASSERT_TRUE (remove_objects (dispatcher, { clip_2 }).applied ());
+  EXPECT_EQ (lanes->size (), 2);
+  EXPECT_EQ (lanes->at (1), lane_2);
+  EXPECT_TRUE (lane_2->is_empty ());
+
+  undo_stack_->undo ();
+  EXPECT_EQ (lanes->size (), 3);
+  EXPECT_TRUE (lane_2->AudioClips::contains_object (clip_2->get_uuid ()));
+}
+
+// A track keeps its last lane when its last clip is removed
+TEST_F (OperationsTest, ArrangerRemoveKeepsTheLastLaneOfATrack)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto * track = add_audio_track (*track_factory_, *track_collection_);
+  auto * lanes = track->lanes ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_audio_operation (), lanes->getFirstLane (), at (0.0),
+        std::nullopt)
+      .applied ());
+  auto * clip =
+    lanes->getFirstLane ()->AudioClips::get_children_view ().front ();
+  ASSERT_EQ (lanes->size (), 2);
+
+  ASSERT_TRUE (remove_objects (dispatcher, { clip }).applied ());
+  EXPECT_EQ (lanes->size (), 1);
+}
+
+// Calls inside a macro the caller opened join that macro, as the eraser
+// tool erases several objects under one step
+TEST_F (OperationsTest, ArrangerRemoveJoinsAMacroTheCallerOpened)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              marker_track = singleton_tracks_->markerTrack ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        marker_add_operation (), marker_track, utils::Utf8String (u8"Verse"),
+        at (480.0))
+      .applied ());
+  auto * marker = marker_track->Markers::get_children_view ().front ();
+  auto * chord_track = singleton_tracks_->chordTrack ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        scale_add_operation (), chord_track, at (480.0), dsp::MusicalNote::A,
+        dsp::MusicalScale::ScaleType::Aeolian)
+      .applied ());
+  auto *     scale = chord_track->ScaleObjects::get_children_view ().front ();
+  const auto count = undo_stack_->count ();
+
+  undo_stack_->beginMacro (QString ("Erase Objects"));
+  ASSERT_TRUE (remove_objects (dispatcher, { marker }).applied ());
+  ASSERT_TRUE (remove_objects (dispatcher, { scale }).applied ());
+  undo_stack_->endMacro ();
+
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Erase Objects");
+  EXPECT_FALSE (marker_track->Markers::contains_object (marker->get_uuid ()));
+  EXPECT_FALSE (chord_track->ScaleObjects::contains_object (scale->get_uuid ()));
+
+  undo_stack_->undo ();
+  EXPECT_TRUE (marker_track->Markers::contains_object (marker->get_uuid ()));
+  EXPECT_TRUE (chord_track->ScaleObjects::contains_object (scale->get_uuid ()));
+}
+
+// Removing a tempo event changes the tempo map, so the engine is paused for
+// it; removing a marker needs no pause
+TEST_F (OperationsTest, ArrangerRemovePausesTheEngineForATempoEventOnly)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              marker_track = singleton_tracks_->markerTrack ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        marker_add_operation (), marker_track, utils::Utf8String (u8"Verse"),
+        at (480.0))
+      .applied ());
+  auto * marker = marker_track->Markers::get_children_view ().front ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        tempo_add_operation (), at (1920.0), 140.0,
+        dsp::TempoEventWrapper::CurveType::Constant)
+      .applied ());
+  auto * tempo =
+    arranger_parts_->tempo_object_manager ()
+      .TempoObjects::get_children_view ()
+      .front ();
+
+  int requests = engine_request_count_;
+  ASSERT_TRUE (remove_objects (dispatcher, { marker }).applied ());
+  EXPECT_EQ (engine_request_count_, requests);
+
+  requests = engine_request_count_;
+  ASSERT_TRUE (remove_objects (dispatcher, { tempo }).applied ());
+  EXPECT_GT (engine_request_count_, requests);
+}
+
+// A removed clip stays in the registry through the undo command's
+// reference, so the sweep of the audio pool keeps its blocks until the
+// command leaves the history
+TEST_F (OperationsTest, ArrangerRemoveKeepsThePoolBlocksOfARemovedClip)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto                temp_dir = utils::io::make_tmp_dir ();
+  const auto          pool_dir =
+    utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "pool";
+  dsp::AudioPool pool (
+    registry_, [pool_dir] () { return pool_dir; },
+    [] () { return units::sample_rate (44100); });
+  auto * lane =
+    first_lane (*add_audio_track (*track_factory_, *track_collection_));
+  // A clip that holds one source, the one the helper attaches
+  auto clip_ref = utils::create_object<structure::arrangement::AudioClip> (
+    registry_, tempo_map_wrapper_, registry_);
+  lane->AudioClips::add_object (clip_ref);
+  auto * clip = clip_ref.get_object_as<structure::arrangement::AudioClip> ();
+  test_helpers::attach_ramp_source (registry_, tempo_map_wrapper_, *clip, 8);
+  auto &source =
+    clip
+      ->structure::arrangement::ArrangerObjectOwner<
+        structure::arrangement::AudioSourceObject>::get_children_view ()
+      .front ()
+      ->file_audio_source ();
+  source.set_store (pool.get_block_store ());
+  source.flush_tail ();
+  ASSERT_EQ (source.get_spans ().size (), 1);
+  const auto block_path =
+    pool.get_block_store ()->get_blocks_directory ()
+    / source.get_spans ().front ().block.hex;
+  ASSERT_TRUE (std::filesystem::exists (block_path));
+
+  ASSERT_TRUE (remove_objects (dispatcher, { clip }).applied ());
+
+  // The sweep the project save runs keeps the removed clip's block: the
+  // clip left its lane and stays registered
+  pool.sweep_unused_blocks ();
+  EXPECT_TRUE (std::filesystem::exists (block_path));
+
+  undo_stack_->undo ();
+  utils::audio::AudioBuffer samples (source.get_num_channels (), 8);
+  source.read_span (units::samples (0), units::samples (8), samples);
+  EXPECT_FLOAT_EQ (samples.getSample (0, 3), 3.f);
+  EXPECT_FLOAT_EQ (samples.getSample (1, 7), 7.f);
 }
 
 } // namespace zrythm::operations
