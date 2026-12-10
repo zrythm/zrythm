@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <ranges>
+
 #include "commands/add_arranger_object_command.h"
 #include "commands/remove_arranger_object_command.h"
 #include "structure/arrangement/arranger_object_all.h"
@@ -377,12 +379,172 @@ TEST_F (RemoveArrangerObjectCommandTest, RedoTrimsTrailingEmptyLane)
 
   add_clip.redo ();
   ASSERT_EQ (lane_list->size (), 3);
+  const auto spare_lane_id = lane_list->at (2)->get_uuid ();
+  lane_list->at (2)->setHeight (72.0);
 
   remove_clip.redo ();
   EXPECT_EQ (lane_list->size (), 2);
 
   remove_clip.undo ();
+  // The spare lane is the same lane, with its height
   EXPECT_EQ (lane_list->size (), 3);
+  EXPECT_EQ (lane_list->at (1), lane);
+  EXPECT_EQ (lane_list->at (2)->get_uuid (), spare_lane_id);
+  EXPECT_DOUBLE_EQ (lane_list->at (2)->height (), 72.0);
+}
+
+// Undo puts every lane of the track back at its position after the
+// removals of the clips of several lanes
+TEST_F (RemoveArrangerObjectCommandTest, UndoPutsEachLaneBackAtItsPosition)
+{
+  structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter{ [] {
+    return false;
+  } };
+  structure::tracks::FinalTrackDependencies dependencies{
+    *tempo_map_wrapper, object_registry, soloed_tracks_exist_getter, {}
+  };
+  structure::tracks::TrackFactory track_factory{
+    [dependencies] () -> structure::tracks::FinalTrackDependencies {
+      return dependencies;
+    }
+  };
+  const auto track_ref =
+    track_factory.create_empty_track<structure::tracks::MidiTrack> ();
+  auto * midi_track = track_ref.get_object_as<structure::tracks::MidiTrack> ();
+
+  auto * lane_list = midi_track->lanes ();
+  lane_list->create_missing_lanes (2);
+  ASSERT_EQ (lane_list->size (), 4);
+  auto *     lane_0 = lane_list->at (0);
+  auto *     lane_1 = lane_list->at (1);
+  auto *     lane_2 = lane_list->at (2);
+  const auto spare_lane_id = lane_list->at (3)->get_uuid ();
+  lane_list->at (3)->setHeight (96.0);
+
+  using MidiClip = structure::arrangement::MidiClip;
+  const auto make_clip = [this] {
+    return factory->get_builder<MidiClip> ().build_in_registry ();
+  };
+  const auto                         clip_0_ref = make_clip ();
+  const auto                         clip_1_ref = make_clip ();
+  const auto                         clip_2_ref = make_clip ();
+  AddArrangerObjectCommand<MidiClip> add_0 (
+    make_owner_ref (*lane_0, object_registry), clip_0_ref);
+  AddArrangerObjectCommand<MidiClip> add_1 (
+    make_owner_ref (*lane_1, object_registry), clip_1_ref);
+  AddArrangerObjectCommand<MidiClip> add_2 (
+    make_owner_ref (*lane_2, object_registry), clip_2_ref);
+  add_0.redo ();
+  add_1.redo ();
+  add_2.redo ();
+  ASSERT_EQ (lane_list->size (), 4);
+
+  // The removals are built before the first one runs, as a removal of
+  // several objects builds them
+  RemoveArrangerObjectCommand<MidiClip> remove_0 (
+    make_owner_ref (*lane_0, object_registry), clip_0_ref);
+  RemoveArrangerObjectCommand<MidiClip> remove_1 (
+    make_owner_ref (*lane_1, object_registry), clip_1_ref);
+  RemoveArrangerObjectCommand<MidiClip> remove_2 (
+    make_owner_ref (*lane_2, object_registry), clip_2_ref);
+  remove_0.redo ();
+  remove_1.redo ();
+  remove_2.redo ();
+  ASSERT_EQ (lane_list->size (), 1);
+
+  remove_2.undo ();
+  remove_1.undo ();
+  remove_0.undo ();
+  EXPECT_EQ (lane_list->size (), 4);
+  EXPECT_EQ (lane_list->at (0), lane_0);
+  EXPECT_EQ (lane_list->at (1), lane_1);
+  EXPECT_EQ (lane_list->at (2), lane_2);
+  EXPECT_EQ (lane_list->at (3)->get_uuid (), spare_lane_id);
+  EXPECT_DOUBLE_EQ (lane_list->at (3)->height (), 96.0);
+  EXPECT_TRUE (
+    lane_0->structure::arrangement::ArrangerObjectOwner<
+      MidiClip>::contains_object (clip_0_ref.id ()));
+  EXPECT_TRUE (
+    lane_1->structure::arrangement::ArrangerObjectOwner<
+      MidiClip>::contains_object (clip_1_ref.id ()));
+  EXPECT_TRUE (
+    lane_2->structure::arrangement::ArrangerObjectOwner<
+      MidiClip>::contains_object (clip_2_ref.id ()));
+}
+
+// Redo of two undone removals leaves the track with the one empty lane
+// the removals left, and undo puts each lane back where it was, in
+// every round
+TEST_F (RemoveArrangerObjectCommandTest, RedoOfTwoUndoneRemovalsKeepsTheLanes)
+{
+  structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter{ [] {
+    return false;
+  } };
+  structure::tracks::FinalTrackDependencies dependencies{
+    *tempo_map_wrapper, object_registry, soloed_tracks_exist_getter, {}
+  };
+  structure::tracks::TrackFactory track_factory{
+    [dependencies] () -> structure::tracks::FinalTrackDependencies {
+      return dependencies;
+    }
+  };
+  const auto track_ref =
+    track_factory.create_empty_track<structure::tracks::MidiTrack> ();
+  auto * midi_track = track_ref.get_object_as<structure::tracks::MidiTrack> ();
+
+  auto * lane_list = midi_track->lanes ();
+  lane_list->create_missing_lanes (1);
+  ASSERT_EQ (lane_list->size (), 3);
+  auto *     lane_0 = lane_list->at (0);
+  auto *     lane_1 = lane_list->at (1);
+  const auto lane_1_id = lane_1->get_uuid ();
+  const auto lane_2_id = lane_list->at (2)->get_uuid ();
+  using MidiClip = structure::arrangement::MidiClip;
+  const auto make_clip = [this] {
+    return factory->get_builder<MidiClip> ().build_in_registry ();
+  };
+  const auto                         clip_0_ref = make_clip ();
+  const auto                         clip_1_ref = make_clip ();
+  AddArrangerObjectCommand<MidiClip> add_0 (
+    make_owner_ref (*lane_0, object_registry), clip_0_ref);
+  AddArrangerObjectCommand<MidiClip> add_1 (
+    make_owner_ref (*lane_1, object_registry), clip_1_ref);
+  add_0.redo ();
+  add_1.redo ();
+  // The removals are built before the first one runs, as a removal of
+  // several objects builds them
+  RemoveArrangerObjectCommand<MidiClip> remove_0 (
+    make_owner_ref (*lane_0, object_registry), clip_0_ref);
+  RemoveArrangerObjectCommand<MidiClip> remove_1 (
+    make_owner_ref (*lane_1, object_registry), clip_1_ref);
+  const auto clips_in_lane = [] (structure::tracks::TrackLane * lane) {
+    return lane
+      ->structure::arrangement::ArrangerObjectOwner<
+        MidiClip>::get_children_vector ()
+      .size ();
+  };
+  remove_1.redo ();
+  remove_0.redo ();
+  // Only the first lane is left, and it is empty
+  ASSERT_EQ (lane_list->size (), 1);
+
+  for (const auto _ : std::views::iota (0, 2))
+    {
+      remove_0.undo ();
+      remove_1.undo ();
+      // The track has its three lanes with its clips, and each lane is
+      // the lane it was
+      ASSERT_EQ (lane_list->size (), 3);
+      EXPECT_EQ (lane_list->at (0), lane_0);
+      EXPECT_EQ (lane_list->at (1)->get_uuid (), lane_1_id);
+      EXPECT_EQ (lane_list->at (2)->get_uuid (), lane_2_id);
+      EXPECT_EQ (clips_in_lane (lane_0), 1);
+      EXPECT_EQ (clips_in_lane (lane_1), 1);
+      remove_1.redo ();
+      remove_0.redo ();
+      EXPECT_EQ (lane_list->size (), 1);
+      EXPECT_EQ (clips_in_lane (lane_0), 0);
+    }
 }
 
 } // namespace zrythm::commands

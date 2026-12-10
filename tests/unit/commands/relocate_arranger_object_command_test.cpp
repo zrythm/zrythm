@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <ranges>
+#include <vector>
+
 #include "commands/relocate_arranger_object_command.h"
 #include "structure/arrangement/arranger_object_factory.h"
 #include "structure/tracks/automation_track.h"
@@ -300,6 +303,9 @@ TEST_F (RelocateArrangerObjectLaneTest, RedoReattachesTargetLaneTrimmedByUndo)
     make_owner_ref (*lane_3_, registry_));
 
   command.redo ();
+  // The clip attach appended a trailing empty lane
+  ASSERT_EQ (lane_list_->size (), 5);
+  const auto spare_lane_id = lane_list_->at (4)->get_uuid ();
   command.undo ();
   // Undo's trailing-lane trim removed the emptied target lane
   EXPECT_EQ (lane_3_->owner_list (), nullptr);
@@ -311,6 +317,9 @@ TEST_F (RelocateArrangerObjectLaneTest, RedoReattachesTargetLaneTrimmedByUndo)
   EXPECT_EQ (*lane_3_index, 3);
   EXPECT_EQ (clips_in_lane (lane_3_), 1);
   EXPECT_EQ (clips_in_lane (lane_1_), 0);
+  // The spare lane is the same lane
+  EXPECT_EQ (lane_list_->size (), 5);
+  EXPECT_EQ (lane_list_->at (4)->get_uuid (), spare_lane_id);
 }
 
 // Undo reattaches the source lane after redo's trim removed it, so the
@@ -321,6 +330,9 @@ TEST_F (RelocateArrangerObjectLaneTest, UndoReattachesSourceLaneTrimmedByRedo)
     factory_->get_builder<arrangement::MidiClip> ().build_in_registry ();
   lane_3_->structure::arrangement::ArrangerObjectOwner<
     arrangement::MidiClip>::add_object (clip_ref);
+  // The clip attach appended a trailing empty lane
+  ASSERT_EQ (lane_list_->size (), 5);
+  const auto spare_lane_id = lane_list_->at (4)->get_uuid ();
   RelocateArrangerObjectCommand<arrangement::MidiClip> command (
     clip_ref, make_owner_ref (*lane_3_, registry_),
     make_owner_ref (*lane_1_, registry_));
@@ -336,6 +348,72 @@ TEST_F (RelocateArrangerObjectLaneTest, UndoReattachesSourceLaneTrimmedByRedo)
   EXPECT_EQ (*lane_3_index, 3);
   EXPECT_EQ (clips_in_lane (lane_3_), 1);
   EXPECT_EQ (clips_in_lane (lane_1_), 0);
+  // The track has its five lanes again, with the same spare lane
+  EXPECT_EQ (lane_list_->size (), 5);
+  EXPECT_EQ (lane_list_->at (4)->get_uuid (), spare_lane_id);
+}
+
+// Redo of two undone moves puts every lane back at its position, in
+// every round
+TEST_F (RelocateArrangerObjectLaneTest, RedoOfTwoUndoneMovesKeepsTheLanes)
+{
+  using MidiClip = arrangement::MidiClip;
+  const auto add_clip =
+    [] (
+      structure::tracks::TrackLane *                  lane,
+      const arrangement::ArrangerObjectUuidReference &clip_ref) {
+      lane->arrangement::ArrangerObjectOwner<MidiClip>::add_object (clip_ref);
+    };
+  const auto first_clip_ref =
+    factory_->get_builder<MidiClip> ().build_in_registry ();
+  const auto second_clip_ref =
+    factory_->get_builder<MidiClip> ().build_in_registry ();
+  auto * lane_0 = lane_list_->at (0);
+  add_clip (lane_0, second_clip_ref);
+  add_clip (lane_1_, first_clip_ref);
+  // The track has five lanes: the two lanes with their clips, then
+  // three empty lanes
+  RelocateArrangerObjectCommand<MidiClip> move_first (
+    first_clip_ref, make_owner_ref (*lane_1_, registry_),
+    make_owner_ref (*lane_3_, registry_));
+  move_first.redo ();
+  ASSERT_EQ (lane_list_->size (), 5);
+  auto *                                  spare_lane = lane_list_->at (4);
+  RelocateArrangerObjectCommand<MidiClip> move_second (
+    second_clip_ref, make_owner_ref (*lane_0, registry_),
+    make_owner_ref (*spare_lane, registry_));
+  // The target lane is the last lane, so the move appends a lane
+  move_second.redo ();
+  ASSERT_EQ (lane_list_->size (), 6);
+  const auto lanes_in_order = [this] {
+    return std::views::iota (0uz, lane_list_->size ())
+           | std::views::transform ([this] (size_t index) {
+               return lane_list_->at (index);
+             })
+           | std::ranges::to<std::vector> ();
+  };
+  const auto lanes_after_the_moves = lanes_in_order ();
+
+  for (const auto _ : std::views::iota (0, 2))
+    {
+      move_second.undo ();
+      move_first.undo ();
+      // The track has three lanes: the two lanes with their clips and
+      // one empty lane above them
+      ASSERT_EQ (lane_list_->size (), 3);
+      EXPECT_EQ (lane_list_->at (0), lane_0);
+      EXPECT_EQ (lane_list_->at (1), lane_1_);
+      EXPECT_EQ (clips_in_lane (lane_0), 1);
+      EXPECT_EQ (clips_in_lane (lane_1_), 1);
+      move_first.redo ();
+      move_second.redo ();
+      // The track has its six lanes, each the lane it was, and each
+      // clip is in the lane it was moved to
+      ASSERT_EQ (lane_list_->size (), 6);
+      EXPECT_EQ (lanes_in_order (), lanes_after_the_moves);
+      EXPECT_EQ (clips_in_lane (lane_3_), 1);
+      EXPECT_EQ (clips_in_lane (spare_lane), 1);
+    }
 }
 
 } // namespace zrythm::commands

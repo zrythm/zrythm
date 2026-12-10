@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <vector>
 
 #include "structure/tracks/track_lane.h"
 #include "utils/expandable_tick_range.h"
@@ -137,9 +138,9 @@ public:
    * @brief Attaches an already-registered lane at @p index.
    *
    * Used to reattach a lane kept alive by a reference while it was
-   * detached from the list. Recreates the missing lanes when a trim
-   * removed lanes below @p index; the recreated lanes are fresh lanes
-   * with default settings.
+   * detached from the list. Creates the lanes up to @p index when the
+   * list has fewer lanes than @p index; the created lanes are new
+   * lanes with default settings.
    *
    * @throw std::invalid_argument if the lane is already in the list or
    * still attached to a list.
@@ -162,8 +163,11 @@ public:
    * lane remains.
    *
    * Always keeps at least one lane.
+   *
+   * @return the removed lanes, in the order of their former positions.
+   * The first one was at the size the list has after the call.
    */
-  void trim_trailing_empty_lanes ();
+  std::vector<TrackLaneUuidReference> trim_trailing_empty_lanes ();
 
   /**
    * @brief Removes the empty last lanes of the Track (except the last one).
@@ -198,23 +202,4 @@ private:
   BOOST_DESCRIBE_CLASS (TrackLaneList, (), (), (), (lanes_, lanes_visible_))
 };
 
-/**
- * @brief Trims the trailing empty lanes of the list owning @p owner.
- *
- * No effect when @p owner is not a track lane or is detached from its
- * list.
- */
-template <arrangement::FinalArrangerObjectSubclass ChildT>
-void
-trim_trailing_empty_lanes_if_lane (
-  arrangement::ArrangerObjectOwner<ChildT> * owner)
-{
-  if (const auto * lane = dynamic_cast<TrackLane *> (owner); lane != nullptr)
-    {
-      if (auto * list = lane->owner_list (); list != nullptr)
-        {
-          list->trim_trailing_empty_lanes ();
-        }
-    }
-}
 }

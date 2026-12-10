@@ -49,6 +49,27 @@ protected:
   utils::ObjectRegistry               registry_;
   std::unique_ptr<utils::AppSettings> app_settings_;
   std::unique_ptr<structure::arrangement::ArrangerObjectFactory> factory_;
+
+  /** A MIDI track with a single lane. */
+  structure::tracks::TrackUuidReference make_midi_track ()
+  {
+    structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter{ [] {
+      return false;
+    } };
+    structure::tracks::FinalTrackDependencies dependencies{
+      tempo_map_wrapper_, registry_, soloed_tracks_exist_getter, {}
+    };
+    structure::tracks::TrackFactory track_factory{
+      [dependencies] () -> structure::tracks::FinalTrackDependencies {
+        return dependencies;
+      }
+    };
+    auto track_ref =
+      track_factory.create_empty_track<structure::tracks::MidiTrack> ();
+    // A new track has two lanes
+    track_ref->lanes ()->removeLane (1);
+    return track_ref;
+  }
 };
 
 // A handle built for a lane resolves the lane's owner bases only
@@ -213,48 +234,55 @@ TEST_F (ArrangerObjectOwnerRefTest, CommandSurvivesOwnerReattachment)
 // lane; undoing the add restores the previous lane count
 TEST_F (ArrangerObjectOwnerRefTest, AddToLastLaneKeepsTrailingEmptyLane)
 {
-  structure::tracks::TrackLaneList lane_list{ registry_, nullptr };
-  auto *                           lane = lane_list.addLane ();
-  auto                             clip_ref =
+  // The trim after a removal needs the track of the lane list
+  const auto track_ref = make_midi_track ();
+  auto *     lane_list =
+    track_ref.get_object_as<structure::tracks::MidiTrack> ()->lanes ();
+  ASSERT_EQ (lane_list->size (), 1);
+  auto * lane = lane_list->at (0);
+  auto   clip_ref =
     factory_->get_builder<structure::arrangement::MidiClip> ()
       .build_in_registry ();
 
   AddArrangerObjectCommand<structure::arrangement::MidiClip> command (
     make_owner_ref (*lane, registry_), clip_ref);
   command.redo ();
-  EXPECT_EQ (lane_list.size (), 2);
-  EXPECT_TRUE (lane_list.at (1)->is_empty ());
+  EXPECT_EQ (lane_list->size (), 2);
+  EXPECT_TRUE (lane_list->at (1)->is_empty ());
 
   command.undo ();
-  EXPECT_EQ (lane_list.size (), 1);
+  EXPECT_EQ (lane_list->size (), 1);
 }
 
 // Moving a clip onto the last lane appends a trailing empty lane, and
 // moving it away leaves a single trailing empty lane
 TEST_F (ArrangerObjectOwnerRefTest, RelocateKeepsTrailingEmptyLane)
 {
-  structure::tracks::TrackLaneList lane_list{ registry_, nullptr };
-  auto *                           lane_1 = lane_list.addLane ();
-  auto *                           lane_2 = lane_list.addLane ();
-  auto                             clip_ref =
+  // The trim after a removal needs the track of the lane list
+  const auto track_ref = make_midi_track ();
+  auto *     lane_list =
+    track_ref.get_object_as<structure::tracks::MidiTrack> ()->lanes ();
+  auto * lane_1 = lane_list->at (0);
+  auto * lane_2 = lane_list->addLane ();
+  auto   clip_ref =
     factory_->get_builder<structure::arrangement::MidiClip> ()
       .build_in_registry ();
   AddArrangerObjectCommand<structure::arrangement::MidiClip> attach (
     make_owner_ref (*lane_1, registry_), clip_ref);
   attach.redo ();
   // Lane 1 is not the last lane, so no spare was appended
-  ASSERT_EQ (lane_list.size (), 2);
+  ASSERT_EQ (lane_list->size (), 2);
 
   RelocateArrangerObjectCommand<structure::arrangement::MidiClip> move_down (
     clip_ref, make_owner_ref (*lane_1, registry_),
     make_owner_ref (*lane_2, registry_));
   move_down.redo ();
-  EXPECT_EQ (lane_list.size (), 3);
-  EXPECT_TRUE (lane_list.at (2)->is_empty ());
+  EXPECT_EQ (lane_list->size (), 3);
+  EXPECT_TRUE (lane_list->at (2)->is_empty ());
 
   move_down.undo ();
-  EXPECT_EQ (lane_list.size (), 2);
-  EXPECT_TRUE (lane_list.at (1)->is_empty ());
+  EXPECT_EQ (lane_list->size (), 2);
+  EXPECT_TRUE (lane_list->at (1)->is_empty ());
 }
 
 // Owner pointers resolved by the selection operator convert to handles
@@ -279,44 +307,6 @@ TEST_F (ArrangerObjectOwnerRefTest, ToOwnerRefThrowsOnNullOwner)
       structure::arrangement::MidiClip> *> (nullptr)
   };
   EXPECT_THROW (to_owner_ref (owner_ptrs, registry_), std::invalid_argument);
-}
-
-// The helper rejects a restoration that names a lane other than the
-// owner's
-TEST_F (ArrangerObjectOwnerRefTest, ReattachAndAddRejectsMismatchedLane)
-{
-  structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter{ [] {
-    return false;
-  } };
-  structure::tracks::FinalTrackDependencies dependencies{
-    tempo_map_wrapper_, registry_, soloed_tracks_exist_getter, {}
-  };
-  structure::tracks::TrackFactory track_factory{
-    [dependencies] () -> structure::tracks::FinalTrackDependencies {
-      return dependencies;
-    }
-  };
-  const auto track_ref =
-    track_factory.create_empty_track<structure::tracks::MidiTrack> ();
-  auto * lane_list =
-    track_ref.get_object_as<structure::tracks::MidiTrack> ()->lanes ();
-  lane_list->create_missing_lanes (1);
-  auto * lane_1 = lane_list->at (0);
-  auto * lane_2 = lane_list->at (1);
-
-  auto clip_ref =
-    factory_->get_builder<structure::arrangement::MidiClip> ()
-      .build_in_registry ();
-
-  const auto lane_2_owner_ref = make_owner_ref (*lane_2, registry_);
-  const auto restoration = structure::tracks::capture_lane_restoration (
-    lane_2_owner_ref.typed_ref<structure::tracks::TrackLane> ());
-  ASSERT_TRUE (restoration.has_value ());
-
-  EXPECT_THROW (
-    reattach_and_add<structure::arrangement::MidiClip> (
-      make_owner_ref (*lane_1, registry_), clip_ref, restoration),
-    std::invalid_argument);
 }
 
 } // namespace zrythm::commands

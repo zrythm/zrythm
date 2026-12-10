@@ -3,7 +3,6 @@
 
 #pragma once
 
-#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -11,7 +10,8 @@
 #include "commands/command.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_owner.h"
-#include "structure/tracks/lane_restoration.h"
+#include "structure/tracks/detached_lanes.h"
+#include "structure/tracks/track_lane.h"
 
 namespace zrythm::commands
 {
@@ -42,11 +42,10 @@ public:
     structure::arrangement::ArrangerObjectUuidReference object_ref)
       : Command (QObject::tr ("Remove Object"), kEngineRequirement),
         object_owner_ (std::move (object_owner)),
-        object_ref_ (std::move (object_ref))
+        object_ref_ (std::move (object_ref)),
+        detached_lanes_ (object_owner_.typed_ref<structure::tracks::TrackLane> ())
   {
     object_owner_.resolve_or_throw<ObjectT> ();
-    lane_restoration_ = structure::tracks::capture_lane_restoration (
-      object_owner_.typed_ref<structure::tracks::TrackLane> ());
   }
 
   /**
@@ -69,22 +68,28 @@ public:
   // owners held as raw pointers), so these resolves cannot return null
   void undo () override
   {
-    // The trailing-lane trim of a command undone before this one may
-    // have detached the owner lane; the helper reattaches it first
-    reattach_and_add<ObjectT> (object_owner_, object_ref_, lane_restoration_);
+    // The lanes of the trim of redo () come back first, so the list
+    // ends with an empty lane when the object is added. The owner lane
+    // comes back too when an earlier command of the same macro
+    // detached it before this command's first redo
+    detached_lanes_.reattach ();
+    object_owner_.resolve_or_throw<ObjectT> ().add_object (object_ref_);
   }
   void redo () override
   {
     auto * owner = object_owner_.resolve<ObjectT> ();
     owner->remove_object (object_ref_.id ());
-    // keeps a single trailing empty lane in the list the object left
-    structure::tracks::trim_trailing_empty_lanes_if_lane (owner);
+    // Leaves a single trailing empty lane in the list the object left
+    detached_lanes_.trim (owner);
   }
 
 private:
   ArrangerObjectOwnerRef                              object_owner_;
   structure::arrangement::ArrangerObjectUuidReference object_ref_;
-  std::optional<structure::tracks::LaneRestoration>   lane_restoration_;
+
+  /** The lanes detached from the owner's lane list, for undo () to
+   * put back. */
+  structure::tracks::DetachedLanes detached_lanes_;
 };
 
 } // namespace zrythm::commands

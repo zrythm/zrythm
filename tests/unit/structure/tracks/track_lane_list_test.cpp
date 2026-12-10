@@ -481,24 +481,35 @@ TEST_F (TrackLaneListTest, EnsureTrailingEmptyLane)
 }
 
 // trim_trailing_empty_lanes keeps a single lane in lists with only
-// empty lanes
+// empty lanes and returns the lanes it removed
 TEST_F (TrackLaneListTest, TrimTrailingEmptyLanes)
 {
-  lane_list_->addLane ();
-  lane_list_->addLane ();
-  lane_list_->addLane ();
+  auto *     lane_1 = lane_list_->addLane ();
+  auto *     lane_2 = lane_list_->addLane ();
+  auto *     lane_3 = lane_list_->addLane ();
+  const auto lane_2_id = lane_2->get_uuid ();
+  const auto lane_3_id = lane_3->get_uuid ();
 
-  lane_list_->trim_trailing_empty_lanes ();
+  // The removed lanes come back in the order of their positions
+  const auto removed = lane_list_->trim_trailing_empty_lanes ();
+  ASSERT_EQ (removed.size (), 2);
+  EXPECT_EQ (removed[0].id (), lane_2_id);
+  EXPECT_EQ (removed[1].id (), lane_3_id);
+  EXPECT_EQ (lane_list_->size (), 1);
+  EXPECT_EQ (lane_list_->at (0), lane_1);
+
+  // Nothing is removed from a list with a single lane
+  EXPECT_TRUE (lane_list_->trim_trailing_empty_lanes ().empty ());
   EXPECT_EQ (lane_list_->size (), 1);
 
   lane_list_->addLane ();
-  lane_list_->trim_trailing_empty_lanes ();
+  EXPECT_EQ (lane_list_->trim_trailing_empty_lanes ().size (), 1);
   EXPECT_EQ (lane_list_->size (), 1);
 
   lane_list_->addLane ();
   lane_list_->addLane ();
   lane_list_->addLane ();
-  lane_list_->trim_trailing_empty_lanes ();
+  EXPECT_EQ (lane_list_->trim_trailing_empty_lanes ().size (), 3);
   EXPECT_EQ (lane_list_->size (), 1);
 }
 

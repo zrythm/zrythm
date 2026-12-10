@@ -6854,6 +6854,41 @@ TEST_F (OperationsTest, ArrangerRemoveKeepsAnEmptiedLaneAsTheTrailingEmptyLane)
   EXPECT_TRUE (lane_2->AudioClips::contains_object (clip_2->get_uuid ()));
 }
 
+// Undo puts the lanes of the track back as they were, with their
+// settings
+TEST_F (OperationsTest, ArrangerRemoveUndoPutsTheLanesBackAsTheyWere)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto * track = add_audio_track (*track_factory_, *track_collection_);
+  keep_first_lane_only (*track);
+  auto * lanes = track->lanes ();
+  auto * lane_2 = lanes->addLane ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (clip_add_audio_operation (), lane_2, at (0.0), std::nullopt)
+      .applied ());
+  // Attaching a clip to lane 2 appended a trailing empty lane below it
+  ASSERT_EQ (lanes->size (), 3);
+  const auto spare_lane_id = lanes->at (2)->get_uuid ();
+  lanes->at (2)->setHeight (96.0);
+  auto * clip = lane_2->AudioClips::get_children_view ().front ();
+
+  ASSERT_TRUE (remove_objects (dispatcher, { clip }).applied ());
+  ASSERT_EQ (lanes->size (), 1);
+
+  undo_stack_->undo ();
+  EXPECT_EQ (lanes->size (), 3);
+  EXPECT_EQ (lanes->at (1), lane_2);
+  EXPECT_EQ (lanes->at (2)->get_uuid (), spare_lane_id);
+  EXPECT_DOUBLE_EQ (lanes->at (2)->height (), 96.0);
+
+  undo_stack_->redo ();
+  EXPECT_EQ (lanes->size (), 1);
+  undo_stack_->undo ();
+  EXPECT_EQ (lanes->size (), 3);
+  EXPECT_EQ (lanes->at (2)->get_uuid (), spare_lane_id);
+}
+
 // A track keeps its last lane when its last clip is removed
 TEST_F (OperationsTest, ArrangerRemoveKeepsTheLastLaneOfATrack)
 {
