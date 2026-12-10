@@ -27,10 +27,14 @@ RUN apt-get update && apt-get install -y \
     libxv-dev libxxf86vm-dev libxcb-dri3-dev libxcb-dri2-0-dev libxcb-present-dev \
     libxcb-composite0-dev libxcb-ewmh-dev libxcb-res0-dev
 
+# The source tarballs below are checked against the SHA-512 checksums
+# published in the sha512.sum file of each download directory
 # Binutils
-RUN wget https://sourceware.org/pub/binutils/releases/binutils-2.46.0.tar.xz && \
-    tar -xf binutils-2.46.0.tar.xz && \
-    cd binutils-2.46.0 && \
+RUN BINUTILS_VERSION=2.47 && \
+    wget https://sourceware.org/pub/binutils/releases/binutils-${BINUTILS_VERSION}.tar.xz && \
+    echo "3126a1064374d8da40d4d70630c204ed1e75d542c447d53fca9778c7ceff095c28e9b445e15a313fef9729082d7966471ee6b5b715d479aa6d568528743e1d98  binutils-${BINUTILS_VERSION}.tar.xz" | sha512sum -c - && \
+    tar -xf binutils-${BINUTILS_VERSION}.tar.xz && \
+    cd binutils-${BINUTILS_VERSION} && \
     mkdir build && cd build && \
     ../configure --prefix=/usr/local \
     --enable-plugins --enable-lto \
@@ -38,13 +42,15 @@ RUN wget https://sourceware.org/pub/binutils/releases/binutils-2.46.0.tar.xz && 
     make -j$(nproc) && \
     make install && \
     cd ../.. && \
-    rm -rf binutils-2.46.0.tar.xz binutils-2.46.0 && \
+    rm -rf binutils-${BINUTILS_VERSION}.tar.xz binutils-${BINUTILS_VERSION} && \
     ld --version
 
 # GCC
-RUN wget https://gcc.gnu.org/pub/gcc/releases/gcc-16.1.0/gcc-16.1.0.tar.xz && \
-    tar -xf gcc-16.1.0.tar.xz && \
-    cd gcc-16.1.0 && \
+RUN GCC_VERSION=16.2.0 && \
+    wget https://gcc.gnu.org/pub/gcc/releases/gcc-${GCC_VERSION}/gcc-${GCC_VERSION}.tar.xz && \
+    echo "c51c30ca7422d0cbecf504b2e0f33c3aca31e0f90a76b65217f465163fa6fa17b3f5de39e145c47e5bab90ac0ce7fff3b03c8d553ae36e01faaea5a50f8648d1  gcc-${GCC_VERSION}.tar.xz" | sha512sum -c - && \
+    tar -xf gcc-${GCC_VERSION}.tar.xz && \
+    cd gcc-${GCC_VERSION} && \
     ./contrib/download_prerequisites && \
     mkdir gcc-build && cd gcc-build && \
     ../configure CFLAGS_FOR_TARGET='-O2 -fPIC -mtune=generic -fstack-protector-strong -D_FORTIFY_SOURCE=2' \
@@ -62,7 +68,7 @@ RUN wget https://gcc.gnu.org/pub/gcc/releases/gcc-16.1.0/gcc-16.1.0.tar.xz && \
     make -j$(nproc) && \
     make install && \
     cd .. && \
-    rm -rf gcc-16.1.0.tar.xz gcc-16.1.0 && \
+    rm -rf gcc-${GCC_VERSION}.tar.xz gcc-${GCC_VERSION} && \
     update-alternatives --install /usr/bin/gcc gcc /usr/local/bin/gcc 100 && \
     update-alternatives --install /usr/bin/g++ g++ /usr/local/bin/g++ 100 && \
     update-alternatives --install /usr/bin/cc cc /usr/local/bin/gcc 100 && \
@@ -99,14 +105,16 @@ RUN mkdir -p /usr/local/lib/pkgconfig && \
     ln -sf /usr/lib/x86_64-linux-gnu/pkgconfig/wayland-egl.pc /usr/local/lib/pkgconfig/
 
 # Valgrind
-RUN wget https://sourceware.org/pub/valgrind/valgrind-3.25.1.tar.bz2 && \
-    tar -xf valgrind-3.25.1.tar.bz2 && \
-    cd valgrind-3.25.1 && \
+RUN VALGRIND_VERSION=3.28.0 && \
+    wget https://sourceware.org/pub/valgrind/valgrind-${VALGRIND_VERSION}.tar.bz2 && \
+    echo "befe4e9c3155ef6241b0bb4119bbdd49fd87e57b15b585431dae923857c08203a6a071348aae03caa2da131325c45d86cec4dadf1c32d4cd5543faf91aef7896  valgrind-${VALGRIND_VERSION}.tar.bz2" | sha512sum -c - && \
+    tar -xf valgrind-${VALGRIND_VERSION}.tar.bz2 && \
+    cd valgrind-${VALGRIND_VERSION} && \
     ./configure --prefix=/usr/local --enable-lto && \
     make -j$(nproc) && \
     make install && \
     cd .. && \
-    rm -rf valgrind-3.25.1.tar.bz2 valgrind-3.25.1 && \
+    rm -rf valgrind-${VALGRIND_VERSION}.tar.bz2 valgrind-${VALGRIND_VERSION} && \
     valgrind --version
 
 # Git 2.40+ (Ubuntu 22.04 ships 2.34; the tools tests use
