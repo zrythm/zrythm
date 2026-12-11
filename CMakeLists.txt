@@ -1142,6 +1142,16 @@ add_custom_target(clang-format
   COMMENT "Running clang-format..."
 )
 
+# Headers that custom commands generate at build time. Tools that check
+# sources without building them, such as tools/run_clang_tidy.py, build
+# this target first. List every header that a custom command generates.
+add_custom_target(generate_headers
+  DEPENDS
+    ${CMAKE_BINARY_DIR}/src/structure/project/project_json_schema.h
+    ${CMAKE_BINARY_DIR}/src/structure/project/clipboard_json_schema.h
+    ${CMAKE_BINARY_DIR}/src/plugins/plugin_catalog_json_schema.h
+)
+
 if(ZRYTHM_TESTS)
   configure_file(${CMAKE_CURRENT_SOURCE_DIR}/CTestCustom.cmake ${CMAKE_CURRENT_BINARY_DIR} @ONLY)
   add_subdirectory(tests)

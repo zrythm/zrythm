@@ -19,6 +19,10 @@ Checks: >
   -readability-redundant-access-specifiers,
   -modernize-use-nodiscard,
   -modernize-use-trailing-return-type
+# clang-analyzer-deadcode.DeadStores is left out of this list: the check
+# reports dead stores to the placeholder variable `_`, which the compiler
+# treats as unused
+# https://github.com/llvm/llvm-project/issues/250237
 WarningsAsErrors: >
   bugprone-undelegated-constructor,
   bugprone-string-constructor,
@@ -37,7 +41,6 @@ WarningsAsErrors: >
   readability-implicit-bool-conversion,
   readability-use-anyofallof,
   clang-diagnostic-reorder-ctor,
-  clang-analyzer-deadcode.DeadStores,
   clang-analyzer-cplusplus.Move,
   cppcoreguidelines-pro-type-static-cast-downcast,
   cppcoreguidelines-avoid-const-or-ref-data-members,
@@ -54,5 +57,9 @@ CheckOptions:
     value: 'NULL'
   - key: readability-identifier-naming.ClassCase
     value: CamelCase
-HeaderFilterRegex: '.*(ext|dsp\\/vamp-ports|glibmm).*$'
+# Findings are shown for the project's headers under src/ and tests/ and
+# for no other headers: dependencies and code generated into a build
+# directory are left out
+HeaderFilterRegex: '(^|[\\/])(src|tests)[\\/]'
+ExcludeHeaderFilterRegex: '([\\/](ext|\.cache|\.conan2|conanbuild|build|builddir[^\\/]*)[\\/]|_autogen)'
 ...

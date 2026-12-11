@@ -386,22 +386,15 @@ check:qmllint:
     - (cmake --build conanbuild/Debug --config Debug --target all_qmllint 2>&1 || true) | tee qmllint_output.txt
     - python3 tools/check_qmllint.py qmllint_output.txt
 
+# Checks the sources changed by the last commit
 check:clang-tidy:
-  rules:
-    - when: never # temporarily disable due to compilation issues
   extends: .gnu-linux-template
   stage: check
   needs:
     - job: configure-for-tools:gnu/linux
       artifacts: true
   script:
-    - conan install . -pr:h clang_debug -pr:b gcc_release --build=missing --lockfile=conan.lock
-    - cmake --preset default -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON -DZRYTHM_UNITY_BUILD=OFF
-    - >-
-      git diff -U0 HEAD^
-      | python3 /usr/share/clang/clang-tidy-diff.py -p1
-      -path conanbuild/Debug -config-file .clang-tidy
-      -use-color
+    - python3 tools/run_clang_tidy.py --changed-since HEAD^
 
 build:sanitizer-asan-ubsan:gnu-linux:
   extends: .sanitizer-template
