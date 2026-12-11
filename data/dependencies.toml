@@ -96,6 +96,14 @@ copyright = "Patrick Boettcher"
 homepage = "https://github.com/pboettch/json-schema-validator"
 
 [[component]]
+id = "marton78-pffft"
+name = "PFFFT (marton78 fork)"
+tier = "conan"
+spdx = "LicenseRef-marton78-pffft"
+copyright = "Dario Mambro, Hayati Ayguen, Julien Pommier and the University Corporation for Atmospheric Research"
+homepage = "https://github.com/marton78/pffft"
+
+[[component]]
 id = "libsndfile"
 name = "libsndfile"
 tier = "conan"

@@ -247,7 +247,9 @@ CPMDeclarePackage(loop-tempo-estimator
   SOURCE_SUBDIR source
   SYSTEM YES
   EXCLUDE_FROM_ALL YES
-  PATCHES cmake/patches/loop-tempo-estimator-0.0.5-include-vector.patch
+  PATCHES
+    cmake/patches/loop-tempo-estimator-0.0.5-include-vector.patch
+    cmake/patches/loop-tempo-estimator-0.0.5-pffft-include-path.patch
 )
 # mp-units
 CPMDeclarePackage(mp-units

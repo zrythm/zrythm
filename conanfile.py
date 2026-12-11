@@ -53,6 +53,8 @@ class Zrythm(ConanFile):
         self.requires("tracy/[>=0.13.1 <1]")
         self.requires("xxhash/0.8.4")
         self.requires("mpmcqueue/1.0")
+        # pffft, linked by loop-tempo-estimator
+        self.requires("marton78-pffft/1.3.2")
         # lilv + its lv2/serd/sord/sratom/zix chain for native LV2
         # plugin discovery/hosting
         self.requires("lilv/0.28.0")

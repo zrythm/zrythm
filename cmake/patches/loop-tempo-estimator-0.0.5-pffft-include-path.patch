@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
+diff --git a/source/PowerSpectrumGetter.cpp b/source/PowerSpectrumGetter.cpp
+index fd1d104..0cc43f0 100644
+--- a/source/PowerSpectrumGetter.cpp
++++ b/source/PowerSpectrumGetter.cpp
+@@ -23,7 +23,7 @@ quality of classifier and possibly time performance, too.
+ #include "PowerSpectrumGetter.h"
+ 
+ #include <cassert>
+-#include <pffft.h>
++#include <pffft/pffft.h>
+ 
+ void PffftSetupDeleter::Pffft_destroy_setup(PFFFT_Setup* p)
+ {
+diff --git a/source/PowerSpectrumGetter.h b/source/PowerSpectrumGetter.h
+index 66e7815..d1a8931 100644
+--- a/source/PowerSpectrumGetter.h
++++ b/source/PowerSpectrumGetter.h
+@@ -24,7 +24,7 @@ quality of classifier and possibly time performance, too.
+ 
+ struct PFFFT_Setup;
+ 
+-#include "pffft.h"
++#include <pffft/pffft.h>
+ #include <memory>
+ #include <type_traits>
+ #include <vector>
