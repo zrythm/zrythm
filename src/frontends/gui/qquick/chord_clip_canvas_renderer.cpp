@@ -144,7 +144,7 @@ ChordClipCanvasRenderer::synchronizeData (QCanvasPainterItem * item)
   // Extend display for looped clips or during loop-resize preview.
   const auto display_end_tick =
     (clip->looped () || canvas_item->loopPreview ())
-      ? max (
+      ? std::max (
           clip_ticks,
           dsp::ContentTick{ units::ticks (
             (static_cast<double> (canvas_width_) + ref_x) / px_per_tick) })

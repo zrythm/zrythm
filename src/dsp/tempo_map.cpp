@@ -426,14 +426,15 @@ FixedPpqTempoMap<PPQ>::tick_to_musical_position (units::tick_t tick) const
         (next != time_sig_events.end ()) ? next->tick : sigEvent.tick;
       const auto segment_ticks = end_tick - prev->tick;
 
-      cumulative_bars +=
-        static_cast<int64_t> (segment_ticks / prev_ticks_per_bar);
+      cumulative_bars += static_cast<int64_t> (
+        au::as_raw_number (segment_ticks / prev_ticks_per_bar));
     }
 
   // Calculate bars since current signature
   const auto ticks_since_sig = tick - sigEvent.tick;
   const auto bar =
-    cumulative_bars + static_cast<int64_t> (ticks_since_sig / ticks_per_bar);
+    cumulative_bars
+    + static_cast<int64_t> (au::as_raw_number (ticks_since_sig / ticks_per_bar));
 
   // Calculate position within current bar (integer tick arithmetic)
   const auto ticks_per_bar_int =

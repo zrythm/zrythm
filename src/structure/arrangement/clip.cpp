@@ -294,9 +294,9 @@ Clip::set_loop_range (
   // interdependent target survives, while out-of-range inputs stay valid.
   const auto zero_tick = dsp::ContentTick{ units::ticks (0.0) };
   const auto one_tick = dsp::ContentTick{ units::ticks (1.0) };
-  clip_start = max (clip_start, zero_tick);
-  loop_start = max (loop_start, zero_tick);
-  loop_end = max (loop_end, max (clip_start, loop_start) + one_tick);
+  clip_start = std::max (clip_start, zero_tick);
+  loop_start = std::max (loop_start, zero_tick);
+  loop_end = std::max (loop_end, std::max (clip_start, loop_start) + one_tick);
 
   // Disable length-tracking so the explicit sets below are not overridden by
   // the length-tracking connection (which would reset the positions to the

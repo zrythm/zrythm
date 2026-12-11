@@ -10,6 +10,7 @@
 #include "utils/units.h"
 
 #include <gtest/gtest.h>
+#include <magic_enum/magic_enum_bitwise.hpp>
 
 using namespace zrythm;
 using namespace zrythm::utils::serialization;
@@ -402,6 +403,7 @@ enum class TestPermission : std::uint32_t
   Write = 1 << 1,
 };
 ENUM_ENABLE_BITSET (TestPermission);
+MAGIC_ENUM_DEFINE_BITWISE_OPERATORS (TestPermission);
 
 /* keeps its custom lowercase names: the central enum serializer must not
  * take over enums that declare their own to_json */

@@ -42,8 +42,6 @@ enum class EnumFmtProbe : uint8_t
 }
 static_assert (fmt::formattable<zrythm::utils::detail::EnumFmtProbe>);
 
-using namespace magic_enum::bitwise_operators;
-
 #define ENUM_INT_TO_VALUE_CONST(_enum, _int) \
   (magic_enum::enum_value<_enum, _int> ())
 #define ENUM_INT_TO_VALUE(_enum, _int) (magic_enum::enum_value<_enum> (_int))

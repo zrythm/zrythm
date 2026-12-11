@@ -76,7 +76,7 @@ MidiClipCanvasRenderer::synchronizeData (QCanvasPainterItem * item)
     static_cast<double> (reference_width_) / clip_ticks.asDouble ();
   const auto display_end_tick =
     (clip->looped () || canvas_item->loopPreview ())
-      ? max (
+      ? std::max (
           clip_ticks,
           dsp::ContentTick{ units::ticks (
             (static_cast<double> (canvas_width_) + reference_x_) / px_per_tick) })
@@ -96,10 +96,10 @@ MidiClipCanvasRenderer::synchronizeData (QCanvasPainterItem * item)
           if (note_virt_start >= seg.virt_end || note_virt_end <= seg.virt_start)
             continue;
 
-          const auto note_abs_start = max (
+          const auto note_abs_start = std::max (
             seg.abs_start, seg.abs_start + (note_virt_start - seg.virt_start));
-          const auto note_abs_end =
-            min (seg.abs_end, seg.abs_start + (note_virt_end - seg.virt_start));
+          const auto note_abs_end = std::min (
+            seg.abs_end, seg.abs_start + (note_virt_end - seg.virt_start));
 
           const auto x = static_cast<float> (
             note_abs_start.asDouble () * px_per_tick - reference_x_);

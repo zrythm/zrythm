@@ -18,6 +18,8 @@
 #include <QColor>
 #include <QtQmlIntegration/qqmlintegration.h>
 
+#include <magic_enum/magic_enum_bitwise.hpp>
+
 namespace zrythm::dsp
 {
 class MidiPlaybackCache;
@@ -326,6 +328,7 @@ protected:
     Recording = 1 << 3,
     PianoRoll = 1 << 4,
   };
+  MAGIC_ENUM_DEFINE_FRIEND_BITWISE_OPERATORS (TrackFeatures);
 
   /**
    * Constructor to be used by subclasses.

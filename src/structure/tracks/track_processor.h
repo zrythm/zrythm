@@ -10,6 +10,8 @@
 #include "utils/enum_utils.h"
 #include "utils/icloneable.h"
 
+#include <magic_enum/magic_enum_bitwise.hpp>
+
 namespace zrythm::structure::arrangement
 {
 class MidiTimelineDataProvider;
@@ -104,6 +106,7 @@ public:
     AudioTrack = 1 << 1,
     Recording = 1 << 2,
   };
+  MAGIC_ENUM_DEFINE_FRIEND_BITWISE_OPERATORS (Capabilities);
 
   enum class MonitorMode : uint8_t
   {
@@ -124,6 +127,7 @@ public:
     Recording = 1 << 3,
     Custom = 1 << 4,
   };
+  MAGIC_ENUM_DEFINE_FRIEND_BITWISE_OPERATORS (ActiveMidiEventProviders);
 
   enum class ActiveAudioProviders : uint8_t
   {
@@ -132,6 +136,7 @@ public:
     Recording = 1 << 2,
     Custom = 1 << 3,
   };
+  MAGIC_ENUM_DEFINE_FRIEND_BITWISE_OPERATORS (ActiveAudioProviders);
 
   /**
    * Creates a new track processor for the given track.

@@ -12,3 +12,10 @@ leak:QXdgDesktopPortalTheme
 # its parent window is exposed, and never deletes it (openPopup in
 # qquickpopup.cpp)
 leak:openPopup
+
+# Qt's QCryptographicHash loads OpenSSL's default provider on first use
+# and keeps it for the life of the process, because unloading it makes
+# OpenSSL free a stale provider-store entry a second time at exit
+# (QTBUG-148575)
+leak:ensureDefaultProviderLoaded
+leak:QCryptographicHashPrivate::EVP::EVP

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <optional>
 #include <string_view>
 
@@ -242,7 +243,7 @@ public:
    */
   dsp::ContentTick get_loop_length_in_ticks () const
   {
-    return max (
+    return std::max (
       dsp::ContentTick (units::ticks (0.0)),
       loop_end_pos_->asTick () - loop_start_pos_->asTick ());
   }

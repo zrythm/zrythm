@@ -60,7 +60,7 @@ AutomationClipCanvasRenderer::synchronizeData (QCanvasPainterItem * item)
   // non-looped clip (loopPreview). Source-only mode (editor) never extends.
   const auto display_end_tick =
     apply_loops_ && (clip->looped () || canvas_item->loopPreview ())
-      ? max (
+      ? std::max (
           clip_ticks,
           dsp::ContentTick{ units::ticks (
             (static_cast<double> (canvas_width_) + reference_x_) / px_per_tick) })

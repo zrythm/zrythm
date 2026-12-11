@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <concepts>
 #include <vector>
 
@@ -62,7 +63,7 @@ for_each_loop_segment (
   Func           &&callback)
 {
   const auto loop_length =
-    max (dsp::ContentTick{ units::ticks (0.0) }, loop_end - loop_start);
+    std::max (dsp::ContentTick{ units::ticks (0.0) }, loop_end - loop_start);
 
   auto virt_start = clip_start;
   auto virt_end = loop_end;
@@ -131,8 +132,8 @@ compute_loop_boundary_deltas (
 {
   std::vector<dsp::TimelineTick> result;
 
-  const auto loop_length =
-    max (dsp::ContentTick{ units::ticks (0.0) }, loop_end_ct - loop_start_ct);
+  const auto loop_length = std::max (
+    dsp::ContentTick{ units::ticks (0.0) }, loop_end_ct - loop_start_ct);
   if (loop_length <= dsp::ContentTick{})
     return result;
 

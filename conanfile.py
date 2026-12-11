@@ -36,8 +36,9 @@ class Zrythm(ConanFile):
 
     def requirements(self):
         self.requires("qt/[>=6.12.0]")
-        self.requires("magic_enum/0.9.7")
-        self.requires("fmt/[~12]")
+        self.requires("magic_enum/0.10.0")
+        # spdlog 1.17.0 pins fmt 12.1.0 exactly
+        self.requires("fmt/[~12.1]")
         self.requires("spdlog/[~1.17]")
         self.requires("scnlib/4.0.1")
         self.requires("boost/[>=1.89.0]")
@@ -47,10 +48,10 @@ class Zrythm(ConanFile):
         self.requires("zstd/[~1.5]")
         self.requires("type_safe/[>=0.2.4]")
         self.requires("gsl-lite/1.1.0")
-        self.requires("au/[~0.5]")
-        self.requires("onetbb/2023.0.0")
+        self.requires("au/[~0.6]")
+        self.requires("onetbb/2023.1.0")
         self.requires("tracy/[>=0.13.1 <1]")
-        self.requires("xxhash/0.8.3")
+        self.requires("xxhash/0.8.4")
         self.requires("mpmcqueue/1.0")
         # lilv + its lv2/serd/sord/sratom/zix chain for native LV2
         # plugin discovery/hosting
@@ -62,7 +63,7 @@ class Zrythm(ConanFile):
 
     def build_requirements(self):
         self.tool_requires("cmake/[>=4.3]")
-        self.test_requires("gtest/[~1.16]")
+        self.test_requires("gtest/[~1.18]")
         self.test_requires("benchmark/[>=1.9.5]")
         if self.settings_build.os == "Linux":
             self.tool_requires("ninja/[>=1]")

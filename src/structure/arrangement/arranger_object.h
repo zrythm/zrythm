@@ -18,6 +18,8 @@
 
 #include <QtQmlIntegration/qqmlintegration.h>
 
+#include <magic_enum/magic_enum_bitwise.hpp>
+
 using std::literals::string_view_literals::operator""sv;
 
 namespace zrythm::structure::arrangement
@@ -129,6 +131,7 @@ protected:
     Mute = 1 << 3,
     ClipOwned = 1 << 4,
   };
+  MAGIC_ENUM_DEFINE_FRIEND_BITWISE_OPERATORS (ArrangerObjectFeatures);
 
   /**
    * @brief Construct a new ArrangerObject.
