@@ -2184,6 +2184,10 @@ template <> struct ObjectLabel<structure::tracks::Track>
 {
   static constexpr std::string_view value = "track";
 };
+template <> struct ObjectLabel<structure::arrangement::Clip>
+{
+  static constexpr std::string_view value = "clip";
+};
 template <> struct ObjectLabel<structure::arrangement::MidiClip>
 {
   static constexpr std::string_view value = "midi clip";
@@ -2311,6 +2315,8 @@ private:
   std::string uuid_;
 };
 
+/** A clip of any kind, as a pointer to the base class Clip. */
+using AnyClipParam = RegistryObjectParam<structure::arrangement::Clip>;
 using MidiClipParam = RegistryObjectParam<structure::arrangement::MidiClip>;
 using AudioClipParam = RegistryObjectParam<structure::arrangement::AudioClip>;
 using ChordClipParam = RegistryObjectParam<structure::arrangement::ChordClip>;
@@ -2331,6 +2337,13 @@ using ArrangerObjectParam =
 /** The arranger objects one call takes; at least one. */
 using ArrangerObjectsParam =
   ArrayParam<ArrangerObjectParam, 1, kMaxArrangerObjectsPerCall>;
+
+/** The clips of any kind one call takes; at least one. */
+using ClipsParam = ArrayParam<AnyClipParam, 1, kMaxArrangerObjectsPerCall>;
+
+/** The audio clips one call takes; at least one. */
+using AudioClipsParam =
+  ArrayParam<AudioClipParam, 1, kMaxArrangerObjectsPerCall>;
 
 namespace detail
 {

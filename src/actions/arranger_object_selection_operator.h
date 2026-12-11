@@ -6,6 +6,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <string_view>
 #include <unordered_map>
 
 #include "commands/change_qobject_property_command.h"
@@ -103,7 +104,7 @@ Q_SIGNALS:
    * @brief Emitted when an edit of this operator is refused (a delete,
    * a cut, a duplication, a paste or a function; for example one that
    * would place a time signature off a bar boundary), with the reason.
-   * A refused move is logged and emits no signal.
+   * A refused move or resize is logged and emits no signal.
    */
   void operationRefused (const QString &reason);
 
@@ -301,6 +302,21 @@ public:
    */
   Q_INVOKABLE bool bakeAudioClip (structure::arrangement::Clip * clip);
 
+  /**
+   * @brief Resizes the selected objects at one edge through
+   * arranger.resize, clip.resize_loop or clip.resize_fade.
+   *
+   * @p type selects the operation: Bounds resizes the bounds of clips
+   * and MIDI notes, LoopPoints the bounds of clips while their loop
+   * points stay, and Fades the fades of audio clips. @p direction is
+   * the edge. @p delta is the number of ticks the edge moves by, to
+   * the right when positive; a fade gets longer when it is positive.
+   * A delta of zero returns true and pushes no command.
+   *
+   * @return false when nothing is selected, the selection holds an
+   * object the operation cannot take, or the resize did not apply; a
+   * refusal or a failure is logged.
+   */
   Q_INVOKABLE bool resizeObjects (
     QItemSelectionModel *     selectionModel,
     commands::ResizeType      type,
@@ -476,25 +492,14 @@ private:
   static std::vector<structure::arrangement::ArrangerObject *>
   live_objects (const SelectedObjectsVector &objects);
 
-  static bool validateResize (
-    const SelectedObjectsVector &objects,
-    commands::ResizeType         type,
-    commands::ResizeDirection    direction,
-    double                       delta);
-  static bool validateBoundsResize (
-    structure::arrangement::ArrangerObjectPtrVariant obj_var,
-    commands::ResizeDirection                        direction,
-    double                                           delta);
-  static bool validateFadesResize (
-    structure::arrangement::ArrangerObjectPtrVariant obj_var,
-    commands::ResizeDirection                        direction,
-    double                                           delta);
-
   /**
-   * @brief Logs the report of a move that did not apply. A refused
-   * call is logged as a warning, a failed call as an error.
+   * @brief Logs the report of an edit @p what ("Moving objects") that
+   * did not apply. A refused call is logged as a warning, a failed
+   * call as an error.
    */
-  static void log_move_problem (const operations::OperationReport &report);
+  static void log_edit_problem (
+    std::string_view                   what,
+    const operations::OperationReport &report);
 
   /**
    * @brief Cuts the given objects at @p ticks inside a single undo macro.

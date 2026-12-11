@@ -13,6 +13,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "commands/add_track_command.h"
@@ -21,6 +22,7 @@
 #include "dsp/midi_port.h"
 #include "dsp/parameter.h"
 #include "dsp/tick_types.h"
+#include "dsp/timebase.h"
 #include "dsp/transport.h"
 #include "structure/project/port_connections_manager.h"
 #include "structure/project/project_directory.h"
@@ -7702,6 +7704,704 @@ TEST_F (OperationsTest, AutomationShiftValuesRefusesArgumentsOutsideTheirRanges)
   ASSERT_TRUE (report.refused ());
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
   EXPECT_NE (report.message.find ("value"), std::string::npos);
+}
+
+// ============================================================================
+// arranger.resize, clip.resize_loop, clip.resize_fade
+// ============================================================================
+
+namespace
+{
+
+/** Resizes @p objects through arranger.resize and returns the report. */
+OperationReport
+resize_objects (
+  OperationDispatcher                                  &dispatcher,
+  std::vector<structure::arrangement::ArrangerObject *> objects,
+  ResizeEdge                                            edge,
+  units::precise_tick_t                                 ticks)
+{
+  return dispatcher.invoke (
+    arranger_resize_operation (), std::move (objects), edge, ticks);
+}
+
+/** Resizes @p clips through clip.resize_loop and returns the report. */
+OperationReport
+resize_loops (
+  OperationDispatcher                        &dispatcher,
+  std::vector<structure::arrangement::Clip *> clips,
+  ResizeEdge                                  edge,
+  units::precise_tick_t                       ticks)
+{
+  return dispatcher.invoke (
+    clip_resize_loop_operation (), std::move (clips), edge, ticks);
+}
+
+/**
+ * Resizes the fades of @p clips through clip.resize_fade and returns
+ * the report.
+ */
+OperationReport
+resize_fades (
+  OperationDispatcher                             &dispatcher,
+  std::vector<structure::arrangement::AudioClip *> clips,
+  ResizeEdge                                       edge,
+  units::precise_tick_t                            ticks)
+{
+  return dispatcher.invoke (
+    clip_resize_fade_operation (), std::move (clips), edge, ticks);
+}
+
+/**
+ * An empty MIDI clip that starts at @p start and lasts @p length
+ * ticks on a new MIDI track, or null when the clip was refused.
+ */
+structure::arrangement::MidiClip *
+add_empty_midi_clip (
+  OperationDispatcher                &dispatcher,
+  structure::tracks::TrackFactory    &factory,
+  structure::tracks::TrackCollection &collection,
+  double                              start,
+  double                              length)
+{
+  auto *     lane = first_lane (*add_midi_track (factory, collection));
+  const auto added =
+    dispatcher
+      .invoke (
+        clip_add_midi_operation (), lane, at (start), units::ticks (length),
+        std::nullopt, std::nullopt)
+      .applied ();
+  if (!added)
+    {
+      return nullptr;
+    }
+  return lane->MidiClips::get_children_view ().front ();
+}
+
+/**
+ * A note of pitch 60 that starts @p start ticks into @p clip and
+ * lasts @p length ticks, or null when the note was refused.
+ */
+structure::arrangement::MidiNote *
+add_note (
+  OperationDispatcher              &dispatcher,
+  structure::arrangement::MidiClip &clip,
+  double                            start,
+  double                            length)
+{
+  const auto added =
+    dispatcher
+      .invoke (
+        note_add_operation (), &clip, inside (start), 60, units::ticks (length),
+        std::nullopt, std::nullopt)
+      .applied ();
+  if (!added)
+    {
+      ADD_FAILURE () << "The note was not added";
+      return nullptr;
+    }
+  return clip.MidiNotes::get_children_view ().back ();
+}
+
+/**
+ * An audio clip with no audio at the start of a new audio track, or
+ * null when the clip was refused.
+ */
+structure::arrangement::AudioClip *
+add_audio_clip (
+  OperationDispatcher                &dispatcher,
+  structure::tracks::TrackFactory    &factory,
+  structure::tracks::TrackCollection &collection)
+{
+  auto *     lane = first_lane (*add_audio_track (factory, collection));
+  const auto added =
+    dispatcher
+      .invoke (clip_add_audio_operation (), lane, at (0.0), std::nullopt)
+      .applied ();
+  if (!added)
+    {
+      return nullptr;
+    }
+  return lane->AudioClips::get_children_view ().front ();
+}
+
+} // namespace
+
+// One call makes each object longer or shorter at either edge, as one
+// undo step, and names each object in its report. A positive number of
+// ticks makes the object longer at both edges.
+TEST_F (OperationsTest, ArrangerResizeMakesEachObjectLongerOrShorterAtEitherEdge)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 1920.0, 1920.0);
+  ASSERT_NE (clip, nullptr);
+  auto * clip_of_note = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 1920.0, 1920.0);
+  ASSERT_NE (clip_of_note, nullptr);
+  auto * note = add_note (dispatcher, *clip_of_note, 960.0, 960.0);
+  ASSERT_NE (note, nullptr);
+  const std::vector<structure::arrangement::ArrangerObject *> objects{
+    clip, note
+  };
+  const int count = undo_stack_->count ();
+
+  // The start and the length of the clip and of the note
+  struct State
+  {
+    double clip_start;
+    double clip_length;
+    double note_start;
+    double note_length;
+  };
+  const auto expect_state = [&] (const State &expected) {
+    EXPECT_DOUBLE_EQ (clip->position ()->ticks (), expected.clip_start);
+    EXPECT_DOUBLE_EQ (clip->length ()->ticks (), expected.clip_length);
+    EXPECT_DOUBLE_EQ (note->position ()->ticks (), expected.note_start);
+    EXPECT_DOUBLE_EQ (note->length ()->ticks (), expected.note_length);
+  };
+  const State original{
+    .clip_start = 1920.0,
+    .clip_length = 1920.0,
+    .note_start = 960.0,
+    .note_length = 960.0
+  };
+  const State longer_at_end{
+    .clip_start = 1920.0,
+    .clip_length = 2880.0,
+    .note_start = 960.0,
+    .note_length = 1920.0
+  };
+
+  const auto report =
+    resize_objects (dispatcher, objects, ResizeEdge::End, units::ticks (960.0));
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  expect_state (longer_at_end);
+  const std::vector<ObjectRef> expected_affected{
+    { id_of (*clip), "midi_clip" },
+    { id_of (*note), "midi_note" }
+  };
+  EXPECT_EQ (report.affected_objects, expected_affected);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Resize Objects");
+
+  undo_stack_->undo ();
+  expect_state (original);
+  undo_stack_->redo ();
+  expect_state (longer_at_end);
+  undo_stack_->undo ();
+
+  // Each of these calls starts from the original state
+  const auto resizes_to =
+    [&] (ResizeEdge edge, double ticks, const State &expected) {
+      const auto resized =
+        resize_objects (dispatcher, objects, edge, units::ticks (ticks));
+      ASSERT_TRUE (resized.applied ()) << resized.message;
+      expect_state (expected);
+      undo_stack_->undo ();
+      expect_state (original);
+    };
+  // Longer at the start edge: the start moves back
+  resizes_to (
+    ResizeEdge::Start, 960.0,
+    State{
+      .clip_start = 960.0,
+      .clip_length = 2880.0,
+      .note_start = 0.0,
+      .note_length = 1920.0 });
+  // Shorter at the end edge
+  resizes_to (
+    ResizeEdge::End, -480.0,
+    State{
+      .clip_start = 1920.0,
+      .clip_length = 1440.0,
+      .note_start = 960.0,
+      .note_length = 480.0 });
+  // Shorter at the start edge: the start moves on
+  resizes_to (
+    ResizeEdge::Start, -480.0,
+    State{
+      .clip_start = 2400.0,
+      .clip_length = 1440.0,
+      .note_start = 1440.0,
+      .note_length = 480.0 });
+
+  // A resize by zero ticks is applied and pushes no command
+  const auto zero =
+    resize_objects (dispatcher, objects, ResizeEdge::End, units::ticks (0.0));
+
+  ASSERT_TRUE (zero.applied ()) << zero.message;
+  EXPECT_TRUE (zero.command_texts.empty ());
+  EXPECT_TRUE (zero.affected_objects.empty ());
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+}
+
+// An object of a kind that has no length is refused
+TEST_F (OperationsTest, ArrangerResizeRefusesAnObjectThatHasNoLength)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  using MarkerType = structure::arrangement::Marker::MarkerType;
+  auto * marker = add_marker_of_type (MarkerType::Custom);
+  marker->position ()->setTicks (480.0);
+  const int count = undo_stack_->count ();
+
+  const auto report = resize_objects (
+    dispatcher, { marker }, ResizeEdge::End, units::ticks (960.0));
+
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (report.message.find ("has no length"), std::string::npos);
+  EXPECT_DOUBLE_EQ (marker->position ()->ticks (), 480.0);
+  EXPECT_EQ (undo_stack_->count (), count);
+}
+
+// A resize that would make an object shorter than 1 tick, start it
+// before the start of the timeline or end it past the tick bound is
+// refused as a whole. The start of an object inside a clip is where it
+// lies on the timeline.
+TEST_F (OperationsTest, ArrangerResizeRefusesAResizeOutsideTheTimeline)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 1920.0, 1920.0);
+  ASSERT_NE (clip, nullptr);
+  auto * note = add_note (dispatcher, *clip, 960.0, 960.0);
+  ASSERT_NE (note, nullptr);
+  const auto refused =
+    [&] (const OperationReport &report, std::string_view reason) {
+      EXPECT_TRUE (report.refused ()) << report.message;
+      EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+      EXPECT_NE (report.message.find (reason), std::string::npos);
+    };
+
+  // The clip lasts 1920 ticks: 1 tick is the shortest it can be
+  refused (
+    resize_objects (
+      dispatcher, { clip }, ResizeEdge::End, units::ticks (-1920.0)),
+    "shorter than 1 tick");
+  ASSERT_TRUE (
+    resize_objects (dispatcher, { clip }, ResizeEdge::End, units::ticks (-1919.0))
+      .applied ());
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 1.0);
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 1920.0);
+
+  // The clip starts at 1920 ticks
+  refused (
+    resize_objects (
+      dispatcher, { clip }, ResizeEdge::Start, units::ticks (1921.0)),
+    "start of the timeline");
+  // The note starts 960 ticks into its clip, at 2880 ticks on the
+  // timeline
+  refused (
+    resize_objects (
+      dispatcher, { note }, ResizeEdge::Start, units::ticks (2881.0)),
+    "start of the timeline");
+  EXPECT_DOUBLE_EQ (note->position ()->ticks (), 960.0);
+  // 2880 ticks take the start of the note to the start of the timeline
+  ASSERT_TRUE (
+    resize_objects (
+      dispatcher, { note }, ResizeEdge::Start, units::ticks (2880.0))
+      .applied ());
+  EXPECT_DOUBLE_EQ (note->position ()->ticks (), -1920.0);
+  undo_stack_->undo ();
+
+  // The clip ends 960 ticks before the tick bound
+  clip->position ()->setTicks (kMaxTicks - clip->timelineLengthTicks () - 960.0);
+  refused (
+    resize_objects (dispatcher, { clip }, ResizeEdge::End, units::ticks (1920.0)),
+    "ticks");
+  // A resize that ends the clip on the tick bound is applied
+  ASSERT_TRUE (
+    resize_objects (dispatcher, { clip }, ResizeEdge::End, units::ticks (960.0))
+      .applied ());
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 2880.0);
+}
+
+// A list that names an object twice, or holds an object that nothing
+// holds, is refused as a whole
+TEST_F (OperationsTest, ArrangerResizeRefusesAListItCannotResize)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 0.0, 1920.0);
+  ASSERT_NE (clip, nullptr);
+  // A note that is attached to nothing
+  const auto orphan_note = utils::create_object<
+    structure::arrangement::MidiNote> (registry_, tempo_map_wrapper_);
+  // A clip held by a clip slot: no lane, automation track or track
+  // holds it
+  auto * track = add_midi_track (*track_factory_, *track_collection_);
+  auto * slot = add_clip_slot_for (*track);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_midi_operation (), slot, std::nullopt, std::nullopt,
+        std::nullopt, std::nullopt)
+      .applied ());
+  const int count = undo_stack_->count ();
+
+  auto report = resize_objects (
+    dispatcher, { clip, clip }, ResizeEdge::End, units::ticks (960.0));
+
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (
+    report.message.find ("objects names an object twice"), std::string::npos);
+
+  const std::array<structure::arrangement::ArrangerObject *, 2> unowned{
+    orphan_note.get (), slot->clip ()
+  };
+  for (auto * object : unowned)
+    {
+      report = resize_objects (
+        dispatcher, { clip, object }, ResizeEdge::End, units::ticks (960.0));
+      ASSERT_TRUE (report.refused ()) << report.message;
+      EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+      EXPECT_NE (report.message.find ("has no owner"), std::string::npos);
+    }
+  // The clip that could be resized stays
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 1920.0);
+  EXPECT_EQ (undo_stack_->count (), count);
+}
+
+// The objects, the edge and the ticks are checked before the call runs
+TEST_F (OperationsTest, ArrangerResizeRefusesArgumentsOutsideTheirRanges)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 1920.0, 1920.0);
+  ASSERT_NE (clip, nullptr);
+  const auto id = id_of (*clip);
+  const auto resize = [&] (nlohmann::json args) {
+    return dispatch ({ "arranger", "resize" }, std::move (args));
+  };
+
+  auto report = resize (
+    {
+      { "objects", nlohmann::json::array () },
+      { "edge",    "End"                    },
+      { "ticks",   960                      }
+  });
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  // An edge that is neither Start nor End
+  report = resize (
+    {
+      { "objects", nlohmann::json::array ({ id }) },
+      { "edge",    "Middle"                       },
+      { "ticks",   960                            }
+  });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (report.message.find ("edge"), std::string::npos);
+
+  report = resize (
+    {
+      { "objects", nlohmann::json::array ({ id }) },
+      { "edge",    "End"                          },
+      { "ticks",   "fast"                         }
+  });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  // A number of ticks past the tick bound on either side
+  for (const double ticks : { 2e12, -2e12 })
+    {
+      report = resize (
+        {
+          { "objects", nlohmann::json::array ({ id }) },
+          { "edge",    "End"                          },
+          { "ticks",   ticks                          }
+      });
+      ASSERT_TRUE (report.refused ());
+      EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+      EXPECT_NE (report.message.find ("ticks"), std::string::npos);
+    }
+
+  // No number of ticks
+  report = resize (
+    {
+      { "objects", nlohmann::json::array ({ id }) },
+      { "edge",    "End"                          }
+  });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::MissingParameter);
+
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 1920.0);
+}
+
+// clip.resize_loop makes the clip longer while its loop points stay,
+// so the clip repeats its loop. arranger.resize takes the loop end
+// along with the end of a clip that is not looped.
+TEST_F (OperationsTest, ClipResizeLoopKeepsTheLoopPointsOfTheClip)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              looped_clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 1920.0, 1920.0);
+  ASSERT_NE (looped_clip, nullptr);
+  auto * bounds_clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 1920.0, 1920.0);
+  ASSERT_NE (bounds_clip, nullptr);
+  // Each clip is as long as its loop range
+  ASSERT_FALSE (looped_clip->looped ());
+  ASSERT_FALSE (bounds_clip->looped ());
+  const int count = undo_stack_->count ();
+
+  const auto report = resize_loops (
+    dispatcher, { looped_clip }, ResizeEdge::End, units::ticks (960.0));
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_DOUBLE_EQ (looped_clip->position ()->ticks (), 1920.0);
+  EXPECT_DOUBLE_EQ (looped_clip->length ()->ticks (), 2880.0);
+  EXPECT_DOUBLE_EQ (looped_clip->loopStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (looped_clip->loopEndPosition ()->ticks (), 1920.0);
+  EXPECT_TRUE (looped_clip->looped ());
+  const std::vector<ObjectRef> expected_affected{
+    { id_of (*looped_clip), "midi_clip" }
+  };
+  EXPECT_EQ (report.affected_objects, expected_affected);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Resize Objects");
+
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (looped_clip->length ()->ticks (), 1920.0);
+  EXPECT_FALSE (looped_clip->looped ());
+  undo_stack_->redo ();
+  EXPECT_TRUE (looped_clip->looped ());
+  undo_stack_->undo ();
+
+  // Start edge: position and clip start move while loop points stay
+  const auto from_start = resize_loops (
+    dispatcher, { looped_clip }, ResizeEdge::Start, units::ticks (-480.0));
+  ASSERT_TRUE (from_start.applied ()) << from_start.message;
+  EXPECT_DOUBLE_EQ (looped_clip->position ()->ticks (), 2400.0);
+  EXPECT_DOUBLE_EQ (looped_clip->length ()->ticks (), 1440.0);
+  EXPECT_DOUBLE_EQ (looped_clip->clipStartPosition ()->ticks (), 480.0);
+  EXPECT_DOUBLE_EQ (looped_clip->loopStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (looped_clip->loopEndPosition ()->ticks (), 1920.0);
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (looped_clip->position ()->ticks (), 1920.0);
+  EXPECT_DOUBLE_EQ (looped_clip->length ()->ticks (), 1920.0);
+  EXPECT_DOUBLE_EQ (looped_clip->clipStartPosition ()->ticks (), 0.0);
+
+  // The loop end follows the end of the clip that arranger.resize makes
+  // longer
+  ASSERT_TRUE (
+    resize_objects (
+      dispatcher, { bounds_clip }, ResizeEdge::End, units::ticks (960.0))
+      .applied ());
+  EXPECT_DOUBLE_EQ (bounds_clip->length ()->ticks (), 2880.0);
+  EXPECT_DOUBLE_EQ (bounds_clip->loopEndPosition ()->ticks (), 2880.0);
+  EXPECT_FALSE (bounds_clip->looped ());
+
+  // A clip that would be shorter than 1 tick is refused
+  auto refused = resize_loops (
+    dispatcher, { bounds_clip }, ResizeEdge::End, units::ticks (-2880.0));
+  ASSERT_TRUE (refused.refused ()) << refused.message;
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_NE (refused.message.find ("shorter than 1 tick"), std::string::npos);
+  // A list that names a clip twice is refused
+  refused = resize_loops (
+    dispatcher, { bounds_clip, bounds_clip }, ResizeEdge::End,
+    units::ticks (960.0));
+  ASSERT_TRUE (refused.refused ()) << refused.message;
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (
+    refused.message.find ("clips names an object twice"), std::string::npos);
+  EXPECT_DOUBLE_EQ (bounds_clip->length ()->ticks (), 2880.0);
+}
+
+// clip.resize_fade adds the ticks to the fade-in at the start edge and
+// to the fade-out at the end edge, as one undo step, and refuses a
+// fade that would be shorter than 0 ticks. The bounds of the clip
+// stay.
+TEST_F (OperationsTest, ClipResizeFadeMakesEachFadeLongerOrShorter)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto * clip = add_audio_clip (dispatcher, *track_factory_, *track_collection_);
+  ASSERT_NE (clip, nullptr);
+  clip->fadeRange ()->startOffset ()->setTicks (300.0);
+  clip->fadeRange ()->endOffset ()->setTicks (200.0);
+  const double clip_length = clip->length ()->ticks ();
+  const int    count = undo_stack_->count ();
+  const auto   expect_fades = [&] (double fade_in, double fade_out) {
+    EXPECT_DOUBLE_EQ (clip->fadeRange ()->startOffset ()->ticks (), fade_in);
+    EXPECT_DOUBLE_EQ (clip->fadeRange ()->endOffset ()->ticks (), fade_out);
+  };
+
+  // Longer at the start edge: the fade-in
+  const auto report = resize_fades (
+    dispatcher, { clip }, ResizeEdge::Start, units::ticks (100.0));
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  expect_fades (400.0, 200.0);
+  const std::vector<ObjectRef> expected_affected{
+    { id_of (*clip), "audio_clip" }
+  };
+  EXPECT_EQ (report.affected_objects, expected_affected);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Resize Objects");
+
+  undo_stack_->undo ();
+  expect_fades (300.0, 200.0);
+  undo_stack_->redo ();
+  expect_fades (400.0, 200.0);
+  undo_stack_->undo ();
+
+  // Each of these calls starts from the fades the clip had
+  const auto fades_to =
+    [&] (ResizeEdge edge, double ticks, double fade_in, double fade_out) {
+      const auto resized =
+        resize_fades (dispatcher, { clip }, edge, units::ticks (ticks));
+      ASSERT_TRUE (resized.applied ()) << resized.message;
+      expect_fades (fade_in, fade_out);
+      undo_stack_->undo ();
+    };
+  // Longer at the end edge: the fade-out
+  fades_to (ResizeEdge::End, 50.0, 300.0, 250.0);
+  // Shorter
+  fades_to (ResizeEdge::Start, -100.0, 200.0, 200.0);
+  fades_to (ResizeEdge::End, -50.0, 300.0, 150.0);
+  // A fade of 0 ticks is the shortest a fade can be
+  fades_to (ResizeEdge::Start, -300.0, 0.0, 200.0);
+
+  // A fade that would be shorter than 0 ticks is refused
+  auto refused = resize_fades (
+    dispatcher, { clip }, ResizeEdge::Start, units::ticks (-300.5));
+  ASSERT_TRUE (refused.refused ()) << refused.message;
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_NE (refused.message.find ("fade-in"), std::string::npos);
+  refused =
+    resize_fades (dispatcher, { clip }, ResizeEdge::End, units::ticks (-200.5));
+  ASSERT_TRUE (refused.refused ()) << refused.message;
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_NE (refused.message.find ("fade-out"), std::string::npos);
+
+  // The bounds of the clip stay
+  expect_fades (300.0, 200.0);
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), clip_length);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+}
+
+// The two clip operations take objects of their kind only: over JSON
+// a list that names an object of another kind is refused
+TEST_F (OperationsTest, ClipResizeOperationsRefuseAListThatNamesAnotherKind)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              midi_clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 0.0, 1920.0);
+  ASSERT_NE (midi_clip, nullptr);
+  auto * note = add_note (dispatcher, *midi_clip, 0.0, 960.0);
+  ASSERT_NE (note, nullptr);
+  auto * audio_clip =
+    add_audio_clip (dispatcher, *track_factory_, *track_collection_);
+  ASSERT_NE (audio_clip, nullptr);
+  const int count = undo_stack_->count ();
+
+  // The UUID of the note names no clip
+  auto report = dispatch (
+    {
+      "clip", "resize_loop"
+  },
+    nlohmann::json{
+      { "clips", nlohmann::json::array ({ id_of (*note) }) },
+      { "edge", "End" },
+      { "ticks", 960 } });
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
+  EXPECT_NE (report.message.find ("no clip with UUID"), std::string::npos);
+
+  // The UUID of the MIDI clip names no audio clip
+  report = dispatch (
+    {
+      "clip", "resize_fade"
+  },
+    nlohmann::json{
+      { "clips", nlohmann::json::array ({ id_of (*midi_clip) }) },
+      { "edge", "End" },
+      { "ticks", 960 } });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
+  EXPECT_NE (report.message.find ("no audio clip with UUID"), std::string::npos);
+
+  // The audio clip is an audio clip: its fade-in gets longer
+  report = dispatch (
+    {
+      "clip", "resize_fade"
+  },
+    nlohmann::json{
+      { "clips", nlohmann::json::array ({ id_of (*audio_clip) }) },
+      { "edge", "Start" },
+      { "ticks", 100 } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_DOUBLE_EQ (audio_clip->fadeRange ()->startOffset ()->ticks (), 100.0);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+}
+
+TEST_F (OperationsTest, ArrangerResizeValidatesClipLengthThroughContentWarp)
+{
+  tempo_map_wrapper_.setBaseBpm (120.0);
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto * clip = add_audio_clip (dispatcher, *track_factory_, *track_collection_);
+  ASSERT_NE (clip, nullptr);
+  clip->timebaseProvider ()->setOverride (dsp::Timebase::Absolute);
+
+  // Ratio 2 (60 BPM source in 120 BPM project): 800 content = 1600 timeline.
+  clip->position ()->setTicks (1920.0);
+  clip->length ()->setTicks (800.0);
+  clip->contentWarp ()->configure_as_source (units::bpm (60.0));
+
+  auto report = resize_objects (
+    dispatcher, { clip }, ResizeEdge::End, units::ticks (-1000.0));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_NEAR (clip->length ()->ticks (), 300.0, 0.5);
+  EXPECT_NEAR (clip->timelineLengthTicks (), 600.0, 0.5);
+  undo_stack_->undo ();
+
+  report = resize_loops (
+    dispatcher, { clip }, ResizeEdge::Start, units::ticks (-1000.0));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_DOUBLE_EQ (clip->position ()->ticks (), 2920.0);
+  EXPECT_NEAR (clip->length ()->ticks (), 300.0, 0.5);
+  undo_stack_->undo ();
+
+  // Ratio 0.5 (240 BPM source in 120 BPM project): 800 content = 400 timeline.
+  clip->position ()->setTicks (0.0);
+  clip->length ()->setTicks (800.0);
+  clip->contentWarp ()->configure_as_source (units::bpm (240.0));
+
+  // End before tick 0: refused.
+  report = resize_objects (
+    dispatcher, { clip }, ResizeEdge::End, units::ticks (-500.0));
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_NE (report.message.find ("shorter than 1 tick"), std::string::npos);
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 800.0);
+
+  // Remaining content length < 1 tick: refused.
+  report = resize_objects (
+    dispatcher, { clip }, ResizeEdge::End, units::ticks (-399.6));
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 800.0);
+
+  // Remaining content length >= 1 tick: applied.
+  report = resize_objects (
+    dispatcher, { clip }, ResizeEdge::End, units::ticks (-399.0));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_NEAR (clip->length ()->ticks (), 2.0, 0.05);
+  undo_stack_->undo ();
+
+  // Start past clip end: refused.
+  report = resize_loops (
+    dispatcher, { clip }, ResizeEdge::Start, units::ticks (-500.0));
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_DOUBLE_EQ (clip->position ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 800.0);
 }
 
 } // namespace zrythm::operations

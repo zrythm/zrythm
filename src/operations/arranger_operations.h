@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "commands/move_arranger_objects_command.h"
+#include "commands/resize_arranger_objects_command.h"
 #include "dsp/tick_types.h"
 #include "structure/arrangement/arranger_object_fwd.h"
 #include "utils/units.h"
@@ -21,6 +22,13 @@
 
 namespace zrythm::operations
 {
+
+/** The edge of an arranger object that a resize moves. */
+enum class ResizeEdge
+{
+  Start,
+  End
+};
 
 namespace detail
 {
@@ -43,6 +51,30 @@ move_objects (
   OperationContext                                         &ctx,
   std::span<structure::arrangement::ArrangerObject * const> objects,
   units::precise_tick_t                                     delta);
+
+/**
+ * Resizes @p objects under the contract of arranger_resize_operation()
+ * and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+resize_objects (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects,
+  ResizeEdge                                                edge,
+  units::precise_tick_t                                     ticks);
+
+/**
+ * Returns why @p object cannot change its length by @p ticks at @p
+ * edge, or no value when it can: its kind has no length
+ * (InvalidParameter), or it would be shorter than 1 tick, start
+ * before the start of the timeline or end past the tick bound
+ * (OutOfRange). A positive @p ticks makes the object longer.
+ */
+[[nodiscard]] std::optional<Refusal>
+bounds_resize_refusal_of (
+  structure::arrangement::ArrangerObject * object,
+  ResizeEdge                               edge,
+  units::precise_tick_t                    ticks);
 
 /**
  * @p object as the reasons of refusals name it: its kind and its
@@ -104,6 +136,25 @@ apply_move (
   OperationContext                                         &ctx,
   std::span<structure::arrangement::ArrangerObject * const> objects,
   const MoveAmount                                         &amount);
+
+/**
+ * Applies a resize of @p objects by @p ticks at @p edge with the
+ * resize command of @p type and returns the applied report. A
+ * positive @p ticks makes each object longer at either edge. A
+ * resize by nothing pushes no command. Any other resize pushes one
+ * "Resize Objects" command. The report lists each object as an
+ * object the call changed.
+ *
+ * @pre @p objects passes object_list_refusal(), and each of its
+ * objects can take the resize.
+ */
+[[nodiscard]] OperationReport
+apply_resize (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects,
+  commands::ResizeType                                      type,
+  ResizeEdge                                                edge,
+  units::precise_tick_t                                     ticks);
 
 } // namespace detail
 
@@ -177,6 +228,49 @@ arranger_move_operation ()
     [] (OperationContext &ctx, ArrangerObjectsParam objects, TickDeltaParam ticks)
       -> OperationReport {
       return detail::move_objects (ctx, objects.value (), ticks.value ());
+    });
+  return operation;
+}
+
+/**
+ * Makes clips and MIDI notes longer or shorter at one edge. Edit;
+ * takes the objects (at least one, each named once), the edge and a
+ * number of ticks; a positive number makes each object longer and a
+ * negative number shorter. An object inside a clip changes in the
+ * space of its clip, and the loop range of a clip that is not looped
+ * follows the clip. One call is one undo step, "Resize Objects", and
+ * merges with a resize of the same objects at the same edge that
+ * follows within a second. A resize by zero ticks is applied and
+ * pushes no command. The report lists each object as an object the
+ * call changed.
+ *
+ * Refuses the whole call, and changes nothing, when the list names an
+ * object twice or an object of a kind that has no length
+ * (InvalidParameter), an object that no track, no tempo object
+ * manager and no clip holds (InvalidState), or when an object would
+ * be shorter than 1 tick, start before the timeline or end past the
+ * tick bound (OutOfRange).
+ */
+inline const auto &
+arranger_resize_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "arranger", "resize"
+  },
+    "Make arranger objects longer or shorter",
+    std::array<ParamSpec, 3>{
+      { { "objects", "UUIDs of the clips or MIDI notes to resize (1 to 100000)" },
+        { "edge", "The edge that moves: Start or End" },
+        { "ticks",
+          "Number of ticks to make each object longer by; a negative "
+          "number makes it shorter; 960 ticks per quarter note" } } },
+    [] (
+      OperationContext &ctx, ArrangerObjectsParam objects,
+      EnumParam<ResizeEdge> edge, TickDeltaParam ticks) -> OperationReport {
+      return detail::resize_objects (
+        ctx, objects.value (), edge.value (), ticks.value ());
     });
   return operation;
 }

@@ -899,6 +899,94 @@
       "summary": "Add an automation clip to an automation track"
     },
     {
+      "id": "clip.resize_loop",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clips",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the clips to resize (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "edge",
+          "required": true,
+          "schema": {
+            "description": "The edge that moves: Start or End",
+            "enum": [
+              "Start",
+              "End"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Number of ticks to make each clip longer by; a negative number makes it shorter; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": -1000000000000.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Make clips longer or shorter; their loop points stay"
+    },
+    {
+      "id": "clip.resize_fade",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clips",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the audio clips whose fades change (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "edge",
+          "required": true,
+          "schema": {
+            "description": "The fade that changes: Start for the fade-in, End for the fade-out",
+            "enum": [
+              "Start",
+              "End"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Number of ticks to make the fade longer by; a negative number makes it shorter; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": -1000000000000.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Make the fade-in or the fade-out of audio clips longer or shorter"
+    },
+    {
       "id": "scale.add",
       "kind": "edit",
       "parameters": [
@@ -1698,6 +1786,50 @@
       ],
       "requires_expected_revision": true,
       "summary": "Move arranger objects in time"
+    },
+    {
+      "id": "arranger.resize",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "objects",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the clips or MIDI notes to resize (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "edge",
+          "required": true,
+          "schema": {
+            "description": "The edge that moves: Start or End",
+            "enum": [
+              "Start",
+              "End"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Number of ticks to make each object longer by; a negative number makes it shorter; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": -1000000000000.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Make arranger objects longer or shorter"
     },
     {
       "id": "transport.play",

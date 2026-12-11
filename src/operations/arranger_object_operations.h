@@ -266,6 +266,28 @@ shift_automation_values (
   double                                                     delta);
 
 /**
+ * Resizes @p clips under the contract of clip_resize_loop_operation()
+ * and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+resize_clips_keeping_loop (
+  OperationContext                               &ctx,
+  std::span<structure::arrangement::Clip * const> clips,
+  ResizeEdge                                      edge,
+  units::precise_tick_t                           ticks);
+
+/**
+ * Resizes the fades of @p clips under the contract of
+ * clip_resize_fade_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+resize_fades (
+  OperationContext                                    &ctx,
+  std::span<structure::arrangement::AudioClip * const> clips,
+  ResizeEdge                                           edge,
+  units::precise_tick_t                                ticks);
+
+/**
  * Builds a clip of @p ClipT that starts at @p start and lasts @p
  * length, or the default length of the factory when @p length is
  * empty.
@@ -955,6 +977,89 @@ clip_add_automation_operation ()
       detail::attach_object<structure::arrangement::AutomationClip> (
         ctx, *automation, clip_ref, key);
       return detail::added (ctx, clip_ref, key);
+    });
+  return operation;
+}
+
+/**
+ * Makes clips longer or shorter at one edge while their loop points
+ * stay. Edit; takes the clips (at least one, each named once), the
+ * edge and a number of ticks; a positive number makes each clip longer
+ * and a negative number shorter. A clip that ends past its loop end
+ * repeats its loop, and the point the playback starts at moves with
+ * the start of the clip. One call is one undo step, "Resize Objects",
+ * and merges with a resize of the same clips at the same edge that
+ * follows within a second. A resize by zero ticks is applied and
+ * pushes no command. The report lists each clip as an object the call
+ * changed.
+ *
+ * Refuses the whole call, and changes nothing, when the list names a
+ * clip twice (InvalidParameter), a clip that no track, no automation
+ * track and no lane holds (InvalidState), or when a clip would be
+ * shorter than 1 tick, start before the timeline or end past the tick
+ * bound (OutOfRange).
+ */
+inline const auto &
+clip_resize_loop_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "clip", "resize_loop"
+  },
+    "Make clips longer or shorter; their loop points stay",
+    std::array<ParamSpec, 3>{
+      { { "clips", "UUIDs of the clips to resize (1 to 100000)" },
+        { "edge", "The edge that moves: Start or End" },
+        { "ticks",
+          "Number of ticks to make each clip longer by; a negative "
+          "number makes it shorter; 960 ticks per quarter note" } } },
+    [] (
+      OperationContext &ctx, ClipsParam clips, EnumParam<ResizeEdge> edge,
+      TickDeltaParam ticks) -> OperationReport {
+      return detail::resize_clips_keeping_loop (
+        ctx, clips.value (), edge.value (), ticks.value ());
+    });
+  return operation;
+}
+
+/**
+ * Makes the fades of audio clips longer or shorter. Edit; takes the
+ * clips (at least one, each named once), the edge and a number of
+ * ticks, and adds the number to the length of the fade-in (Start) or
+ * the fade-out (End) of each clip; a positive number makes the fade
+ * longer and a negative number shorter. One call is one undo step,
+ * "Resize Objects", and merges with a resize of the same clips at the
+ * same edge that follows within a second. A resize by zero ticks is
+ * applied and pushes no command. The report lists each clip as an
+ * object the call changed.
+ *
+ * Refuses the whole call, and changes nothing, when the list names a
+ * clip twice (InvalidParameter), a clip that no lane, no automation
+ * track and no track holds (InvalidState), or when a fade would be
+ * shorter than 0 ticks (OutOfRange).
+ */
+inline const auto &
+clip_resize_fade_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "clip", "resize_fade"
+  },
+    "Make the fade-in or the fade-out of audio clips longer or shorter",
+    std::array<ParamSpec, 3>{
+      { { "clips", "UUIDs of the audio clips whose fades change (1 to 100000)" },
+        { "edge",
+          "The fade that changes: Start for the fade-in, End for the fade-out" },
+        { "ticks",
+          "Number of ticks to make the fade longer by; a negative number "
+          "makes it shorter; 960 ticks per quarter note" } } },
+    [] (
+      OperationContext &ctx, AudioClipsParam clips, EnumParam<ResizeEdge> edge,
+      TickDeltaParam ticks) -> OperationReport {
+      return detail::resize_fades (
+        ctx, clips.value (), edge.value (), ticks.value ());
     });
   return operation;
 }

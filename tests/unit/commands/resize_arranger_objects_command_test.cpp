@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "commands/resize_arranger_objects_command.h"
@@ -474,6 +474,38 @@ TEST_F (ResizeArrangerObjectsCommandTest, FadeNonNegativeConstraint)
             0.0); // Should be clamped to 0
         }
     }
+}
+
+// The fade resize of an audio clip that starts at tick 0 takes a
+// negative delta: the fade-in gets shorter and the bounds stay
+TEST_F (
+  ResizeArrangerObjectsCommandTest,
+  FadesResizeFromStartOfAClipAtTheTimelineStart)
+{
+  auto * clip =
+    audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
+  ASSERT_NE (clip, nullptr);
+  clip->position ()->setTicks (0.0);
+  // The clip follows the tempo of its source
+  clip->timebaseProvider ()->setOverride (dsp::Timebase::Absolute);
+  clip->contentWarp ()->configure_as_source (units::bpm (120.0));
+  const double length = clip->length ()->ticks ();
+
+  std::vector<structure::arrangement::ArrangerObjectUuidReference> objects = {
+    audio_clip_ref
+  };
+  ResizeArrangerObjectsCommand command (
+    objects, ResizeType::Fades, ResizeDirection::FromStart, -100.0);
+  command.redo ();
+
+  ASSERT_NE (clip->fadeRange (), nullptr);
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->startOffset ()->ticks (), 100.0);
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->endOffset ()->ticks (), 300.0);
+  EXPECT_DOUBLE_EQ (clip->position ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), length);
+
+  command.undo ();
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->startOffset ()->ticks (), 200.0);
 }
 
 // Test command merging with same objects and type

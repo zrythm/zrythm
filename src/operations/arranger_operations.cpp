@@ -14,7 +14,9 @@
 #include "commands/arranger_object_owner_ref.h"
 #include "commands/move_arranger_objects_command.h"
 #include "commands/remove_arranger_object_command.h"
+#include "commands/resize_arranger_objects_command.h"
 #include "dsp/tempo_map.h"
+#include "dsp/tick_types.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_owner_variant.h"
 #include "structure/arrangement/marker.h"
@@ -183,6 +185,33 @@ move_refusal_of (
   return std::nullopt;
 }
 
+/** References, in the project registry, to @p objects. */
+std::vector<structure::arrangement::ArrangerObjectUuidReference>
+references_of (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects)
+{
+  auto &registry = ctx.environment ().project_object_registry ();
+  return objects | std::views::transform ([&registry] (const auto * object) {
+           return structure::arrangement::ArrangerObjectUuidReference (
+             object->get_uuid (), registry);
+         })
+         | std::ranges::to<std::vector> ();
+}
+
+/** Notes each of @p objects as an object the call changed. */
+void
+note_changed (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects)
+{
+  for (const auto * object : objects)
+    {
+      ctx.note_affected (
+        uuid_to_string (*object), std::string (kind_of (object->type ())));
+    }
+}
+
 } // namespace
 
 std::string
@@ -283,11 +312,7 @@ remove_objects (
         utils::RefusalKind::InvalidState, "the objects could not be removed");
     }
 
-  for (auto * object : objects)
-    {
-      ctx.note_affected (
-        uuid_to_string (*object), std::string (kind_of (object->type ())));
-    }
+  note_changed (ctx, objects);
 
   {
     undo::UndoStack::ScopedMacro macro (
@@ -322,6 +347,130 @@ move_objects (
   return apply_move (ctx, objects, { .ticks = delta });
 }
 
+std::optional<Refusal>
+bounds_resize_refusal_of (
+  structure::arrangement::ArrangerObject * object,
+  ResizeEdge                               edge,
+  units::precise_tick_t                    ticks)
+{
+  const auto too_short = [&] {
+    return Refusal{
+      utils::RefusalKind::OutOfRange,
+      fmt::format ("the {} would be shorter than 1 tick", name_of (*object))
+    };
+  };
+
+  return std::visit (
+    [&] (const auto * candidate) -> std::optional<Refusal> {
+      using ObjectT = utils::base_type<decltype (candidate)>;
+      if constexpr (!structure::arrangement::BoundedObject<ObjectT>)
+        {
+          return Refusal{
+            utils::RefusalKind::InvalidParameter,
+            fmt::format ("the {} has no length to resize", name_of (*object))
+          };
+        }
+      else
+        {
+          const auto old_tl_start =
+            structure::arrangement::timeline_ticks (*candidate);
+          const auto old_tl_end =
+            structure::arrangement::timeline_end_ticks (*candidate);
+          if (edge == ResizeEdge::Start)
+            {
+              const auto new_start = old_tl_start - dsp::TimelineTick{ ticks };
+              if (new_start < dsp::TimelineTick{})
+                {
+                  return Refusal{
+                    utils::RefusalKind::OutOfRange,
+                    fmt::format (
+                      "the start of the {} would be before the start of the "
+                      "timeline",
+                      name_of (*object))
+                  };
+                }
+              if constexpr (structure::arrangement::ClipObject<ObjectT>)
+                {
+                  if (new_start >= old_tl_end)
+                    {
+                      return too_short ();
+                    }
+                }
+            }
+          else
+            {
+              const auto new_end = old_tl_end + dsp::TimelineTick{ ticks };
+              if (
+                auto checked =
+                  check_end (new_end.asQuantity (), name_of (*object));
+                !checked.has_value ())
+                {
+                  return checked.error ();
+                }
+              if constexpr (structure::arrangement::ClipObject<ObjectT>)
+                {
+                  if (new_end <= old_tl_start)
+                    {
+                      return too_short ();
+                    }
+                }
+            }
+
+          // The start moves back, or the end moves on
+          const double new_length =
+            [&] {
+              if constexpr (structure::arrangement::ClipObject<ObjectT>)
+                {
+                  const bool at_start = edge == ResizeEdge::Start;
+                  const auto content_delta =
+                    commands::ResizeArrangerObjectsCommand::content_delta_for (
+                      *candidate,
+                      at_start
+                        ? commands::ResizeDirection::FromStart
+                        : commands::ResizeDirection::FromEnd,
+                      dsp::TimelineTick{ at_start ? -ticks : ticks });
+                  return candidate->length ()->ticks ()
+                       + (at_start
+                            ? -content_delta.asDouble ()
+                            : content_delta.asDouble ());
+                }
+              else
+                {
+                  return candidate->length ()->ticks () + ticks.in (units::ticks);
+                }
+            }();
+          if (new_length < 1.0)
+            {
+              return too_short ();
+            }
+          return std::nullopt;
+        }
+    },
+    utils::convert_to_variant_qobj<
+      structure::arrangement::ArrangerObjectPtrVariant> (object));
+}
+
+OperationReport
+resize_objects (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects,
+  ResizeEdge                                                edge,
+  units::precise_tick_t                                     ticks)
+{
+  if (const auto refusal = object_list_refusal (ctx, objects, "objects"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  for (auto * object : objects)
+    {
+      if (auto refusal = bounds_resize_refusal_of (object, edge, ticks))
+        {
+          return ctx.refused (refusal->kind, refusal->reason);
+        }
+    }
+  return apply_resize (ctx, objects, commands::ResizeType::Bounds, edge, ticks);
+}
+
 OperationReport
 apply_move (
   OperationContext                                         &ctx,
@@ -333,21 +482,43 @@ apply_move (
       return ctx.applied ();
     }
 
-  auto &registry = ctx.environment ().project_object_registry ();
-  auto  references =
-    objects | std::views::transform ([&registry] (const auto * object) {
-      return structure::arrangement::ArrangerObjectUuidReference (
-        object->get_uuid (), registry);
-    })
-    | std::ranges::to<std::vector> ();
   ctx.push_command (
     std::make_unique<commands::MoveArrangerObjectsCommand> (
-      std::move (references), amount.ticks, amount.vertical, amount.change));
-  for (const auto * object : objects)
+      references_of (ctx, objects), amount.ticks, amount.vertical,
+      amount.change));
+  note_changed (ctx, objects);
+  return ctx.applied ();
+}
+
+OperationReport
+apply_resize (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects,
+  commands::ResizeType                                      type,
+  ResizeEdge                                                edge,
+  units::precise_tick_t                                     ticks)
+{
+  if (ticks == units::precise_tick_t{})
     {
-      ctx.note_affected (
-        uuid_to_string (*object), std::string (kind_of (object->type ())));
+      return ctx.applied ();
     }
+
+  // The command moves the edge by its number of ticks. At the start
+  // edge of the bounds that number is negative when the object gets
+  // longer; a fade gets longer with a positive number at both edges.
+  const bool at_start = edge == ResizeEdge::Start;
+  const bool longer_moves_edge_back =
+    at_start && type != commands::ResizeType::Fades;
+  const double delta =
+    longer_moves_edge_back ? -ticks.in (units::ticks) : ticks.in (units::ticks);
+  ctx.push_command (
+    std::make_unique<commands::ResizeArrangerObjectsCommand> (
+      references_of (ctx, objects), type,
+      at_start
+        ? commands::ResizeDirection::FromStart
+        : commands::ResizeDirection::FromEnd,
+      delta));
+  note_changed (ctx, objects);
   return ctx.applied ();
 }
 
@@ -362,6 +533,7 @@ make_arranger_operations ()
   return {
     Operation{ arranger_remove_operation () },
     Operation{ arranger_move_operation () },
+    Operation{ arranger_resize_operation () },
   };
 }
 

@@ -9,7 +9,9 @@
 #include <vector>
 
 #include "commands/command.h"
+#include "dsp/tick_types.h"
 #include "structure/arrangement/arranger_object_all.h"
+#include "structure/arrangement/clip.h"
 
 namespace zrythm::commands
 {
@@ -97,6 +99,16 @@ public:
 
   void undo () override;
   void redo () override;
+
+  /**
+   * Converts a timeline resize delta (positive moves the edge right) to a
+   * content-tick delta through @p clip's warp map.
+   * @pre The shifted edge lies at or after tick 0 on the timeline.
+   */
+  [[nodiscard]] static dsp::ContentTick content_delta_for (
+    const structure::arrangement::Clip &clip,
+    ResizeDirection                     direction,
+    dsp::TimelineTick                   timeline_delta);
 
 private:
   std::vector<structure::arrangement::ArrangerObjectUuidReference> objects_;

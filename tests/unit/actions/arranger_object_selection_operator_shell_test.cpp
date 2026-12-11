@@ -36,6 +36,7 @@ namespace zrythm::actions
 using structure::arrangement::ArrangerObject;
 using structure::arrangement::ArrangerObjectOwner;
 using structure::arrangement::ArrangerObjectUuidReference;
+using structure::arrangement::AudioClip;
 using structure::arrangement::AutomationClip;
 using structure::arrangement::AutomationPoint;
 using structure::arrangement::Marker;
@@ -47,8 +48,8 @@ using AutomationClips = ArrangerObjectOwner<AutomationClip>;
 using AutomationPoints = ArrangerObjectOwner<AutomationPoint>;
 
 /**
- * The removal and move methods of the operator on a project. Each one
- * hands its objects to the operation that does the work.
+ * The removal, move and resize methods of the operator on a project.
+ * Each one hands its objects to the operation that does the work.
  */
 class ArrangerObjectSelectionOperatorShellTest
     : public test_helpers::ProjectTestFixture
@@ -230,6 +231,29 @@ protected:
           dsp::ContentTick{ units::ticks (0.0) }, 0.5)
         .applied ());
     return clip->AutomationPoints::get_children_view ().front ();
+  }
+
+  /**
+   * Adds an audio track whose first lane holds an audio clip with no
+   * audio, added through the operations, and returns the clip.
+   */
+  AudioClip * add_audio_clip ()
+  {
+    track_refs_.push_back (
+      project_->track_factory_
+        ->create_empty_track<structure::tracks::AudioTrack> ());
+    auto * track =
+      track_refs_.back ().get_object_as<structure::tracks::AudioTrack> ();
+    project_->tracklist ()->collection ()->add_track (track_refs_.back ());
+    track->lanes ()->create_missing_lanes (0);
+    auto * lane = track->lanes ()->getFirstLane ();
+    EXPECT_TRUE (
+      dispatcher_
+        ->invoke (
+          operations::clip_add_audio_operation (), lane,
+          dsp::TimelineTick{ units::ticks (0.0) }, std::nullopt)
+        .applied ());
+    return lane->ArrangerObjectOwner<AudioClip>::get_children_view ().front ();
   }
 
   /** A reference that keeps @p object registered for the test. */
@@ -531,6 +555,128 @@ TEST_F (
   EXPECT_FALSE (operator_->moveAutomationPointsByDelta (&notes.selection, 0.1));
 
   EXPECT_EQ (undo_stack_->count (), count);
+}
+
+// resizeObjects hands the selection to arranger.resize,
+// clip.resize_loop and clip.resize_fade. The delta is the distance the
+// edge moves; a fade gets longer when the delta is positive. Each
+// resize is one undo step.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  ResizeObjectsResizesTheSelectedObjectsAsOneUndoStep)
+{
+  auto [clip, note] = add_track_with_clip_and_note ();
+  clip->length ()->setTicks (1920.0);
+  note->position ()->setTicks (960.0);
+  note->length ()->setTicks (960.0);
+  auto * audio_clip = add_audio_clip ();
+  audio_clip->fadeRange ()->endOffset ()->setTicks (300.0);
+  const int count = undo_stack_->count ();
+
+  // The bounds of the note, at the end edge and then at the start edge
+  ObjectSelection notes{ reference_of (*note) };
+  notes.select (*note);
+  EXPECT_TRUE (operator_->resizeObjects (
+    &notes.selection, commands::ResizeType::Bounds,
+    commands::ResizeDirection::FromEnd, 500.0));
+  EXPECT_DOUBLE_EQ (note->position ()->ticks (), 960.0);
+  EXPECT_DOUBLE_EQ (note->length ()->ticks (), 1460.0);
+  EXPECT_TRUE (operator_->resizeObjects (
+    &notes.selection, commands::ResizeType::Bounds,
+    commands::ResizeDirection::FromStart, -200.0));
+  EXPECT_DOUBLE_EQ (note->position ()->ticks (), 760.0);
+  // The second resize starts from the length the first one left
+  EXPECT_DOUBLE_EQ (note->length ()->ticks (), 1660.0);
+
+  // The bounds of the clip while its loop points stay
+  ASSERT_FALSE (clip->looped ());
+  ObjectSelection clips{ reference_of (*clip) };
+  clips.select (*clip);
+  EXPECT_TRUE (operator_->resizeObjects (
+    &clips.selection, commands::ResizeType::LoopPoints,
+    commands::ResizeDirection::FromEnd, 100.0));
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 2020.0);
+  EXPECT_DOUBLE_EQ (clip->loopEndPosition ()->ticks (), 1920.0);
+  EXPECT_TRUE (clip->looped ());
+
+  // The fade-out of the audio clip
+  ObjectSelection audio_clips{ reference_of (*audio_clip) };
+  audio_clips.select (*audio_clip);
+  EXPECT_TRUE (operator_->resizeObjects (
+    &audio_clips.selection, commands::ResizeType::Fades,
+    commands::ResizeDirection::FromEnd, 50.0));
+  EXPECT_DOUBLE_EQ (audio_clip->fadeRange ()->endOffset ()->ticks (), 350.0);
+
+  // The four resizes are four undo steps
+  EXPECT_EQ (undo_stack_->count (), count + 4);
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (audio_clip->fadeRange ()->endOffset ()->ticks (), 300.0);
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 1920.0);
+  EXPECT_FALSE (clip->looped ());
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (note->position ()->ticks (), 960.0);
+  EXPECT_DOUBLE_EQ (note->length ()->ticks (), 1460.0);
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (note->length ()->ticks (), 960.0);
+}
+
+// A selection that holds an object the operation cannot take makes
+// resizeObjects return false, push nothing and emit no refusal. So
+// does a resize that the operation refuses.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  ResizeObjectsRefuseASelectionTheOperationCannotTake)
+{
+  auto [clip, note] = add_track_with_clip_and_note ();
+  auto * marker = add_custom_marker ();
+  note->length ()->setTicks (960.0);
+  QSignalSpy refused (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
+
+  // A note has no loop points
+  ObjectSelection notes{ reference_of (*note) };
+  notes.select (*note);
+  EXPECT_FALSE (operator_->resizeObjects (
+    &notes.selection, commands::ResizeType::LoopPoints,
+    commands::ResizeDirection::FromEnd, 100.0));
+  // A MIDI clip has no fades
+  ObjectSelection clips{ reference_of (*clip) };
+  clips.select (*clip);
+  EXPECT_FALSE (operator_->resizeObjects (
+    &clips.selection, commands::ResizeType::Fades,
+    commands::ResizeDirection::FromEnd, 50.0));
+  // A marker has no length
+  ObjectSelection markers{ reference_of (*marker) };
+  markers.select (*marker);
+  EXPECT_FALSE (operator_->resizeObjects (
+    &markers.selection, commands::ResizeType::Bounds,
+    commands::ResizeDirection::FromEnd, 100.0));
+  // More ticks than the note lasts
+  EXPECT_FALSE (operator_->resizeObjects (
+    &notes.selection, commands::ResizeType::Bounds,
+    commands::ResizeDirection::FromEnd, -2000.0));
+
+  EXPECT_EQ (refused.count (), 0);
+  EXPECT_EQ (undo_stack_->count (), 0);
+  EXPECT_DOUBLE_EQ (note->length ()->ticks (), 960.0);
+}
+
+// Without a selection resizeObjects returns false. A delta of zero
+// needs no selection.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  ResizeObjectsWithoutASelectionReturnsFalse)
+{
+  EXPECT_FALSE (operator_->resizeObjects (
+    nullptr, commands::ResizeType::Bounds, commands::ResizeDirection::FromEnd,
+    100.0));
+  EXPECT_EQ (undo_stack_->count (), 0);
+
+  EXPECT_TRUE (operator_->resizeObjects (
+    nullptr, commands::ResizeType::Bounds, commands::ResizeDirection::FromEnd,
+    0.0));
+  EXPECT_EQ (undo_stack_->count (), 0);
 }
 
 } // namespace zrythm::actions

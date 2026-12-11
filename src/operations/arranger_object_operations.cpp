@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "commands/move_arranger_objects_command.h"
+#include "commands/resize_arranger_objects_command.h"
 #include "dsp/midi_file.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/scenes/scene.h"
@@ -291,6 +292,62 @@ shift_automation_values (
         AutomationValue });
 }
 
+OperationReport
+resize_clips_keeping_loop (
+  OperationContext                               &ctx,
+  std::span<structure::arrangement::Clip * const> clips,
+  ResizeEdge                                      edge,
+  units::precise_tick_t                           ticks)
+{
+  const auto objects = arranger_objects_of (clips);
+  if (const auto refusal = object_list_refusal (ctx, objects, "clips"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  for (auto * object : objects)
+    {
+      if (auto refusal = bounds_resize_refusal_of (object, edge, ticks))
+        {
+          return ctx.refused (refusal->kind, refusal->reason);
+        }
+    }
+  return apply_resize (
+    ctx, objects, commands::ResizeType::LoopPoints, edge, ticks);
+}
+
+OperationReport
+resize_fades (
+  OperationContext                                    &ctx,
+  std::span<structure::arrangement::AudioClip * const> clips,
+  ResizeEdge                                           edge,
+  units::precise_tick_t                                ticks)
+{
+  const auto objects = arranger_objects_of (clips);
+  if (const auto refusal = object_list_refusal (ctx, objects, "clips"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  for (const auto * clip : clips)
+    {
+      // The fade-in at the start edge, the fade-out at the end edge
+      const bool   fade_in = edge == ResizeEdge::Start;
+      const double length =
+        (fade_in
+           ? clip->fadeRange ()->startOffset ()
+           : clip->fadeRange ()->endOffset ())
+          ->ticks ();
+      if (length + ticks.in (units::ticks) < 0.0)
+        {
+          return ctx.refused (
+            utils::RefusalKind::OutOfRange,
+            fmt::format (
+              "the {} of the {} would be shorter than 0 ticks",
+              fade_in ? "fade-in" : "fade-out", name_of (*clip)));
+        }
+    }
+  return apply_resize (ctx, objects, commands::ResizeType::Fades, edge, ticks);
+}
+
 } // namespace zrythm::operations::detail
 
 namespace zrythm::operations
@@ -307,6 +364,8 @@ make_arranger_object_operations ()
     Operation{ clip_add_audio_operation () },
     Operation{ clip_add_chord_operation () },
     Operation{ clip_add_automation_operation () },
+    Operation{ clip_resize_loop_operation () },
+    Operation{ clip_resize_fade_operation () },
     Operation{ scale_add_operation () },
     Operation{ note_add_operation () },
     Operation{ note_transpose_operation () },

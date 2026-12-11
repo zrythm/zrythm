@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <optional>
+#include <span>
+#include <string_view>
+
 #include "utils/format_qt.h"
 
 #include "actions/arranger_object_selection_operator.h"
@@ -31,6 +35,8 @@
 #include "utils/utf8_string.h"
 #include "utils/variant_helpers.h"
 #include "utils/views.h"
+
+#include <QObject>
 
 #include "operations/arranger_object_operations.h"
 #include "operations/arranger_operations.h"
@@ -209,7 +215,7 @@ ArrangerObjectSelectionOperator::moveByTicks (
     units::ticks (tick_delta));
   if (report.applied ())
     return true;
-  log_move_problem (report);
+  log_edit_problem ("Moving objects", report);
   return false;
 }
 
@@ -248,7 +254,7 @@ ArrangerObjectSelectionOperator::moveNotesByPitch (
     operations::note_transpose_operation (), std::move (notes), pitch_delta);
   if (report.applied ())
     return true;
-  log_move_problem (report);
+  log_edit_problem ("Moving objects", report);
   return false;
 }
 
@@ -2379,6 +2385,29 @@ ArrangerObjectSelectionOperator::toggleMute (
 
 namespace
 {
+/**
+ * @brief The objects of @p objects as pointers to @p ObjectT, or
+ * std::nullopt when one of them is of another type.
+ */
+template <typename ObjectT>
+std::optional<std::vector<ObjectT *>>
+objects_of_kind (
+  std::span<structure::arrangement::ArrangerObject * const> objects)
+{
+  std::vector<ObjectT *> typed;
+  typed.reserve (objects.size ());
+  for (auto * object : objects)
+    {
+      auto * cast = qobject_cast<ObjectT *> (object);
+      if (cast == nullptr)
+        {
+          return std::nullopt;
+        }
+      typed.push_back (cast);
+    }
+  return typed;
+}
+
 std::vector<structure::arrangement::ArrangerObject *>
 colorable_objects_of (const auto &object_refs)
 {
@@ -2660,7 +2689,7 @@ ArrangerObjectSelectionOperator::moveAutomationPointsByDelta (
     operations::automation_shift_values_operation (), std::move (points), delta);
   if (report.applied ())
     return true;
-  log_move_problem (report);
+  log_edit_problem ("Moving objects", report);
   return false;
 }
 
@@ -2679,25 +2708,63 @@ ArrangerObjectSelectionOperator::resizeObjects (
 
   // Extract selected objects from selection model
   auto selected_objects = extractSelectedObjects (selectionModel);
-  if (selected_objects.empty ())
+  auto objects = live_objects (selected_objects);
+  if (objects.empty ())
     {
       z_warning ("No objects selected for resize");
       return false;
     }
 
-  // Validate resize operation
-  if (!validateResize (selected_objects, type, direction, delta))
+  // A positive number of ticks makes the object longer. The given
+  // delta is the distance the edge moves, to the right when positive;
+  // a fade gets longer when it is positive.
+  const bool from_start = direction == commands::ResizeDirection::FromStart;
+  const auto edge =
+    from_start ? operations::ResizeEdge::Start : operations::ResizeEdge::End;
+  const auto ticks = units::ticks (
+    (from_start && type != commands::ResizeType::Fades) ? -delta : delta);
+
+  operations::OperationReport report;
+  switch (type)
     {
-      z_warning ("Resize validation failed");
-      return false;
+    case commands::ResizeType::Bounds:
+      report = operation_dispatcher_.invoke (
+        operations::arranger_resize_operation (), std::move (objects), edge,
+        ticks);
+      break;
+    case commands::ResizeType::LoopPoints:
+      {
+        auto clips = objects_of_kind<structure::arrangement::Clip> (objects);
+        if (!clips.has_value ())
+          {
+            z_warning ("The selection holds an object that is not a clip");
+            return false;
+          }
+        report = operation_dispatcher_.invoke (
+          operations::clip_resize_loop_operation (), std::move (*clips), edge,
+          ticks);
+        break;
+      }
+    case commands::ResizeType::Fades:
+      {
+        auto clips =
+          objects_of_kind<structure::arrangement::AudioClip> (objects);
+        if (!clips.has_value ())
+          {
+            z_warning (
+              "The selection holds an object that is not an audio clip");
+            return false;
+          }
+        report = operation_dispatcher_.invoke (
+          operations::clip_resize_fade_operation (), std::move (*clips), edge,
+          ticks);
+        break;
+      }
     }
-
-  // Create and push command
-  auto command = std::make_unique<commands::ResizeArrangerObjectsCommand> (
-    std::move (selected_objects), type, direction, delta);
-  undo_stack_.push (std::move (command));
-
-  return true;
+  if (report.applied ())
+    return true;
+  log_edit_problem ("Resizing objects", report);
+  return false;
 }
 
 auto
@@ -2742,115 +2809,14 @@ ArrangerObjectSelectionOperator::live_objects (
 }
 
 void
-ArrangerObjectSelectionOperator::log_move_problem (
+ArrangerObjectSelectionOperator::log_edit_problem (
+  std::string_view                   what,
   const operations::OperationReport &report)
 {
   if (report.failed ())
-    z_error ("Moving objects failed: {}", report.message);
+    z_error ("{} failed: {}", what, report.message);
   else
-    z_warning ("Moving objects was refused: {}", report.message);
-}
-
-bool
-ArrangerObjectSelectionOperator::validateResize (
-  const SelectedObjectsVector &objects,
-  commands::ResizeType         type,
-  commands::ResizeDirection    direction,
-  double                       delta)
-{
-  return std::ranges::all_of (
-    objects, [type, direction, delta] (const auto &obj_ref) {
-      auto * obj = obj_ref.get ();
-      assert (obj != nullptr);
-      switch (type)
-        {
-        case commands::ResizeType::Bounds:
-        case commands::ResizeType::LoopPoints:
-          return validateBoundsResize (
-            utils::convert_to_variant_qobj<
-              structure::arrangement::ArrangerObjectPtrVariant> (obj),
-            direction, delta);
-        case commands::ResizeType::Fades:
-          return validateFadesResize (
-            utils::convert_to_variant_qobj<
-              structure::arrangement::ArrangerObjectPtrVariant> (obj),
-            direction, delta);
-        default:
-          return false;
-        }
-    });
-}
-
-bool
-ArrangerObjectSelectionOperator::validateBoundsResize (
-  structure::arrangement::ArrangerObjectPtrVariant obj_var,
-  commands::ResizeDirection                        direction,
-  double                                           delta)
-{
-  return std::visit (
-    [&] (const auto &obj) {
-      using ObjectT = utils::base_type<decltype (obj)>;
-      if constexpr (!structure::arrangement::BoundedObject<ObjectT>)
-        return false; // Object doesn't support bounds
-
-      if (direction == commands::ResizeDirection::FromStart)
-        {
-          if constexpr (structure::arrangement::TimelineObject<ObjectT>)
-            {
-              // Check that new position won't be negative
-              const double new_position = obj->position ()->ticks () + delta;
-              if (new_position < 0.0)
-                return false;
-            }
-        }
-
-      // Check that new length won't be less than minimum (1 tick)
-      const double current_length = obj->length ()->ticks ();
-      const double new_length =
-        (direction == commands::ResizeDirection::FromStart)
-          ? current_length - delta
-          : current_length + delta;
-
-      return new_length >= 1.0;
-    },
-    obj_var);
-}
-
-bool
-ArrangerObjectSelectionOperator::validateFadesResize (
-  structure::arrangement::ArrangerObjectPtrVariant obj_var,
-  commands::ResizeDirection                        direction,
-  double                                           delta)
-{
-  return std::visit (
-    [&] (const auto &obj) {
-      using ObjectT = utils::base_type<decltype (obj)>;
-      if constexpr (!structure::arrangement::FadeableObject<ObjectT>)
-        {
-          return false; // Object doesn't support fades
-        }
-      else
-        {
-          const double fade_in = obj->fadeRange ()->startOffset ()->ticks ();
-          const double fade_out = obj->fadeRange ()->endOffset ()->ticks ();
-
-          if (direction == commands::ResizeDirection::FromStart)
-            {
-              // Reject drags that would drive the fade-in offset negative.
-              if (fade_in + delta < 0.0)
-                return false;
-            }
-          else // FromEnd
-            {
-              // Reject drags that would drive the fade-out offset negative.
-              if (fade_out + delta < 0.0)
-                return false;
-            }
-
-          return true;
-        }
-    },
-    obj_var);
+    z_warning ("{} was refused: {}", what, report.message);
 }
 
 } // namespace zrythm::actions

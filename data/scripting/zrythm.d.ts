@@ -243,6 +243,26 @@ interface ZrythmClipAddAutomationArgs {
   points?: { ticks: number; value: number }[];
 }
 
+/** The arguments of `clip.resize_loop`. */
+interface ZrythmClipResizeLoopArgs {
+  /** UUIDs of the clips to resize (1 to 100000) */
+  clips: string[];
+  /** The edge that moves: Start or End */
+  edge: "Start" | "End";
+  /** Number of ticks to make each clip longer by; a negative number makes it shorter; 960 ticks per quarter note */
+  ticks: number;
+}
+
+/** The arguments of `clip.resize_fade`. */
+interface ZrythmClipResizeFadeArgs {
+  /** UUIDs of the audio clips whose fades change (1 to 100000) */
+  clips: string[];
+  /** The fade that changes: Start for the fade-in, End for the fade-out */
+  edge: "Start" | "End";
+  /** Number of ticks to make the fade longer by; a negative number makes it shorter; 960 ticks per quarter note */
+  ticks: number;
+}
+
 /** The arguments of `scale.add`. */
 interface ZrythmScaleAddArgs {
   /** UUID of the chord track */
@@ -395,6 +415,16 @@ interface ZrythmArrangerMoveArgs {
   ticks: number;
 }
 
+/** The arguments of `arranger.resize`. */
+interface ZrythmArrangerResizeArgs {
+  /** UUIDs of the clips or MIDI notes to resize (1 to 100000) */
+  objects: string[];
+  /** The edge that moves: Start or End */
+  edge: "Start" | "End";
+  /** Number of ticks to make each object longer by; a negative number makes it shorter; 960 ticks per quarter note */
+  ticks: number;
+}
+
 /** The arguments of `transport.set_playhead_position`. */
 interface ZrythmTransportSetPlayheadPositionArgs {
   /** Target position in ticks; 960 ticks per quarter note */
@@ -523,6 +553,8 @@ declare const zrythm: {
     remove (args: ZrythmArrangerRemoveArgs, expectedRevision: number): ZrythmOperationReport;
     /** Move arranger objects in time. Kind: edit. */
     move (args: ZrythmArrangerMoveArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Make arranger objects longer or shorter. Kind: edit. */
+    resize (args: ZrythmArrangerResizeArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   automation: {
@@ -548,6 +580,10 @@ declare const zrythm: {
     add_chord (args: ZrythmClipAddChordArgs, expectedRevision: number): ZrythmOperationReport;
     /** Add an automation clip to an automation track. Kind: edit. */
     add_automation (args: ZrythmClipAddAutomationArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Make clips longer or shorter; their loop points stay. Kind: edit. */
+    resize_loop (args: ZrythmClipResizeLoopArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Make the fade-in or the fade-out of audio clips longer or shorter. Kind: edit. */
+    resize_fade (args: ZrythmClipResizeFadeArgs, expectedRevision: number): ZrythmOperationReport;
     /** Describe a clip and list its objects. Kind: query. */
     get (args: ZrythmClipGetArgs): ZrythmOperationReport;
   };

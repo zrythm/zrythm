@@ -137,6 +137,28 @@ ResizeArrangerObjectsCommand::undo ()
     }
 }
 
+dsp::ContentTick
+ResizeArrangerObjectsCommand::content_delta_for (
+  const structure::arrangement::Clip &clip,
+  ResizeDirection                     direction,
+  dsp::TimelineTick                   timeline_delta)
+{
+  const auto *           warp = clip.contentWarp ();
+  const auto             clip_start = clip.position ()->asTick ();
+  const dsp::ContentTick old_content_len = clip.length ()->asTick ();
+
+  if (direction == ResizeDirection::FromEnd)
+    {
+      const dsp::TimelineTick old_tl_end =
+        warp->contentToTimeline (old_content_len);
+      const dsp::ContentTick new_content_len =
+        warp->timelineToContent (old_tl_end + timeline_delta);
+      return new_content_len - old_content_len;
+    }
+  return warp->timelineToContent (clip_start + timeline_delta)
+         - warp->timelineToContent (clip_start);
+}
+
 void
 ResizeArrangerObjectsCommand::redo ()
 {
@@ -149,34 +171,24 @@ ResizeArrangerObjectsCommand::redo ()
         [&] (auto &&obj) {
           using ObjectT = utils::base_type<decltype (obj)>;
 
-          // Delta_ arrives in timeline ticks (from the QML ruler). Position
-          // is also in timeline ticks, but length and loop positions are in
-          // content ticks. Convert using the warp map's reverse lookup so
-          // the conversion is accurate even when tempo varies across the clip.
+          // delta_ is a number of timeline ticks, as is the position.
+          // Length and loop positions are content ticks. The delta of the
+          // bounds or of the loop points of a clip goes through the warp
+          // map of the clip, so that it stays accurate when the tempo
+          // varies across the clip. A fade is a length in ticks and takes
+          // delta_ as it is.
           const dsp::TimelineTick tl_delta{ units::ticks (delta_) };
-          dsp::ContentTick        content_delta{ units::ticks (delta_) };
-          if constexpr (structure::arrangement::ClipObject<ObjectT>)
-            {
-              auto *     warp = obj->contentWarp ();
-              const auto clip_start = obj->position ()->asTick ();
-              const dsp::ContentTick old_content_len = obj->length ()->asTick ();
-
-              if (direction_ == ResizeDirection::FromEnd)
-                {
-                  const dsp::TimelineTick old_tl_end =
-                    warp->contentToTimeline (old_content_len);
-                  const dsp::ContentTick new_content_len =
-                    warp->timelineToContent (old_tl_end + tl_delta);
-                  content_delta = new_content_len - old_content_len;
-                }
-              else
-                {
-                  content_delta =
-                    warp->timelineToContent (clip_start + tl_delta)
-                    - warp->timelineToContent (clip_start);
-                }
-            }
-          const double content_delta_val = content_delta.asDouble ();
+          const auto              content_delta_val = [&] {
+            if constexpr (structure::arrangement::ClipObject<ObjectT>)
+              {
+                if (type_ != ResizeType::Fades)
+                  {
+                    return content_delta_for (*obj, direction_, tl_delta)
+                      .asDouble ();
+                  }
+              }
+            return delta_;
+          }();
 
           switch (type_)
             {
