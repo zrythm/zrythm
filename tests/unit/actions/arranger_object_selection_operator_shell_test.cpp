@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "actions/arranger_object_selection_operator.h"
+#include "dsp/tick_types.h"
 #include "services/clipboard.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_list_model.h"
@@ -14,6 +15,7 @@
 #include "undo/undo_stack.h"
 #include "utils/composite_object_registry.h"
 #include "utils/registry_utils.h"
+#include "utils/units.h"
 
 #include <QItemSelectionModel>
 #include <QSignalSpy>
@@ -21,6 +23,7 @@
 
 #include "helpers/project_fixture.h"
 
+#include "operations/arranger_object_operations.h"
 #include "operations/builtin_operations.h"
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_environment.h"
@@ -33,14 +36,19 @@ namespace zrythm::actions
 using structure::arrangement::ArrangerObject;
 using structure::arrangement::ArrangerObjectOwner;
 using structure::arrangement::ArrangerObjectUuidReference;
+using structure::arrangement::AutomationClip;
+using structure::arrangement::AutomationPoint;
 using structure::arrangement::Marker;
 using structure::arrangement::MidiClip;
 using structure::arrangement::MidiNote;
 using structure::tracks::Track;
 
+using AutomationClips = ArrangerObjectOwner<AutomationClip>;
+using AutomationPoints = ArrangerObjectOwner<AutomationPoint>;
+
 /**
- * The removal methods of the operator on a project. Each one hands its
- * objects to the arranger.remove operation.
+ * The removal and move methods of the operator on a project. Each one
+ * hands its objects to the operation that does the work.
  */
 class ArrangerObjectSelectionOperatorShellTest
     : public test_helpers::ProjectTestFixture
@@ -189,6 +197,39 @@ protected:
     auto * note = object_refs_.back ().get_object_as<MidiNote> ();
     clip->ArrangerObjectOwner<MidiNote>::add_object (object_refs_.back ());
     return { clip, note };
+  }
+
+  /**
+   * Adds an automation clip that lasts 960 ticks to a new audio track
+   * through the operations, with one point of value 0.5, and returns
+   * the point.
+   */
+  AutomationPoint * add_automation_point ()
+  {
+    track_refs_.push_back (
+      project_->track_factory_
+        ->create_empty_track<structure::tracks::AudioTrack> ());
+    auto * track =
+      track_refs_.back ().get_object_as<structure::tracks::AudioTrack> ();
+    project_->tracklist ()->collection ()->add_track (track_refs_.back ());
+    auto * automation_track =
+      track->automationTracklist ()->automation_track_at (0);
+    EXPECT_TRUE (
+      dispatcher_
+        ->invoke (
+          operations::clip_add_automation_operation (), track, automation_track,
+          dsp::TimelineTick{ units::ticks (0.0) }, units::ticks (960.0),
+          std::nullopt)
+        .applied ());
+    auto * clip =
+      automation_track->AutomationClips::get_children_view ().front ();
+    EXPECT_TRUE (
+      dispatcher_
+        ->invoke (
+          operations::automation_add_point_operation (), clip,
+          dsp::ContentTick{ units::ticks (0.0) }, 0.5)
+        .applied ());
+    return clip->AutomationPoints::get_children_view ().front ();
   }
 
   /** A reference that keeps @p object registered for the test. */
@@ -397,6 +438,99 @@ TEST_F (
 
   EXPECT_EQ (refused.count (), 2);
   EXPECT_EQ (undo_stack_->count (), 0);
+}
+
+// The move methods hand the selection to arranger.move,
+// note.transpose and automation.shift_values. A refusal returns false,
+// pushes nothing and emits no refusal.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  MoveByTicksMovesTheSelectedObjectsAsOneUndoStep)
+{
+  auto * marker = add_custom_marker ();
+  auto [clip, note] = add_track_with_clip_and_note ();
+  marker->position ()->setTicks (480.0);
+  note->position ()->setTicks (480.0);
+  ObjectSelection selection{ reference_of (*note), reference_of (*marker) };
+  selection.select (*note);
+  selection.select (*marker);
+  QSignalSpy refused (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
+
+  EXPECT_TRUE (operator_->moveByTicks (&selection.selection, 100.0));
+
+  EXPECT_DOUBLE_EQ (marker->position ()->ticks (), 580.0);
+  EXPECT_DOUBLE_EQ (note->position ()->ticks (), 580.0);
+  EXPECT_EQ (undo_stack_->count (), 1);
+
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (marker->position ()->ticks (), 480.0);
+  EXPECT_DOUBLE_EQ (note->position ()->ticks (), 480.0);
+
+  // A move before the start of the timeline is refused
+  EXPECT_FALSE (operator_->moveByTicks (&selection.selection, -1000.0));
+  EXPECT_EQ (refused.count (), 0);
+  EXPECT_EQ (undo_stack_->count (), 1);
+  EXPECT_DOUBLE_EQ (marker->position ()->ticks (), 480.0);
+}
+
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  MoveNotesByPitchTransposesTheSelectedNotes)
+{
+  auto [clip, note] = add_track_with_clip_and_note ();
+  ObjectSelection selection{ reference_of (*note) };
+  selection.select (*note);
+  const int pitch = note->pitch ();
+
+  EXPECT_TRUE (operator_->moveNotesByPitch (&selection.selection, 5));
+
+  EXPECT_EQ (note->pitch (), pitch + 5);
+  EXPECT_EQ (undo_stack_->count (), 1);
+
+  undo_stack_->undo ();
+  EXPECT_EQ (note->pitch (), pitch);
+}
+
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  MoveAutomationPointsByDeltaShiftsTheSelectedValues)
+{
+  auto *          point = add_automation_point ();
+  ObjectSelection selection{ reference_of (*point) };
+  selection.select (*point);
+  const int count = undo_stack_->count ();
+
+  EXPECT_TRUE (
+    operator_->moveAutomationPointsByDelta (&selection.selection, 0.2));
+
+  EXPECT_FLOAT_EQ (point->value (), 0.7f);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+
+  undo_stack_->undo ();
+  EXPECT_FLOAT_EQ (point->value (), 0.5f);
+}
+
+// The two vertical methods refuse a selection that holds an object of
+// another kind and push nothing
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  VerticalMovesRefuseASelectionOfAnotherObjectKind)
+{
+  auto [clip, note] = add_track_with_clip_and_note ();
+  const int pitch = note->pitch ();
+  const int count = undo_stack_->count ();
+
+  ObjectSelection clips{ reference_of (*clip) };
+  clips.select (*clip);
+  EXPECT_FALSE (operator_->moveNotesByPitch (&clips.selection, 5));
+  EXPECT_EQ (note->pitch (), pitch);
+
+  ObjectSelection notes{ reference_of (*note) };
+  notes.select (*note);
+  EXPECT_FALSE (operator_->moveAutomationPointsByDelta (&notes.selection, 0.1));
+
+  EXPECT_EQ (undo_stack_->count (), count);
 }
 
 } // namespace zrythm::actions

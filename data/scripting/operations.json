@@ -1095,6 +1095,38 @@
       "summary": "Add a MIDI note to a MIDI clip"
     },
     {
+      "id": "note.transpose",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "notes",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the MIDI notes to transpose (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "semitones",
+          "required": true,
+          "schema": {
+            "description": "Number of semitones to raise the pitch of each note by; a negative number lowers it (-127 to 127)",
+            "maximum": 127,
+            "minimum": -127,
+            "type": "integer"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Transpose MIDI notes"
+    },
+    {
       "id": "automation.add_point",
       "kind": "edit",
       "parameters": [
@@ -1130,6 +1162,38 @@
       ],
       "requires_expected_revision": true,
       "summary": "Add an automation point to an automation clip"
+    },
+    {
+      "id": "automation.shift_values",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "automation_points",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the automation points to shift (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "value",
+          "required": true,
+          "schema": {
+            "description": "Number to add to the value of each point, from -1 to 1",
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Shift the values of automation points"
     },
     {
       "id": "chord.add",
@@ -1602,6 +1666,38 @@
       ],
       "requires_expected_revision": true,
       "summary": "Remove one or more arranger objects"
+    },
+    {
+      "id": "arranger.move",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "objects",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the arranger objects to move (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Number of ticks to move each object by, positive or negative; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": -1000000000000.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Move arranger objects in time"
     },
     {
       "id": "transport.play",

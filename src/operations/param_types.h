@@ -647,7 +647,8 @@ public:
   /** Validates a value directly, with the same bounds as parse(). */
   static std::expected<BoundedFloatParam, Refusal> from_value (double value)
   {
-    if (value < Min || value > Max)
+    // a NaN fails both comparisons
+    if (!(value >= Min && value <= Max))
       {
         return std::unexpected (
           Refusal{
@@ -798,6 +799,69 @@ public:
 
 private:
   explicit TickLengthParam (units::precise_tick_t value) : value_ (value) { }
+  units::precise_tick_t value_;
+};
+
+/**
+ * A required number of ticks to move arranger objects by, from minus
+ * to plus the largest position a parameter takes. A quarter note is
+ * 960 ticks.
+ */
+class TickDeltaParam
+{
+public:
+  using ValueType = units::precise_tick_t;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    return {
+      { "type",    "number"   },
+      { "minimum", -kMaxTicks },
+      { "maximum", kMaxTicks  },
+    };
+  }
+
+  static std::expected<TickDeltaParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    if (!value.is_number ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter, "expected a number of ticks" });
+      }
+    return from_value (units::ticks (value.get<double> ()));
+  }
+
+  /** Validates a value directly, with the same bounds as parse(). */
+  static std::expected<TickDeltaParam, Refusal>
+  from_value (units::precise_tick_t value)
+  {
+    // a NaN fails both comparisons
+    if (
+      !(value >= units::ticks (-kMaxTicks) && value <= units::ticks (kMaxTicks)))
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::OutOfRange,
+            fmt::format (
+              "must be between {} and {} ticks", -kMaxTicks, kMaxTicks) });
+      }
+    return TickDeltaParam{ value };
+  }
+
+  units::precise_tick_t value () const { return value_; }
+
+private:
+  explicit TickDeltaParam (units::precise_tick_t value) : value_ (value) { }
   units::precise_tick_t value_;
 };
 
@@ -2140,6 +2204,14 @@ template <> struct ObjectLabel<structure::arrangement::ChordObject>
 {
   static constexpr std::string_view value = "chord object";
 };
+template <> struct ObjectLabel<structure::arrangement::MidiNote>
+{
+  static constexpr std::string_view value = "midi note";
+};
+template <> struct ObjectLabel<structure::arrangement::AutomationPoint>
+{
+  static constexpr std::string_view value = "automation point";
+};
 template <> struct ObjectLabel<structure::tracks::TrackLane>
 {
   static constexpr std::string_view value = "track lane";
@@ -2246,6 +2318,9 @@ using AutomationClipParam =
   RegistryObjectParam<structure::arrangement::AutomationClip>;
 using ChordObjectParam =
   RegistryObjectParam<structure::arrangement::ChordObject>;
+using MidiNoteParam = RegistryObjectParam<structure::arrangement::MidiNote>;
+using AutomationPointParam =
+  RegistryObjectParam<structure::arrangement::AutomationPoint>;
 using TrackLaneParam = RegistryObjectParam<structure::tracks::TrackLane>;
 using AutomationTrackParam =
   RegistryObjectParam<structure::tracks::AutomationTrack>;

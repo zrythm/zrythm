@@ -271,6 +271,14 @@ interface ZrythmNoteAddArgs {
   midi_channel?: number;
 }
 
+/** The arguments of `note.transpose`. */
+interface ZrythmNoteTransposeArgs {
+  /** UUIDs of the MIDI notes to transpose (1 to 100000) */
+  notes: string[];
+  /** Number of semitones to raise the pitch of each note by; a negative number lowers it (-127 to 127) */
+  semitones: number;
+}
+
 /** The arguments of `automation.add_point`. */
 interface ZrythmAutomationAddPointArgs {
   /** UUID of the automation clip */
@@ -278,6 +286,14 @@ interface ZrythmAutomationAddPointArgs {
   /** Position of the point, in ticks from the start of the clip; 960 ticks per quarter note */
   ticks: number;
   /** Value of the point, from 0 to 1 */
+  value: number;
+}
+
+/** The arguments of `automation.shift_values`. */
+interface ZrythmAutomationShiftValuesArgs {
+  /** UUIDs of the automation points to shift (1 to 100000) */
+  automation_points: string[];
+  /** Number to add to the value of each point, from -1 to 1 */
   value: number;
 }
 
@@ -369,6 +385,14 @@ interface ZrythmTempoListArgs {
 interface ZrythmArrangerRemoveArgs {
   /** UUIDs of the arranger objects to remove (1 to 100000) */
   objects: string[];
+}
+
+/** The arguments of `arranger.move`. */
+interface ZrythmArrangerMoveArgs {
+  /** UUIDs of the arranger objects to move (1 to 100000) */
+  objects: string[];
+  /** Number of ticks to move each object by, positive or negative; 960 ticks per quarter note */
+  ticks: number;
 }
 
 /** The arguments of `transport.set_playhead_position`. */
@@ -497,11 +521,15 @@ declare const zrythm: {
   arranger: {
     /** Remove one or more arranger objects. Kind: edit. */
     remove (args: ZrythmArrangerRemoveArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Move arranger objects in time. Kind: edit. */
+    move (args: ZrythmArrangerMoveArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   automation: {
     /** Add an automation point to an automation clip. Kind: edit. */
     add_point (args: ZrythmAutomationAddPointArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Shift the values of automation points. Kind: edit. */
+    shift_values (args: ZrythmAutomationShiftValuesArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   chord: {
@@ -553,6 +581,8 @@ declare const zrythm: {
   note: {
     /** Add a MIDI note to a MIDI clip. Kind: edit. */
     add (args: ZrythmNoteAddArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Transpose MIDI notes. Kind: edit. */
+    transpose (args: ZrythmNoteTransposeArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   parameter: {

@@ -28,11 +28,11 @@
 #include "utils/exceptions.h"
 #include "utils/logger.h"
 #include "utils/math_utils.h"
-#include "utils/ranges.h"
 #include "utils/utf8_string.h"
 #include "utils/variant_helpers.h"
 #include "utils/views.h"
 
+#include "operations/arranger_object_operations.h"
 #include "operations/arranger_operations.h"
 #include "operations/operation.h"
 #include "operations/operation_dispatcher.h"
@@ -204,32 +204,13 @@ ArrangerObjectSelectionOperator::moveByTicks (
       return false;
     }
 
-  // Validate object bounds (don't move objects before timeline start)
-  if (!validateHorizontalMovement (selected_objects, tick_delta))
-    {
-      z_warning ("Horizontal movement validation failed");
-      return false;
-    }
-
-  // Create and push command: moving a tempo/time-signature object changes
-  // the tempo map, so the engine must pause while the move runs
-  const auto affects_tempo_map =
-    std::ranges::any_of (selected_objects, [] (auto &&object_ref) {
-      return object_ref.template get_object_as<
-               structure::arrangement::TempoObject> ()
-               != nullptr
-             || object_ref.template get_object_as<
-                  structure::arrangement::TimeSignatureObject> ()
-                  != nullptr;
-    });
-  undo_stack_.push (
-    std::make_unique<commands::MoveArrangerObjectsCommand> (
-      std::move (selected_objects), units::ticks (tick_delta),
-      affects_tempo_map
-        ? commands::Command::EngineRequirement::PauseProcessing
-        : commands::Command::EngineRequirement::None));
-
-  return true;
+  const auto report = operation_dispatcher_.invoke (
+    operations::arranger_move_operation (), live_objects (selected_objects),
+    units::ticks (tick_delta));
+  if (report.applied ())
+    return true;
+  log_move_problem (report);
+  return false;
 }
 
 bool
@@ -237,8 +218,38 @@ ArrangerObjectSelectionOperator::moveNotesByPitch (
   QItemSelectionModel * selectionModel,
   int                   pitch_delta)
 {
-  return process_vertical_move (
-    selectionModel, static_cast<double> (pitch_delta));
+  if (pitch_delta == 0)
+    {
+      // No movement needed
+      return true;
+    }
+
+  // Extract selected objects from selection model
+  auto selected_objects = extractSelectedObjects (selectionModel);
+  if (selected_objects.empty ())
+    {
+      z_warning ("No objects selected for movement");
+      return false;
+    }
+
+  std::vector<structure::arrangement::MidiNote *> notes;
+  for (const auto &obj_ref : selected_objects)
+    {
+      auto * note = obj_ref.get_object_as<structure::arrangement::MidiNote> ();
+      if (note == nullptr)
+        {
+          z_warning ("The selection holds an object that is not a MIDI note");
+          return false;
+        }
+      notes.push_back (note);
+    }
+
+  const auto report = operation_dispatcher_.invoke (
+    operations::note_transpose_operation (), std::move (notes), pitch_delta);
+  if (report.applied ())
+    return true;
+  log_move_problem (report);
+  return false;
 }
 
 bool
@@ -279,7 +290,6 @@ ArrangerObjectSelectionOperator::changeVelocities (
   // Create and push command
   auto command = std::make_unique<commands::MoveArrangerObjectsCommand> (
     std::move (selected_objects), units::ticks (0),
-    commands::Command::EngineRequirement::None,
     static_cast<double> (velocity_delta),
     commands::MoveArrangerObjectsCommand::VerticalChangeType::Velocity);
   undo_stack_.push (std::move (command));
@@ -887,11 +897,7 @@ ArrangerObjectSelectionOperator::deleteObjects (
     }
 
   // A reference whose object is gone names nothing to remove
-  auto objects =
-    selected_objects | std::views::transform ([] (const auto &obj_ref) {
-      return obj_ref.get ();
-    })
-    | utils::views::filter_null | std::ranges::to<std::vector> ();
+  auto objects = live_objects (selected_objects);
   if (objects.empty ())
     {
       z_debug ("No objects selected to delete");
@@ -1695,10 +1701,8 @@ ArrangerObjectSelectionOperator::duplicateObjects (
   // Time signatures are only allowed at bar boundaries: refuse the whole
   // duplication when a duplicate would land off a bar
   if (!std::ranges::all_of (selected_objects, [&shift] (const auto &obj_ref) {
-        return time_signature_lands_on_bar (
-          utils::convert_to_variant_qobj<
-            structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ()),
-          dsp::TimelineTick{ *shift });
+        return operations::detail::time_signature_lands_on_bar (
+          *obj_ref.get (), dsp::TimelineTick{ *shift });
       }))
     {
       refuse_operation (
@@ -1953,8 +1957,8 @@ ArrangerObjectSelectionOperator::attach_paste_targets (
         }
 
       // Time signatures are only allowed at bar boundaries
-      if (
-        !time_signature_lands_on_bar (obj_var, dsp::TimelineTick{ paste.delta }))
+      if (!operations::detail::time_signature_lands_on_bar (
+            *root_ref.get (), dsp::TimelineTick{ paste.delta }))
         {
           z_warning ("Cannot paste: a time signature would land off a bar");
           paste_refused = true;
@@ -2624,15 +2628,6 @@ ArrangerObjectSelectionOperator::moveAutomationPointsByDelta (
   QItemSelectionModel * selectionModel,
   double                delta)
 {
-  return process_vertical_move (selectionModel, delta);
-}
-
-bool
-ArrangerObjectSelectionOperator::process_vertical_move (
-  QItemSelectionModel * selectionModel,
-  double                delta)
-{
-
   if (utils::math::floats_equal (delta, 0.0))
     {
       // No movement needed
@@ -2647,20 +2642,26 @@ ArrangerObjectSelectionOperator::process_vertical_move (
       return false;
     }
 
-  // Validate object vertical bounds
-  if (!validateVerticalMovement (selected_objects, delta))
+  std::vector<structure::arrangement::AutomationPoint *> points;
+  for (const auto &obj_ref : selected_objects)
     {
-      z_warning ("Vertical movement validation failed");
-      return false;
+      auto * point =
+        obj_ref.get_object_as<structure::arrangement::AutomationPoint> ();
+      if (point == nullptr)
+        {
+          z_warning (
+            "The selection holds an object that is no automation point");
+          return false;
+        }
+      points.push_back (point);
     }
 
-  // Create and push command
-  auto command = std::make_unique<commands::MoveArrangerObjectsCommand> (
-    std::move (selected_objects), units::ticks (0),
-    commands::Command::EngineRequirement::None, delta);
-  undo_stack_.push (std::move (command));
-
-  return true;
+  const auto report = operation_dispatcher_.invoke (
+    operations::automation_shift_values_operation (), std::move (points), delta);
+  if (report.applied ())
+    return true;
+  log_move_problem (report);
+  return false;
 }
 
 bool
@@ -2730,99 +2731,24 @@ ArrangerObjectSelectionOperator::extractSelectedObjects (
   return objects;
 }
 
-bool
-ArrangerObjectSelectionOperator::validateHorizontalMovement (
-  const SelectedObjectsVector &objects,
-  double                       tick_delta)
+std::vector<structure::arrangement::ArrangerObject *>
+ArrangerObjectSelectionOperator::live_objects (
+  const SelectedObjectsVector &objects)
 {
-  return std::ranges::all_of (objects, [tick_delta] (const auto &obj_ref) {
-    auto obj_var = utils::convert_to_variant_qobj<
-      structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-    return std::visit (
-      [&] (auto &&obj) {
-        using ObjectT = utils::base_type<decltype (obj)>;
-        const auto current_timeline =
-          structure::arrangement::timeline_ticks (*obj);
-        const auto new_timeline =
-          current_timeline + dsp::TimelineTick{ units::ticks (tick_delta) };
-        if constexpr (
-          std::is_same_v<ObjectT, structure::arrangement::TimeSignatureObject>)
-          {
-            // Time Signature objects are only allowed at bar boundaries
-            const auto &tempo_map = obj->get_tempo_map ();
-            const auto  musical_pos = tempo_map.tick_to_musical_position (
-              au::round_as<int64_t> (units::ticks, new_timeline.asQuantity ()));
-            if (
-              musical_pos.beat != 1 || musical_pos.sixteenth != 1
-              || musical_pos.tick != 0)
-              {
-                return false;
-              }
-          }
-        return new_timeline.asDouble () >= 0.0;
-      },
-      obj_var);
-  });
+  return objects | std::views::transform ([] (const auto &obj_ref) {
+           return obj_ref.get ();
+         })
+         | utils::views::filter_null | std::ranges::to<std::vector> ();
 }
 
-bool
-ArrangerObjectSelectionOperator::time_signature_lands_on_bar (
-  structure::arrangement::ArrangerObjectPtrVariant obj_var,
-  dsp::TimelineTick                                shift)
+void
+ArrangerObjectSelectionOperator::log_move_problem (
+  const operations::OperationReport &report)
 {
-  return std::visit (
-    [&] (const auto * obj) {
-      using ObjectT = utils::base_type<decltype (obj)>;
-      if constexpr (
-        std::is_same_v<ObjectT, structure::arrangement::TimeSignatureObject>)
-        {
-          const auto new_timeline =
-            structure::arrangement::timeline_ticks (*obj) + shift;
-          const auto &tempo_map = obj->get_tempo_map ();
-          const auto  musical_pos = tempo_map.tick_to_musical_position (
-            au::round_as<int64_t> (units::ticks, new_timeline.asQuantity ()));
-          return musical_pos.beat == 1 && musical_pos.sixteenth == 1
-                 && musical_pos.tick == 0;
-        }
-      return true;
-    },
-    obj_var);
-}
-
-bool
-ArrangerObjectSelectionOperator::validateVerticalMovement (
-  const SelectedObjectsVector &objects,
-  double                       delta)
-{
-  return zrythm::ranges::all_equal (
-           objects, [] (const auto &obj_ref) { return obj_ref.get ()->type (); })
-         && std::ranges::all_of (objects, [delta] (const auto &obj_ref) {
-              auto obj_var = utils::convert_to_variant_qobj<
-                structure::arrangement::ArrangerObjectPtrVariant> (
-                obj_ref.get ());
-              return std::visit (
-                [&] (auto &&obj) {
-                  using ObjectT = utils::base_type<decltype (obj)>;
-                  if constexpr (
-                    std::is_same_v<ObjectT, structure::arrangement::MidiNote>)
-                    {
-                      const auto new_pitch =
-                        obj->pitch () + static_cast<int> (delta);
-                      return new_pitch >= 0 && new_pitch < 128;
-                    }
-                  if constexpr (
-                    std::is_same_v<
-                      ObjectT, structure::arrangement::AutomationPoint>)
-                    {
-                      const auto new_value =
-                        obj->value () + static_cast<float> (delta);
-                      return new_value >= 0.0 && new_value <= 1.0;
-                    }
-
-                  return false; // Object unsupported for delta moving
-                },
-                obj_var);
-            });
+  if (report.failed ())
+    z_error ("Moving objects failed: {}", report.message);
+  else
+    z_warning ("Moving objects was refused: {}", report.message);
 }
 
 bool

@@ -1,19 +1,51 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
+#include <variant>
+
 #include "commands/move_arranger_objects_command.h"
 #include "structure/arrangement/arranger_object_all.h"
+#include "utils/traits.h"
+#include "utils/variant_helpers.h"
 
 namespace zrythm::commands
 {
 
+namespace
+{
+
+/**
+ * The engine cooperation a move of @p objects needs: a tempo event or
+ * a time signature event changes the tempo map.
+ */
+Command::EngineRequirement
+engine_requirement_of (
+  const std::vector<structure::arrangement::ArrangerObjectUuidReference> &objects)
+{
+  const bool affects_tempo_map =
+    std::ranges::any_of (objects, [] (const auto &obj_ref) {
+      return std::visit (
+        [] ([[maybe_unused]] const auto * obj) {
+          using ObjectT = utils::base_type<decltype (obj)>;
+          return structure::arrangement::affects_tempo_map<ObjectT>;
+        },
+        convert_to_variant_qobj<
+          structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ()));
+    });
+  return affects_tempo_map
+           ? Command::EngineRequirement::PauseProcessing
+           : Command::EngineRequirement::None;
+}
+
+} // namespace
+
 MoveArrangerObjectsCommand::MoveArrangerObjectsCommand (
   std::vector<structure::arrangement::ArrangerObjectUuidReference> objects,
   units::precise_tick_t                                            tick_delta,
-  EngineRequirement  engine_requirement,
   double             vertical_delta,
   VerticalChangeType vertical_change_type)
-    : Command (QObject::tr ("Move Objects"), engine_requirement),
+    : Command (QObject::tr ("Move Objects"), engine_requirement_of (objects)),
       objects_ (std::move (objects)), tick_delta_ (tick_delta),
       vertical_delta_ (vertical_delta),
       vertical_change_type_ (vertical_change_type)
@@ -57,14 +89,14 @@ MoveArrangerObjectsCommand::MoveArrangerObjectsCommand (
 bool
 MoveArrangerObjectsCommand::merge_with (const Command &other)
 {
-  // Only merge with moves needing the same engine cooperation: a
-  // tempo-map-affecting move merged into a plain one would lose its
-  // engine pause
   const auto * other_cmd =
     dynamic_cast<const MoveArrangerObjectsCommand *> (&other);
   if (other_cmd == nullptr)
     return false;
-  if (other_cmd->engine_requirement () != engine_requirement ())
+
+  // The undo and the redo of the merged command use the property of
+  // the first move, so the second move must change the same property
+  if (other_cmd->vertical_change_type_ != vertical_change_type_)
     return false;
 
   // only merge if other command was made in quick succession of this

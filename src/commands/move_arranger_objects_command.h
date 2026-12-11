@@ -23,17 +23,24 @@ public:
   };
 
   /**
-   * @param engine_requirement Engine cooperation this move needs: pass
-   * PauseProcessing when the selection contains tempo-map-affecting
-   * objects, None otherwise.
+   * @brief Moves each of @p objects by @p tick_delta ticks and, for a
+   * MIDI note or an automation point, by @p vertical_delta in the
+   * property that @p vertical_change_type selects.
+   *
+   * The engine pauses processing while the command runs when the list
+   * holds a tempo event or a time signature event.
    */
   MoveArrangerObjectsCommand (
     std::vector<structure::arrangement::ArrangerObjectUuidReference> objects,
     units::precise_tick_t                                            tick_delta,
-    EngineRequirement  engine_requirement,
     double             vertical_delta = 0.0,
     VerticalChangeType vertical_change_type = VerticalChangeType::Pitch);
 
+  /**
+   * @brief Absorbs @p other when it is a move of the same objects that
+   * changes the same property and that follows within a second of the
+   * last redo() of this command.
+   */
   bool merge_with (const Command &other) override;
 
   void undo () override;

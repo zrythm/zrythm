@@ -45,6 +45,7 @@
 #include <QUuid>
 
 #include "operations/arranger_object_kinds.h"
+#include "operations/arranger_operations.h"
 #include "operations/operation_context.h"
 #include "operations/operation_registry.h"
 #include "operations/param_types.h"
@@ -241,6 +242,28 @@ populate_automation_clip (
   structure::arrangement::ArrangerObjectFactory &factory,
   structure::arrangement::AutomationClip        &clip,
   std::span<const AutomationPointSpec>           points);
+
+/**
+ * Raises or lowers the pitch of each of @p notes by @p semitones under
+ * the contract of note_transpose_operation() and returns the report
+ * of the call.
+ */
+[[nodiscard]] OperationReport
+transpose_notes (
+  OperationContext                                   &ctx,
+  std::span<structure::arrangement::MidiNote * const> notes,
+  int                                                 semitones);
+
+/**
+ * Adds @p delta to the value of each of @p points under the contract
+ * of automation_shift_values_operation() and returns the report of
+ * the call.
+ */
+[[nodiscard]] OperationReport
+shift_automation_values (
+  OperationContext                                          &ctx,
+  std::span<structure::arrangement::AutomationPoint * const> points,
+  double                                                     delta);
 
 /**
  * Builds a clip of @p ClipT that starts at @p start and lasts @p
@@ -1060,6 +1083,42 @@ note_add_operation ()
 }
 
 /**
+ * Transposes MIDI notes. Edit; takes the notes (at least one, each
+ * named once) and a number of semitones (-127 to 127), and raises or
+ * lowers the pitch of each note by that number. One call is one undo
+ * step, "Move Objects"; a transpose merges with the transpose of the
+ * same notes before it when it follows within a second. A transpose by
+ * zero semitones is applied and pushes no command. The report lists
+ * each note as an object the call changed.
+ *
+ * Refuses the whole call, and changes nothing, when the list names a
+ * note twice (InvalidParameter), names a note that no clip holds
+ * (InvalidState), or when a note would leave the range of pitches, 0
+ * to 127 (OutOfRange).
+ */
+inline const auto &
+note_transpose_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "note", "transpose"
+  },
+    "Transpose MIDI notes",
+    std::array<ParamSpec, 2>{
+      { { "notes", "UUIDs of the MIDI notes to transpose (1 to 100000)" },
+        { "semitones",
+          "Number of semitones to raise the pitch of each note by; a "
+          "negative number lowers it (-127 to 127)" } } },
+    [] (
+      OperationContext &ctx, ArrayParam<MidiNoteParam, 1, kMaxNotesPerCall> notes,
+      BoundedIntParam<-127, 127> semitones) -> OperationReport {
+      return detail::transpose_notes (ctx, notes.value (), semitones.value ());
+    });
+  return operation;
+}
+
+/**
  * Adds an automation point to an automation clip. Edit; takes the
  * clip, the position of the point in ticks from the start of the clip
  * and its value (0 to 1). Returns the point's UUID in
@@ -1095,6 +1154,44 @@ automation_add_point_operation ()
       detail::attach_object<structure::arrangement::AutomationPoint> (
         ctx, *clip.value (), point_ref, key);
       return detail::added (ctx, point_ref, key);
+    });
+  return operation;
+}
+
+/**
+ * Shifts the values of automation points. Edit; takes the points (at
+ * least one, each named once) and a number from -1 to 1, and adds it
+ * to the value of each point. One call is one undo step, "Move
+ * Objects"; a shift merges with the shift of the same points before it
+ * when it follows within a second. A shift by zero is applied and
+ * pushes no command. The report lists each point as an object the call
+ * changed.
+ *
+ * Refuses the whole call, and changes nothing, when the list names a
+ * point twice (InvalidParameter), names a point that no clip holds
+ * (InvalidState), or when a point would leave the range of values, 0
+ * to 1 (OutOfRange).
+ */
+inline const auto &
+automation_shift_values_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "automation", "shift_values"
+  },
+    "Shift the values of automation points",
+    std::array<ParamSpec, 2>{
+      { { "automation_points",
+          "UUIDs of the automation points to shift (1 to 100000)" },
+        { "value", "Number to add to the value of each point, from -1 to 1" } } },
+    [] (
+      OperationContext &ctx,
+      ArrayParam<AutomationPointParam, 1, kMaxAutomationPointsPerCall>
+                                   automation_points,
+      BoundedFloatParam<-1.0, 1.0> value) -> OperationReport {
+      return detail::shift_automation_values (
+        ctx, automation_points.value (), value.value ());
     });
   return operation;
 }

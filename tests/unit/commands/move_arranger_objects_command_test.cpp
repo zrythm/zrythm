@@ -68,8 +68,7 @@ protected:
 // Test initial state after construction
 TEST_F (MoveArrangerObjectsCommandTest, InitialState)
 {
-  MoveArrangerObjectsCommand command (
-    test_objects_, units::ticks (100.0), Command::EngineRequirement::None);
+  MoveArrangerObjectsCommand command (test_objects_, units::ticks (100.0));
 
   // Objects should still be at original positions
   for (size_t i = 0; i < test_objects_.size (); ++i)
@@ -87,8 +86,7 @@ TEST_F (MoveArrangerObjectsCommandTest, InitialState)
 TEST_F (MoveArrangerObjectsCommandTest, RedoMovesObjects)
 {
   const units::precise_tick_t tick_delta = units::ticks (100.0);
-  MoveArrangerObjectsCommand  command (
-    test_objects_, tick_delta, Command::EngineRequirement::None);
+  MoveArrangerObjectsCommand  command (test_objects_, tick_delta);
 
   command.redo ();
 
@@ -108,8 +106,7 @@ TEST_F (MoveArrangerObjectsCommandTest, RedoMovesObjects)
 TEST_F (MoveArrangerObjectsCommandTest, UndoRestoresPositions)
 {
   const units::precise_tick_t tick_delta = units::ticks (100.0);
-  MoveArrangerObjectsCommand  command (
-    test_objects_, tick_delta, Command::EngineRequirement::None);
+  MoveArrangerObjectsCommand  command (test_objects_, tick_delta);
 
   // First move objects
   command.redo ();
@@ -133,8 +130,7 @@ TEST_F (MoveArrangerObjectsCommandTest, UndoRestoresPositions)
 TEST_F (MoveArrangerObjectsCommandTest, MultipleUndoRedoCycles)
 {
   const units::precise_tick_t tick_delta = units::ticks (100.0);
-  MoveArrangerObjectsCommand  command (
-    test_objects_, tick_delta, Command::EngineRequirement::None);
+  MoveArrangerObjectsCommand  command (test_objects_, tick_delta);
 
   // First cycle
   command.redo ();
@@ -186,8 +182,7 @@ TEST_F (MoveArrangerObjectsCommandTest, MultipleUndoRedoCycles)
 // Test zero tick delta (no-op)
 TEST_F (MoveArrangerObjectsCommandTest, ZeroTickDelta)
 {
-  MoveArrangerObjectsCommand command (
-    test_objects_, units::ticks (0.0), Command::EngineRequirement::None);
+  MoveArrangerObjectsCommand command (test_objects_, units::ticks (0.0));
 
   command.redo ();
 
@@ -221,8 +216,7 @@ TEST_F (MoveArrangerObjectsCommandTest, VerticalMovementMidiNotes)
   const int                   vertical_delta = 5;
 
   // Create a command with vertical movement
-  MoveArrangerObjectsCommand command (
-    test_objects_, tick_delta, Command::EngineRequirement::None, vertical_delta);
+  MoveArrangerObjectsCommand command (test_objects_, tick_delta, vertical_delta);
 
   // Store original pitch for MIDI note
   int original_pitch = 0;
@@ -304,8 +298,8 @@ TEST_F (MoveArrangerObjectsCommandTest, VelocityChangesMidiNotes)
 
   // Create a command with velocity change (no horizontal movement)
   MoveArrangerObjectsCommand command (
-    test_objects_, units::ticks (0.0), Command::EngineRequirement::None,
-    velocity_delta, MoveArrangerObjectsCommand::VerticalChangeType::Velocity);
+    test_objects_, units::ticks (0.0), velocity_delta,
+    MoveArrangerObjectsCommand::VerticalChangeType::Velocity);
 
   command.redo ();
 
@@ -350,7 +344,7 @@ TEST_F (MoveArrangerObjectsCommandTest, VelocityClampingAtBoundaries)
 
   // Try to increase velocity beyond 127
   MoveArrangerObjectsCommand command (
-    test_objects_, units::ticks (0.0), Command::EngineRequirement::None, 50.0,
+    test_objects_, units::ticks (0.0), 50.0,
     MoveArrangerObjectsCommand::VerticalChangeType::Velocity);
 
   command.redo ();
@@ -400,7 +394,7 @@ TEST_F (MoveArrangerObjectsCommandTest, VelocityClampsPerNoteAcrossNotes)
   };
 
   MoveArrangerObjectsCommand command (
-    notes, units::ticks (0.0), Command::EngineRequirement::None, 40.0,
+    notes, units::ticks (0.0), 40.0,
     MoveArrangerObjectsCommand::VerticalChangeType::Velocity);
   command.redo ();
 
@@ -437,8 +431,7 @@ TEST_F (MoveArrangerObjectsCommandTest, NegativeTickDelta)
     }
 
   const double               tick_delta = -50.0;
-  MoveArrangerObjectsCommand command (
-    test_objects_, units::ticks (tick_delta), Command::EngineRequirement::None);
+  MoveArrangerObjectsCommand command (test_objects_, units::ticks (tick_delta));
 
   command.redo ();
 
@@ -468,8 +461,7 @@ TEST_F (MoveArrangerObjectsCommandTest, NegativeTickDelta)
 // Test command text
 TEST_F (MoveArrangerObjectsCommandTest, CommandText)
 {
-  MoveArrangerObjectsCommand command (
-    test_objects_, units::ticks (100.0), Command::EngineRequirement::None);
+  MoveArrangerObjectsCommand command (test_objects_, units::ticks (100.0));
 
   // The command should have the text "Move Objects" for display in undo stack
   EXPECT_EQ (command.text (), QString ("Move Objects"));
@@ -479,8 +471,7 @@ TEST_F (MoveArrangerObjectsCommandTest, CommandText)
 TEST_F (MoveArrangerObjectsCommandTest, EmptyObjectsVector)
 {
   std::vector<structure::arrangement::ArrangerObjectUuidReference> empty_objects;
-  MoveArrangerObjectsCommand command (
-    empty_objects, units::ticks (100.0), Command::EngineRequirement::None);
+  MoveArrangerObjectsCommand command (empty_objects, units::ticks (100.0));
 
   // Should not crash with empty objects vector
   command.redo ();
@@ -493,10 +484,8 @@ TEST_F (MoveArrangerObjectsCommandTest, CommandMergingSameObjects)
   const units::precise_tick_t tick_delta1 = units::ticks (100.0);
   const units::precise_tick_t tick_delta2 = units::ticks (50.0);
 
-  MoveArrangerObjectsCommand command1 (
-    test_objects_, tick_delta1, Command::EngineRequirement::None);
-  MoveArrangerObjectsCommand command2 (
-    test_objects_, tick_delta2, Command::EngineRequirement::None);
+  MoveArrangerObjectsCommand command1 (test_objects_, tick_delta1);
+  MoveArrangerObjectsCommand command2 (test_objects_, tick_delta2);
 
   // Execute first command
   command1.redo ();
@@ -534,10 +523,8 @@ TEST_F (MoveArrangerObjectsCommandTest, CommandMergingDifferentObjects)
   auto different_marker = diff_builder.build_in_registry ();
   different_objects.push_back (different_marker);
 
-  MoveArrangerObjectsCommand command1 (
-    test_objects_, tick_delta, Command::EngineRequirement::None);
-  MoveArrangerObjectsCommand command2 (
-    different_objects, tick_delta, Command::EngineRequirement::None);
+  MoveArrangerObjectsCommand command1 (test_objects_, tick_delta);
+  MoveArrangerObjectsCommand command2 (different_objects, tick_delta);
 
   // Execute first command
   command1.redo ();
@@ -547,19 +534,48 @@ TEST_F (MoveArrangerObjectsCommandTest, CommandMergingDifferentObjects)
   EXPECT_FALSE (can_merge);
 }
 
-// A tempo-map-affecting move must not merge into a plain one: the merged
-// command would lose its engine pause
-TEST_F (MoveArrangerObjectsCommandTest, MergeRefusesDifferingEngineRequirements)
+// The engine pause of a move follows its objects: a tempo event or a
+// time signature event needs one, other objects none
+TEST_F (MoveArrangerObjectsCommandTest, EngineRequirementFollowsTheObjects)
 {
-  const units::precise_tick_t tick_delta = units::ticks (100.0);
+  MoveArrangerObjectsCommand plain (test_objects_, units::ticks (100.0));
+  EXPECT_EQ (plain.engine_requirement (), Command::EngineRequirement::None);
 
-  MoveArrangerObjectsCommand command1 (
-    test_objects_, tick_delta, Command::EngineRequirement::None);
-  MoveArrangerObjectsCommand command2 (
-    test_objects_, tick_delta, Command::EngineRequirement::PauseProcessing);
+  auto tempo_ref =
+    factory->get_builder<structure::arrangement::TempoObject> ()
+      .build_in_registry ();
+  std::vector<structure::arrangement::ArrangerObjectUuidReference> tempo_events{
+    tempo_ref
+  };
+  MoveArrangerObjectsCommand tempo (tempo_events, units::ticks (100.0));
+  EXPECT_EQ (
+    tempo.engine_requirement (), Command::EngineRequirement::PauseProcessing);
 
-  command1.redo ();
-  EXPECT_FALSE (command1.merge_with (command2));
+  auto time_signature_ref =
+    factory->get_builder<structure::arrangement::TimeSignatureObject> ()
+      .build_in_registry ();
+  std::vector<structure::arrangement::ArrangerObjectUuidReference>
+                             time_signatures{ time_signature_ref };
+  MoveArrangerObjectsCommand time_signature (
+    time_signatures, units::ticks (100.0));
+  EXPECT_EQ (
+    time_signature.engine_requirement (),
+    Command::EngineRequirement::PauseProcessing);
+}
+
+// A move of another property does not merge: the undo and the redo of
+// the merged command use the property of the first move
+TEST_F (MoveArrangerObjectsCommandTest, MergeRefusesAnotherVerticalChangeKind)
+{
+  using VerticalChangeType = MoveArrangerObjectsCommand::VerticalChangeType;
+  MoveArrangerObjectsCommand velocity (
+    test_objects_, units::ticks (0.0), 10.0, VerticalChangeType::Velocity);
+  MoveArrangerObjectsCommand pitch (
+    test_objects_, units::ticks (0.0), 2.0, VerticalChangeType::Pitch);
+
+  velocity.redo ();
+
+  EXPECT_FALSE (velocity.merge_with (pitch));
 }
 
 // Test command merging with different command ID (should not merge)
@@ -567,8 +583,7 @@ TEST_F (MoveArrangerObjectsCommandTest, CommandMergingDifferentCommandType)
 {
   const units::precise_tick_t tick_delta = units::ticks (100.0);
 
-  MoveArrangerObjectsCommand command1 (
-    test_objects_, tick_delta, Command::EngineRequirement::None);
+  MoveArrangerObjectsCommand command1 (test_objects_, tick_delta);
 
   // Create a different type of command
   class DifferentCommand : public Command

@@ -100,8 +100,10 @@ public:
 
 Q_SIGNALS:
   /**
-   * @brief Emitted when an operation is refused (e.g. it would place a
-   * time signature off a bar boundary), with the reason.
+   * @brief Emitted when an edit of this operator is refused (a delete,
+   * a cut, a duplication, a paste or a function; for example one that
+   * would place a time signature off a bar boundary), with the reason.
+   * A refused move is logged and emits no signal.
    */
   void operationRefused (const QString &reason);
 
@@ -119,9 +121,24 @@ public:
   /** Whether the clipboard holds a pasteable arranger-object payload. */
   bool canPasteObjects () const { return clipboard_.has_arranger_objects (); }
 
+  /**
+   * @brief Moves the selected arranger objects by @p tick_delta ticks
+   * through arranger.move.
+   *
+   * @return false when nothing is selected or the move did not apply;
+   * a refusal or a failure is logged.
+   */
   Q_INVOKABLE bool
   moveByTicks (QItemSelectionModel * selectionModel, double tick_delta);
 
+  /**
+   * @brief Raises or lowers the pitch of the selected MIDI notes by
+   * @p pitch_delta semitones through note.transpose.
+   *
+   * @return false when nothing is selected, the selection holds an
+   * object that is not a MIDI note, or the transpose did not apply; a
+   * refusal or a failure is logged.
+   */
   Q_INVOKABLE bool
   moveNotesByPitch (QItemSelectionModel * selectionModel, int pitch_delta);
 
@@ -151,6 +168,14 @@ public:
     double                             end_ticks,
     double                             end_value);
 
+  /**
+   * @brief Adds @p delta to the value of the selected automation
+   * points through automation.shift_values.
+   *
+   * @return false when nothing is selected, the selection holds an
+   * object that is not an automation point, or the shift did not
+   * apply; a refusal or a failure is logged.
+   */
   Q_INVOKABLE bool moveAutomationPointsByDelta (
     QItemSelectionModel * selectionModel,
     double                delta);
@@ -443,22 +468,14 @@ private:
   extractSelectedObjects (const QItemSelectionModel * selectionModel)
     -> SelectedObjectsVector;
 
-  static bool validateHorizontalMovement (
-    const SelectedObjectsVector &objects,
-    double                       tick_delta);
-
   /**
-   * @brief Returns whether @p obj_var, when shifted by @p shift, still
-   * satisfies its position constraints.
+   * @brief The objects of @p objects that still exist.
    *
-   * Time-signature objects are only allowed at bar boundaries; every other
-   * object type always satisfies the constraints.
+   * A reference whose object is gone names nothing to edit.
    */
-  [[nodiscard]] static bool time_signature_lands_on_bar (
-    structure::arrangement::ArrangerObjectPtrVariant obj_var,
-    dsp::TimelineTick                                shift);
-  static bool
-  validateVerticalMovement (const SelectedObjectsVector &objects, double delta);
+  static std::vector<structure::arrangement::ArrangerObject *>
+  live_objects (const SelectedObjectsVector &objects);
+
   static bool validateResize (
     const SelectedObjectsVector &objects,
     commands::ResizeType         type,
@@ -473,8 +490,11 @@ private:
     commands::ResizeDirection                        direction,
     double                                           delta);
 
-  bool
-  process_vertical_move (QItemSelectionModel * selectionModel, double delta);
+  /**
+   * @brief Logs the report of a move that did not apply. A refused
+   * call is logged as a warning, a failed call as an error.
+   */
+  static void log_move_problem (const operations::OperationReport &report);
 
   /**
    * @brief Cuts the given objects at @p ticks inside a single undo macro.

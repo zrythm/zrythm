@@ -6,6 +6,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -7026,6 +7027,681 @@ TEST_F (OperationsTest, ArrangerRemoveKeepsThePoolBlocksOfARemovedClip)
   source.read_span (units::samples (0), units::samples (8), samples);
   EXPECT_FLOAT_EQ (samples.getSample (0, 3), 3.f);
   EXPECT_FLOAT_EQ (samples.getSample (1, 7), 7.f);
+}
+
+// ============================================================================
+// arranger.move, note.transpose, automation.shift_values
+// ============================================================================
+
+namespace
+{
+
+using AutomationPoints = structure::arrangement::ArrangerObjectOwner<
+  structure::arrangement::AutomationPoint>;
+
+/** Moves @p objects through arranger.move and returns the report. */
+OperationReport
+move_objects (
+  OperationDispatcher                                  &dispatcher,
+  std::vector<structure::arrangement::ArrangerObject *> objects,
+  units::precise_tick_t                                 delta)
+{
+  return dispatcher.invoke (
+    arranger_move_operation (), std::move (objects), delta);
+}
+
+/** Transposes @p notes through note.transpose and returns the report. */
+OperationReport
+transpose_notes (
+  OperationDispatcher                            &dispatcher,
+  std::vector<structure::arrangement::MidiNote *> notes,
+  int                                             semitones)
+{
+  return dispatcher.invoke (
+    note_transpose_operation (), std::move (notes), semitones);
+}
+
+/**
+ * Shifts the values of @p points through automation.shift_values and
+ * returns the report.
+ */
+OperationReport
+shift_values (
+  OperationDispatcher                                   &dispatcher,
+  std::vector<structure::arrangement::AutomationPoint *> points,
+  double                                                 delta)
+{
+  return dispatcher.invoke (
+    automation_shift_values_operation (), std::move (points), delta);
+}
+
+/**
+ * A MIDI clip on a new MIDI track that holds one note of each of @p
+ * pitches, or null when the clip was refused.
+ */
+structure::arrangement::MidiClip *
+add_clip_with_notes (
+  OperationDispatcher                &dispatcher,
+  structure::tracks::TrackFactory    &factory,
+  structure::tracks::TrackCollection &collection,
+  std::initializer_list<int>          pitches)
+{
+  auto * clip = add_midi_clip (
+    dispatcher, *first_lane (*add_midi_track (factory, collection)));
+  if (clip == nullptr)
+    {
+      return nullptr;
+    }
+  for (const int pitch : pitches)
+    {
+      EXPECT_TRUE (
+        dispatcher
+          .invoke (
+            note_add_operation (), clip, inside (0.0), pitch, std::nullopt,
+            std::nullopt, std::nullopt)
+          .applied ());
+    }
+  return clip;
+}
+
+/**
+ * An automation clip that lasts 960 ticks on a new audio track and
+ * holds one point of each of @p values; each point follows the one
+ * before it by 240 ticks. Returns null when the clip was refused.
+ */
+structure::arrangement::AutomationClip *
+add_clip_with_points (
+  OperationDispatcher                &dispatcher,
+  structure::tracks::TrackFactory    &factory,
+  structure::tracks::TrackCollection &collection,
+  std::initializer_list<double>       values)
+{
+  auto * track = add_audio_track (factory, collection);
+  auto * automation_track =
+    track->automationTracklist ()->automation_track_at (0);
+  const auto added =
+    dispatcher
+      .invoke (
+        clip_add_automation_operation (), track, automation_track, at (0.0),
+        units::ticks (960.0), std::nullopt)
+      .applied ();
+  if (!added)
+    {
+      return nullptr;
+    }
+  auto * clip = automation_track->AutomationClips::get_children_view ().front ();
+  double ticks = 0.0;
+  for (const double value : values)
+    {
+      EXPECT_TRUE (
+        dispatcher
+          .invoke (automation_add_point_operation (), clip, inside (ticks), value)
+          .applied ());
+      ticks += 240.0;
+    }
+  return clip;
+}
+
+} // namespace
+
+// One call moves objects of every kind of owner by the same number of
+// ticks in their own space, as one undo step, and names each in its
+// report. The markers that bound the song move like any other marker.
+TEST_F (OperationsTest, ArrangerMoveMovesObjectsOfEveryKindOfOwner)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              midi_lane =
+    first_lane (*add_midi_track (*track_factory_, *track_collection_));
+  auto * audio_lane =
+    first_lane (*add_audio_track (*track_factory_, *track_collection_));
+  auto * midi_clip = add_midi_clip (dispatcher, *midi_lane);
+  ASSERT_NE (midi_clip, nullptr);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        note_add_operation (), midi_clip, inside (0.0), 60, std::nullopt,
+        std::nullopt, std::nullopt)
+      .applied ());
+  auto * note = midi_clip->MidiNotes::get_children_view ().front ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (clip_add_audio_operation (), audio_lane, at (0.0), std::nullopt)
+      .applied ());
+  auto * audio_clip = audio_lane->AudioClips::get_children_view ().front ();
+  auto * audio_track = audio_lane->owner_list ()->track ();
+  auto * automation_track =
+    audio_track->automationTracklist ()->automation_track_at (0);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_automation_operation (), audio_track, automation_track,
+        at (0.0), units::ticks (960.0), std::nullopt)
+      .applied ());
+  auto * automation_clip =
+    automation_track->AutomationClips::get_children_view ().front ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        automation_add_point_operation (), automation_clip, inside (0.0), 0.5)
+      .applied ());
+  auto * automation_point =
+    automation_clip->AutomationPoints::get_children_view ().front ();
+  auto * chord_track = singleton_tracks_->chordTrack ();
+  auto * marker_track = singleton_tracks_->markerTrack ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_chord_operation (), chord_track, at (1920.0),
+        units::ticks (960.0), std::nullopt)
+      .applied ());
+  auto * chord_clip = chord_track->ChordClips::get_children_view ().front ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        scale_add_operation (), chord_track, at (480.0), dsp::MusicalNote::A,
+        dsp::MusicalScale::ScaleType::Aeolian)
+      .applied ());
+  auto * scale = chord_track->ScaleObjects::get_children_view ().front ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        marker_add_operation (), marker_track, utils::Utf8String (u8"Verse"),
+        at (480.0))
+      .applied ());
+  auto * marker = marker_track->Markers::get_children_view ().front ();
+  using MarkerType = structure::arrangement::Marker::MarkerType;
+  auto * start_marker = add_marker_of_type (MarkerType::Start);
+  auto * end_marker = add_marker_of_type (MarkerType::End);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        tempo_add_operation (), at (1920.0), 140.0,
+        dsp::TempoEventWrapper::CurveType::Constant)
+      .applied ());
+  auto  &manager = arranger_parts_->tempo_object_manager ();
+  auto * tempo = manager.TempoObjects::get_children_view ().front ();
+  ASSERT_TRUE (
+    dispatcher.invoke (tempo_add_time_signature_operation (), at (3840.0), 4, 4)
+      .applied ());
+  auto * time_signature =
+    manager.TimeSignatureObjects::get_children_view ().back ();
+
+  // A bar at 4/4 takes the time signature of the second bar to the third
+  std::vector<structure::arrangement::ArrangerObject *> objects{
+    midi_clip,        audio_clip, note,  automation_clip,
+    automation_point, chord_clip, scale, marker,
+    start_marker,     end_marker, tempo, time_signature,
+  };
+  const auto positions = [&objects] {
+    return objects | std::views::transform ([] (const auto * object) {
+             return object->position ()->ticks ();
+           })
+           | std::ranges::to<std::vector> ();
+  };
+  const auto before = positions ();
+  const int  count = undo_stack_->count ();
+
+  const auto report = move_objects (dispatcher, objects, units::ticks (3840.0));
+  ASSERT_TRUE (report.applied ()) << report.message;
+
+  // Each object moved by the delta in its own space
+  const auto expect_moved_by = [&positions, &before] (double delta) {
+    for (const auto &[after, was] : std::views::zip (positions (), before))
+      {
+        EXPECT_DOUBLE_EQ (after, was + delta);
+      }
+  };
+  expect_moved_by (3840.0);
+
+  // The report names each moved object with its kind
+  const std::vector<ObjectRef> expected_affected{
+    { id_of (*midi_clip),        "midi_clip"        },
+    { id_of (*audio_clip),       "audio_clip"       },
+    { id_of (*note),             "midi_note"        },
+    { id_of (*automation_clip),  "automation_clip"  },
+    { id_of (*automation_point), "automation_point" },
+    { id_of (*chord_clip),       "chord_clip"       },
+    { id_of (*scale),            "scale"            },
+    { id_of (*marker),           "marker"           },
+    { id_of (*start_marker),     "marker"           },
+    { id_of (*end_marker),       "marker"           },
+    { id_of (*tempo),            "tempo"            },
+    { id_of (*time_signature),   "time_signature"   },
+  };
+  EXPECT_EQ (report.affected_objects, expected_affected);
+
+  // The whole call is one undo step
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Move Objects");
+
+  undo_stack_->undo ();
+  expect_moved_by (0.0);
+  undo_stack_->redo ();
+  expect_moved_by (3840.0);
+}
+
+// Moving a tempo event or a time signature event changes the tempo
+// map, so the engine is paused for the move; moving a marker needs no
+// pause
+TEST_F (OperationsTest, ArrangerMovePausesTheEngineForTempoMapEventsOnly)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  using MarkerType = structure::arrangement::Marker::MarkerType;
+  auto * marker = add_marker_of_type (MarkerType::Custom);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        tempo_add_operation (), at (1920.0), 140.0,
+        dsp::TempoEventWrapper::CurveType::Constant)
+      .applied ());
+  auto  &manager = arranger_parts_->tempo_object_manager ();
+  auto * tempo = manager.TempoObjects::get_children_view ().front ();
+  ASSERT_TRUE (
+    dispatcher.invoke (tempo_add_time_signature_operation (), at (3840.0), 4, 4)
+      .applied ());
+  auto * time_signature =
+    manager.TimeSignatureObjects::get_children_view ().back ();
+
+  int requests = engine_request_count_;
+  ASSERT_TRUE (
+    move_objects (dispatcher, { marker }, units::ticks (960.0)).applied ());
+  EXPECT_EQ (engine_request_count_, requests);
+
+  requests = engine_request_count_;
+  ASSERT_TRUE (
+    move_objects (dispatcher, { tempo }, units::ticks (960.0)).applied ());
+  EXPECT_GT (engine_request_count_, requests);
+
+  requests = engine_request_count_;
+  // A bar at 4/4 takes the time signature of the second bar to the third
+  ASSERT_TRUE (
+    move_objects (dispatcher, { time_signature }, units::ticks (3840.0))
+      .applied ());
+  EXPECT_GT (engine_request_count_, requests);
+}
+
+// A move by zero ticks is applied and pushes no command
+TEST_F (OperationsTest, ArrangerMoveOfZeroTicksAppliesWithoutACommand)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  using MarkerType = structure::arrangement::Marker::MarkerType;
+  auto * marker = add_marker_of_type (MarkerType::Custom);
+  marker->position ()->setTicks (480.0);
+  const int count = undo_stack_->count ();
+
+  const auto report = move_objects (dispatcher, { marker }, units::ticks (0.0));
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_TRUE (report.command_texts.empty ());
+  EXPECT_TRUE (report.affected_objects.empty ());
+  EXPECT_DOUBLE_EQ (marker->position ()->ticks (), 480.0);
+  EXPECT_EQ (undo_stack_->count (), count);
+}
+
+// A move that would start an object before the start of the timeline
+// is refused as a whole
+TEST_F (OperationsTest, ArrangerMoveRefusesAMoveBeforeTheStartOfTheTimeline)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  using MarkerType = structure::arrangement::Marker::MarkerType;
+  auto * at_start = add_marker_of_type (MarkerType::Custom);
+  auto * later = add_marker_of_type (MarkerType::Custom);
+  later->position ()->setTicks (1920.0);
+  const int count = undo_stack_->count ();
+
+  const auto report =
+    move_objects (dispatcher, { at_start, later }, units::ticks (-480.0));
+
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_NE (report.message.find ("start of the timeline"), std::string::npos);
+  EXPECT_DOUBLE_EQ (later->position ()->ticks (), 1920.0);
+  EXPECT_EQ (undo_stack_->count (), count);
+}
+
+// A move that would end an object past the tick bound is refused; a
+// move that ends it on the bound is applied
+TEST_F (OperationsTest, ArrangerMoveRefusesAMovePastTheTickBound)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              clip = add_clip_with_notes (
+    dispatcher, *track_factory_, *track_collection_, { 60 });
+  ASSERT_NE (clip, nullptr);
+  // The clip ends 960 ticks before the tick bound
+  clip->position ()->setTicks (kMaxTicks - clip->timelineLengthTicks () - 960.0);
+  const double start = clip->position ()->ticks ();
+  const int    count = undo_stack_->count ();
+
+  auto report = move_objects (dispatcher, { clip }, units::ticks (1920.0));
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_NE (report.message.find ("ticks"), std::string::npos);
+  EXPECT_DOUBLE_EQ (clip->position ()->ticks (), start);
+  EXPECT_EQ (undo_stack_->count (), count);
+
+  report = move_objects (dispatcher, { clip }, units::ticks (960.0));
+  ASSERT_TRUE (report.applied ()) << report.message;
+}
+
+// A time signature event moves to a bar only
+TEST_F (OperationsTest, ArrangerMoveRefusesATimeSignatureThatWouldNotStartOnABar)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  ASSERT_TRUE (
+    dispatcher.invoke (tempo_add_time_signature_operation (), at (3840.0), 4, 4)
+      .applied ());
+  auto * time_signature =
+    arranger_parts_->tempo_object_manager ()
+      .TimeSignatureObjects::get_children_view ()
+      .back ();
+
+  auto report =
+    move_objects (dispatcher, { time_signature }, units::ticks (960.0));
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_DOUBLE_EQ (time_signature->position ()->ticks (), 3840.0);
+
+  report = move_objects (dispatcher, { time_signature }, units::ticks (3840.0));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_DOUBLE_EQ (time_signature->position ()->ticks (), 7680.0);
+}
+
+// A list that names an object twice, or holds an object that nothing
+// holds, is refused as a whole
+TEST_F (OperationsTest, ArrangerMoveRefusesAListItCannotMove)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  using MarkerType = structure::arrangement::Marker::MarkerType;
+  auto *     marker = add_marker_of_type (MarkerType::Custom);
+  const auto marker_start = marker->position ()->ticks ();
+  // A note that is attached to nothing
+  const auto orphan_note = utils::create_object<
+    structure::arrangement::MidiNote> (registry_, tempo_map_wrapper_);
+  // A clip held by a clip slot: no lane, automation track or track
+  // holds it
+  auto * track = add_midi_track (*track_factory_, *track_collection_);
+  auto * slot = add_clip_slot_for (*track);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_midi_operation (), slot, std::nullopt, std::nullopt,
+        std::nullopt, std::nullopt)
+      .applied ());
+  const int count = undo_stack_->count ();
+
+  auto report =
+    move_objects (dispatcher, { marker, marker }, units::ticks (960.0));
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  const std::array<structure::arrangement::ArrangerObject *, 2> unowned{
+    orphan_note.get (), slot->clip ()
+  };
+  for (auto * object : unowned)
+    {
+      report =
+        move_objects (dispatcher, { marker, object }, units::ticks (960.0));
+      ASSERT_TRUE (report.refused ()) << report.message;
+      EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+      EXPECT_NE (report.message.find ("has no owner"), std::string::npos);
+    }
+  // The marker that could move stays
+  EXPECT_DOUBLE_EQ (marker->position ()->ticks (), marker_start);
+  EXPECT_EQ (undo_stack_->count (), count);
+}
+
+// The objects and the ticks are checked before the call runs
+TEST_F (OperationsTest, ArrangerMoveRefusesArgumentsOutsideTheirRanges)
+{
+  using MarkerType = structure::arrangement::Marker::MarkerType;
+  auto *     marker = add_marker_of_type (MarkerType::Custom);
+  const auto id = id_of (*marker);
+  const auto move = [&] (nlohmann::json args) {
+    return dispatch ({ "arranger", "move" }, std::move (args));
+  };
+
+  auto report = move (
+    {
+      { "objects", nlohmann::json::array () },
+      { "ticks",   960                      }
+  });
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  report = move (
+    {
+      { "objects", nlohmann::json::array ({ id }) },
+      { "ticks",   "fast"                         }
+  });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  // A delta past the tick bound on either side
+  for (const double delta : { 2e12, -2e12 })
+    {
+      report = move (
+        {
+          { "objects", nlohmann::json::array ({ id }) },
+          { "ticks",   delta                          }
+      });
+      ASSERT_TRUE (report.refused ());
+      EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+      EXPECT_NE (report.message.find ("ticks"), std::string::npos);
+    }
+
+  report = move (
+    {
+      { "objects", nlohmann::json::array ({ id }) }
+  });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::MissingParameter);
+}
+
+// ============================================================================
+// note.transpose
+// ============================================================================
+
+// One call raises the pitch of each note, as one undo step, and names
+// each note in its report
+TEST_F (OperationsTest, NoteTransposeRaisesThePitchOfEachNote)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              clip = add_clip_with_notes (
+    dispatcher, *track_factory_, *track_collection_, { 60, 67 });
+  ASSERT_NE (clip, nullptr);
+  const std::array<structure::arrangement::MidiNote *, 2> notes{
+    clip->MidiNotes::get_children_view ().front (),
+    clip->MidiNotes::get_children_view ().back ()
+  };
+  const int count = undo_stack_->count ();
+
+  const auto report = transpose_notes (dispatcher, { notes[0], notes[1] }, 5);
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (notes[0]->pitch (), 65);
+  EXPECT_EQ (notes[1]->pitch (), 72);
+  const std::vector<ObjectRef> expected_affected{
+    { id_of (*notes[0]), "midi_note" },
+    { id_of (*notes[1]), "midi_note" }
+  };
+  EXPECT_EQ (report.affected_objects, expected_affected);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Move Objects");
+
+  undo_stack_->undo ();
+  EXPECT_EQ (notes[0]->pitch (), 60);
+  EXPECT_EQ (notes[1]->pitch (), 67);
+  undo_stack_->redo ();
+  EXPECT_EQ (notes[1]->pitch (), 72);
+
+  // A transpose by zero semitones is applied and pushes no command
+  const auto zero = transpose_notes (dispatcher, { notes[0] }, 0);
+  ASSERT_TRUE (zero.applied ()) << zero.message;
+  EXPECT_TRUE (zero.command_texts.empty ());
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+}
+
+// A transpose that would take one note below 0 or above 127 is refused
+// as a whole
+TEST_F (OperationsTest, NoteTransposeRefusesANoteThatWouldLeaveTheRangeOfPitches)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              clip = add_clip_with_notes (
+    dispatcher, *track_factory_, *track_collection_, { 60, 125 });
+  ASSERT_NE (clip, nullptr);
+  const std::array<structure::arrangement::MidiNote *, 2> notes{
+    clip->MidiNotes::get_children_view ().front (),
+    clip->MidiNotes::get_children_view ().back ()
+  };
+  const int count = undo_stack_->count ();
+
+  const auto report = transpose_notes (dispatcher, { notes[0], notes[1] }, 5);
+
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_EQ (notes[0]->pitch (), 60);
+  EXPECT_EQ (notes[1]->pitch (), 125);
+  EXPECT_EQ (undo_stack_->count (), count);
+}
+
+// The notes and the semitones are checked before the call runs
+TEST_F (OperationsTest, NoteTransposeRefusesArgumentsOutsideTheirRanges)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              clip = add_clip_with_notes (
+    dispatcher, *track_factory_, *track_collection_, { 60 });
+  ASSERT_NE (clip, nullptr);
+  auto *     note = clip->MidiNotes::get_children_view ().front ();
+  const auto transpose = [&] (nlohmann::json args) {
+    return dispatch ({ "note", "transpose" }, std::move (args));
+  };
+
+  // The UUID of the clip names no note
+  auto report = transpose (
+    {
+      { "notes",     nlohmann::json::array ({ id_of (*clip) }) },
+      { "semitones", 1                                         }
+  });
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
+
+  report = transpose (
+    {
+      { "notes",     nlohmann::json::array ({ id_of (*note) }) },
+      { "semitones", 128                                       }
+  });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_NE (report.message.find ("semitones"), std::string::npos);
+}
+
+// ============================================================================
+// automation.shift_values
+// ============================================================================
+
+// One call shifts the value of each point, as one undo step, and
+// names each point in its report
+TEST_F (OperationsTest, AutomationShiftValuesShiftsTheValueOfEachPoint)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              clip = add_clip_with_points (
+    dispatcher, *track_factory_, *track_collection_, { 0.5, 0.25 });
+  ASSERT_NE (clip, nullptr);
+  const std::array<structure::arrangement::AutomationPoint *, 2> points{
+    clip->AutomationPoints::get_children_view ().front (),
+    clip->AutomationPoints::get_children_view ().back ()
+  };
+  const int count = undo_stack_->count ();
+
+  const auto report = shift_values (dispatcher, { points[0], points[1] }, 0.2);
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_FLOAT_EQ (points[0]->value (), 0.7f);
+  EXPECT_FLOAT_EQ (points[1]->value (), 0.45f);
+  const std::vector<ObjectRef> expected_affected{
+    { id_of (*points[0]), "automation_point" },
+    { id_of (*points[1]), "automation_point" }
+  };
+  EXPECT_EQ (report.affected_objects, expected_affected);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Move Objects");
+
+  undo_stack_->undo ();
+  EXPECT_FLOAT_EQ (points[0]->value (), 0.5f);
+  EXPECT_FLOAT_EQ (points[1]->value (), 0.25f);
+  undo_stack_->redo ();
+  EXPECT_FLOAT_EQ (points[1]->value (), 0.45f);
+
+  // A shift by zero is applied and pushes no command
+  const auto zero = shift_values (dispatcher, { points[0] }, 0.0);
+  ASSERT_TRUE (zero.applied ()) << zero.message;
+  EXPECT_TRUE (zero.command_texts.empty ());
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+}
+
+// A shift that would take one point below 0 or above 1 is refused as a
+// whole, and so is a shift by NaN
+TEST_F (
+  OperationsTest,
+  AutomationShiftValuesRefusesAPointThatWouldLeaveTheRangeOfValues)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              clip = add_clip_with_points (
+    dispatcher, *track_factory_, *track_collection_, { 0.5, 0.9 });
+  ASSERT_NE (clip, nullptr);
+  const std::array<structure::arrangement::AutomationPoint *, 2> points{
+    clip->AutomationPoints::get_children_view ().front (),
+    clip->AutomationPoints::get_children_view ().back ()
+  };
+  const int count = undo_stack_->count ();
+
+  const auto report = shift_values (dispatcher, { points[0], points[1] }, 0.2);
+
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_FLOAT_EQ (points[0]->value (), 0.5f);
+  EXPECT_FLOAT_EQ (points[1]->value (), 0.9f);
+  EXPECT_EQ (undo_stack_->count (), count);
+
+  const auto nan = shift_values (
+    dispatcher, { points[0] }, std::numeric_limits<double>::quiet_NaN ());
+
+  ASSERT_TRUE (nan.refused ()) << nan.message;
+  EXPECT_EQ (nan.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_FLOAT_EQ (points[0]->value (), 0.5f);
+}
+
+// The points and the value are checked before the call runs
+TEST_F (OperationsTest, AutomationShiftValuesRefusesArgumentsOutsideTheirRanges)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  using MarkerType = structure::arrangement::Marker::MarkerType;
+  auto * marker = add_marker_of_type (MarkerType::Custom);
+  auto * clip = add_clip_with_points (
+    dispatcher, *track_factory_, *track_collection_, { 0.5 });
+  ASSERT_NE (clip, nullptr);
+  auto *     point = clip->AutomationPoints::get_children_view ().front ();
+  const auto shift = [&] (nlohmann::json args) {
+    return dispatch ({ "automation", "shift_values" }, std::move (args));
+  };
+
+  // The UUID of a marker names no automation point
+  auto report = shift (
+    {
+      { "automation_points", nlohmann::json::array ({ id_of (*marker) }) },
+      { "value",             0.1                                         }
+  });
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
+
+  report = shift (
+    {
+      { "automation_points", nlohmann::json::array ({ id_of (*point) }) },
+      { "value",             2.0                                        }
+  });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_NE (report.message.find ("value"), std::string::npos);
 }
 
 } // namespace zrythm::operations

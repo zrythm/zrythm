@@ -3,15 +3,23 @@
 
 #include <algorithm>
 #include <cassert>
+#include <concepts>
 #include <filesystem>
+#include <ranges>
+#include <span>
 #include <system_error>
 #include <utility>
+#include <vector>
 
+#include "commands/move_arranger_objects_command.h"
 #include "dsp/midi_file.h"
+#include "structure/arrangement/arranger_object_all.h"
 #include "structure/scenes/scene.h"
 #include "utils/units.h"
 
 #include "operations/arranger_object_operations.h"
+#include "operations/arranger_operations.h"
+#include <fmt/format.h>
 
 namespace zrythm::operations::detail
 {
@@ -209,6 +217,80 @@ populate_automation_clip (
     }
 }
 
+namespace
+{
+
+/** The arranger objects of @p objects. */
+template <std::derived_from<structure::arrangement::ArrangerObject> ObjectT>
+std::vector<structure::arrangement::ArrangerObject *>
+arranger_objects_of (std::span<ObjectT * const> objects)
+{
+  return objects
+         | std::ranges::to<
+           std::vector<structure::arrangement::ArrangerObject *>> ();
+}
+
+} // namespace
+
+OperationReport
+transpose_notes (
+  OperationContext                                   &ctx,
+  std::span<structure::arrangement::MidiNote * const> notes,
+  int                                                 semitones)
+{
+  const auto objects = arranger_objects_of (notes);
+  if (const auto refusal = object_list_refusal (ctx, objects, "notes"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  for (const auto * note : notes)
+    {
+      const int pitch = note->pitch () + semitones;
+      if (pitch < 0 || pitch > 127)
+        {
+          return ctx.refused (
+            utils::RefusalKind::OutOfRange,
+            fmt::format (
+              "the {} would leave the range of pitches, 0 to 127",
+              name_of (*note)));
+        }
+    }
+  return apply_move (
+    ctx, objects, { .vertical = static_cast<double> (semitones) });
+}
+
+OperationReport
+shift_automation_values (
+  OperationContext                                          &ctx,
+  std::span<structure::arrangement::AutomationPoint * const> points,
+  double                                                     delta)
+{
+  const auto objects = arranger_objects_of (points);
+  if (
+    const auto refusal = object_list_refusal (ctx, objects, "automation_points"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  for (const auto * point : points)
+    {
+      const float value = point->value () + static_cast<float> (delta);
+      // a NaN fails both comparisons
+      if (!(value >= 0.0f && value <= 1.0f))
+        {
+          return ctx.refused (
+            utils::RefusalKind::OutOfRange,
+            fmt::format (
+              "the {} would leave the range of values, 0 to 1",
+              name_of (*point)));
+        }
+    }
+  return apply_move (
+    ctx, objects,
+    { .vertical = delta,
+      .change = commands::MoveArrangerObjectsCommand::VerticalChangeType::
+        AutomationValue });
+}
+
 } // namespace zrythm::operations::detail
 
 namespace zrythm::operations
@@ -227,7 +309,9 @@ make_arranger_object_operations ()
     Operation{ clip_add_automation_operation () },
     Operation{ scale_add_operation () },
     Operation{ note_add_operation () },
+    Operation{ note_transpose_operation () },
     Operation{ automation_add_point_operation () },
+    Operation{ automation_shift_values_operation () },
     Operation{ chord_add_operation () },
     Operation{ chord_set_descriptor_operation () },
     Operation{ midi_add_control_event_operation () },
