@@ -64,10 +64,13 @@ track_set_name_operation ()
         { "new_name", "New track name (1 to 128 bytes)" } } },
     [] (OperationContext &ctx, TrackParam track, StringParam<1, 128> new_name)
       -> OperationReport {
-      ctx.push_command (
-        std::make_unique<commands::RenameTrackCommand> (
-          *track.value (), new_name.value ().to_qstring ()));
-      ctx.note_affected (track.uuid_string (), "track");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::RenameTrackCommand> (
+            *track.value (), new_name.value ().to_qstring ())))
+        {
+          ctx.note_affected (track.uuid_string (), "track");
+        }
       return ctx.applied ();
     });
   return operation;
@@ -96,10 +99,13 @@ track_set_color_operation ()
         {
           return ctx.applied ();
         }
-      ctx.push_command (
-        std::make_unique<commands::ChangeTrackColorCommand> (
-          *track.value (), std::optional{ color.value () }));
-      ctx.note_affected (track.uuid_string (), "track");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::ChangeTrackColorCommand> (
+            *track.value (), std::optional{ color.value () })))
+        {
+          ctx.note_affected (track.uuid_string (), "track");
+        }
       return ctx.applied ();
     });
   return operation;
@@ -121,10 +127,13 @@ track_unset_color_operation ()
         {
           return ctx.applied ();
         }
-      ctx.push_command (
-        std::make_unique<commands::ChangeTrackColorCommand> (
-          *track.value (), std::nullopt));
-      ctx.note_affected (track.uuid_string (), "track");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::ChangeTrackColorCommand> (
+            *track.value (), std::nullopt)))
+        {
+          ctx.note_affected (track.uuid_string (), "track");
+        }
       return ctx.applied ();
     });
   return operation;
@@ -159,10 +168,13 @@ track_set_comment_operation ()
         {
           return ctx.applied ();
         }
-      ctx.push_command (
-        std::make_unique<commands::ChangeTrackCommentCommand> (
-          *track.value (), comment.value ().to_qstring ()));
-      ctx.note_affected (track.uuid_string (), "track");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::ChangeTrackCommentCommand> (
+            *track.value (), comment.value ().to_qstring ())))
+        {
+          ctx.note_affected (track.uuid_string (), "track");
+        }
       return ctx.applied ();
     });
   return operation;
@@ -192,10 +204,13 @@ track_set_timebase_operation ()
         {
           return ctx.applied ();
         }
-      ctx.push_command (
-        std::make_unique<commands::ChangeTimebaseOverrideCommand> (
-          *provider, timebase.value ()));
-      ctx.note_affected (track.uuid_string (), "track");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::ChangeTimebaseOverrideCommand> (
+            *provider, timebase.value ())))
+        {
+          ctx.note_affected (track.uuid_string (), "track");
+        }
       return ctx.applied ();
     });
   return operation;
@@ -235,11 +250,14 @@ track_route_operation ()
         {
           return ctx.applied ();
         }
-      ctx.push_command (
-        std::make_unique<commands::RouteTrackCommand> (
-          routing, track.value ()->get_uuid (), target.value ()->get_uuid ()));
-      ctx.note_affected (track.uuid_string (), "track");
-      ctx.note_affected (target.uuid_string (), "track");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::RouteTrackCommand> (
+            routing, track.value ()->get_uuid (), target.value ()->get_uuid ())))
+        {
+          ctx.note_affected (track.uuid_string (), "track");
+          ctx.note_affected (target.uuid_string (), "track");
+        }
       return ctx.applied ();
     });
   return operation;
@@ -261,10 +279,13 @@ track_unroute_operation ()
         {
           return ctx.applied ();
         }
-      ctx.push_command (
-        std::make_unique<commands::RouteTrackCommand> (
-          routing, track.value ()->get_uuid (), std::nullopt));
-      ctx.note_affected (track.uuid_string (), "track");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::RouteTrackCommand> (
+            routing, track.value ()->get_uuid (), std::nullopt)))
+        {
+          ctx.note_affected (track.uuid_string (), "track");
+        }
       return ctx.applied ();
     });
   return operation;
@@ -327,15 +348,15 @@ track_add_send_operation ()
             "this track has no channel to add a send to");
         }
       auto &group = *track.value ()->channel ()->sends ();
-      ctx.push_command (
-        std::make_unique<commands::AddChannelSendCommand> (
-          group, is_prefader.value ()));
-      ctx.note_affected (track.uuid_string (), "track");
-      if (ctx.failed_push_count () > 0)
+      if (
+        !ctx.push_command (
+          std::make_unique<commands::AddChannelSendCommand> (
+            group, is_prefader.value ())))
         {
-          // the send was not appended, so there is no UUID to report
+          // The send was not appended, so there is no UUID to report.
           return ctx.applied ();
         }
+      ctx.note_affected (track.uuid_string (), "track");
       const auto send_uuid =
         uuid_to_string (type_safe::get (group.get_sends ().back ().id ()));
       ctx.note_affected (send_uuid, "send");
@@ -370,11 +391,14 @@ track_remove_send_operation ()
         {
           return ctx.refused (group.error ());
         }
-      ctx.push_command (
-        std::make_unique<commands::RemoveChannelSendCommand> (
-          *group.value (), send.value ()->get_uuid ()));
-      ctx.note_affected (track.uuid_string (), "track");
-      ctx.note_affected (send.uuid_string (), "send");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::RemoveChannelSendCommand> (
+            *group.value (), send.value ()->get_uuid ())))
+        {
+          ctx.note_affected (track.uuid_string (), "track");
+          ctx.note_affected (send.uuid_string (), "send");
+        }
       return ctx.applied ();
     });
   return operation;
@@ -402,12 +426,15 @@ track_set_send_prefader_operation ()
         {
           return ctx.applied ();
         }
-      ctx.push_command (
-        std::make_unique<commands::ChangeUuidIdentifiableObjectPropertyCommand> (
-          *send.value (), send.value ()->registry (),
-          QStringLiteral ("isPrefader"), is_prefader.value (),
-          commands::Command::EngineRequirement::RecalculateGraph));
-      ctx.note_affected (send.uuid_string (), "send");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::ChangeUuidIdentifiableObjectPropertyCommand> (
+            *send.value (), send.value ()->registry (),
+            QStringLiteral ("isPrefader"), is_prefader.value (),
+            commands::Command::EngineRequirement::RecalculateGraph)))
+        {
+          ctx.note_affected (send.uuid_string (), "send");
+        }
       return ctx.applied ();
     });
   return operation;
@@ -467,13 +494,16 @@ track_set_send_target_track_operation ()
         {
           return ctx.refused (*wiring_refusal);
         }
-      ctx.push_command (
-        std::make_unique<commands::RouteChannelSendCommand> (
-          structure::tracks::ChannelSendUuidReference{
-            send.value ()->get_uuid (), send.value ()->registry () },
-          dest_port->id ()));
-      ctx.note_affected (track.uuid_string (), "track");
-      ctx.note_affected (send.uuid_string (), "send");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::RouteChannelSendCommand> (
+            structure::tracks::ChannelSendUuidReference{
+              send.value ()->get_uuid (), send.value ()->registry () },
+            dest_port->id ())))
+        {
+          ctx.note_affected (track.uuid_string (), "track");
+          ctx.note_affected (send.uuid_string (), "send");
+        }
       return ctx.applied ();
     });
   return operation;
@@ -526,13 +556,16 @@ track_set_send_target_port_operation ()
         {
           return ctx.refused (*wiring_refusal);
         }
-      ctx.push_command (
-        std::make_unique<commands::RouteChannelSendCommand> (
-          structure::tracks::ChannelSendUuidReference{
-            send.value ()->get_uuid (), send.value ()->registry () },
-          target_port.value ()->get_uuid ()));
-      ctx.note_affected (track.uuid_string (), "track");
-      ctx.note_affected (send.uuid_string (), "send");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::RouteChannelSendCommand> (
+            structure::tracks::ChannelSendUuidReference{
+              send.value ()->get_uuid (), send.value ()->registry () },
+            target_port.value ()->get_uuid ())))
+        {
+          ctx.note_affected (track.uuid_string (), "track");
+          ctx.note_affected (send.uuid_string (), "send");
+        }
       return ctx.applied ();
     });
   return operation;
@@ -565,13 +598,16 @@ track_clear_send_target_operation ()
         {
           return ctx.applied ();
         }
-      ctx.push_command (
-        std::make_unique<commands::RouteChannelSendCommand> (
-          structure::tracks::ChannelSendUuidReference{
-            send.value ()->get_uuid (), send.value ()->registry () },
-          std::nullopt));
-      ctx.note_affected (track.uuid_string (), "track");
-      ctx.note_affected (send.uuid_string (), "send");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::RouteChannelSendCommand> (
+            structure::tracks::ChannelSendUuidReference{
+              send.value ()->get_uuid (), send.value ()->registry () },
+            std::nullopt)))
+        {
+          ctx.note_affected (track.uuid_string (), "track");
+          ctx.note_affected (send.uuid_string (), "send");
+        }
       return ctx.applied ();
     });
   return operation;
@@ -615,21 +651,30 @@ track_add_operation ()
             utils::RefusalKind::Unavailable,
             "this session has no master track to route to");
         }
+      bool added_track = false;
+      bool routed = true;
       {
         undo::UndoStack::ScopedMacro macro (
           env.undo_stack (), QObject::tr ("Add Track"));
-        ctx.push_command (
+        added_track = ctx.push_command (
           std::make_unique<commands::AddEmptyTrackCommand> (
             env.track_collection (), track_ref));
-        if (routes_to_master)
+        if (added_track && routes_to_master)
           {
-            ctx.push_command (
+            routed = ctx.push_command (
               std::make_unique<commands::RouteTrackCommand> (
                 env.track_routing (), track_ref.id (),
                 env.singleton_tracks ().masterTrack ()->get_uuid ()));
           }
       }
-      ctx.note_affected (track_uuid_string, "track");
+      if (added_track)
+        {
+          ctx.note_affected (track_uuid_string, "track");
+        }
+      if (!added_track || !routed)
+        {
+          return ctx.applied ();
+        }
       return ctx.applied (
         nlohmann::json{
           { "track", track_uuid_string },

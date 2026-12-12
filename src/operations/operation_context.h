@@ -50,19 +50,20 @@ public:
    * The text is recorded only when the stack accepts the command. A
    * refused push is counted instead; a report with refused pushes
    * becomes an error report.
+   *
+   * @return True when the stack accepted the command.
    */
-  void push_command (std::unique_ptr<commands::Command> cmd)
+  [[nodiscard]] bool push_command (std::unique_ptr<commands::Command> cmd)
   {
     const auto text =
       std::string (utils::Utf8String::from_qstring (cmd->text ()).view ());
     if (env_->undo_stack ().push (std::move (cmd)))
       {
         pending_command_texts_.push_back (std::move (text));
+        return true;
       }
-    else
-      {
-        ++failed_push_count_;
-      }
+    ++failed_push_count_;
+    return false;
   }
 
   /**

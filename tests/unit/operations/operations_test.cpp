@@ -524,6 +524,7 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "arranger",   "remove"                    },
     { "arranger",   "split"                     },
     { "arranger",   "split_timeline"            },
+    { "arranger",   "duplicate"                 },
     { "transport",  "play"                      },
     { "transport",  "pause"                     },
     { "transport",  "set_playhead_position"     },
@@ -2979,9 +2980,9 @@ TEST_F (OperationsTest, AJobIsAttachedToTheErrorReportOfRefusedPushes)
       auto &env = ctx.environment ();
       auto  track_ref = env.track_factory ().create_empty_track (
         structure::tracks::Track::Type::Audio);
-      ctx.push_command (
+      EXPECT_FALSE (ctx.push_command (
         std::make_unique<commands::AddEmptyTrackCommand> (
-          env.track_collection (), track_ref));
+          env.track_collection (), track_ref)));
       return ctx.job_started (work);
     })));
   // the stack refuses every command of the next dispatch
@@ -8999,6 +9000,495 @@ TEST_F (OperationsTest, ClipSplitContentsSplitsMidiNotesAndChordObjects)
   EXPECT_NE (
     report.message.find ("no midi clip or chord clip with UUID"),
     std::string::npos);
+}
+
+// ============================================================================
+// arranger.duplicate
+// ============================================================================
+
+namespace
+{
+
+/** Duplicates @p objects through arranger.duplicate with optional @p ticks. */
+OperationReport
+duplicate_objects (
+  OperationDispatcher                                  &dispatcher,
+  std::vector<structure::arrangement::ArrangerObject *> objects,
+  std::optional<double>                                 ticks = std::nullopt)
+{
+  const auto delta =
+    ticks.has_value ()
+      ? std::optional<units::precise_tick_t>{ units::ticks (*ticks) }
+      : std::optional<units::precise_tick_t>{};
+  return dispatcher.invoke (
+    arranger_duplicate_operation (), std::move (objects), delta);
+}
+
+} // namespace
+
+TEST_F (OperationsTest, ArrangerDuplicateAutoShiftsBySpanAndOneBarFallback)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+
+  // Two MIDI notes spanning content [500, 2500): automatic shift is 2000 ticks.
+  auto * midi_clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 0.0, 6000.0);
+  ASSERT_NE (midi_clip, nullptr);
+  auto * note_a = add_note (dispatcher, *midi_clip, 500.0, 500.0);
+  auto * note_b = add_note (dispatcher, *midi_clip, 2000.0, 500.0);
+  ASSERT_NE (note_a, nullptr);
+  ASSERT_NE (note_b, nullptr);
+  note_a->setPitch (62);
+  note_a->setVelocity (95);
+  const int count = undo_stack_->count ();
+
+  auto report = duplicate_objects (dispatcher, { note_a, note_b });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  ASSERT_TRUE (report.result.contains ("duplicates"));
+  ASSERT_EQ (report.result["duplicates"].size (), 2u);
+  EXPECT_EQ (report.affected_objects.size (), 2u);
+
+  const auto notes = midi_clip->MidiNotes::get_children_view ();
+  ASSERT_EQ (notes.size (), 4u);
+  auto * dup_a =
+    child_at_ticks<structure::arrangement::MidiNote> (notes, 2500.0);
+  auto * dup_b =
+    child_at_ticks<structure::arrangement::MidiNote> (notes, 4000.0);
+  ASSERT_NE (dup_a, nullptr);
+  ASSERT_NE (dup_b, nullptr);
+  EXPECT_EQ (report.result["duplicates"][0], id_of (*dup_a));
+  EXPECT_EQ (report.result["duplicates"][1], id_of (*dup_b));
+  EXPECT_EQ (dup_a->pitch (), 62);
+  EXPECT_EQ (dup_a->velocity (), 95);
+  EXPECT_DOUBLE_EQ (dup_a->length ()->ticks (), 500.0);
+  EXPECT_DOUBLE_EQ (dup_b->length ()->ticks (), 500.0);
+
+  // Undo removes both duplicates in one step; redo puts them back.
+  undo_stack_->undo ();
+  EXPECT_EQ (midi_clip->MidiNotes::get_children_view ().size (), 2u);
+  undo_stack_->redo ();
+  EXPECT_EQ (midi_clip->MidiNotes::get_children_view ().size (), 4u);
+
+  // Audio clip on a default AudioTrack clones its source and inherits
+  // Timebase::Absolute after attachment.
+  auto * audio_lane =
+    first_lane (*add_audio_track (*track_factory_, *track_collection_));
+  auto audio_clip_ref = utils::create_object<structure::arrangement::AudioClip> (
+    registry_, tempo_map_wrapper_, registry_);
+  audio_lane->AudioClips::add_object (audio_clip_ref);
+  auto * audio_clip =
+    audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
+  audio_clip->position ()->setTicks (0.0);
+  test_helpers::attach_ramp_source (
+    registry_, tempo_map_wrapper_, *audio_clip, 44100);
+  const auto audio_span =
+    structure::arrangement::timeline_end_ticks (*audio_clip).asDouble ();
+  report = duplicate_objects (dispatcher, { audio_clip });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto audio_clips = audio_lane->AudioClips::get_children_view ();
+  ASSERT_EQ (audio_clips.size (), 2u);
+  auto * dup_audio =
+    child_at_ticks<structure::arrangement::AudioClip> (audio_clips, audio_span);
+  ASSERT_NE (dup_audio, nullptr);
+  EXPECT_NEAR (
+    dup_audio->length ()->ticks (), audio_clip->length ()->ticks (), 1e-6);
+  EXPECT_EQ (
+    dup_audio->timebaseProvider ()->effectiveTimebase (),
+    dsp::Timebase::Absolute);
+  const auto orig_sources =
+    audio_clip->structure::arrangement::ArrangerObjectOwner<
+      structure::arrangement::AudioSourceObject>::get_children_view ();
+  const auto dup_sources = dup_audio->structure::arrangement::ArrangerObjectOwner<
+    structure::arrangement::AudioSourceObject>::get_children_view ();
+  ASSERT_EQ (orig_sources.size (), 1u);
+  ASSERT_EQ (dup_sources.size (), 1u);
+  EXPECT_NE (
+    dup_sources.front ()->get_uuid (), orig_sources.front ()->get_uuid ());
+  undo_stack_->undo ();
+  EXPECT_EQ (audio_lane->AudioClips::get_children_view ().size (), 1u);
+  undo_stack_->redo ();
+  EXPECT_EQ (audio_lane->AudioClips::get_children_view ().size (), 2u);
+
+  // Zero-span timeline selection (single marker in 4/4) shifts by 1 bar (3840).
+  auto * marker =
+    add_marker_of_type (structure::arrangement::Marker::MarkerType::Custom);
+  ASSERT_NE (marker, nullptr);
+  marker->position ()->setTicks (1000.0);
+  report = duplicate_objects (dispatcher, { marker });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto markers =
+    singleton_tracks_->markerTrack ()->Markers::get_children_view ();
+  EXPECT_NE (
+    child_at_ticks<structure::arrangement::Marker> (markers, 4840.0), nullptr);
+
+  // Zero-span editor selection uses the bar length at its clip's timeline
+  // position (3/4 at bar 2 = 2880 ticks).
+  tempo_map_wrapper_.addTimeSignatureEvent (3840, 3, 4);
+  auto * auto_track =
+    track_collection_->tracks ()
+      .back ()
+      .get ()
+      ->automationTracklist ()
+      ->automation_track_at (0);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_automation_operation (),
+        track_collection_->tracks ().back ().get (), auto_track, at (3840.0),
+        units::ticks (4000.0), std::nullopt)
+      .applied ());
+  auto * auto_clip = auto_track->AutomationClips::get_children_view ().front ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (automation_add_point_operation (), auto_clip, inside (500.0), 0.5)
+      .applied ());
+  auto * point = auto_clip->AutomationPoints::get_children_view ().front ();
+  report = duplicate_objects (dispatcher, { point });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto points = auto_clip->AutomationPoints::get_children_view ();
+  ASSERT_EQ (points.size (), 2u);
+  EXPECT_NE (
+    child_at_ticks<structure::arrangement::AutomationPoint> (points, 3380.0),
+    nullptr);
+}
+
+TEST_F (
+  OperationsTest,
+  ArrangerDuplicateExplicitTicksSupportsZeroMixedSpacesNegativeAndTempoPause)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              midi_clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 1000.0, 4000.0);
+  ASSERT_NE (midi_clip, nullptr);
+  auto * note = add_note (dispatcher, *midi_clip, 1000.0, 500.0);
+  ASSERT_NE (note, nullptr);
+  auto * marker =
+    add_marker_of_type (structure::arrangement::Marker::MarkerType::Custom);
+  ASSERT_NE (marker, nullptr);
+  marker->position ()->setTicks (2000.0);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        tempo_add_operation (), at (1920.0), 140.0,
+        dsp::TempoEventWrapper::CurveType::Constant)
+      .applied ());
+  auto * tempo =
+    arranger_parts_->tempo_object_manager ()
+      .structure::arrangement::ArrangerObjectOwner<
+        structure::arrangement::TempoObject>::get_children_view ()
+      .back ();
+
+  // Explicit ticks = 0 clones mixed timeline and editor objects in place and
+  // requests an engine pause for the tempo object.
+  const int requests_before = engine_request_count_;
+  auto report = duplicate_objects (dispatcher, { marker, note, tempo }, 0.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_GT (engine_request_count_, requests_before);
+  ASSERT_EQ (report.result["duplicates"].size (), 3u);
+  EXPECT_EQ (midi_clip->MidiNotes::get_children_view ().size (), 2u);
+  EXPECT_EQ (
+    arranger_parts_->tempo_object_manager ()
+      .structure::arrangement::ArrangerObjectOwner<
+        structure::arrangement::TempoObject>::get_children_view ()
+      .size (),
+    2u);
+
+  // Explicit negative ticks shifts each duplicate back in its own space.
+  report = duplicate_objects (dispatcher, { marker, note }, -400.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_NE (
+    child_at_ticks<structure::arrangement::Marker> (
+      singleton_tracks_->markerTrack ()->Markers::get_children_view (), 1600.0),
+    nullptr);
+  EXPECT_NE (
+    child_at_ticks<structure::arrangement::MidiNote> (
+      midi_clip->MidiNotes::get_children_view (), 600.0),
+    nullptr);
+
+  // A note starting before clip tick 0 (while at or after timeline tick 0)
+  // can be cloned in place and duplicated back within timeline bounds.
+  auto * pre_start_note = add_note (dispatcher, *midi_clip, 0.0, 400.0);
+  ASSERT_NE (pre_start_note, nullptr);
+  pre_start_note->position ()->setTicks (-200.0);
+  report = duplicate_objects (dispatcher, { pre_start_note }, 0.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  report = duplicate_objects (dispatcher, { pre_start_note }, -100.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_NE (
+    child_at_ticks<structure::arrangement::MidiNote> (
+      midi_clip->MidiNotes::get_children_view (), -300.0),
+    nullptr);
+
+  // JSON dispatch with explicit positive ticks and without ticks.
+  report = dispatch (
+    {
+      "arranger", "duplicate"
+  },
+    nlohmann::json{
+      { "objects", nlohmann::json::array ({ id_of (*note) }) },
+      { "ticks", 960 } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_NE (
+    child_at_ticks<structure::arrangement::MidiNote> (
+      midi_clip->MidiNotes::get_children_view (), 1960.0),
+    nullptr);
+
+  report = dispatch (
+    {
+      "arranger", "duplicate"
+  },
+    nlohmann::json{ { "objects", nlohmann::json::array ({ id_of (*note) }) } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_NE (
+    child_at_ticks<structure::arrangement::MidiNote> (
+      midi_clip->MidiNotes::get_children_view (), 1500.0),
+    nullptr);
+}
+
+TEST_F (OperationsTest, ArrangerDuplicateRefusesInvalidObjectsAndDestinations)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 2000.0, 4000.0);
+  ASSERT_NE (clip, nullptr);
+  auto * lane = first_lane (*track_collection_->tracks ().back ().get ());
+  auto * note = add_note (dispatcher, *clip, 500.0, 1000.0);
+  ASSERT_NE (note, nullptr);
+  auto * other_clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 7000.0, 4000.0);
+  ASSERT_NE (other_clip, nullptr);
+  auto * other_note = add_note (dispatcher, *other_clip, 500.0, 1000.0);
+  ASSERT_NE (other_note, nullptr);
+  auto * audio_clip =
+    add_audio_clip (dispatcher, *track_factory_, *track_collection_);
+  ASSERT_NE (audio_clip, nullptr);
+  auto * audio_source =
+    audio_clip
+      ->structure::arrangement::ArrangerObjectOwner<
+        structure::arrangement::AudioSourceObject>::get_children_view ()
+      .front ();
+  auto * start_marker =
+    add_marker_of_type (structure::arrangement::Marker::MarkerType::Start);
+  ASSERT_NE (start_marker, nullptr);
+  auto * custom_marker =
+    add_marker_of_type (structure::arrangement::Marker::MarkerType::Custom);
+  ASSERT_NE (custom_marker, nullptr);
+  custom_marker->position ()->setTicks (100.0);
+  ASSERT_TRUE (
+    dispatcher.invoke (tempo_add_time_signature_operation (), at (0.0), 4, 4)
+      .applied ());
+  auto * time_sig =
+    arranger_parts_->tempo_object_manager ()
+      .structure::arrangement::ArrangerObjectOwner<
+        structure::arrangement::TimeSignatureObject>::get_children_view ()
+      .back ();
+  auto orphan_scale_ref = utils::create_object<
+    structure::arrangement::ScaleObject> (registry_, tempo_map_wrapper_);
+  auto * orphan_scale =
+    orphan_scale_ref.get_object_as<structure::arrangement::ScaleObject> ();
+  const auto scales_before =
+    registry_.count_matching<structure::arrangement::ScaleObject> ();
+  const int count = undo_stack_->count ();
+
+  // Named twice.
+  auto report = duplicate_objects (dispatcher, { clip, clip }, 0.0);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  // Both a clip and one of its children.
+  report = duplicate_objects (dispatcher, { clip, note }, 0.0);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  // Mixed timeline and clip-content objects when ticks is absent.
+  report = duplicate_objects (dispatcher, { custom_marker, note });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  // Clip-content objects from different clips when ticks is absent.
+  report = duplicate_objects (dispatcher, { note, other_note });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  // Uncopyable song start marker.
+  report = duplicate_objects (dispatcher, { start_marker }, 0.0);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unsupported);
+
+  // Internal audio source object cannot be duplicated or removed directly.
+  report = duplicate_objects (dispatcher, { audio_source }, 0.0);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unsupported);
+  report = remove_objects (dispatcher, { audio_source });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unsupported);
+
+  // Unowned object leaves no orphan clone in the registry.
+  report = duplicate_objects (dispatcher, { orphan_scale }, 0.0);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_EQ (
+    registry_.count_matching<structure::arrangement::ScaleObject> (),
+    scales_before);
+
+  // Resulting position before timeline tick 0 (clip and clip child).
+  report = duplicate_objects (dispatcher, { clip }, -3000.0);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  report = duplicate_objects (dispatcher, { note }, -3000.0);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  // Timeline end exceeding kMaxTicks (clip and clip child).
+  report = duplicate_objects (dispatcher, { clip }, kMaxTicks);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  report = duplicate_objects (dispatcher, { note }, kMaxTicks - 2000.0);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  // Off-bar time signature (auto span 100 and explicit ticks 100).
+  report = duplicate_objects (dispatcher, { time_sig, custom_marker });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  report = duplicate_objects (dispatcher, { time_sig }, 100.0);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  // Empty objects array over JSON.
+  report = dispatch (
+    {
+      "arranger", "duplicate"
+  },
+    nlohmann::json{ { "objects", nlohmann::json::array () } });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  EXPECT_EQ (lane->MidiClips::get_children_view ().size (), 1u);
+  EXPECT_EQ (clip->MidiNotes::get_children_view ().size (), 1u);
+  EXPECT_EQ (undo_stack_->count (), count);
+
+  // Bar-aligned time signature duplication succeeds.
+  report = duplicate_objects (dispatcher, { time_sig }, 3840.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_NE (
+    child_at_ticks<structure::arrangement::TimeSignatureObject> (
+      arranger_parts_->tempo_object_manager ()
+        .structure::arrangement::ArrangerObjectOwner<
+          structure::arrangement::TimeSignatureObject>::get_children_view (),
+      3840.0),
+    nullptr);
+}
+
+TEST_F (
+  OperationsTest,
+  ArrangerDuplicateAndRemoveLeaveNothingAppliedWhenEngineRefusesPause)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              marker =
+    add_marker_of_type (structure::arrangement::Marker::MarkerType::Custom);
+  ASSERT_NE (marker, nullptr);
+  marker->position ()->setTicks (1000.0);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        tempo_add_operation (), at (1920.0), 140.0,
+        dsp::TempoEventWrapper::CurveType::Constant)
+      .applied ());
+  auto * tempo =
+    arranger_parts_->tempo_object_manager ()
+      .structure::arrangement::ArrangerObjectOwner<
+        structure::arrangement::TempoObject>::get_children_view ()
+      .back ();
+  const auto markers_before =
+    singleton_tracks_->markerTrack ()->Markers::get_children_view ().size ();
+  const int count = undo_stack_->count ();
+
+  // Drop every pause request starting at the next one.
+  drop_push_requests_from_ = engine_request_count_ + 1;
+
+  auto report = duplicate_objects (dispatcher, { marker, tempo }, 0.0);
+  EXPECT_TRUE (report.failed ());
+  EXPECT_TRUE (report.command_texts.empty ());
+  EXPECT_TRUE (report.affected_objects.empty ());
+  EXPECT_EQ (undo_stack_->count (), count);
+  EXPECT_EQ (
+    singleton_tracks_->markerTrack ()->Markers::get_children_view ().size (),
+    markers_before);
+
+  report = remove_objects (dispatcher, { marker, tempo });
+  EXPECT_TRUE (report.failed ());
+  EXPECT_TRUE (report.command_texts.empty ());
+  EXPECT_TRUE (report.affected_objects.empty ());
+  EXPECT_EQ (undo_stack_->count (), count);
+  EXPECT_EQ (
+    singleton_tracks_->markerTrack ()->Markers::get_children_view ().size (),
+    markers_before);
+}
+
+TEST_F (
+  OperationsTest,
+  ArrangerDuplicateAndMoveValidateClipChildBoundsThroughContentWarp)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+
+  // Source BPM 120 under 60 BPM project tempo: 2 content ticks = 1 timeline
+  // tick. Clip at 1920 ticks (2 s) puts timeline tick 0 at content tick -3840.
+  tempo_map_wrapper_.setBaseBpm (60.0);
+  auto * fast_clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 1920.0, 4000.0);
+  ASSERT_NE (fast_clip, nullptr);
+  fast_clip->set_source_bpm (units::bpm (120.0));
+  fast_clip->timebaseProvider ()->setOverride (dsp::Timebase::Absolute);
+  auto * fast_note = add_note (dispatcher, *fast_clip, 1000.0, 960.0);
+  ASSERT_NE (fast_note, nullptr);
+
+  // -3000 content ticks lands at content -2000 (timeline tick 920 >= 0).
+  auto report = duplicate_objects (dispatcher, { fast_note }, -3000.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_NE (
+    child_at_ticks<structure::arrangement::MidiNote> (
+      fast_clip->MidiNotes::get_children_view (), -2000.0),
+    nullptr);
+
+  // -5000 content ticks lands at content -4000 (before timeline tick 0).
+  report = duplicate_objects (dispatcher, { fast_note }, -5000.0);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  // Shifting by kMaxTicks - 2000 content ticks lands near kMaxTicks / 2 on the
+  // timeline, well within the tick bound.
+  report = duplicate_objects (dispatcher, { fast_note }, kMaxTicks - 2000.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+
+  // Source BPM 60 under 120 BPM project tempo: 1 content tick = 2 timeline
+  // ticks. Clip at 1920 ticks (1 s) puts timeline tick 0 at content tick -960.
+  tempo_map_wrapper_.setBaseBpm (120.0);
+  auto * slow_clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 1920.0, 4000.0);
+  ASSERT_NE (slow_clip, nullptr);
+  slow_clip->set_source_bpm (units::bpm (60.0));
+  slow_clip->timebaseProvider ()->setOverride (dsp::Timebase::Absolute);
+  auto * slow_note = add_note (dispatcher, *slow_clip, 1000.0, 960.0);
+  ASSERT_NE (slow_note, nullptr);
+
+  // -2500 content ticks lands at content -1500 (timeline -1080 < 0).
+  report = duplicate_objects (dispatcher, { slow_note }, -2500.0);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+  report = move_objects (dispatcher, { slow_note }, units::ticks (-2500.0));
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  // 0.6 * kMaxTicks content ticks exceeds kMaxTicks on the timeline.
+  report = duplicate_objects (dispatcher, { slow_note }, kMaxTicks * 0.6);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
 }
 
 } // namespace zrythm::operations

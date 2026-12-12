@@ -1919,6 +1919,38 @@
       "summary": "Split every clip on the timeline at a position"
     },
     {
+      "id": "arranger.duplicate",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "objects",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the arranger objects to duplicate (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": false,
+          "schema": {
+            "description": "Optional tick offset for the duplicates; 960 ticks per quarter note. When absent, shifts by the group's span (or one bar when zero span) and requires all objects to share one position space (the timeline, or the same clip)",
+            "maximum": 1000000000000.0,
+            "minimum": -1000000000000.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Duplicate arranger objects"
+    },
+    {
       "id": "transport.play",
       "kind": "control",
       "parameters": [],

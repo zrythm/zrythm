@@ -104,11 +104,14 @@ parameter_set_value_operation ()
         {
           return ctx.applied ();
         }
-      ctx.push_command (
-        std::make_unique<commands::ChangeParameterValueCommand> (
-          *parameter.value (), ctx.environment ().project_object_registry (),
-          static_cast<float> (value.value ())));
-      ctx.note_affected (parameter.uuid_string (), "parameter");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::ChangeParameterValueCommand> (
+            *parameter.value (), ctx.environment ().project_object_registry (),
+            static_cast<float> (value.value ()))))
+        {
+          ctx.note_affected (parameter.uuid_string (), "parameter");
+        }
       return ctx.applied ();
     });
   return operation;

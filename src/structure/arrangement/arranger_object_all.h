@@ -27,6 +27,10 @@ is_arranger_object_deletable (const ObjT &obj)
     {
       return obj.markerType () == Marker::MarkerType::Custom;
     }
+  else if constexpr (std::is_same_v<ObjT, AudioSourceObject>)
+    {
+      return false;
+    }
   else
     {
       return true;

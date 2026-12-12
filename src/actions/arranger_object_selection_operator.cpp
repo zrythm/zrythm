@@ -4,6 +4,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -36,11 +37,13 @@
 #include "utils/exceptions.h"
 #include "utils/logger.h"
 #include "utils/math_utils.h"
+#include "utils/units.h"
 #include "utils/utf8_string.h"
 #include "utils/variant_helpers.h"
 #include "utils/views.h"
 
 #include <QObject>
+#include <QVariantList>
 
 #include "operations/arranger_object_operations.h"
 #include "operations/arranger_operations.h"
@@ -1039,60 +1042,21 @@ bool
 ArrangerObjectSelectionOperator::cloneObjects (
   QItemSelectionModel * selectionModel)
 {
-  // Extract selected objects from selection model
   auto selected_objects = extractSelectedObjects (selectionModel);
-  if (selected_objects.empty ())
+  auto objects = live_objects (selected_objects);
+  if (objects.empty ())
     {
       z_debug ("No objects selected to clone");
       return false;
     }
 
-  // Check for uncloneable objects
-  const auto all_cloneable =
-    std::ranges::all_of (selected_objects, [] (const auto &obj_ref) {
-      auto obj_var = utils::convert_to_variant_qobj<
-        structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-      return std::visit (
-        [] (const auto &obj) {
-          return structure::arrangement::is_arranger_object_deletable (*obj);
-        },
-        obj_var);
-    });
-  if (!all_cloneable)
-    {
-      z_warning ("Some selected objects cannot be cloned");
-      return false;
-    }
-
-  // Construct all commands before opening the macro: a construction
-  // failure (owner validation) leaves the stack untouched
-  std::vector<CloneAndAttachResult> clones;
-  try
-    {
-      clones.reserve (selected_objects.size ());
-      for (const auto &obj_ref : selected_objects)
-        {
-          auto obj_var = utils::convert_to_variant_qobj<
-            structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-          if (auto clone = clone_and_attach (obj_var); clone.has_value ())
-            clones.push_back (std::move (*clone));
-        }
-    }
-  catch (const std::exception &e)
-    {
-      z_error ("Failed to construct clone commands: {}", e.what ());
-      refuse_operation (QObject::tr ("The objects could not be cloned"));
-      return false;
-    }
-
-  undo::UndoStack::ScopedMacro macro (
-    undo_stack_, QObject::tr ("Copy %1 Objects").arg (selected_objects.size ()));
-  for (auto &clone : clones)
-    {
-      undo_stack_.push (std::move (clone.command));
-    }
-
-  return true;
+  const auto report = operation_dispatcher_.invoke (
+    operations::arranger_duplicate_operation (), std::move (objects),
+    units::ticks (0.0));
+  if (report.applied ())
+    return true;
+  report_operation_problem ("Cloning objects", report);
+  return false;
 }
 
 std::optional<ArrangerObjectSelectionOperator::CloneAndAttachResult>
@@ -1223,8 +1187,8 @@ ArrangerObjectSelectionOperator::copy_objects (
   if (!selection_in_single_position_space (objects))
     {
       z_warning (
-        "Cannot copy a selection that mixes timeline and clip contents "
-        "objects");
+        "Cannot copy a selection that spans different position spaces or "
+        "clips");
       return false;
     }
 
@@ -1349,136 +1313,44 @@ ArrangerObjectSelectionOperator::refuse_operation (const QString &reason)
   Q_EMIT operationRefused (reason);
 }
 
-std::optional<units::precise_tick_t>
-ArrangerObjectSelectionOperator::duplicate_shift (
-  const SelectedObjectsVector &objects)
-{
-  // Shift the duplicates by the selection's span so they continue where
-  // the selection ends. For a zero-span selection (point objects at the
-  // same position), shift by one bar instead.
-  const auto positions = object_positions (objects);
-  const auto first_pos = std::ranges::min (positions);
-  auto       shift =
-    std::ranges::max (
-      objects | std::views::transform ([] (const auto &obj_ref) {
-        return object_end_ticks (
-          utils::convert_to_variant_qobj<
-            structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ()));
-      }))
-    - first_pos;
-  if (shift <= units::precise_tick_t{})
-    {
-      // Measure the bar at the selection's timeline position: editor
-      // objects' positions are clip-relative, so their pane-local position
-      // must be offset by the owning clip's timeline position (the owner
-      // of an editor object is its clip by design; the first object's clip
-      // is a close-enough anchor for this bar-length fallback)
-      const auto first_pos_in_timeline_ticks =
-        [first_pos, &first_object = objects.front ()] {
-          if (
-            auto * parent_clip = qobject_cast<structure::arrangement::Clip *> (
-              first_object.get ()->parentObject ()))
-            {
-              return first_pos + parent_clip->position ()->asTick ().asQuantity ();
-            }
-          return first_pos;
-        }();
-      shift =
-        objects.front ()
-          .get ()
-          ->get_tempo_map ()
-          .time_signature_at_tick (
-            au::round_as<int64_t> (units::ticks, first_pos_in_timeline_ticks))
-          .ticks_per_bar ();
-    }
-
-  if (shift <= units::precise_tick_t{})
-    return std::nullopt;
-  return shift;
-}
-
 QVariantList
 ArrangerObjectSelectionOperator::duplicateObjects (
   QItemSelectionModel * selectionModel)
 {
   auto selected_objects = extractSelectedObjects (selectionModel);
-  if (selected_objects.empty ())
+  auto objects = live_objects (selected_objects);
+  if (objects.empty ())
     {
       z_debug ("No objects selected to duplicate");
       return {};
     }
-  // Duplication clones and re-attaches each selected object
-  if (!all_objects_copyable (selected_objects))
+
+  const auto report = operation_dispatcher_.invoke (
+    operations::arranger_duplicate_operation (), std::move (objects),
+    std::nullopt);
+  if (!report.applied ())
     {
-      z_warning ("Some selected objects cannot be duplicated");
-      return {};
-    }
-  if (!selection_in_single_position_space (selected_objects))
-    {
-      z_warning (
-        "Cannot duplicate a selection that mixes timeline and clip "
-        "contents objects");
+      report_operation_problem ("Duplicating objects", report);
       return {};
     }
 
-  const auto shift = duplicate_shift (selected_objects);
-  if (!shift.has_value ())
+  QVariantList new_ids;
+  if (
+    const auto it = report.result.find ("duplicates");
+    it != report.result.end () && it->is_array ())
     {
-      z_warning ("Cannot determine the duplicate placement");
-      return {};
-    }
-
-  // Time signatures are only allowed at bar boundaries: refuse the whole
-  // duplication when a duplicate would land off a bar
-  if (!std::ranges::all_of (selected_objects, [&shift] (const auto &obj_ref) {
-        return operations::detail::time_signature_lands_on_bar (
-          *obj_ref.get (), dsp::TimelineTick{ *shift });
-      }))
-    {
-      refuse_operation (
-        QObject::tr ("Time signatures can only be placed at bar boundaries"));
-      return {};
-    }
-
-  // Construct all commands before opening the macro: a construction
-  // failure (owner validation) leaves the stack untouched
-  std::vector<CloneAndAttachResult> clones;
-  try
-    {
-      clones.reserve (selected_objects.size ());
-      for (const auto &obj_ref : selected_objects)
+      new_ids.reserve (static_cast<qsizetype> (it->size ()));
+      for (const auto &entry : *it)
         {
-          auto obj_var = utils::convert_to_variant_qobj<
-            structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-          if (
-            auto clone = clone_and_attach (
-              obj_var,
-              [shift] (structure::arrangement::ArrangerObject &cloned) {
-                cloned.position ()->addTicks (shift->in (units::ticks));
-              });
-            clone.has_value ())
+          if (entry.is_string ())
             {
-              clones.push_back (std::move (*clone));
+              new_ids.push_back (
+                utils::Utf8String::from_utf8_encoded_string (
+                  entry.get_ref<const std::string &> ())
+                  .to_qstring ());
             }
         }
     }
-  catch (const std::exception &e)
-    {
-      z_error ("Failed to construct duplicate commands: {}", e.what ());
-      refuse_operation (QObject::tr ("The objects could not be duplicated"));
-      return {};
-    }
-
-  QVariantList                 new_ids;
-  undo::UndoStack::ScopedMacro macro (
-    undo_stack_,
-    QObject::tr ("Duplicate %1 Objects").arg (selected_objects.size ()));
-  for (auto &clone : clones)
-    {
-      undo_stack_.push (std::move (clone.command));
-      new_ids.push_back (clone.new_id.toString (QUuid::WithoutBraces));
-    }
-
   return new_ids;
 }
 
@@ -1995,23 +1867,7 @@ bool
 ArrangerObjectSelectionOperator::selection_in_single_position_space (
   const SelectedObjectsVector &objects)
 {
-  bool saw_timeline_object = false;
-  bool saw_editor_object = false;
-  for (const auto &obj_ref : objects)
-    {
-      auto obj_var = utils::convert_to_variant_qobj<
-        structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-      std::visit (
-        [&] (const auto * obj) {
-          using ObjectT = utils::base_type<decltype (obj)>;
-          if constexpr (structure::arrangement::TimelineObject<ObjectT>)
-            saw_timeline_object = true;
-          else if constexpr (structure::arrangement::EditorObject<ObjectT>)
-            saw_editor_object = true;
-        },
-        obj_var);
-    }
-  return !saw_timeline_object || !saw_editor_object;
+  return operations::detail::share_position_space (live_objects (objects));
 }
 
 std::vector<units::precise_tick_t>
@@ -2028,30 +1884,6 @@ ArrangerObjectSelectionOperator::object_positions (
              obj_var);
          })
          | std::ranges::to<std::vector> ();
-}
-
-units::precise_tick_t
-ArrangerObjectSelectionOperator::object_end_ticks (
-  structure::arrangement::ArrangerObjectPtrVariant obj_var)
-{
-  return std::visit (
-    [] (const auto * obj) -> units::precise_tick_t {
-      using ObjectT = utils::base_type<decltype (obj)>;
-      if constexpr (structure::arrangement::ClipObject<ObjectT>)
-        {
-          return structure::arrangement::timeline_end_ticks (*obj).asQuantity ();
-        }
-      else if constexpr (structure::arrangement::BoundedObject<ObjectT>)
-        {
-          return (obj->position ()->asTick () + obj->length ()->asTick ())
-            .asQuantity ();
-        }
-      else
-        {
-          return obj->position ()->asTick ().asQuantity ();
-        }
-    },
-    obj_var);
 }
 
 bool

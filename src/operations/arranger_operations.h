@@ -107,6 +107,25 @@ split_clip_contents (
   dsp::ContentTick               cut_pos);
 
 /**
+ * Duplicates @p objects under the contract of
+ * arranger_duplicate_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+duplicate_objects (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects,
+  std::optional<units::precise_tick_t>                      ticks);
+
+/**
+ * Returns whether every object in @p objects shares one position space:
+ * all timeline objects, or all clip-content objects with the same parent
+ * object.
+ */
+[[nodiscard]] bool
+share_position_space (
+  std::span<structure::arrangement::ArrangerObject * const> objects);
+
+/**
  * Returns why @p object cannot change its length by @p ticks at @p
  * edge, or no value when it can: its kind has no length
  * (InvalidParameter), or it would be shorter than 1 tick, start
@@ -212,10 +231,10 @@ apply_resize (
  *
  * Refuses the whole call, and removes nothing, when the list names an
  * object twice (InvalidParameter), names the start marker or the end
- * marker of the song (Unsupported), or names an object that no track,
- * no tempo object manager and no clip holds (InvalidState), for
- * example a clip held by a clip slot. The report lists each removed
- * object as an object the call changed.
+ * marker of the song or an audio source object (Unsupported), or names
+ * an object that no track, no tempo object manager and no clip holds
+ * (InvalidState), for example a clip held by a clip slot. The report
+ * lists each removed object as an object the call changed.
  */
 inline const auto &
 arranger_remove_operation ()
@@ -384,6 +403,54 @@ arranger_split_timeline_operation ()
           "note" } } },
     [] (OperationContext &ctx, TimelineTicksParam ticks) -> OperationReport {
       return detail::split_timeline (ctx, ticks.value ());
+    });
+  return operation;
+}
+
+/**
+ * Duplicates arranger objects into their owners. Edit; takes the
+ * objects (at least one, each named once) and an optional tick offset
+ * (a quarter note is 960 ticks). When ticks is absent, shifts every
+ * duplicate by the group's span (or by one bar at the earliest object's
+ * timeline position when the span is zero) and requires all objects to
+ * share one position space (all timeline objects, or all clip-content
+ * objects belonging to the same clip). When ticks is given (including 0
+ * for in-place cloning, or any signed tick delta), shifts each duplicate
+ * by ticks in its own position space. An object inside a clip may start
+ * before the start of its clip. One call is one undo step, "Duplicate N
+ * Object(s)". Returns result.duplicates as an array of the new objects'
+ * UUIDs in input order.
+ *
+ * Refuses the whole call, and changes nothing, when the list names an
+ * object twice, names both a clip and one of its children, or mixes
+ * timeline objects with clip-content objects or clip-content objects
+ * from different clips while ticks is absent (InvalidParameter); when an
+ * object cannot be duplicated, such as the start or end marker of the
+ * song or an audio source object (Unsupported); when an object has no
+ * owner (InvalidState); or when a duplicate would start before the start
+ * of the timeline, end past the tick bound on the timeline, or place a
+ * time signature off a bar boundary (OutOfRange).
+ */
+inline const auto &
+arranger_duplicate_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "arranger", "duplicate"
+  },
+    "Duplicate arranger objects",
+    std::array<ParamSpec, 2>{
+      { { "objects", "UUIDs of the arranger objects to duplicate (1 to 100000)" },
+        { "ticks",
+          "Optional tick offset for the duplicates; 960 ticks per quarter "
+          "note. When absent, shifts by the group's span (or one bar when "
+          "zero span) and requires all objects to share one position space "
+          "(the timeline, or the same clip)" } } },
+    [] (
+      OperationContext &ctx, ArrangerObjectsParam objects,
+      OptionalParam<TickDeltaParam> ticks) -> OperationReport {
+      return detail::duplicate_objects (ctx, objects.value (), ticks.value ());
     });
   return operation;
 }

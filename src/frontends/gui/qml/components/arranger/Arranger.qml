@@ -1276,10 +1276,11 @@ Item {
                 const finalTicksDiff = root.dragState.dragDeltaPx / root.ruler.pxPerTick;
                 const finalYDiff = root.dragState.dragDeltaY;
                 const hasHorizontalMove = Math.abs(finalTicksDiff) > 0.001;
+                let canMove = true;
                 if (action === Arranger.MovingCopy) {
                   root.undoStack.beginMacro(qsTr("Copy Objects"));
                   // This creates new object clones at the original positions, and the following move operations move the original objects
-                  root.selectionOperator.cloneObjects(root.arrangerSelectionModel);
+                  canMove = root.selectionOperator.cloneObjects(root.arrangerSelectionModel);
                 } else if (action === Arranger.MovingLink) {
                   // TODO: Link operation is not yet implemented on the C++ side
                   // (ArrangerObjectSelectionOperator has no linkObjects() method).
@@ -1289,9 +1290,11 @@ Item {
                 } else if (hasHorizontalMove) {
                   root.undoStack.beginMacro(qsTr("Move Objects"));
                 }
-                if (hasHorizontalMove || action === Arranger.MovingCopy || action === Arranger.MovingLink)
-                  moveSelectionsX(finalTicksDiff);
-                root.moveSelectionsY(finalYDiff, dragStartObjectY);
+                if (canMove) {
+                  if (hasHorizontalMove || action === Arranger.MovingCopy || action === Arranger.MovingLink)
+                    moveSelectionsX(finalTicksDiff);
+                  root.moveSelectionsY(finalYDiff, dragStartObjectY);
+                }
                 if (hasHorizontalMove || action === Arranger.MovingCopy || action === Arranger.MovingLink)
                   root.undoStack.endMacro();
               } else if (action === Arranger.CreatingMoving

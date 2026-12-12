@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
+#include <cstdint>
 #include <exception>
 #include <expected>
 #include <memory>
@@ -22,7 +23,9 @@
 #include "commands/remove_arranger_object_command.h"
 #include "commands/resize_arranger_objects_command.h"
 #include "dsp/content_time_warp.h"
+#include "dsp/position.h"
 #include "dsp/tempo_map.h"
+#include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/tick_types.h"
 #include "structure/arrangement/arranger_object.h"
 #include "structure/arrangement/arranger_object_all.h"
@@ -62,12 +65,72 @@ namespace zrythm::operations::detail
 namespace
 {
 
-/** An object to remove and the owner it is removed from. */
-struct RemovalTarget
+/** An object paired with the owner that holds it. */
+struct OwnedObjectTarget
 {
   structure::arrangement::ArrangerObjectPtrVariant      object;
   structure::arrangement::ArrangerObjectOwnerPtrVariant owner;
 };
+
+/** A built command paired with the object it affects and its push outcome. */
+struct PendingObjectCommand
+{
+  std::unique_ptr<commands::Command> command;
+  ObjectRef                          affected;
+  bool                               pushed{};
+};
+
+/**
+ * Pushes @p pending inside @p ctx, running commands that require an engine
+ * pause before non-pausing ones so an active pause refusal leaves no
+ * non-pausing edit behind. Stops on the first refused push and records
+ * affected objects in their original order only for accepted pushes.
+ */
+void
+push_pending_pause_first (
+  OperationContext               &ctx,
+  std::span<PendingObjectCommand> pending)
+{
+  bool failed = false;
+  for (auto &entry : pending)
+    {
+      if (
+        entry.command->engine_requirement ()
+        == commands::Command::EngineRequirement::None)
+        {
+          continue;
+        }
+      entry.pushed = ctx.push_command (std::move (entry.command));
+      if (!entry.pushed)
+        {
+          failed = true;
+          break;
+        }
+    }
+  if (!failed)
+    {
+      for (auto &entry : pending)
+        {
+          if (entry.command == nullptr)
+            {
+              continue;
+            }
+          entry.pushed = ctx.push_command (std::move (entry.command));
+          if (!entry.pushed)
+            {
+              break;
+            }
+        }
+    }
+  for (auto &entry : pending)
+    {
+      if (entry.pushed)
+        {
+          ctx.note_affected (
+            std::move (entry.affected.uuid), std::move (entry.affected.kind));
+        }
+    }
+}
 
 /** Timeline ticks for a clip; content ticks for a MIDI note or chord object. */
 using SplitCutPosition = std::variant<dsp::TimelineTick, dsp::ContentTick>;
@@ -86,23 +149,25 @@ constexpr dsp::ContentTick kMinSplitHalfLength{
 };
 
 /**
- * The reason an object that is_arranger_object_deletable() refuses
- * cannot be removed.
+ * The reason @p object cannot be modified with @p verb: the start or end
+ * marker of the song, or its kind.
  */
 std::string
-undeletable_reason_of (const structure::arrangement::ArrangerObject &object)
+unmodifiable_reason_of (
+  const structure::arrangement::ArrangerObject &object,
+  std::string_view                              verb)
 {
   using structure::arrangement::Marker;
   if (
     const auto * marker = qobject_cast<const Marker *> (&object);
-    marker != nullptr)
+    marker != nullptr && marker->markerType () != Marker::MarkerType::Custom)
     {
       const bool is_start = marker->markerType () == Marker::MarkerType::Start;
       return fmt::format (
-        "the {} marker of the song cannot be removed",
-        is_start ? "start" : "end");
+        "the {} marker of the song cannot be {}", is_start ? "start" : "end",
+        verb);
     }
-  return fmt::format ("the {} cannot be removed", kind_of (object.type ()));
+  return fmt::format ("the {} cannot be {}", kind_of (object.type ()), verb);
 }
 
 /**
@@ -125,6 +190,209 @@ named_twice_refusal (
     utils::RefusalKind::InvalidParameter,
     fmt::format ("{} names an object twice", parameter)
   };
+}
+
+/**
+ * The InvalidParameter refusal of a list @p parameter that names both a
+ * clip and one of its children, or std::nullopt when the list is valid.
+ */
+std::optional<Refusal>
+parent_and_child_refusal (
+  std::span<structure::arrangement::ArrangerObject * const> objects,
+  std::string_view                                          parameter)
+{
+  const std::unordered_set<const structure::arrangement::ArrangerObject *>
+    object_set (objects.begin (), objects.end ());
+  for (const auto * object : objects)
+    {
+      if (
+        const auto * parent = object->parentObject ();
+        parent != nullptr && object_set.contains (parent))
+        {
+          return Refusal{
+            utils::RefusalKind::InvalidParameter,
+            fmt::format (
+              "{} cannot name both a clip and one of its children", parameter)
+          };
+        }
+    }
+  return std::nullopt;
+}
+
+/**
+ * Returns the automatic offset for duplicating @p objects (assumed to
+ * share one position space): the span from the earliest start to the
+ * latest end, or one bar at the earliest object's timeline position when
+ * the span is zero. Returns std::nullopt when @p objects is empty or the
+ * computed offset is not positive.
+ */
+std::optional<units::precise_tick_t>
+automatic_duplicate_shift (
+  const OperationEnvironment                               &env,
+  std::span<structure::arrangement::ArrangerObject * const> objects)
+{
+  if (objects.empty ())
+    {
+      return std::nullopt;
+    }
+  const auto own_position_of =
+    [] (const structure::arrangement::ArrangerObject &object) {
+      const auto obj_var = utils::convert_to_variant_qobj<
+        structure::arrangement::ArrangerObjectPtrVariant> (&object);
+      return std::visit (
+        [] (const auto * candidate) {
+          return candidate->position ()->asTick ().asQuantity ();
+        },
+        obj_var);
+    };
+
+  const auto own_end_of =
+    [] (const structure::arrangement::ArrangerObject &object) {
+      const auto obj_var = utils::convert_to_variant_qobj<
+        structure::arrangement::ArrangerObjectPtrVariant> (&object);
+      return std::visit (
+        [] (const auto * candidate) -> units::precise_tick_t {
+          using ObjectT = utils::base_type<decltype (candidate)>;
+          if constexpr (structure::arrangement::ClipObject<ObjectT>)
+            {
+              return structure::arrangement::timeline_end_ticks (*candidate)
+                .asQuantity ();
+            }
+          else if constexpr (structure::arrangement::BoundedObject<ObjectT>)
+            {
+              return (candidate->position ()->asTick ()
+                      + candidate->length ()->asTick ())
+                .asQuantity ();
+            }
+          else
+            {
+              return candidate->position ()->asTick ().asQuantity ();
+            }
+        },
+        obj_var);
+    };
+
+  const auto * earliest_object = objects.front ();
+  auto         first_pos = own_position_of (*earliest_object);
+  auto         last_end = own_end_of (*earliest_object);
+  for (const auto * object : objects | std::views::drop (1))
+    {
+      const auto pos = own_position_of (*object);
+      if (pos < first_pos)
+        {
+          first_pos = pos;
+          earliest_object = object;
+        }
+      last_end = max (last_end, own_end_of (*object));
+    }
+
+  auto shift = last_end - first_pos;
+  if (!(shift > units::precise_tick_t{}))
+    {
+      const auto first_pos_in_timeline = [&] () -> units::precise_tick_t {
+        if (
+          const auto * parent_clip =
+            qobject_cast<const structure::arrangement::Clip *> (
+              earliest_object->parentObject ()))
+          {
+            return parent_clip->contentWarp ()
+              ->contentToTimeline (dsp::ContentTick{ first_pos })
+              .asQuantity ();
+          }
+        return first_pos;
+      }();
+      // A position before the timeline start takes the first time signature.
+      const auto clamped_pos = max (first_pos_in_timeline, units::ticks (0.0));
+      shift =
+        env.tempo_map ()
+          .get_tempo_map ()
+          .time_signature_at_tick (
+            au::round_as<std::int64_t> (units::ticks, clamped_pos))
+          .ticks_per_bar ();
+    }
+
+  if (!(shift > units::precise_tick_t{}))
+    {
+      return std::nullopt;
+    }
+  return shift;
+}
+
+/**
+ * The reason shifting @p object by @p delta ticks in its own position
+ * space would violate timeline bounds or bar alignment, with @p subject
+ * naming the affected object in the refusal message, or std::nullopt when
+ * valid.
+ */
+std::optional<Refusal>
+timeline_shift_refusal_of (
+  const structure::arrangement::ArrangerObject &object,
+  units::precise_tick_t                         delta,
+  std::string_view                              subject)
+{
+  if (
+    const auto * parent_clip = qobject_cast<
+      const structure::arrangement::Clip *> (object.parentObject ());
+    parent_clip != nullptr)
+    {
+      const auto * warp = parent_clip->contentWarp ();
+      const auto   content_pos =
+        qobject_cast<const dsp::ContentPosition *> (object.position ())
+          ->asTick ();
+      const auto new_content_start = content_pos + dsp::ContentTick{ delta };
+      // Compare against timeline tick 0 in content space (contentToTimeline()
+      // clamps negative timeline times to 0 in Source mode).
+      const auto min_content = warp->timelineToContent (dsp::TimelineTick{});
+      if (!(new_content_start >= min_content))
+        {
+          return Refusal{
+            utils::RefusalKind::OutOfRange,
+            fmt::format (
+              "the start of the {} would be before the start of the timeline",
+              subject)
+          };
+        }
+      const auto new_content_end =
+        object.length () != nullptr
+          ? new_content_start + object.length ()->asTick ()
+          : new_content_start;
+      const auto new_end = warp->contentToTimeline (new_content_end);
+      if (
+        auto checked = check_end (new_end.asQuantity (), subject);
+        !checked.has_value ())
+        {
+          return checked.error ();
+        }
+      return std::nullopt;
+    }
+
+  const dsp::TimelineTick shift{ delta };
+  const auto new_start = structure::arrangement::timeline_ticks (object) + shift;
+  if (!(new_start >= dsp::TimelineTick{}))
+    {
+      return Refusal{
+        utils::RefusalKind::OutOfRange,
+        fmt::format (
+          "the start of the {} would be before the start of the timeline",
+          subject)
+      };
+    }
+  const auto new_end =
+    structure::arrangement::timeline_end_ticks (object) + shift;
+  if (
+    auto checked = check_end (new_end.asQuantity (), subject);
+    !checked.has_value ())
+    {
+      return checked.error ();
+    }
+  if (!time_signature_lands_on_bar (object, shift))
+    {
+      return Refusal{
+        utils::RefusalKind::OutOfRange,
+        fmt::format ("the {} would not start on a bar", subject)
+      };
+    }
+  return std::nullopt;
 }
 
 /**
@@ -158,7 +426,7 @@ owned_by (
  * The owner of @p object that @p object is removed from, or no value
  * with the reason when @p object cannot be removed.
  */
-std::expected<RemovalTarget, Refusal>
+std::expected<OwnedObjectTarget, Refusal>
 removal_target_of (
   OperationContext                        &ctx,
   structure::arrangement::ArrangerObject * object)
@@ -174,14 +442,15 @@ removal_target_of (
     {
       return std::unexpected (
         Refusal{
-          utils::RefusalKind::Unsupported, undeletable_reason_of (*object) });
+          utils::RefusalKind::Unsupported,
+          unmodifiable_reason_of (*object, "removed") });
     }
   auto owner = owned_by (ctx, *object);
   if (!owner.has_value ())
     {
       return std::unexpected (owner.error ());
     }
-  return RemovalTarget{
+  return OwnedObjectTarget{
     .object = std::move (object_var), .owner = std::move (*owner)
   };
 }
@@ -195,33 +464,7 @@ move_refusal_of (
   const structure::arrangement::ArrangerObject &object,
   units::precise_tick_t                         delta)
 {
-  const dsp::TimelineTick shift{ delta };
-  const auto new_start = structure::arrangement::timeline_ticks (object) + shift;
-  if (new_start < dsp::TimelineTick{})
-    {
-      return Refusal{
-        utils::RefusalKind::OutOfRange,
-        fmt::format (
-          "the start of the {} would be before the start of the timeline",
-          name_of (object))
-      };
-    }
-  const auto new_end =
-    structure::arrangement::timeline_end_ticks (object) + shift;
-  if (
-    auto checked = check_end (new_end.asQuantity (), name_of (object));
-    !checked.has_value ())
-    {
-      return checked.error ();
-    }
-  if (!time_signature_lands_on_bar (object, shift))
-    {
-      return Refusal{
-        utils::RefusalKind::OutOfRange,
-        fmt::format ("the {} would not start on a bar", name_of (object))
-      };
-    }
-  return std::nullopt;
+  return timeline_shift_refusal_of (object, delta, name_of (object));
 }
 
 /** References, in the project registry, to @p objects. */
@@ -506,11 +749,14 @@ apply_splits (OperationContext &ctx, std::span<const SplitTarget> targets)
 
   // Build every command before opening the macro: a failure leaves the
   // history untouched and drops any unattached clones.
-  std::vector<std::unique_ptr<commands::Command>>       split_commands;
-  std::vector<structure::arrangement::ArrangerObject *> affected;
-  nlohmann::json splits = nlohmann::json::array ();
-  split_commands.reserve (targets.size () * 2);
-  affected.reserve (targets.size () * 2);
+  struct PendingCommand
+  {
+    std::unique_ptr<commands::Command> command;
+    std::optional<ObjectRef>           affected;
+  };
+  std::vector<PendingCommand> pending;
+  nlohmann::json              splits = nlohmann::json::array ();
+  pending.reserve (targets.size () * 2);
 
   try
     {
@@ -537,11 +783,18 @@ apply_splits (OperationContext &ctx, std::span<const SplitTarget> targets)
 
                   structure::arrangement::ArrangerObjectUuidReference orig_ref (
                     obj->get_uuid (), registry);
-                  split_commands.push_back (
-                    std::make_unique<commands::ResizeArrangerObjectsCommand> (
-                      std::vector{ orig_ref }, commands::ResizeType::Bounds,
-                      commands::ResizeDirection::FromEnd,
-                      (cut_pos - orig_tl_end).asDouble ()));
+                  pending.push_back (
+                    PendingCommand{
+                      .command = std::make_unique<
+                        commands::ResizeArrangerObjectsCommand> (
+                        std::vector{ orig_ref },
+                        commands::ResizeType::Bounds,
+                        commands::ResizeDirection::FromEnd,
+                        (cut_pos - orig_tl_end).asDouble ()),
+                      .affected = ObjectRef{
+                                    .uuid = uuid_to_string (*obj),
+                                    .kind = std::string (kind_of (obj->type ())) }
+                  });
 
                   if constexpr (structure::arrangement::FadeableObject<ObjectT>)
                     {
@@ -555,39 +808,47 @@ apply_splits (OperationContext &ctx, std::span<const SplitTarget> targets)
                         obj->fadeRange ()->fadeOutLength ()->ticks ());
                       if (orig_fade_in > left_len)
                         {
-                          split_commands.push_back (
-                            std::make_unique<
-                              commands::
-                                ChangeUuidIdentifiableObjectPropertyCommand> (
-                              *obj, *obj->fadeRange ()->fadeInLength (),
-                              registry, QStringLiteral ("ticks"),
-                              left_len.in (units::ticks),
-                              commands::Command::EngineRequirement::None));
+                          pending.push_back (
+                            PendingCommand{
+                              .command = std::make_unique<
+                                commands::
+                                  ChangeUuidIdentifiableObjectPropertyCommand> (
+                                *obj, *obj->fadeRange ()->fadeInLength (),
+                                registry, QStringLiteral ("ticks"),
+                                left_len.in (units::ticks),
+                                commands::Command::EngineRequirement::None),
+                              .affected = std::nullopt });
                         }
                       if (orig_fade_out > units::ticks (0.0))
                         {
-                          split_commands.push_back (
-                            std::make_unique<
-                              commands::
-                                ChangeUuidIdentifiableObjectPropertyCommand> (
-                              *obj, *obj->fadeRange ()->fadeOutLength (),
-                              registry, QStringLiteral ("ticks"), 0.0,
-                              commands::Command::EngineRequirement::None));
+                          pending.push_back (
+                            PendingCommand{
+                              .command = std::make_unique<
+                                commands::
+                                  ChangeUuidIdentifiableObjectPropertyCommand> (
+                                *obj, *obj->fadeRange ()->fadeOutLength (),
+                                registry, QStringLiteral ("ticks"), 0.0,
+                                commands::Command::EngineRequirement::None),
+                              .affected = std::nullopt });
                         }
                     }
 
-                  split_commands.push_back (
-                    std::make_unique<commands::AddArrangerObjectCommand<ObjectT>> (
-                      commands::to_owner_ref (target.owner, registry),
-                      new_obj_ref));
+                  pending.push_back (
+                    PendingCommand{
+                      .command = std::make_unique<
+                        commands::AddArrangerObjectCommand<ObjectT>> (
+                        commands::to_owner_ref (target.owner, registry),
+                        new_obj_ref),
+                      .affected = ObjectRef{
+                                            .uuid = uuid_to_string (*right),
+                                            .kind = std::string (kind_of (right->type ())) }
+                  });
 
                   splits.push_back (
                     {
                       { "left",  uuid_to_string (*obj)   },
                       { "right", uuid_to_string (*right) },
                   });
-                  affected.push_back (obj);
-                  affected.push_back (right);
                 }
               else if constexpr (
                 std::is_same_v<ObjectT, structure::arrangement::MidiNote>)
@@ -605,23 +866,34 @@ apply_splits (OperationContext &ctx, std::span<const SplitTarget> targets)
 
                   structure::arrangement::ArrangerObjectUuidReference orig_ref (
                     obj->get_uuid (), registry);
-                  split_commands.push_back (
-                    std::make_unique<commands::ResizeArrangerObjectsCommand> (
-                      std::vector{ orig_ref }, commands::ResizeType::Bounds,
-                      commands::ResizeDirection::FromEnd,
-                      (content_at_cut - orig_content_end).asDouble ()));
-                  split_commands.push_back (
-                    std::make_unique<commands::AddArrangerObjectCommand<ObjectT>> (
-                      commands::to_owner_ref (target.owner, registry),
-                      new_obj_ref));
+                  pending.push_back (
+                    PendingCommand{
+                      .command = std::make_unique<
+                        commands::ResizeArrangerObjectsCommand> (
+                        std::vector{ orig_ref },
+                        commands::ResizeType::Bounds,
+                        commands::ResizeDirection::FromEnd,
+                        (content_at_cut - orig_content_end).asDouble ()),
+                      .affected = ObjectRef{
+                                    .uuid = uuid_to_string (*obj),
+                                    .kind = std::string (kind_of (obj->type ())) }
+                  });
+                  pending.push_back (
+                    PendingCommand{
+                      .command = std::make_unique<
+                        commands::AddArrangerObjectCommand<ObjectT>> (
+                        commands::to_owner_ref (target.owner, registry),
+                        new_obj_ref),
+                      .affected = ObjectRef{
+                                            .uuid = uuid_to_string (*right),
+                                            .kind = std::string (kind_of (right->type ())) }
+                  });
 
                   splits.push_back (
                     {
                       { "left",  uuid_to_string (*obj)   },
                       { "right", uuid_to_string (*right) },
                   });
-                  affected.push_back (obj);
-                  affected.push_back (right);
                 }
               else if constexpr (
                 std::is_same_v<ObjectT, structure::arrangement::ChordObject>)
@@ -633,17 +905,22 @@ apply_splits (OperationContext &ctx, std::span<const SplitTarget> targets)
                   auto * right = new_obj_ref.template get_object_as<ObjectT> ();
                   right->position ()->setTicks (content_at_cut.asDouble ());
 
-                  split_commands.push_back (
-                    std::make_unique<commands::AddArrangerObjectCommand<ObjectT>> (
-                      commands::to_owner_ref (target.owner, registry),
-                      new_obj_ref));
+                  pending.push_back (
+                    PendingCommand{
+                      .command = std::make_unique<
+                        commands::AddArrangerObjectCommand<ObjectT>> (
+                        commands::to_owner_ref (target.owner, registry),
+                        new_obj_ref),
+                      .affected = ObjectRef{
+                                            .uuid = uuid_to_string (*right),
+                                            .kind = std::string (kind_of (right->type ())) }
+                  });
 
                   splits.push_back (
                     {
                       { "left",  uuid_to_string (*obj)   },
                       { "right", uuid_to_string (*right) },
                   });
-                  affected.push_back (right);
                 }
             },
             target.object);
@@ -656,15 +933,22 @@ apply_splits (OperationContext &ctx, std::span<const SplitTarget> targets)
         utils::RefusalKind::InvalidState, "the objects could not be split");
     }
 
-  note_changed (ctx, affected);
-
   {
     undo::UndoStack::ScopedMacro macro (
       env.undo_stack (),
       QObject::tr ("Split %n Object(s)", "", static_cast<int> (targets.size ())));
-    for (auto &command : split_commands)
+    for (auto &entry : pending)
       {
-        ctx.push_command (std::move (command));
+        if (!ctx.push_command (std::move (entry.command)))
+          {
+            break;
+          }
+        if (entry.affected.has_value ())
+          {
+            ctx.note_affected (
+              std::move (entry.affected->uuid),
+              std::move (entry.affected->kind));
+          }
       }
   }
   return ctx.applied (
@@ -674,6 +958,49 @@ apply_splits (OperationContext &ctx, std::span<const SplitTarget> targets)
 }
 
 } // namespace
+
+bool
+share_position_space (
+  std::span<structure::arrangement::ArrangerObject * const> objects)
+{
+  bool                                           saw_timeline = false;
+  bool                                           saw_editor = false;
+  const structure::arrangement::ArrangerObject * editor_parent = nullptr;
+  for (const auto * object : objects)
+    {
+      const auto obj_var = utils::convert_to_variant_qobj<
+        structure::arrangement::ArrangerObjectPtrVariant> (object);
+      const bool ok = std::visit (
+        [&] (const auto * candidate) {
+          using ObjectT = utils::base_type<decltype (candidate)>;
+          if constexpr (structure::arrangement::TimelineObject<ObjectT>)
+            {
+              saw_timeline = true;
+              return !saw_editor;
+            }
+          else
+            {
+              if (saw_timeline)
+                {
+                  return false;
+                }
+              if (!saw_editor)
+                {
+                  saw_editor = true;
+                  editor_parent = candidate->parentObject ();
+                  return true;
+                }
+              return candidate->parentObject () == editor_parent;
+            }
+        },
+        obj_var);
+      if (!ok)
+        {
+          return false;
+        }
+    }
+  return true;
+}
 
 std::string
 name_of (const structure::arrangement::ArrangerObject &object)
@@ -734,7 +1061,7 @@ remove_objects (
       return ctx.refused (refusal->kind, refusal->reason);
     }
 
-  std::vector<RemovalTarget> targets;
+  std::vector<OwnedObjectTarget> targets;
   targets.reserve (objects.size ());
   for (auto * object : objects)
     {
@@ -748,8 +1075,8 @@ remove_objects (
 
   // Every command is built before the first one is pushed: a command
   // that throws refuses the call, and the history stays unchanged
-  std::vector<std::unique_ptr<commands::Command>> removals;
-  removals.reserve (targets.size ());
+  std::vector<PendingObjectCommand> pending;
+  pending.reserve (targets.size ());
   try
     {
       for (const auto &target : targets)
@@ -757,11 +1084,17 @@ remove_objects (
           std::visit (
             [&] (auto * object) {
               using ObjectT = utils::base_type<decltype (object)>;
-              removals.push_back (
-                std::make_unique<commands::RemoveArrangerObjectCommand<ObjectT>> (
-                  commands::to_owner_ref (target.owner, registry),
-                  structure::arrangement::ArrangerObjectUuidReference (
-                    object->get_uuid (), registry)));
+              pending.push_back (
+                PendingObjectCommand{
+                  .command = std::make_unique<
+                    commands::RemoveArrangerObjectCommand<ObjectT>> (
+                    commands::to_owner_ref (target.owner, registry),
+                    structure::arrangement::ArrangerObjectUuidReference (
+                      object->get_uuid (), registry)),
+                  .affected = ObjectRef{
+                                        .uuid = uuid_to_string (*object),
+                                        .kind = std::string (kind_of (object->type ())) }
+              });
             },
             target.object);
         }
@@ -773,17 +1106,12 @@ remove_objects (
         utils::RefusalKind::InvalidState, "the objects could not be removed");
     }
 
-  note_changed (ctx, objects);
-
   {
     undo::UndoStack::ScopedMacro macro (
       env.undo_stack (),
       QObject::tr (
         "Delete %n Object(s)", "", static_cast<int> (objects.size ())));
-    for (auto &removal : removals)
-      {
-        ctx.push_command (std::move (removal));
-      }
+    push_pending_pause_first (ctx, pending);
   }
   return ctx.applied ();
 }
@@ -950,19 +1278,9 @@ split_objects (
     {
       return ctx.refused (refusal->kind, refusal->reason);
     }
-
-  const std::unordered_set<const structure::arrangement::ArrangerObject *>
-    object_set (objects.begin (), objects.end ());
-  for (const auto * object : objects)
+  if (const auto refusal = parent_and_child_refusal (objects, "objects"))
     {
-      if (
-        const auto * parent = object->parentObject ();
-        parent != nullptr && object_set.contains (parent))
-        {
-          return ctx.refused (
-            utils::RefusalKind::InvalidParameter,
-            "objects cannot name both a clip and one of its children");
-        }
+      return ctx.refused (refusal->kind, refusal->reason);
     }
 
   std::vector<SplitTarget> targets;
@@ -1106,6 +1424,157 @@ split_clip_contents (
 }
 
 OperationReport
+duplicate_objects (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects,
+  std::optional<units::precise_tick_t>                      ticks)
+{
+  if (const auto refusal = named_twice_refusal (objects, "objects"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  if (const auto refusal = parent_and_child_refusal (objects, "objects"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+
+  std::vector<OwnedObjectTarget> targets;
+  targets.reserve (objects.size ());
+  for (auto * object : objects)
+    {
+      auto object_var = utils::convert_to_variant_qobj<
+        structure::arrangement::ArrangerObjectPtrVariant> (object);
+      const bool copyable = std::visit (
+        [] (const auto * candidate) {
+          return structure::arrangement::is_arranger_object_copyable (
+            *candidate);
+        },
+        object_var);
+      if (!copyable)
+        {
+          return ctx.refused (
+            utils::RefusalKind::Unsupported,
+            unmodifiable_reason_of (*object, "duplicated"));
+        }
+      auto owner = owned_by (ctx, *object);
+      if (!owner.has_value ())
+        {
+          return ctx.refused (owner.error ().kind, owner.error ().reason);
+        }
+      targets.push_back (
+        OwnedObjectTarget{
+          .object = std::move (object_var), .owner = std::move (*owner) });
+    }
+
+  auto      &env = ctx.environment ();
+  const auto shift = [&] () -> std::expected<units::precise_tick_t, Refusal> {
+    if (ticks.has_value ())
+      {
+        return *ticks;
+      }
+    if (!share_position_space (objects))
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            "cannot compute automatic offset across different position spaces "
+            "or clips; pass ticks explicitly" });
+      }
+    const auto computed = automatic_duplicate_shift (env, objects);
+    if (!computed.has_value ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidState,
+            "cannot determine the duplicate offset" });
+      }
+    return *computed;
+  }();
+  if (!shift.has_value ())
+    {
+      return ctx.refused (shift.error ().kind, shift.error ().reason);
+    }
+
+  for (const auto * object : objects)
+    {
+      if (
+        auto refusal = timeline_shift_refusal_of (
+          *object, *shift,
+          fmt::format ("duplicate of the {}", name_of (*object))))
+        {
+          return ctx.refused (refusal->kind, refusal->reason);
+        }
+    }
+
+  auto &registry = env.project_object_registry ();
+  auto &factory = env.arranger_object_factory ();
+
+  // Build every command before opening the macro: a failure leaves the
+  // history untouched and drops any unattached clones.
+  std::vector<PendingObjectCommand> pending;
+  nlohmann::json                    duplicates = nlohmann::json::array ();
+  pending.reserve (targets.size ());
+
+  try
+    {
+      for (const auto &target : targets)
+        {
+          std::visit (
+            [&] (auto * obj) {
+              using ObjectT = utils::base_type<decltype (obj)>;
+              auto   new_obj_ref = factory.clone_new_object_identity (*obj);
+              auto * clone = new_obj_ref.template get_object_as<ObjectT> ();
+              if (*shift != units::precise_tick_t{})
+                {
+                  if constexpr (structure::arrangement::TimelineObject<ObjectT>)
+                    {
+                      clone->position ()->set_ticks (
+                        obj->position ()->asTick ()
+                        + dsp::TimelineTick{ *shift });
+                    }
+                  else
+                    {
+                      clone->position ()->set_ticks (
+                        obj->position ()->asTick ()
+                        + dsp::ContentTick{ *shift });
+                    }
+                }
+              auto uuid = uuid_to_string (*clone);
+              duplicates.push_back (uuid);
+              pending.push_back (
+                PendingObjectCommand{
+                  .command = std::make_unique<
+                    commands::AddArrangerObjectCommand<ObjectT>> (
+                    commands::to_owner_ref (target.owner, registry), new_obj_ref),
+                  .affected = ObjectRef{
+                                        .uuid = std::move (uuid),
+                                        .kind = std::string (kind_of (clone->type ())) }
+              });
+            },
+            target.object);
+        }
+    }
+  catch (const std::exception &e)
+    {
+      z_error ("Failed to build the duplicate commands: {}", e.what ());
+      return ctx.refused (
+        utils::RefusalKind::InvalidState, "the objects could not be duplicated");
+    }
+
+  {
+    undo::UndoStack::ScopedMacro macro (
+      env.undo_stack (),
+      QObject::tr (
+        "Duplicate %n Object(s)", "", static_cast<int> (targets.size ())));
+    push_pending_pause_first (ctx, pending);
+  }
+  return ctx.applied (
+    {
+      { "duplicates", std::move (duplicates) }
+  });
+}
+
+OperationReport
 apply_move (
   OperationContext                                         &ctx,
   std::span<structure::arrangement::ArrangerObject * const> objects,
@@ -1116,11 +1585,14 @@ apply_move (
       return ctx.applied ();
     }
 
-  ctx.push_command (
-    std::make_unique<commands::MoveArrangerObjectsCommand> (
-      references_of (ctx, objects), amount.ticks, amount.vertical,
-      amount.change));
-  note_changed (ctx, objects);
+  if (
+    ctx.push_command (
+      std::make_unique<commands::MoveArrangerObjectsCommand> (
+        references_of (ctx, objects), amount.ticks, amount.vertical,
+        amount.change)))
+    {
+      note_changed (ctx, objects);
+    }
   return ctx.applied ();
 }
 
@@ -1145,14 +1617,16 @@ apply_resize (
     at_start && type != commands::ResizeType::Fades;
   const double delta =
     longer_moves_edge_back ? -ticks.in (units::ticks) : ticks.in (units::ticks);
-  ctx.push_command (
-    std::make_unique<commands::ResizeArrangerObjectsCommand> (
-      references_of (ctx, objects), type,
-      at_start
-        ? commands::ResizeDirection::FromStart
-        : commands::ResizeDirection::FromEnd,
-      delta));
-  note_changed (ctx, objects);
+  if (
+    ctx.push_command (
+      std::make_unique<commands::ResizeArrangerObjectsCommand> (
+        references_of (ctx, objects), type,
+        at_start ? commands::ResizeDirection::FromStart
+                 : commands::ResizeDirection::FromEnd,
+        delta)))
+    {
+      note_changed (ctx, objects);
+    }
   return ctx.applied ();
 }
 
@@ -1170,6 +1644,7 @@ make_arranger_operations ()
     Operation{ arranger_resize_operation () },
     Operation{ arranger_split_operation () },
     Operation{ arranger_split_timeline_operation () },
+    Operation{ arranger_duplicate_operation () },
   };
 }
 

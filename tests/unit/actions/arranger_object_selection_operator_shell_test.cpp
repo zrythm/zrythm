@@ -22,6 +22,7 @@
 
 #include <QItemSelectionModel>
 #include <QSignalSpy>
+#include <QString>
 #include <QUuid>
 
 #include "helpers/project_fixture.h"
@@ -834,6 +835,100 @@ TEST_F (
     chord_track->ArrangerObjectOwner<ChordClip>::get_children_view ().size (),
     2u);
   EXPECT_EQ (refused.size (), 0);
+}
+
+// duplicateObjects duplicates the selected objects with automatic placement
+// and returns the new objects' UUIDs; refusals emit operationRefused.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  DuplicateObjectsReturnsNewObjectIds)
+{
+  auto [clip, note] = add_track_with_clip_and_note ();
+  note->position ()->setTicks (1000.0);
+  note->length ()->setTicks (4000.0);
+  const int  count = undo_stack_->count ();
+  QSignalSpy refused (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
+
+  ObjectSelection notes{ reference_of (*note) };
+  // Empty and null selections return empty silently.
+  EXPECT_TRUE (operator_->duplicateObjects (nullptr).isEmpty ());
+  EXPECT_TRUE (operator_->duplicateObjects (&notes.selection).isEmpty ());
+  EXPECT_EQ (undo_stack_->count (), count);
+  EXPECT_EQ (refused.size (), 0);
+
+  notes.select (*note);
+  const auto new_ids = operator_->duplicateObjects (&notes.selection);
+  ASSERT_EQ (new_ids.size (), 1);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (refused.size (), 0);
+  const auto children =
+    clip->ArrangerObjectOwner<MidiNote>::get_children_view ();
+  ASSERT_EQ (children.size (), 2u);
+  const auto dup_uuid = structure::arrangement::ArrangerObjectUuid (
+    QUuid::fromString (new_ids.front ().toString ()));
+  const auto * dup = [&] () -> const MidiNote * {
+    for (const auto * candidate : children)
+      {
+        if (candidate->get_uuid () == dup_uuid)
+          return candidate;
+      }
+    return nullptr;
+  }();
+  ASSERT_NE (dup, nullptr);
+  EXPECT_DOUBLE_EQ (dup->position ()->ticks (), 5000.0);
+
+  // Refusal on the song start marker emits operationRefused.
+  auto * start = start_marker ();
+  ASSERT_NE (start, nullptr);
+  ObjectSelection start_sel{ reference_of (*start) };
+  start_sel.select (*start);
+  EXPECT_TRUE (operator_->duplicateObjects (&start_sel.selection).isEmpty ());
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (refused.size (), 1);
+}
+
+// cloneObjects clones the selected objects in place and nests inside an open
+// undo macro; refusals emit operationRefused.
+TEST_F (ArrangerObjectSelectionOperatorShellTest, CloneObjectsClonesInPlace)
+{
+  auto [clip, note] = add_track_with_clip_and_note ();
+  auto * marker = add_custom_marker ();
+  marker->position ()->setTicks (1200.0);
+  note->position ()->setTicks (500.0);
+  const auto markers_before =
+    marker_track ()->ArrangerObjectOwner<Marker>::get_children_view ().size ();
+  const int  count = undo_stack_->count ();
+  QSignalSpy refused (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
+
+  ObjectSelection mixed{ reference_of (*marker), reference_of (*note) };
+  EXPECT_FALSE (operator_->cloneObjects (nullptr));
+  EXPECT_FALSE (operator_->cloneObjects (&mixed.selection));
+  EXPECT_EQ (undo_stack_->count (), count);
+  EXPECT_EQ (refused.size (), 0);
+
+  mixed.select (*marker);
+  mixed.select (*note);
+  undo_stack_->beginMacro (QStringLiteral ("Copy Objects"));
+  EXPECT_TRUE (operator_->cloneObjects (&mixed.selection));
+  undo_stack_->endMacro ();
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (refused.size (), 0);
+  EXPECT_EQ (
+    clip->ArrangerObjectOwner<MidiNote>::get_children_view ().size (), 2u);
+  EXPECT_EQ (
+    marker_track ()->ArrangerObjectOwner<Marker>::get_children_view ().size (),
+    markers_before + 1);
+
+  // Refusal on the song start marker emits operationRefused.
+  auto * start = start_marker ();
+  ASSERT_NE (start, nullptr);
+  ObjectSelection start_sel{ reference_of (*start) };
+  start_sel.select (*start);
+  EXPECT_FALSE (operator_->cloneObjects (&start_sel.selection));
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (refused.size (), 1);
 }
 
 } // namespace zrythm::actions

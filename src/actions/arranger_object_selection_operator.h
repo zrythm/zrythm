@@ -356,6 +356,13 @@ public:
   Q_INVOKABLE bool
   cutAllObjectsAt (double ticks, structure::arrangement::Clip * clip);
 
+  /**
+   * @brief Clones the selected objects in place through arranger.duplicate
+   * at tick offset 0.
+   *
+   * @return false when nothing is selected or the clone did not apply; a
+   * refusal or a failure is logged and emitted through operationRefused().
+   */
   Q_INVOKABLE bool cloneObjects (QItemSelectionModel * selectionModel);
 
   /**
@@ -379,11 +386,12 @@ public:
   Q_INVOKABLE bool cutObjects (QItemSelectionModel * selectionModel);
 
   /**
-   * @brief Duplicates the selected objects: each is cloned and shifted by
-   * the selection's tick span, in a single undo step, without touching the
-   * clipboard.
+   * @brief Duplicates the selected objects through arranger.duplicate with
+   * automatic span-based placement, without touching the clipboard.
    *
-   * @return The new objects' UUIDs, or an empty list on failure.
+   * @return The new objects' UUIDs, or an empty list when nothing is
+   * selected or the duplication did not apply; a refusal or a failure is
+   * logged and emitted through operationRefused().
    */
   Q_INVOKABLE QVariantList
   duplicateObjects (QItemSelectionModel * selectionModel);
@@ -621,14 +629,6 @@ private:
     const QString                                            &text);
 
   /**
-   * @brief Returns the shift duplicates of @p objects are placed at: the
-   * selection's span, or one bar for a zero-span selection, or
-   * std::nullopt if no positive shift can be determined.
-   */
-  [[nodiscard]] static std::optional<units::precise_tick_t>
-  duplicate_shift (const SelectedObjectsVector &objects);
-
-  /**
    * @brief Returns the owner resolver pasting on the timeline: lane clips
    * into @p targetTrack's matching lane, markers into @p markerTrack,
    * scales/chord clips into @p chordTrack, tempo objects into @p
@@ -728,14 +728,6 @@ private:
    */
   [[nodiscard]] static bool
   selection_in_single_position_space (const SelectedObjectsVector &objects);
-
-  /**
-   * @brief Returns the end position of @p obj_var in its own position
-   * space (loop-aware for clips, position + length for other bounded
-   * objects, position for unbounded objects).
-   */
-  static units::precise_tick_t
-  object_end_ticks (structure::arrangement::ArrangerObjectPtrVariant obj_var);
 
 private:
   undo::UndoStack                               &undo_stack_;

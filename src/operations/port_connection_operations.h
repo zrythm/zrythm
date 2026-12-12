@@ -75,12 +75,15 @@ port_connect_operation ()
         {
           return ctx.refused (*refusal);
         }
-      ctx.push_command (
-        std::make_unique<commands::AddPortConnectionCommand> (
-          manager, source.value ()->get_uuid (),
-          destination.value ()->get_uuid (), *destination.value ()));
-      ctx.note_affected (source.uuid_string (), "port");
-      ctx.note_affected (destination.uuid_string (), "port");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::AddPortConnectionCommand> (
+            manager, source.value ()->get_uuid (),
+            destination.value ()->get_uuid (), *destination.value ())))
+        {
+          ctx.note_affected (source.uuid_string (), "port");
+          ctx.note_affected (destination.uuid_string (), "port");
+        }
       return ctx.applied ();
     });
   return operation;
@@ -120,12 +123,15 @@ port_disconnect_operation ()
         {
           return ctx.refused (*refusal);
         }
-      ctx.push_command (
-        std::make_unique<commands::RemovePortConnectionCommand> (
-          manager, source.value ()->get_uuid (),
-          destination.value ()->get_uuid (), *destination.value ()));
-      ctx.note_affected (source.uuid_string (), "port");
-      ctx.note_affected (destination.uuid_string (), "port");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::RemovePortConnectionCommand> (
+            manager, source.value ()->get_uuid (),
+            destination.value ()->get_uuid (), *destination.value ())))
+        {
+          ctx.note_affected (source.uuid_string (), "port");
+          ctx.note_affected (destination.uuid_string (), "port");
+        }
       return ctx.applied ();
     });
   return operation;
@@ -178,13 +184,16 @@ port_set_connection_multiplier_operation ()
         {
           return ctx.applied ();
         }
-      ctx.push_command (
-        std::make_unique<commands::UpdatePortConnectionCommand> (
-          manager, source.value ()->get_uuid (),
-          destination.value ()->get_uuid (), value, conn->enabled_,
-          /*merges=*/true));
-      ctx.note_affected (source.uuid_string (), "port");
-      ctx.note_affected (destination.uuid_string (), "port");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::UpdatePortConnectionCommand> (
+            manager, source.value ()->get_uuid (),
+            destination.value ()->get_uuid (), value, conn->enabled_,
+            /*merges=*/true)))
+        {
+          ctx.note_affected (source.uuid_string (), "port");
+          ctx.note_affected (destination.uuid_string (), "port");
+        }
       return ctx.applied ();
     });
   return operation;
@@ -232,13 +241,16 @@ port_set_connection_enabled_operation ()
         {
           return ctx.applied ();
         }
-      ctx.push_command (
-        std::make_unique<commands::UpdatePortConnectionCommand> (
-          manager, source.value ()->get_uuid (),
-          destination.value ()->get_uuid (), conn->multiplier_,
-          enabled.value (), /*merges=*/false));
-      ctx.note_affected (source.uuid_string (), "port");
-      ctx.note_affected (destination.uuid_string (), "port");
+      if (
+        ctx.push_command (
+          std::make_unique<commands::UpdatePortConnectionCommand> (
+            manager, source.value ()->get_uuid (),
+            destination.value ()->get_uuid (), conn->multiplier_,
+            enabled.value (), /*merges=*/false)))
+        {
+          ctx.note_affected (source.uuid_string (), "port");
+          ctx.note_affected (destination.uuid_string (), "port");
+        }
       return ctx.applied ();
     });
   return operation;

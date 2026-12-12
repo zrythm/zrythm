@@ -668,20 +668,6 @@ TEST_F (
   EXPECT_FALSE (engine_pause_requested);
 }
 
-// Cloning a tempo object must use the tempo-map-affecting add command so the
-// engine is paused.
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  CloneObjectsTempoObjectRequestsEnginePause)
-{
-  // tempo_ref is index 4 in the list model.
-  select_object (tempo_ref);
-
-  EXPECT_TRUE (operator_->cloneObjects (selection_model_.get ()));
-  EXPECT_TRUE (engine_pause_requested_)
-    << "Cloning a tempo object must request an engine pause";
-}
-
 // Test deleteObjects with no selection
 TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsNoSelection)
 {
@@ -728,236 +714,6 @@ TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsUndeletableObject)
   EXPECT_EQ (undo_stack_->index (), initial_count);
   // The call is refused once
   EXPECT_EQ (refused_spy.count (), 1);
-}
-
-// Test cloneObjects with valid selection
-TEST_F (ArrangerObjectSelectionOperatorTest, CloneObjectsValidSelection)
-{
-  // Select marker and note for testing
-  select_object (marker_ref);
-  select_object (note_ref);
-
-  // Store initial undo stack count
-  const int initial_count = undo_stack_->count ();
-
-  // Store UUIDs of original objects
-  const auto marker_id = marker_ref.id ();
-  const auto note_id = note_ref.id ();
-
-  // Verify objects exist before cloning
-  bool marker_found_before =
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::Marker>::contains_object (marker_id);
-  bool note_found_before =
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::MidiNote>::contains_object (note_id);
-  EXPECT_TRUE (marker_found_before);
-  EXPECT_TRUE (note_found_before);
-
-  // Clone selected objects
-  bool result = operator_->cloneObjects (selection_model_.get ());
-  EXPECT_TRUE (result);
-
-  // Should have created a macro command with individual add commands
-  EXPECT_GT (undo_stack_->count (), initial_count);
-
-  // Verify original objects still exist
-  bool marker_found_after_original =
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::Marker>::contains_object (marker_id);
-  bool note_found_after_original =
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::MidiNote>::contains_object (note_id);
-  EXPECT_TRUE (marker_found_after_original);
-  EXPECT_TRUE (note_found_after_original);
-
-  // Verify cloned objects were added (they should have new UUIDs)
-  // We can't easily verify the exact cloned objects without exposing more
-  // internals, but we can verify that more objects exist in the owners
-  EXPECT_EQ (
-    mock_owner_
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::Marker>::get_children_vector ()
-      .size (),
-    2);
-  EXPECT_EQ (
-    mock_owner_
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::MidiNote>::get_children_vector ()
-      .size (),
-    2);
-}
-
-// Test cloneObjects with no selection
-TEST_F (ArrangerObjectSelectionOperatorTest, CloneObjectsNoSelection)
-{
-  // Clear selection
-  selection_model_->clear ();
-
-  // Store initial undo stack count
-  const int initial_count = undo_stack_->count ();
-
-  // Attempt to clone with no selection
-  bool result = operator_->cloneObjects (selection_model_.get ());
-  EXPECT_FALSE (result);
-
-  // No commands should be pushed for no selection
-  EXPECT_EQ (undo_stack_->index (), initial_count);
-}
-
-// Test cloneObjects with uncloneable objects
-TEST_F (ArrangerObjectSelectionOperatorTest, CloneObjectsUncloneableObject)
-{
-  // Create a non-deletable marker (start marker) - using same logic as
-  // cloneable check
-  auto start_marker_ref = utils::create_object<structure::arrangement::Marker> (
-    registry_, *tempo_map_wrapper,
-    structure::arrangement::Marker::MarkerType::Start);
-
-  // Clear existing objects and add only uncloneable marker
-  test_objects_.get<structure::arrangement::random_access_index> ().clear ();
-  test_objects_.get<structure::arrangement::random_access_index> ().push_back (
-    start_marker_ref);
-
-  // Update list model and selection
-  selection_model_->clear ();
-  select_object (start_marker_ref);
-
-  // Store initial undo stack count
-  const int initial_count = undo_stack_->count ();
-
-  // Attempt to clone uncloneable object
-  bool result = operator_->cloneObjects (selection_model_.get ());
-  EXPECT_FALSE (result);
-
-  // No commands should be pushed for uncloneable objects
-  EXPECT_EQ (undo_stack_->index (), initial_count);
-}
-
-// Test cloneObjects undo/redo functionality
-TEST_F (ArrangerObjectSelectionOperatorTest, CloneObjectsUndoRedo)
-{
-  // Select marker and note for testing
-  select_object (marker_ref);
-  select_object (note_ref);
-
-  // Store initial counts
-  const int  initial_undo_count = undo_stack_->count ();
-  const auto initial_marker_count =
-    mock_owner_
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::Marker>::get_children_vector ()
-      .size ();
-  const auto initial_note_count =
-    mock_owner_
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::MidiNote>::get_children_vector ()
-      .size ();
-
-  // Clone objects
-  bool result = operator_->cloneObjects (selection_model_.get ());
-  EXPECT_TRUE (result);
-
-  const int after_clone_count = undo_stack_->count ();
-  EXPECT_GT (after_clone_count, initial_undo_count);
-
-  // Verify cloned objects were added
-  EXPECT_EQ (
-    mock_owner_
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::Marker>::get_children_vector ()
-      .size (),
-    initial_marker_count * 2);
-  EXPECT_EQ (
-    mock_owner_
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::MidiNote>::get_children_vector ()
-      .size (),
-    initial_note_count * 2);
-
-  // Undo cloning
-  undo_stack_->undo ();
-  EXPECT_EQ (undo_stack_->index (), after_clone_count - 1);
-
-  // Verify objects are back to original count after undo
-  EXPECT_EQ (
-    mock_owner_
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::Marker>::get_children_vector ()
-      .size (),
-    initial_marker_count);
-  EXPECT_EQ (
-    mock_owner_
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::MidiNote>::get_children_vector ()
-      .size (),
-    initial_note_count);
-
-  // Redo cloning
-  undo_stack_->redo ();
-  EXPECT_EQ (undo_stack_->index (), after_clone_count);
-
-  // Verify objects are cloned again after redo
-  EXPECT_EQ (
-    mock_owner_
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::Marker>::get_children_vector ()
-      .size (),
-    initial_marker_count * 2);
-  EXPECT_EQ (
-    mock_owner_
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::MidiNote>::get_children_vector ()
-      .size (),
-    initial_note_count * 2);
-}
-
-// Test cloneObjects with audio clip to verify audio source cloning
-TEST_F (ArrangerObjectSelectionOperatorTest, CloneObjectsAudioClip)
-{
-  // Select audio clip for testing
-  selection_model_->clear ();
-  select_object (audio_clip_ref);
-
-  // Store initial counts
-  const int  initial_undo_count = undo_stack_->count ();
-  const auto initial_audio_clip_count =
-    mock_owner_
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::AudioClip>::get_children_vector ()
-      .size ();
-
-  // Clone audio clip
-  bool result = operator_->cloneObjects (selection_model_.get ());
-  EXPECT_TRUE (result);
-
-  // Verify command was pushed
-  EXPECT_GT (undo_stack_->count (), initial_undo_count);
-
-  // Verify audio clip was cloned
-  EXPECT_EQ (
-    mock_owner_
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::AudioClip>::get_children_vector ()
-      .size (),
-    initial_audio_clip_count * 2);
-
-  // Test undo/redo to ensure proper audio source handling
-  undo_stack_->undo ();
-  EXPECT_EQ (
-    mock_owner_
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::AudioClip>::get_children_vector ()
-      .size (),
-    initial_audio_clip_count);
-
-  undo_stack_->redo ();
-  EXPECT_GT (
-    mock_owner_
-      ->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::AudioClip>::get_children_vector ()
-      .size (),
-    initial_audio_clip_count);
 }
 
 // Test changeVelocities functionality
@@ -1635,51 +1391,6 @@ TEST_F (
 
 TEST_F (
   ArrangerObjectSelectionOperatorTest,
-  DuplicateObjectsClonesShiftedBySelectionSpan)
-{
-  selection_model_->clear ();
-  select_object (note_ref); // position 1000, length 4000
-
-  const auto new_ids = operator_->duplicateObjects (selection_model_.get ());
-  ASSERT_EQ (new_ids.size (), 1u);
-
-  // The clone continues where the selection ends (1000 + 4000)
-  const auto &notes = mock_owner_->structure::arrangement::ArrangerObjectOwner<
-    structure::arrangement::MidiNote>::get_children_vector ();
-  auto * duplicate =
-    find_child_at<structure::arrangement::MidiNote> (notes, 5000.0);
-  ASSERT_NE (duplicate, nullptr);
-  EXPECT_DOUBLE_EQ (duplicate->length ()->ticks (), 4000.0);
-  EXPECT_EQ (
-    duplicate->pitch (),
-    note_ref.get_object_as<structure::arrangement::MidiNote> ()->pitch ());
-  EXPECT_EQ (
-    QUuid::fromString (new_ids.front ().toString ()),
-    type_safe::get (duplicate->get_uuid ()));
-
-  // Single undo step removes the duplicate
-  EXPECT_EQ (undo_stack_->count (), 1);
-  undo_stack_->undo ();
-  EXPECT_EQ (
-    find_child_at<structure::arrangement::MidiNote> (
-      mock_owner_->structure::arrangement::ArrangerObjectOwner<
-        structure::arrangement::MidiNote>::get_children_vector (),
-      5000.0),
-    nullptr);
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  DuplicateObjectsEmptySelectionReturnsNothing)
-{
-  selection_model_->clear ();
-
-  EXPECT_TRUE (operator_->duplicateObjects (selection_model_.get ()).isEmpty ());
-  EXPECT_EQ (undo_stack_->count (), 0);
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
   PasteObjectsIntoClipPastesNotesAtPosition)
 {
   auto * midi_clip =
@@ -1773,22 +1484,6 @@ TEST_F (
   EXPECT_FALSE (
     marker_track->structure::arrangement::ArrangerObjectOwner<
       structure::arrangement::Marker>::contains_object (pasted_uuid));
-}
-
-// Time signatures may only land on bar boundaries: duplicating with a
-// non-bar-aligned span must refuse the whole operation
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  DuplicateObjectsRefusesOffBarTimeSignature)
-{
-  marker_ref.get ()->position ()->setTicks (0.0);
-  time_signature_ref.get ()->position ()->setTicks (100.0);
-  selection_model_->clear ();
-  select_object (marker_ref);
-  select_object (time_signature_ref);
-
-  EXPECT_TRUE (operator_->duplicateObjects (selection_model_.get ()).empty ());
-  EXPECT_EQ (undo_stack_->count (), 0);
 }
 
 // Pasting at a mid-bar playhead would place the copied time signature off
@@ -2095,6 +1790,7 @@ TEST_F (ArrangerObjectSelectionOperatorTest, NullSelectionModelIsNoOp)
 {
   EXPECT_FALSE (operator_->copyObjects (nullptr));
   EXPECT_FALSE (operator_->cutObjects (nullptr));
+  EXPECT_FALSE (operator_->cloneObjects (nullptr));
   EXPECT_TRUE (operator_->duplicateObjects (nullptr).empty ());
   EXPECT_FALSE (operator_->moveByTicks (nullptr, 100.0));
   EXPECT_FALSE (operator_->deleteObjects (nullptr));
@@ -2302,27 +1998,6 @@ TEST_F (
     registry_.count_matching<structure::arrangement::ChordObject> (),
     chords_before);
   EXPECT_EQ (undo_stack_->count (), 1);
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  DuplicateObjectsWithOwnerlessObjectDiscardsClone)
-{
-  auto scale_ref = utils::create_object<structure::arrangement::ScaleObject> (
-    registry_, *tempo_map_wrapper);
-  test_objects_.get<structure::arrangement::random_access_index> ().push_back (
-    scale_ref);
-
-  selection_model_->clear ();
-  select_object (scale_ref);
-
-  // No owner is registered for scale objects in this fixture
-  EXPECT_TRUE (operator_->duplicateObjects (selection_model_.get ()).isEmpty ());
-  EXPECT_EQ (undo_stack_->count (), 0);
-
-  // The orphaned clone was removed from the registry
-  EXPECT_EQ (
-    registry_.count_matching<structure::arrangement::ScaleObject> (), 1u);
 }
 
 TEST_F (ArrangerObjectSelectionOperatorTest, ApplyMidiFunctionCrescendo)

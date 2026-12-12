@@ -447,6 +447,14 @@ interface ZrythmArrangerSplitTimelineArgs {
   ticks: number;
 }
 
+/** The arguments of `arranger.duplicate`. */
+interface ZrythmArrangerDuplicateArgs {
+  /** UUIDs of the arranger objects to duplicate (1 to 100000) */
+  objects: string[];
+  /** Optional tick offset for the duplicates; 960 ticks per quarter note. When absent, shifts by the group's span (or one bar when zero span) and requires all objects to share one position space (the timeline, or the same clip) */
+  ticks?: number;
+}
+
 /** The arguments of `transport.set_playhead_position`. */
 interface ZrythmTransportSetPlayheadPositionArgs {
   /** Target position in ticks; 960 ticks per quarter note */
@@ -581,6 +589,8 @@ declare const zrythm: {
     split (args: ZrythmArrangerSplitArgs, expectedRevision: number): ZrythmOperationReport;
     /** Split every clip on the timeline at a position. Kind: edit. */
     split_timeline (args: ZrythmArrangerSplitTimelineArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Duplicate arranger objects. Kind: edit. */
+    duplicate (args: ZrythmArrangerDuplicateArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   automation: {

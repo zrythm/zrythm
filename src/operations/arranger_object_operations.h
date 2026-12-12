@@ -114,12 +114,15 @@ attach_object (
   const structure::arrangement::ArrangerObjectUuidReference &object,
   std::string_view                                           kind)
 {
-  ctx.push_command (
-    std::make_unique<commands::AddArrangerObjectCommand<ObjectT>> (
-      commands::make_owner_ref (
-        owner, ctx.environment ().project_object_registry ()),
-      object));
-  ctx.note_affected (uuid_of (object), std::string (kind));
+  if (
+    ctx.push_command (
+      std::make_unique<commands::AddArrangerObjectCommand<ObjectT>> (
+        commands::make_owner_ref (
+          owner, ctx.environment ().project_object_registry ()),
+        object)))
+    {
+      ctx.note_affected (uuid_of (object), std::string (kind));
+    }
 }
 
 /**
@@ -471,13 +474,16 @@ add_clip_to_owner (
         }
       if constexpr (is_slot)
         {
-          ctx.push_command (
-            std::make_unique<commands::AddClipToClipSlotCommand> (
-              structure::scenes::ClipSlotUuidReference{
-                target->get_uuid (),
-                ctx.environment ().project_object_registry () },
-              *clip));
-          ctx.note_affected (uuid_of (*clip), std::string (key));
+          if (
+            ctx.push_command (
+              std::make_unique<commands::AddClipToClipSlotCommand> (
+                structure::scenes::ClipSlotUuidReference{
+                  target->get_uuid (),
+                  ctx.environment ().project_object_registry () },
+                *clip)))
+            {
+              ctx.note_affected (uuid_of (*clip), std::string (key));
+            }
         }
       else if constexpr (is_lane)
         {
@@ -1462,13 +1468,13 @@ chord_set_descriptor_operation ()
           macro.emplace (
             ctx.environment ().undo_stack (), QObject::tr ("Edit chord"));
         }
-      for (auto &edit : edits)
-        {
-          ctx.push_command (std::move (edit));
-        }
       constexpr auto key = detail::result_keys::chord_object;
-      for (auto * object : objects)
+      for (auto &&[edit, object] : std::views::zip (edits, objects))
         {
+          if (!ctx.push_command (std::move (edit)))
+            {
+              break;
+            }
           ctx.note_affected (
             uuid_to_string (type_safe::get (object->get_uuid ())),
             std::string (key));
