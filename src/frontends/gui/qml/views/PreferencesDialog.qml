@@ -26,6 +26,7 @@ Dialog {
     { iconFile: "wrench-wide-symbolic.svg", title: qsTr("Advanced") }
   ]
   property McpEndpoint mcpEndpoint: null
+  property PluginManager pluginManager: null
 
   readonly property var visibleSearchEntries: {
     const query = searchField.text.trim().toLowerCase();
@@ -158,6 +159,8 @@ Dialog {
           Layout.fillHeight: true
           Layout.fillWidth: true
           appSettings: root.appSettings
+          objectName: "pluginsPage"
+          pluginManager: root.pluginManager
         }
 
         PreferencesIntegrationsPage {

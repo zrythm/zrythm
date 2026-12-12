@@ -26,9 +26,8 @@ ApplicationWindow {
   readonly property NotificationCenter notificationCenter: app?.notificationCenter ?? null
   readonly property string pendingProjectPath: app?.pendingProjectFile ?? ""
   readonly property PluginManager pluginManager: app?.pluginManager ?? null
-  readonly property PluginScanManager pluginScanner: pluginManager?.scanner ?? null
   readonly property ProjectManager projectManager: app?.projectManager ?? null
-  property bool pluginScanRunning: false
+  readonly property bool pluginScanRunning: root.pluginManager?.scanning ?? false
 
   function openProjectWindow(session) {
     // The Greeter owns the project window, so the window is destroyed
@@ -122,17 +121,8 @@ ApplicationWindow {
     // the scan runs in the background; the selector page shows progress
     if (root.pluginManager !== null) {
       root.pluginManager.beginScan();
-      root.pluginScanRunning = true;
     }
     root.loadPendingProject();
-  }
-
-  Connections {
-    function onScanningFinished() {
-      root.pluginScanRunning = false;
-    }
-
-    target: root.pluginScanner
   }
 
   Connections {

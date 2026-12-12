@@ -51,12 +51,32 @@ TestCase {
     compare(page.mcpEndpoint, testMcpEndpoint);
   }
 
+  function test_plugins_page_gets_the_plugin_manager() {
+    const dialog = createTemporaryObject(dialogComponent, test, {
+      "appSettings": testAppSettings,
+      "pluginManager": testPluginManager
+    });
+    verify(dialog);
+    const page = findChild(dialog, "pluginsPage");
+    verify(page);
+    compare(page.pluginManager, testPluginManager);
+  }
+
   function test_search_matches_row_terms() {
     const dialog = makeDialog();
     const entries = dialog.collectSearchEntries("lv2");
     compare(entries.length, 1);
     compare(entries[0].categoryTitle, "Plugins");
     compare(entries[0].title, "LV2 Paths");
+  }
+
+  function test_search_finds_rescan_all_plugins() {
+    const dialog = makeDialog();
+    const entries = dialog.collectSearchEntries("rescan");
+    compare(entries.length, 1);
+    compare(entries[0].categoryTitle, "Plugins");
+    compare(entries[0].group, "Scanning");
+    compare(entries[0].title, "Rescan All Plugins");
   }
 
   function test_search_finds_the_mcp_rows() {

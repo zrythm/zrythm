@@ -18,6 +18,7 @@
 #include "utils/logger.h"
 
 #include <QtConcurrent>
+#include <QtEnvironmentVariables>
 
 #include <nlohmann/json.hpp>
 
@@ -43,6 +44,21 @@ PluginManager::PluginManager (
   const utils::UserDirectories                &user_dirs,
   IDirectoryManager                           &directory_manager,
   QObject *                                    parent)
+    : PluginManager (
+        std::move (plugin_paths_provider),
+        user_dirs,
+        directory_manager,
+        nullptr,
+        parent)
+{
+}
+
+PluginManager::PluginManager (
+  zrythm::plugins::ProtocolPluginPathsProvider plugin_paths_provider,
+  const utils::UserDirectories                &user_dirs,
+  IDirectoryManager                           &directory_manager,
+  std::unique_ptr<zrythm::plugins::discovery::PluginScanner> plugin_scanner,
+  QObject *                                                  parent)
     : QObject (parent),
       collections_ (PluginCollections::read_or_new (directory_manager)),
       user_dirs_ (user_dirs)
@@ -56,7 +72,21 @@ PluginManager::PluginManager (
   catalog_ = std::make_shared<zrythm::plugins::discovery::PluginCatalog> ();
   scanner_ = std::make_unique<zrythm::plugins::PluginScanManager> (
     catalog_, scan_formats_, std::move (plugin_paths_provider),
-    std::make_unique<zrythm::plugins::discovery::OutOfProcessPluginScanner> ());
+    plugin_scanner != nullptr
+      ? std::move (plugin_scanner)
+      : std::make_unique<
+          zrythm::plugins::discovery::OutOfProcessPluginScanner> ());
+
+  QObject::connect (
+    scanner_.get (),
+    &::zrythm::plugins::PluginScanManager::currentlyScanningPluginChanged, this,
+    &PluginManager::currentlyScanningPluginChanged);
+  QObject::connect (
+    scanner_.get (), &::zrythm::plugins::PluginScanManager::scanningChanged,
+    this, &PluginManager::scanningChanged);
+  QObject::connect (
+    scanner_.get (), &::zrythm::plugins::PluginScanManager::scanningFinished,
+    this, &PluginManager::onScannerScanFinished);
 
   add_internal_plugins_to_catalog ();
 }
@@ -195,88 +225,31 @@ PluginManager::beginScan ()
       return;
     }
 
-  // relay currently scanning plugin
-  QObject::connect (
-    scanner_.get (),
-    &::zrythm::plugins::PluginScanManager::currentlyScanningPluginChanged, this,
-    &PluginManager::currentlyScanningPluginChanged);
-
-  // get notified by the scanner when it has finished scanning
-  QObject::connect (
-    scanner_.get (), &::zrythm::plugins::PluginScanManager::scanningFinished,
-    this, &PluginManager::onScannerScanFinished);
-
-  deserialize_known_plugins ();
+  if (!known_plugins_loaded_)
+    {
+      deserialize_known_plugins ();
+      known_plugins_loaded_ = true;
+    }
 
   scanner_->beginScan ();
 }
 
-std::unique_ptr<zrythm::plugins::PluginDescriptor>
-PluginManager::find_plugin_from_uri (const utils::Utf8String &uri) const
+void
+PluginManager::rescanAll ()
 {
-// TODO
-#if 0
-  auto it = std::find_if (
-    plugin_descriptors_.begin (), plugin_descriptors_.end (),
-    [&uri] (const zrythm::plugins::PluginDescriptor &descr) {
-      return uri == descr.uri_;
-    });
-  if (it != plugin_descriptors_.end ())
+  if (qEnvironmentVariableIsSet ("ZRYTHM_SKIP_PLUGIN_SCAN"))
     {
-      return std::make_unique<PluginDescriptor> (*it);
+      Q_EMIT scanFinished ();
+      return;
     }
-  else
-    {
-      z_debug ("descriptor for URI {} not found", uri);
-      return nullptr;
-    }
-#endif
-  return nullptr;
-}
 
-std::unique_ptr<zrythm::plugins::PluginDescriptor>
-PluginManager::find_from_descriptor (
-  const zrythm::plugins::PluginDescriptor &src_descr) const
-{
-// TODO
-#if 0
-  auto it = std::find_if (
-    plugin_descriptors_.begin (), plugin_descriptors_.end (),
-    [&src_descr] (const zrythm::plugins::PluginDescriptor &descr) {
-      return src_descr.is_same_plugin (descr);
-    });
-  if (it != plugin_descriptors_.end ())
+  if (!known_plugins_loaded_)
     {
-      return std::make_unique<PluginDescriptor> (*it);
+      deserialize_known_plugins ();
+      known_plugins_loaded_ = true;
     }
-  else
-    {
-      z_debug ("descriptor for {} not found", src_descr.name_);
-      return nullptr;
-    }
-#endif
-  return nullptr;
-}
 
-std::unique_ptr<zrythm::plugins::PluginDescriptor>
-PluginManager::pick_instrument () const
-{
-// TODO
-#if 0
-  auto it = std::find_if (
-    plugin_descriptors_.begin (), plugin_descriptors_.end (),
-    [] (const auto &descr) { return descr.is_instrument (); });
-  if (it != plugin_descriptors_.end ())
-    {
-      return std::make_unique<PluginDescriptor> (*it);
-    }
-  else
-    {
-      z_debug ("no instrument found");
-      return nullptr;
-    }
-#endif
-  return nullptr;
+  scanner_->beginFullRescan ();
 }
 
 void

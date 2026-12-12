@@ -6,6 +6,7 @@ pragma ComponentBehavior: Bound
 import Qt.labs.synchronizer
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import Zrythm
 import ZrythmStyle
 
@@ -13,6 +14,7 @@ ZrythmPreferencesPage {
   id: root
 
   property AppSettings appSettings: null
+  property PluginManager pluginManager: null
   title: qsTr("Plugins")
 
   ActionRowGroup {
@@ -100,6 +102,50 @@ ZrythmPreferencesPage {
           pathEditor.openWithPaths(root.appSettings?.auSearchPaths ?? []);
         }
       }
+    }
+  }
+
+  ActionRowGroup {
+    title: qsTr("Scanning")
+    subtitle: qsTr("Discover plugins and retry ones that previously failed to scan")
+
+    ActionRow {
+      id: rescanRow
+
+      hoverBaseColor: ZrythmTheme.cardColor
+      subtitle: qsTr("Clear the failed-plugin list and scan every configured folder again")
+      title: qsTr("Rescan All Plugins")
+
+      Button {
+        enabled: root.pluginManager !== null && !root.pluginManager.scanning
+        objectName: "rescanAllPluginsButton"
+        text: (root.pluginManager?.scanning ?? false)
+          ? qsTr("Scanning…")
+          : qsTr("Rescan All")
+
+        onClicked: {
+          if (root.pluginManager !== null)
+            root.pluginManager.rescanAll();
+        }
+      }
+    }
+
+    Label {
+      Layout.bottomMargin: rescanRow.bottomPadding
+      Layout.fillWidth: true
+      Layout.leftMargin: rescanRow.leftPadding
+      Layout.rightMargin: rescanRow.rightPadding
+      color: root.palette.text
+      elide: Text.ElideMiddle
+      font: ZrythmTheme.smallTextFont
+      objectName: "rescanStatusLabel"
+      opacity: 0.55
+      text: {
+        const current = root.pluginManager?.currentlyScanningPlugin ?? "";
+        return current !== "" ? current : qsTr("Scanning…");
+      }
+      textFormat: Text.PlainText
+      visible: root.pluginManager?.scanning ?? false
     }
   }
 

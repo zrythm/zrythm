@@ -362,6 +362,7 @@ ApplicationWindow {
 
     appSettings: root.appSettings
     mcpEndpoint: root.session.mcpEndpoint
+    pluginManager: GlobalState.application.pluginManager
   }
 
   FileDialog {

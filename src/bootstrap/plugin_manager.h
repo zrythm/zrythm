@@ -4,14 +4,20 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
+#include <vector>
 
 #include "bootstrap/plugin_collections.h"
 #include "plugins/plugin_catalog.h"
 #include "plugins/plugin_configuration.h"
 #include "plugins/plugin_descriptor.h"
 #include "plugins/plugin_scan_manager.h"
+#include "plugins/plugin_scan_protocol.h"
 #include "utils/qt.h"
 #include "utils/user_directories.h"
+
+#include <QObject>
+#include <QString>
 
 namespace zrythm::plugins
 {
@@ -47,6 +53,7 @@ class PluginManager : public QObject
   Q_PROPERTY (
     QString currentlyScanningPlugin READ getCurrentlyScanningPlugin NOTIFY
       currentlyScanningPluginChanged FINAL)
+  Q_PROPERTY (bool scanning READ isScanning NOTIFY scanningChanged FINAL)
   QML_ELEMENT
   QML_UNCREATABLE ("")
 
@@ -67,10 +74,28 @@ public:
     IDirectoryManager                           &directory_manager,
     QObject *                                    parent = nullptr);
 
+  /**
+   * @param plugin_paths_provider Returns the search paths of a protocol.
+   * @param user_dirs Directories that hold the cache of scanned plugins.
+   * @param directory_manager Supplies the directory of the plugin
+   *   collections file.
+   * @param plugin_scanner Scanner backend; when null, defaults to the
+   *   out-of-process scanner.
+   * @param parent Parent object.
+   */
+  PluginManager (
+    zrythm::plugins::ProtocolPluginPathsProvider plugin_paths_provider,
+    const utils::UserDirectories                &user_dirs,
+    IDirectoryManager                           &directory_manager,
+    std::unique_ptr<zrythm::plugins::discovery::PluginScanner> plugin_scanner,
+    QObject * parent = nullptr);
+
   QString getCurrentlyScanningPlugin () const
   {
     return scanner_->getCurrentlyScanningPlugin ();
   }
+
+  [[nodiscard]] bool isScanning () const { return scanner_->isScanning (); }
 
   ::zrythm::plugins::PluginScanManager * getScanner () const
   {
@@ -83,6 +108,13 @@ public:
   }
 
   Q_INVOKABLE void beginScan ();
+
+  /**
+   * @brief Clears the failed-plugin blacklist and rescans every configured
+   * plugin path, pruning non-built-in descriptors outside those paths on
+   * completion.
+   */
+  Q_INVOKABLE void rescanAll ();
 
   std::shared_ptr<juce::AudioPluginFormatManager> get_format_manager () const
   {
@@ -98,23 +130,6 @@ public:
     return lv2_world_;
   }
 
-  /**
-   * Returns a PluginDescriptor for the given URI.
-   */
-  std::unique_ptr<zrythm::plugins::PluginDescriptor>
-  find_plugin_from_uri (const utils::Utf8String &uri) const;
-
-  /**
-   * Finds and returns a PluginDescriptor matching the given descriptor.
-   */
-  std::unique_ptr<zrythm::plugins::PluginDescriptor> find_from_descriptor (
-    const zrythm::plugins::PluginDescriptor &src_descr) const;
-
-  /**
-   * Returns an instrument plugin, if any.
-   */
-  std::unique_ptr<zrythm::plugins::PluginDescriptor> pick_instrument () const;
-
   void clear_plugins ();
 
   /**
@@ -124,6 +139,7 @@ public:
   int get_num_new_plugins () const { return num_new_plugins_; }
 
   Q_SIGNAL void scanFinished ();
+  Q_SIGNAL void scanningChanged ();
   Q_SIGNAL void currentlyScanningPluginChanged (const QString &plugin);
 
   /**
@@ -171,11 +187,11 @@ private:
 
   std::unique_ptr<::zrythm::plugins::PluginScanManager> scanner_;
 
-  /** Whether the plugin manager has been set up already. */
-  bool setup_ = false;
+  /** Whether known_plugins.json has already been loaded into the catalog. */
+  bool known_plugins_loaded_{ false };
 
   /** Number of newly scanned (newly cached) plugins. */
-  int num_new_plugins_ = 0;
+  int num_new_plugins_{};
 };
 
 } // namespace zrythm::bootstrap

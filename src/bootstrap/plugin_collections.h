@@ -115,9 +115,12 @@ public:
    */
   void serialize_to_file_no_throw () const;
 
-  std::string get_document_type () const { return "Zrythm Plugin Collections"; }
-  int         get_format_major_version () const { return 3; }
-  int         get_format_minor_version () const { return 0; }
+  static std::string get_document_type ()
+  {
+    return "Zrythm Plugin Collections";
+  }
+  static int get_format_major_version () { return 3; }
+  static int get_format_minor_version () { return 0; }
 
   /**
    * Appends a collection.

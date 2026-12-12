@@ -53,7 +53,7 @@ Item {
   // The format list is non-empty whenever at least one plugin is known
   readonly property bool hasScannedPlugins: pluginManager.pluginDescriptors.availableFormats.length > 0
   required property PluginManager pluginManager
-  readonly property bool scanInProgress: pluginManager.currentlyScanningPlugin.length > 0
+  readonly property bool scanInProgress: root.pluginManager.scanning
   property list<string> selectedFormats: []
 
   // Selected plugin type spec keys ("instrument", "effect", "midi", "modulator")

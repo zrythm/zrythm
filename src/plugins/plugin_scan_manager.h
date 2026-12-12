@@ -39,7 +39,14 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <unordered_map>
+#include <vector>
 
 #include "plugins/plugin_catalog.h"
 #include "plugins/plugin_protocol.h"
@@ -49,7 +56,6 @@
 #include "utils/qt.h"
 
 #include <QList>
-#include <QMutex>
 #include <QObject>
 #include <QString>
 #include <QThread>
@@ -65,6 +71,9 @@ using discovery::PluginScanner;
 
 using ProtocolPluginPathsProvider =
   std::function<std::unique_ptr<utils::FilePathList> (Protocol::ProtocolType)>;
+
+using SearchPathsByProtocol =
+  std::unordered_map<Protocol::ProtocolType, std::vector<std::filesystem::path>>;
 
 class PluginScanManager;
 
@@ -82,8 +91,10 @@ public:
     PluginScanManager                       &scanner_,
     std::shared_ptr<PluginCatalog>           catalog,
     std::shared_ptr<PluginScanFormatManager> format_manager,
+    SearchPathsByProtocol                    search_paths_by_protocol,
     PluginScanner *                          plugin_scanner,
-    std::uint64_t                            scan_generation);
+    std::uint64_t                            scan_generation,
+    bool                                     full_rescan);
 
 public:
   Q_SLOT void process ();
@@ -98,8 +109,10 @@ private:
   PluginScanManager                       &scanner_;
   std::shared_ptr<PluginCatalog>           catalog_;
   std::shared_ptr<PluginScanFormatManager> format_manager_;
+  SearchPathsByProtocol                    search_paths_by_protocol_;
   PluginScanner *                          plugin_scanner_;
   std::uint64_t                            scan_generation_;
+  bool                                     full_rescan_{ false };
   std::atomic<bool>                        should_stop_{ false };
 };
 } // namespace scanner_private
@@ -129,6 +142,7 @@ class PluginScanManager final : public QObject
   Q_PROPERTY (
     QString currentlyScanningPlugin READ getCurrentlyScanningPlugin NOTIFY
       currentlyScanningPluginChanged FINAL)
+  Q_PROPERTY (bool scanning READ isScanning NOTIFY scanningChanged FINAL)
   QML_UNCREATABLE ("")
 
   Q_DISABLE_COPY_MOVE (PluginScanManager)
@@ -151,9 +165,22 @@ public:
   friend class scanner_private::Worker;
 
   /**
-   * @brief To be called by QML to begin scanning.
+   * @brief Starts an incremental plugin scan, skipping unchanged and
+   * blacklisted plugins.
    */
   Q_INVOKABLE void beginScan ();
+
+  /**
+   * @brief Clears the blacklist and rescans every plugin found in the
+   * configured search paths, pruning non-built-in descriptors that are no
+   * longer present in those paths when the scan completes.
+   */
+  Q_INVOKABLE void beginFullRescan ();
+
+  /**
+   * @brief Returns whether a plugin scan is currently running.
+   */
+  [[nodiscard]] bool isScanning () const;
 
   /**
    * @brief Get the currently scanning plugin (property accessor).
@@ -162,17 +189,40 @@ public:
 
   Q_SIGNAL void scanningFinished ();
 
+  Q_SIGNAL void scanningChanged ();
+
   Q_SIGNAL void currentlyScanningPluginChanged (const QString &plugin);
 
 private:
+  enum class LifecycleState : std::uint8_t
+  {
+    Idle,
+    Starting,
+    Running,
+    Finishing,
+  };
+
+  enum class ScanMode : std::uint8_t
+  {
+    Incremental,
+    FullRescan,
+  };
+
+  static ScanMode merge_scan_modes (ScanMode a, ScanMode b);
+
   void set_currently_scanning_plugin (const QString &plugin);
 
   Q_SLOT void scan_finished ();
 
-  /** Starts a new scan generation. Must be called with no scan thread active. */
-  void start_scan ();
+  /** Starts a scan now or schedules one after the active scan finishes. */
+  void request_scan (ScanMode mode);
 
-  /** Discards a finished scan generation and starts a requested restart. */
+  /** Starts a new scan generation. Must be called with no scan thread active. */
+  void start_scan (ScanMode mode);
+
+  /** Cleans up a finished scan generation, notifies observers, and starts any
+   * queued restart.
+   */
   void finish_scan (std::uint64_t scan_generation);
 
 private:
@@ -181,11 +231,12 @@ private:
   std::shared_ptr<PluginScanFormatManager> format_manager_;
   std::unique_ptr<PluginScanner>           plugin_scanner_;
 
-  mutable QMutex currently_scanning_plugin_mutex_;
-  QString        currently_scanning_plugin_;
+  QString currently_scanning_plugin_;
 
-  std::uint64_t active_generation_ = 0;
-  bool          restart_pending_ = false;
+  std::uint64_t           active_generation_{};
+  LifecycleState          state_{ LifecycleState::Idle };
+  ScanMode                active_scan_mode_{ ScanMode::Incremental };
+  std::optional<ScanMode> pending_scan_mode_;
 
   // Temporaries
   utils::QObjectUniquePtr<QThread>                 scan_thread_;
