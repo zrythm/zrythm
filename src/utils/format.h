@@ -3,9 +3,14 @@
 
 #pragma once
 
+#include <string>
+#include <string_view>
+#include <utility>
+
 #include "utils/traits.h"
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 
 /**
  * @brief Used when fmt::format can't be used (when the format string is not a
@@ -35,15 +40,4 @@ struct fmt::formatter<Ptr> : fmt::formatter<std::string_view>
   }
 };
 
-// Formatter for std::pair
-template <fmt::formattable T, fmt::formattable U>
-struct fmt::formatter<std::pair<T, U>> : fmt::formatter<std::string_view>
-{
-  auto format (const std::pair<T, U> &pair, format_context &ctx) const
-    -> format_context::iterator
-  {
-    return fmt::formatter<std::string_view>::format (
-      fmt::format ("({}, {})", pair.first, pair.second), ctx);
-  }
-};
 static_assert (fmt::formattable<std::pair<int, std::string>>);

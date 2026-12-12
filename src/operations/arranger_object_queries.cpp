@@ -8,6 +8,7 @@
 #include <ranges>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -25,8 +26,9 @@ namespace
 
 /** The name of the enumerator @p value, as a parameter takes it. */
 template <typename Enum>
+  requires std::is_enum_v<Enum>
 std::string
-name_of (Enum value)
+enum_name_of (Enum value)
 {
   return std::string (magic_enum::enum_name (value));
 }
@@ -211,7 +213,7 @@ describe_marker (const structure::arrangement::Marker &marker)
     { "kind",        std::string (kinds::marker)                                 },
     { "name",        utf8_of (marker.name ()->name ())                           },
     { "ticks",       structure::arrangement::timeline_ticks (marker).asDouble () },
-    { "marker_type", name_of (marker.markerType ())                              },
+    { "marker_type", enum_name_of (marker.markerType ())                         },
   };
 }
 
@@ -224,8 +226,8 @@ describe_scale (const structure::arrangement::ScaleObject &scale_object)
     { "kind",       std::string (kinds::scale)                         },
     { "ticks",
      structure::arrangement::timeline_ticks (scale_object).asDouble () },
-    { "root_note",  name_of (scale->rootKey ())                        },
-    { "scale_type", name_of (scale->scaleType ())                      },
+    { "root_note",  enum_name_of (scale->rootKey ())                   },
+    { "scale_type", enum_name_of (scale->scaleType ())                 },
   };
 }
 
@@ -237,7 +239,7 @@ describe_tempo (const structure::arrangement::TempoObject &tempo)
     { "kind",       std::string (kinds::tempo)                                 },
     { "ticks",      structure::arrangement::timeline_ticks (tempo).asDouble () },
     { "bpm",        tempo.tempo ()                                             },
-    { "curve_type", name_of (tempo.curve ())                                   },
+    { "curve_type", enum_name_of (tempo.curve ())                              },
   };
 }
 
@@ -277,7 +279,7 @@ describe_midi_control_event (
     { "uuid",       uuid_to_string (event)                  },
     { "kind",       std::string (kinds::midi_control_event) },
     { "ticks",      event.position ()->ticks ()             },
-    { "event_type", name_of (event.controlType ())          },
+    { "event_type", enum_name_of (event.controlType ())     },
     { "channel",    event.channel ()                        },
     { "controller", event.controller ()                     },
     { "value",      event.value ()                          },
@@ -289,17 +291,17 @@ describe_chord_object (const structure::arrangement::ChordObject &chord_object)
 {
   const auto * chord = chord_object.chordDescriptor ();
   auto         described = nlohmann::json{
-    { "uuid",         uuid_to_string (chord_object)      },
-    { "kind",         std::string (kinds::chord_object)  },
-    { "ticks",        chord_object.position ()->ticks () },
-    { "root_note",    name_of (chord->rootNote ())       },
-    { "chord_type",   name_of (chord->chordType ())      },
-    { "chord_accent", name_of (chord->chordAccent ())    },
-    { "inversion",    chord->inversion ()                },
+    { "uuid",         uuid_to_string (chord_object)        },
+    { "kind",         std::string (kinds::chord_object)    },
+    { "ticks",        chord_object.position ()->ticks ()   },
+    { "root_note",    enum_name_of (chord->rootNote ())    },
+    { "chord_type",   enum_name_of (chord->chordType ())   },
+    { "chord_accent", enum_name_of (chord->chordAccent ()) },
+    { "inversion",    chord->inversion ()                  },
   };
   described["bass_note"] =
     chord->hasBass ()
-      ? nlohmann::json (name_of (chord->bassNote ()))
+      ? nlohmann::json (enum_name_of (chord->bassNote ()))
       : nlohmann::json (nullptr);
   return described;
 }

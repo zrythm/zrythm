@@ -14,7 +14,7 @@ namespace
 {
 
 QString
-error_text (const operations::OperationReport &report)
+parameter_error_text (const operations::OperationReport &report)
 {
   if (report.applied ())
     return QString ();
@@ -37,7 +37,7 @@ ProcessorParameterOperator::setValue (
   dsp::ProcessorParameter * param,
   qreal                     value)
 {
-  return error_text (operation_dispatcher_.invoke (
+  return parameter_error_text (operation_dispatcher_.invoke (
     operations::parameter_set_value_operation (), param, value));
 }
 
@@ -46,7 +46,7 @@ ProcessorParameterOperator::setLiveValue (
   dsp::ProcessorParameter * param,
   qreal                     value)
 {
-  return error_text (operation_dispatcher_.invoke (
+  return parameter_error_text (operation_dispatcher_.invoke (
     operations::parameter_set_value_live_operation (), param, value));
 }
 

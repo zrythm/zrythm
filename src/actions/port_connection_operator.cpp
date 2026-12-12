@@ -15,7 +15,7 @@ namespace
 {
 
 QString
-error_text (const operations::OperationReport &report)
+port_connection_error_text (const operations::OperationReport &report)
 {
   if (report.applied ())
     return QString ();
@@ -59,7 +59,7 @@ PortConnectionOperator::connectPorts (
   const auto destination = find_port (destinationPortUuid);
   if (!destination.has_value ())
     return destination.error ();
-  return error_text (operation_dispatcher_.invoke (
+  return port_connection_error_text (operation_dispatcher_.invoke (
     operations::port_connect_operation (), source.value (),
     destination.value ()));
 }
@@ -75,7 +75,7 @@ PortConnectionOperator::disconnectPorts (
   const auto destination = find_port (destinationPortUuid);
   if (!destination.has_value ())
     return destination.error ();
-  return error_text (operation_dispatcher_.invoke (
+  return port_connection_error_text (operation_dispatcher_.invoke (
     operations::port_disconnect_operation (), source.value (),
     destination.value ()));
 }
@@ -92,7 +92,7 @@ PortConnectionOperator::setConnectionMultiplier (
   const auto destination = find_port (destinationPortUuid);
   if (!destination.has_value ())
     return destination.error ();
-  return error_text (operation_dispatcher_.invoke (
+  return port_connection_error_text (operation_dispatcher_.invoke (
     operations::port_set_connection_multiplier_operation (), source.value (),
     destination.value (), multiplier));
 }
@@ -109,7 +109,7 @@ PortConnectionOperator::setConnectionEnabled (
   const auto destination = find_port (destinationPortUuid);
   if (!destination.has_value ())
     return destination.error ();
-  return error_text (operation_dispatcher_.invoke (
+  return port_connection_error_text (operation_dispatcher_.invoke (
     operations::port_set_connection_enabled_operation (), source.value (),
     destination.value (), enabled));
 }
