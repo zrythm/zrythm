@@ -3,13 +3,12 @@
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 #
 # Regenerates conan.lock by resolving dependencies for all CI platform/profile
-# combinations and merging them into a single lockfile.
+# combinations and merging them into a single lockfile. Runs inside an isolated
+# temporary CONAN_HOME populated from this checkout so cached recipes in
+# ~/.conan2 cannot affect resolution.
 #
 # Prerequisites:
 #   git submodule update --init --recursive
-#   conan config install conan
-#   conan remote add conan-local-index ext/conan-center-index
-#   python3 tools/export_conan_recipes.py
 #
 # Usage:
 #   ./tools/regen_conan_lockfile.sh
@@ -18,7 +17,14 @@ set -euo pipefail
 
 LOCKFILE="conan.lock"
 LOCK_OUT="$(mktemp -t conan_lock.XXXXXX.lock)"
-trap 'rm -f "$LOCK_OUT"' EXIT
+CONAN_HOME="$(mktemp -d -t conan_lock_home.XXXXXX)"
+export CONAN_HOME
+trap 'rm -rf "$LOCK_OUT" "$CONAN_HOME"' EXIT
+
+conan config install conan
+conan remote remove conancenter 2>/dev/null || true
+conan remote add conan-local-index "${PWD}/ext/conan-center-index"
+python3 tools/export_conan_recipes.py
 
 run() {
   local host="$1" build="$2" extra="${3:-}"
