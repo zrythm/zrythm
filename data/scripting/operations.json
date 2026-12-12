@@ -987,6 +987,43 @@
       "summary": "Make the fade-in or the fade-out of audio clips longer or shorter"
     },
     {
+      "id": "clip.split_contents",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clip",
+          "required": true,
+          "schema": {
+            "anyOf": [
+              {
+                "description": "a midi clip",
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "description": "a chord clip",
+                "format": "uuid",
+                "type": "string"
+              }
+            ],
+            "description": "UUID of the MIDI clip or chord clip"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Position to split at, in ticks from the start of the clip; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Split every MIDI note or chord object inside a clip at a position"
+    },
+    {
       "id": "scale.add",
       "kind": "edit",
       "parameters": [
@@ -1830,6 +1867,56 @@
       ],
       "requires_expected_revision": true,
       "summary": "Make arranger objects longer or shorter"
+    },
+    {
+      "id": "arranger.split",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "objects",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the clips, MIDI notes or chord objects to split (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Timeline position to split at, in ticks; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Split arranger objects at a timeline position"
+    },
+    {
+      "id": "arranger.split_timeline",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Timeline position to split at, in ticks; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Split every clip on the timeline at a position"
     },
     {
       "id": "transport.play",

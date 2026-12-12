@@ -64,19 +64,8 @@ namespace zrythm::operations
 namespace detail
 {
 
-/**
- * A position on the timeline, in ticks.
- *
- * A quarter note is 960 ticks.
- */
-using TimelineTicksParam = TickParam<dsp::TimelineTick, 0.0, kMaxTicks>;
-
-/**
- * A position inside a clip, in ticks from the start of the clip.
- *
- * A quarter note is 960 ticks.
- */
-using ContentTicksParam = TickParam<dsp::ContentTick, 0.0, kMaxTicks>;
+using operations::ContentTicksParam;
+using operations::TimelineTicksParam;
 
 /**
  * The keys under which the reports of the operations on arranger
@@ -1060,6 +1049,38 @@ clip_resize_fade_operation ()
       TickDeltaParam ticks) -> OperationReport {
       return detail::resize_fades (
         ctx, clips.value (), edge.value (), ticks.value ());
+    });
+  return operation;
+}
+
+/**
+ * Splits every splittable object inside a MIDI clip or a chord clip at
+ * a content position. Edit; takes the clip and a position in ticks from
+ * the start of the clip (a quarter note is 960 ticks). Splits MIDI
+ * notes in a MIDI clip and chord objects in a chord clip without
+ * splitting the clip itself; skips any MIDI note where a half would be
+ * shorter than 1 tick. One call is one undo step, "Split N Object(s)".
+ * Returns result.splits as an array of { left, right } UUID pairs. When
+ * no object inside the clip can be split at ticks, returns applied with
+ * an empty result.splits array and pushes no command.
+ */
+inline const auto &
+clip_split_contents_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "clip", "split_contents"
+  },
+    "Split every MIDI note or chord object inside a clip at a position",
+    std::array<ParamSpec, 2>{
+      { { "clip", "UUID of the MIDI clip or chord clip" },
+        { "ticks",
+          "Position to split at, in ticks from the start of the clip; "
+          "960 ticks per quarter note" } } },
+    [] (OperationContext &ctx, SplittableClipParam clip, ContentTicksParam ticks)
+      -> OperationReport {
+      return detail::split_clip_contents (ctx, clip.value (), ticks.value ());
     });
   return operation;
 }

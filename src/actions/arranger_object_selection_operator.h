@@ -52,10 +52,6 @@ public:
   using TrackForObjectProvider = std::function<structure::tracks::Track *(
     structure::arrangement::ArrangerObject *)>;
 
-  /// Visitor invoked by TimelineObjectsEnumerator for each object.
-  using ArrangerObjectVisitor =
-    std::function<void (structure::arrangement::ArrangerObjectUuidReference)>;
-
   /**
    * @brief Returns the persistent identity of the project the selection
    * operator acts on (Project::project_id(), a UUID that survives reloads
@@ -67,15 +63,6 @@ public:
    * a routing input for track and plugin pastes.
    */
   using ProjectIdProvider = std::function<QString ()>;
-
-  /**
-   * @brief Enumerates every arranger object owned by the tracklist (all
-   * clips, markers and scale objects across all tracks, lanes and automation
-   * lanes), without any filtering.
-   *
-   * Used by cutAllObjectsAt().
-   */
-  using TimelineObjectsEnumerator = std::function<void (ArrangerObjectVisitor)>;
 
   /**
    * @brief Constructs a session-scoped selection operator.
@@ -96,7 +83,6 @@ public:
     structure::project::ProjectRegistry           &projectRegistry,
     services::Clipboard                           &clipboard,
     ProjectIdProvider                              projectIdProvider,
-    TimelineObjectsEnumerator                      timelineObjectsEnumerator,
     QObject *                                      parent = nullptr);
 
 Q_SIGNALS:
@@ -341,26 +327,31 @@ public:
   deleteObject (structure::arrangement::ArrangerObject * object);
 
   /**
-   * @brief Cuts the selected cuttable objects at the given timeline position.
+   * @brief Splits the selected objects that span @p ticks through
+   * arranger.split.
    *
-   * Only objects that strictly span @p ticks are cut (see is_cuttable_at()):
-   * bounded objects (clips, notes) and chord objects. For bounded objects,
-   * each cut resizes the original object to end at @p ticks and adds a clone
-   * starting at @p ticks that plays back identically to the original. For
-   * chord objects (unbounded — each chord plays until the next one), the cut
-   * adds a clone at @p ticks, which automatically ends the original's
-   * effective span. All inside a single undo macro.
+   * Objects in the selection that cannot be split at @p ticks are
+   * skipped.
+   *
+   * @return false when nothing is selected, no selected object spans
+   * @p ticks, or the split did not apply; a refusal or a failure is
+   * logged and emitted through operationRefused().
    */
   Q_INVOKABLE bool
   cutObjectsAt (QItemSelectionModel * selectionModel, double ticks);
 
   /**
-   * @brief Cuts every cuttable object spanning the given timeline position.
+   * @brief Splits every splittable object spanning the timeline position
+   * @p ticks.
    *
-   * If @p clip is non-null, cuts the cuttable children of that clip (editor
-   * context, e.g. MIDI notes in the piano roll); otherwise cuts across the
-   * whole timeline using the @ref TimelineObjectsEnumerator given at
-   * construction.
+   * When @p clip is non-null, splits its MIDI notes or chord objects
+   * through clip.split_contents after mapping @p ticks to clip content
+   * ticks. Otherwise splits every clip on the timeline through
+   * arranger.split_timeline.
+   *
+   * @return false when no object spans @p ticks or the split did not
+   * apply; a refusal or a failure is logged and emitted through
+   * operationRefused().
    */
   Q_INVOKABLE bool
   cutAllObjectsAt (double ticks, structure::arrangement::Clip * clip);
@@ -502,26 +493,6 @@ private:
     const operations::OperationReport &report);
 
   /**
-   * @brief Cuts the given objects at @p ticks inside a single undo macro.
-   *
-   * @pre @p objects only contains objects that strictly span @p ticks (see
-   * is_cuttable_at()).
-   */
-  bool cut_objects (const SelectedObjectsVector &objects, double ticks);
-
-  /**
-   * @brief Returns whether the object can be cut at the given timeline
-   * position.
-   *
-   * Bounded objects (clips, notes) are cuttable strictly inside their span.
-   * Chord objects, though unbounded, effectively span until the next chord
-   * or the clip's end and are cuttable strictly inside that span.
-   */
-  static bool is_cuttable_at (
-    const structure::arrangement::ArrangerObjectUuidReference &obj_ref,
-    double                                                     ticks);
-
-  /**
    * @brief Returns whether is_arranger_object_copyable() holds for every
    * object.
    */
@@ -620,11 +591,13 @@ private:
   remove_objects (std::vector<structure::arrangement::ArrangerObject *> objects);
 
   /**
-   * @brief Logs the report of a removal that did not apply and emits
-   * operationRefused() with its reason. A failed call is logged as an
-   * error.
+   * @brief Logs the report of an operation @p what that did not apply
+   * and emits operationRefused() with its reason. A failed call is
+   * logged as an error.
    */
-  void report_removal_problem (const operations::OperationReport &report);
+  void report_operation_problem (
+    std::string_view                   what,
+    const operations::OperationReport &report);
 
   /**
    * @brief Logs @p reason and emits operationRefused().
@@ -773,7 +746,6 @@ private:
   structure::project::ProjectRegistry           &project_registry_;
   services::Clipboard                           &clipboard_;
   ProjectIdProvider                              project_id_provider_;
-  TimelineObjectsEnumerator                      timeline_objects_enumerator_;
 
   /**
    * Whether operationRefused() was emitted for a refusal of

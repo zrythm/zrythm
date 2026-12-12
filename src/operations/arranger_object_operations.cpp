@@ -366,6 +366,7 @@ make_arranger_object_operations ()
     Operation{ clip_add_automation_operation () },
     Operation{ clip_resize_loop_operation () },
     Operation{ clip_resize_fade_operation () },
+    Operation{ clip_split_contents_operation () },
     Operation{ scale_add_operation () },
     Operation{ note_add_operation () },
     Operation{ note_transpose_operation () },

@@ -64,6 +64,49 @@ resize_objects (
   units::precise_tick_t                                     ticks);
 
 /**
+ * Returns whether @p object can be split at timeline tick @p cut_pos.
+ *
+ * Clips and MIDI notes inside a clip can be split when @p cut_pos falls
+ * strictly inside their timeline span and leaves each half at least 1
+ * content tick long. Chord objects inside a chord clip can be split
+ * strictly inside their effective span (from their position until the
+ * next chord or the clip's end).
+ */
+[[nodiscard]] bool
+can_split_at (
+  const structure::arrangement::ArrangerObject &object,
+  dsp::TimelineTick                             cut_pos);
+
+/**
+ * Splits @p objects at timeline tick @p cut_pos under the contract of
+ * arranger_split_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+split_objects (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects,
+  dsp::TimelineTick                                         cut_pos);
+
+/**
+ * Splits every clip on the timeline spanning @p cut_pos under the
+ * contract of arranger_split_timeline_operation() and returns the
+ * report of the call.
+ */
+[[nodiscard]] OperationReport
+split_timeline (OperationContext &ctx, dsp::TimelineTick cut_pos);
+
+/**
+ * Splits every splittable child inside @p clip spanning content tick
+ * @p cut_pos under the contract of clip_split_contents_operation() and
+ * returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+split_clip_contents (
+  OperationContext              &ctx,
+  SplittableClipParam::ValueType clip,
+  dsp::ContentTick               cut_pos);
+
+/**
  * Returns why @p object cannot change its length by @p ticks at @p
  * edge, or no value when it can: its kind has no length
  * (InvalidParameter), or it would be shorter than 1 tick, start
@@ -271,6 +314,76 @@ arranger_resize_operation ()
       EnumParam<ResizeEdge> edge, TickDeltaParam ticks) -> OperationReport {
       return detail::resize_objects (
         ctx, objects.value (), edge.value (), ticks.value ());
+    });
+  return operation;
+}
+
+/**
+ * Splits arranger objects at a timeline position. Edit; takes the
+ * objects (at least one, each named once) and a timeline position in
+ * ticks (a quarter note is 960 ticks). Clips and MIDI notes are
+ * shortened to end at the cut position and paired with a clone starting
+ * at the cut position; on audio clips each outer fade stays on its half
+ * clamped to that half's length and the two cut edges get zero fade.
+ * Chord objects get a clone at the cut position without modifying the
+ * original. One call is one undo step, "Split N Object(s)". Returns
+ * result.splits as an array of { left, right } UUID pairs in input
+ * order.
+ *
+ * Refuses the whole call, and changes nothing, when the list names an
+ * object twice, names both a clip and one of its children, or names an
+ * object of a kind that cannot be split (InvalidParameter), an object
+ * that no track, no tempo object manager and no clip holds
+ * (InvalidState), or when an object does not strictly span ticks or a
+ * bounded half would be shorter than 1 tick (OutOfRange).
+ */
+inline const auto &
+arranger_split_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "arranger", "split"
+  },
+    "Split arranger objects at a timeline position",
+    std::array<ParamSpec, 2>{
+      { { "objects",
+          "UUIDs of the clips, MIDI notes or chord objects to split "
+          "(1 to 100000)" },
+        { "ticks",
+          "Timeline position to split at, in ticks; 960 ticks per quarter "
+          "note" } } },
+    [] (
+      OperationContext &ctx, ArrangerObjectsParam objects,
+      TimelineTicksParam ticks) -> OperationReport {
+      return detail::split_objects (ctx, objects.value (), ticks.value ());
+    });
+  return operation;
+}
+
+/**
+ * Splits every clip on the timeline that spans a timeline position.
+ * Edit; takes the timeline position in ticks (a quarter note is 960
+ * ticks). Splits MIDI, audio, chord and automation clips across all
+ * tracks without splitting notes or chords inside clips; skips any clip
+ * where a half would be shorter than 1 tick. One call is one undo step,
+ * "Split N Object(s)". Returns result.splits as an array of
+ * { left, right } UUID pairs. When no clip can be split at ticks,
+ * returns applied with an empty result.splits array and pushes no
+ * command.
+ */
+inline const auto &
+arranger_split_timeline_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, { "arranger", "split_timeline" },
+    "Split every clip on the timeline at a position",
+    std::array<ParamSpec, 1>{
+      { { "ticks",
+          "Timeline position to split at, in ticks; 960 ticks per quarter "
+          "note" } } },
+    [] (OperationContext &ctx, TimelineTicksParam ticks) -> OperationReport {
+      return detail::split_timeline (ctx, ticks.value ());
     });
   return operation;
 }

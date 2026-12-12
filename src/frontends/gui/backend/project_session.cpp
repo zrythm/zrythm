@@ -103,10 +103,6 @@ ProjectSession::ProjectSession (
           [this] () -> QString {
             return project ()->project_id ().toString (QUuid::WithoutBraces);
           },
-          [this] (
-            actions::ArrangerObjectSelectionOperator::ArrangerObjectVisitor visitor) {
-            project ()->tracklist ()->for_each_arranger_object (visitor);
-          },
           this)),
       track_creator_ (
         utils::make_qobject_unique<actions::TrackCreator> (

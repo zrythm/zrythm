@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -18,9 +19,11 @@
 
 #include "commands/add_track_command.h"
 #include "dsp/audio_pool.h"
+#include "dsp/content_time_warp.h"
 #include "dsp/cv_port.h"
 #include "dsp/midi_port.h"
 #include "dsp/parameter.h"
+#include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/tick_types.h"
 #include "dsp/timebase.h"
 #include "dsp/transport.h"
@@ -509,6 +512,7 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "clip",       "add_audio"                 },
     { "clip",       "add_chord"                 },
     { "clip",       "add_automation"            },
+    { "clip",       "split_contents"            },
     { "clip",       "get"                       },
     { "scale",      "add"                       },
     { "scale",      "list"                      },
@@ -518,6 +522,8 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "chord",      "set_descriptor"            },
     { "midi",       "add_control_event"         },
     { "arranger",   "remove"                    },
+    { "arranger",   "split"                     },
+    { "arranger",   "split_timeline"            },
     { "transport",  "play"                      },
     { "transport",  "pause"                     },
     { "transport",  "set_playhead_position"     },
@@ -8402,6 +8408,597 @@ TEST_F (OperationsTest, ArrangerResizeValidatesClipLengthThroughContentWarp)
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
   EXPECT_DOUBLE_EQ (clip->position ()->ticks (), 0.0);
   EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 800.0);
+}
+
+// ============================================================================
+// arranger.split, arranger.split_timeline, clip.split_contents
+// ============================================================================
+
+namespace
+{
+
+/** Splits @p objects at timeline tick @p ticks through arranger.split. */
+OperationReport
+split_objects (
+  OperationDispatcher                                  &dispatcher,
+  std::vector<structure::arrangement::ArrangerObject *> objects,
+  double                                                ticks)
+{
+  return dispatcher.invoke (
+    arranger_split_operation (), std::move (objects), at (ticks));
+}
+
+/** Splits every clip on the timeline at @p ticks through
+ * arranger.split_timeline. */
+OperationReport
+split_timeline (OperationDispatcher &dispatcher, double ticks)
+{
+  return dispatcher.invoke (arranger_split_timeline_operation (), at (ticks));
+}
+
+/** Splits the contents of @p clip at content tick @p ticks through
+ * clip.split_contents. */
+OperationReport
+split_clip_contents (
+  OperationDispatcher           &dispatcher,
+  SplittableClipParam::ValueType clip,
+  double                         ticks)
+{
+  return dispatcher.invoke (
+    clip_split_contents_operation (), clip, inside (ticks));
+}
+
+/** Adds a C major chord object to @p clip at content tick @p ticks. */
+structure::arrangement::ChordObject *
+add_chord (
+  OperationDispatcher               &dispatcher,
+  structure::arrangement::ChordClip &clip,
+  double                             ticks)
+{
+  const auto added =
+    dispatcher
+      .invoke (
+        chord_add_operation (), &clip, inside (ticks), dsp::MusicalNote::C,
+        dsp::ChordType::Major, dsp::ChordAccent::None, std::nullopt, 0)
+      .applied ();
+  if (!added)
+    {
+      ADD_FAILURE () << "The chord object was not added";
+      return nullptr;
+    }
+  return clip.ChordObjects::get_children_view ().back ();
+}
+
+/** Returns the child in @p children whose position is at @p ticks, or null. */
+template <typename ChildT, typename Range>
+ChildT *
+child_at_ticks (const Range &children, double ticks)
+{
+  for (auto * child : children)
+    {
+      if (std::abs (child->position ()->ticks () - ticks) < 1e-6)
+        {
+          return child;
+        }
+    }
+  return nullptr;
+}
+
+} // namespace
+
+TEST_F (OperationsTest, ArrangerSplitSplitsLoopedAndTrackBoundsMidiClips)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              looped = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 2000.0, 4000.0);
+  ASSERT_NE (looped, nullptr);
+  looped->setTrackBounds (false);
+  looped->set_loop_range (
+    dsp::ContentTick{ units::ticks (500.0) },
+    dsp::ContentTick{ units::ticks (1000.0) },
+    dsp::ContentTick{ units::ticks (3000.0) });
+  auto * looped_lane = first_lane (*track_collection_->tracks ().back ().get ());
+  const int count = undo_stack_->count ();
+
+  // Split [2000, 6000) at 4500: clip_start + offset = 500 + 2500 = 3000,
+  // wraps across loop [1000, 3000) to 1000.
+  auto report = split_objects (dispatcher, { looped }, 4500.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  ASSERT_TRUE (report.result.contains ("splits"));
+  ASSERT_EQ (report.result["splits"].size (), 1u);
+  EXPECT_EQ (report.result["splits"][0]["left"], id_of (*looped));
+
+  EXPECT_DOUBLE_EQ (looped->position ()->ticks (), 2000.0);
+  EXPECT_DOUBLE_EQ (looped->length ()->ticks (), 2500.0);
+  EXPECT_DOUBLE_EQ (looped->clipStartPosition ()->ticks (), 500.0);
+  EXPECT_DOUBLE_EQ (looped->loopStartPosition ()->ticks (), 1000.0);
+  EXPECT_DOUBLE_EQ (looped->loopEndPosition ()->ticks (), 3000.0);
+
+  const auto clips_after = looped_lane->MidiClips::get_children_view ();
+  ASSERT_EQ (clips_after.size (), 2u);
+  auto * right =
+    child_at_ticks<structure::arrangement::MidiClip> (clips_after, 4500.0);
+  ASSERT_NE (right, nullptr);
+  EXPECT_EQ (report.result["splits"][0]["right"], id_of (*right));
+  EXPECT_DOUBLE_EQ (right->length ()->ticks (), 1500.0);
+  EXPECT_DOUBLE_EQ (right->clipStartPosition ()->ticks (), 1000.0);
+  EXPECT_DOUBLE_EQ (right->loopStartPosition ()->ticks (), 1000.0);
+  EXPECT_DOUBLE_EQ (right->loopEndPosition ()->ticks (), 3000.0);
+  EXPECT_FALSE (right->trackBounds ());
+  EXPECT_EQ (report.affected_objects.size (), 2u);
+
+  // Undo restores the original clip and removes the right half; redo reapplies.
+  undo_stack_->undo ();
+  EXPECT_EQ (looped_lane->MidiClips::get_children_view ().size (), 1u);
+  EXPECT_DOUBLE_EQ (looped->length ()->ticks (), 4000.0);
+  EXPECT_DOUBLE_EQ (looped->clipStartPosition ()->ticks (), 500.0);
+  EXPECT_DOUBLE_EQ (looped->loopStartPosition ()->ticks (), 1000.0);
+  EXPECT_DOUBLE_EQ (looped->loopEndPosition ()->ticks (), 3000.0);
+  EXPECT_FALSE (looped->trackBounds ());
+
+  undo_stack_->redo ();
+  const auto clips_redone = looped_lane->MidiClips::get_children_view ();
+  ASSERT_EQ (clips_redone.size (), 2u);
+  EXPECT_DOUBLE_EQ (looped->length ()->ticks (), 2500.0);
+  auto * right_redone =
+    child_at_ticks<structure::arrangement::MidiClip> (clips_redone, 4500.0);
+  ASSERT_NE (right_redone, nullptr);
+  EXPECT_DOUBLE_EQ (right_redone->length ()->ticks (), 1500.0);
+  EXPECT_DOUBLE_EQ (right_redone->clipStartPosition ()->ticks (), 1000.0);
+
+  // Clip with default bounds-tracking enabled.
+  auto * tracked = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 0.0, 2000.0);
+  ASSERT_NE (tracked, nullptr);
+  ASSERT_TRUE (tracked->trackBounds ());
+  auto * tracked_lane =
+    first_lane (*track_collection_->tracks ().back ().get ());
+
+  report = split_objects (dispatcher, { tracked }, 800.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_DOUBLE_EQ (tracked->length ()->ticks (), 800.0);
+  EXPECT_DOUBLE_EQ (tracked->clipStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (tracked->loopStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (tracked->loopEndPosition ()->ticks (), 800.0);
+  EXPECT_TRUE (tracked->trackBounds ());
+
+  const auto tracked_clips = tracked_lane->MidiClips::get_children_view ();
+  ASSERT_EQ (tracked_clips.size (), 2u);
+  auto * tracked_right =
+    child_at_ticks<structure::arrangement::MidiClip> (tracked_clips, 800.0);
+  ASSERT_NE (tracked_right, nullptr);
+  EXPECT_DOUBLE_EQ (tracked_right->length ()->ticks (), 1200.0);
+  EXPECT_DOUBLE_EQ (tracked_right->clipStartPosition ()->ticks (), 800.0);
+  EXPECT_DOUBLE_EQ (tracked_right->loopStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (tracked_right->loopEndPosition ()->ticks (), 2000.0);
+  EXPECT_FALSE (tracked_right->trackBounds ());
+}
+
+TEST_F (OperationsTest, ArrangerSplitSplitsAudioClipAndAdjustsFades)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto * clip = add_audio_clip (dispatcher, *track_factory_, *track_collection_);
+  ASSERT_NE (clip, nullptr);
+  auto * lane = first_lane (*track_collection_->tracks ().back ().get ());
+  // Clip spans [3000, 5000); both fades exceed the 1000-tick halves.
+  clip->position ()->setTicks (3000.0);
+  clip->length ()->setTicks (2000.0);
+  clip->fadeRange ()->fadeInLength ()->setTicks (1500.0);
+  clip->fadeRange ()->fadeOutLength ()->setTicks (1800.0);
+  const int count = undo_stack_->count ();
+
+  auto report = split_objects (dispatcher, { clip }, 4000.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+
+  // Left half clamps fade-in to its length and zeroes fade-out at the cut.
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 1000.0);
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeInLength ()->ticks (), 1000.0);
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeOutLength ()->ticks (), 0.0);
+
+  // Right half zeroes fade-in at the cut and clamps fade-out to its length.
+  const auto clips = lane->AudioClips::get_children_view ();
+  ASSERT_EQ (clips.size (), 2u);
+  auto * right =
+    child_at_ticks<structure::arrangement::AudioClip> (clips, 4000.0);
+  ASSERT_NE (right, nullptr);
+  EXPECT_NEAR (right->length ()->ticks (), 1000.0, 1e-6);
+  EXPECT_DOUBLE_EQ (right->fadeRange ()->fadeInLength ()->ticks (), 0.0);
+  EXPECT_NEAR (right->fadeRange ()->fadeOutLength ()->ticks (), 1000.0, 1e-6);
+
+  // Undo restores the original clip and its fade lengths; redo reapplies them.
+  undo_stack_->undo ();
+  EXPECT_EQ (lane->AudioClips::get_children_view ().size (), 1u);
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 2000.0);
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeInLength ()->ticks (), 1500.0);
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeOutLength ()->ticks (), 1800.0);
+
+  undo_stack_->redo ();
+  EXPECT_EQ (lane->AudioClips::get_children_view ().size (), 2u);
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 1000.0);
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeInLength ()->ticks (), 1000.0);
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeOutLength ()->ticks (), 0.0);
+
+  // Outer fades shorter than each half stay unchanged on their outer edges.
+  auto * short_fades =
+    add_audio_clip (dispatcher, *track_factory_, *track_collection_);
+  ASSERT_NE (short_fades, nullptr);
+  auto * short_lane = first_lane (*track_collection_->tracks ().back ().get ());
+  short_fades->position ()->setTicks (0.0);
+  short_fades->length ()->setTicks (4000.0);
+  short_fades->fadeRange ()->fadeInLength ()->setTicks (200.0);
+  short_fades->fadeRange ()->fadeOutLength ()->setTicks (400.0);
+
+  report = split_objects (dispatcher, { short_fades }, 2000.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_DOUBLE_EQ (short_fades->fadeRange ()->fadeInLength ()->ticks (), 200.0);
+  EXPECT_DOUBLE_EQ (short_fades->fadeRange ()->fadeOutLength ()->ticks (), 0.0);
+  auto * short_right = child_at_ticks<structure::arrangement::AudioClip> (
+    short_lane->AudioClips::get_children_view (), 2000.0);
+  ASSERT_NE (short_right, nullptr);
+  EXPECT_DOUBLE_EQ (short_right->fadeRange ()->fadeInLength ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (
+    short_right->fadeRange ()->fadeOutLength ()->ticks (), 400.0);
+}
+
+TEST_F (OperationsTest, ArrangerSplitSplitsMidiNoteAndChordObject)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  // MIDI clip at 2000 with nonzero clip start: notes map in unwound content
+  // coordinates regardless of clip start.
+  auto * midi_clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 2000.0, 4000.0);
+  ASSERT_NE (midi_clip, nullptr);
+  midi_clip->set_loop_range (
+    dsp::ContentTick{ units::ticks (500.0) },
+    dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (4000.0) });
+  auto * note = add_note (dispatcher, *midi_clip, 1000.0, 1000.0);
+  ASSERT_NE (note, nullptr);
+  note->setPitch (64);
+  note->setVelocity (100);
+
+  // Note content [1000, 2000) maps to timeline [3000, 4000); split at 3250.
+  auto report = split_objects (dispatcher, { note }, 3250.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_DOUBLE_EQ (note->position ()->ticks (), 1000.0);
+  EXPECT_DOUBLE_EQ (note->length ()->ticks (), 250.0);
+  const auto notes = midi_clip->MidiNotes::get_children_view ();
+  ASSERT_EQ (notes.size (), 2u);
+  auto * right_note =
+    child_at_ticks<structure::arrangement::MidiNote> (notes, 1250.0);
+  ASSERT_NE (right_note, nullptr);
+  EXPECT_DOUBLE_EQ (right_note->length ()->ticks (), 750.0);
+  EXPECT_EQ (right_note->pitch (), 64);
+  EXPECT_EQ (right_note->velocity (), 100);
+
+  // Chord clip at 2000 with nonzero clip start.
+  auto * chord_clip =
+    add_chord_clip (dispatcher, singleton_tracks_->chordTrack ());
+  ASSERT_NE (chord_clip, nullptr);
+  chord_clip->position ()->setTicks (2000.0);
+  chord_clip->length ()->setTicks (4000.0);
+  chord_clip->set_loop_range (
+    dsp::ContentTick{ units::ticks (500.0) },
+    dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (4000.0) });
+  auto * chord = add_chord (dispatcher, *chord_clip, 1000.0);
+  ASSERT_NE (chord, nullptr);
+
+  report = split_objects (dispatcher, { chord }, 3250.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto chords = chord_clip->ChordObjects::get_children_view ();
+  ASSERT_EQ (chords.size (), 2u);
+  EXPECT_DOUBLE_EQ (chord->position ()->ticks (), 1000.0);
+  auto * right_chord =
+    child_at_ticks<structure::arrangement::ChordObject> (chords, 1250.0);
+  ASSERT_NE (right_chord, nullptr);
+  EXPECT_NE (right_chord->chordDescriptor (), chord->chordDescriptor ());
+  EXPECT_EQ (
+    right_chord->chordDescriptor ()->hasBass (),
+    chord->chordDescriptor ()->hasBass ());
+  ASSERT_EQ (report.affected_objects.size (), 1u);
+  EXPECT_EQ (report.affected_objects[0].uuid, id_of (*right_chord));
+}
+
+TEST_F (OperationsTest, ArrangerSplitSplitsWarpedLoopedClip)
+{
+  // Tempo change mid-clip: 120 BPM until tick 1920 (1s), then 240 BPM.
+  tempo_map_wrapper_.setBaseBpm (120.0);
+  tempo_map_wrapper_.addTempoEvent (
+    1920.0, 240.0, dsp::TempoEventWrapper::CurveType::Constant);
+
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 0.0, 3840.0);
+  ASSERT_NE (clip, nullptr);
+  auto * track = track_collection_->tracks ().back ().get ();
+  auto * lane = first_lane (*track);
+  clip->set_source_bpm (units::bpm (120.0));
+  track->timebaseProvider ()->setOverride (dsp::Timebase::Absolute);
+  ASSERT_FALSE (clip->timebaseProvider ()->hasOverride ());
+  ASSERT_EQ (
+    clip->timebaseProvider ()->effectiveTimebase (), dsp::Timebase::Absolute);
+  clip->set_loop_range (
+    dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (1920.0) });
+
+  // Clip spans timeline [0, 5760). Cut at 4800 -> unwound content 3360,
+  // wrapped by loop size 1920 -> 1440; remaining content length = 480.
+  const auto report = split_objects (dispatcher, { clip }, 4800.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 3360.0);
+
+  const auto clips = lane->MidiClips::get_children_view ();
+  ASSERT_EQ (clips.size (), 2u);
+  auto * right =
+    child_at_ticks<structure::arrangement::MidiClip> (clips, 4800.0);
+  ASSERT_NE (right, nullptr);
+  EXPECT_DOUBLE_EQ (right->clipStartPosition ()->ticks (), 1440.0);
+  EXPECT_DOUBLE_EQ (right->loopStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (right->loopEndPosition ()->ticks (), 1920.0);
+  EXPECT_DOUBLE_EQ (right->length ()->ticks (), 480.0);
+  EXPECT_DOUBLE_EQ (
+    structure::arrangement::timeline_end_ticks (*right).asDouble (), 5760.0);
+  EXPECT_FALSE (right->timebaseProvider ()->hasOverride ());
+  EXPECT_EQ (
+    right->timebaseProvider ()->effectiveTimebase (), dsp::Timebase::Absolute);
+
+  // AudioClip on a default AudioTrack inherits Timebase::Absolute without a
+  // clip override. A 2-second source at 120 BPM (3840 content ticks) placed
+  // in the 240 BPM region spans timeline [1920, 9600).
+  auto * audio_lane =
+    first_lane (*add_audio_track (*track_factory_, *track_collection_));
+  auto audio_clip_ref = utils::create_object<structure::arrangement::AudioClip> (
+    registry_, tempo_map_wrapper_, registry_);
+  audio_lane->AudioClips::add_object (audio_clip_ref);
+  auto * audio_clip =
+    audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
+  audio_clip->position ()->setTicks (1920.0);
+  test_helpers::attach_ramp_source (
+    registry_, tempo_map_wrapper_, *audio_clip, 88200);
+  ASSERT_FALSE (audio_clip->timebaseProvider ()->hasOverride ());
+  ASSERT_EQ (
+    audio_clip->timebaseProvider ()->effectiveTimebase (),
+    dsp::Timebase::Absolute);
+
+  const auto audio_report = split_objects (dispatcher, { audio_clip }, 5760.0);
+  ASSERT_TRUE (audio_report.applied ()) << audio_report.message;
+  EXPECT_NEAR (audio_clip->length ()->ticks (), 1920.0, 1e-6);
+  const auto audio_clips = audio_lane->AudioClips::get_children_view ();
+  ASSERT_EQ (audio_clips.size (), 2u);
+  auto * right_audio =
+    child_at_ticks<structure::arrangement::AudioClip> (audio_clips, 5760.0);
+  ASSERT_NE (right_audio, nullptr);
+  EXPECT_NEAR (right_audio->length ()->ticks (), 1920.0, 1e-6);
+  EXPECT_NEAR (
+    structure::arrangement::timeline_end_ticks (*right_audio).asDouble (),
+    9600.0, 1e-6);
+  EXPECT_FALSE (right_audio->timebaseProvider ()->hasOverride ());
+  EXPECT_EQ (
+    right_audio->timebaseProvider ()->effectiveTimebase (),
+    dsp::Timebase::Absolute);
+}
+
+TEST_F (OperationsTest, ArrangerSplitRefusesInvalidObjectsAndPositions)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 2000.0, 4000.0);
+  ASSERT_NE (clip, nullptr);
+  auto * note = add_note (dispatcher, *clip, 1000.0, 2000.0);
+  ASSERT_NE (note, nullptr);
+  auto * marker =
+    add_marker_of_type (structure::arrangement::Marker::MarkerType::Custom);
+  ASSERT_NE (marker, nullptr);
+  auto orphan_note_ref =
+    arranger_parts_->arranger_object_factory ()
+      .get_builder<structure::arrangement::MidiNote> ()
+      .with_start_ticks (units::ticks (0.0))
+      .with_end_ticks (units::ticks (4000.0))
+      .build_in_registry ();
+  auto * orphan_note =
+    orphan_note_ref.get_object_as<structure::arrangement::MidiNote> ();
+  const int count = undo_stack_->count ();
+
+  // Named twice.
+  auto report = split_objects (dispatcher, { clip, clip }, 4000.0);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  // Both a clip and one of its children in the same call.
+  report = split_objects (dispatcher, { clip, note }, 4000.0);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  // Unowned object.
+  report = split_objects (dispatcher, { orphan_note }, 2000.0);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+
+  // Unsplittable kind.
+  report = split_objects (dispatcher, { marker }, 1000.0);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  // At boundaries, outside span, and leaving a half shorter than 1 tick.
+  for (const double pos : { 1000.0, 2000.0, 2000.5, 5999.5, 6000.0, 7000.0 })
+    {
+      report = split_objects (dispatcher, { clip }, pos);
+      EXPECT_TRUE (report.refused ()) << "pos=" << pos;
+      EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+    }
+
+  // JSON validation: empty objects array and negative ticks.
+  report = dispatch (
+    {
+      "arranger", "split"
+  },
+    nlohmann::json{ { "objects", nlohmann::json::array () }, { "ticks", 4000 } });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  report = dispatch (
+    {
+      "arranger", "split"
+  },
+    nlohmann::json{
+      { "objects", nlohmann::json::array ({ id_of (*clip) }) },
+      { "ticks", -10 } });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 4000.0);
+  EXPECT_DOUBLE_EQ (note->length ()->ticks (), 2000.0);
+  EXPECT_EQ (clip->MidiNotes::get_children_view ().size (), 1u);
+  EXPECT_EQ (undo_stack_->count (), count);
+}
+
+TEST_F (OperationsTest, ArrangerSplitTimelineSplitsClipsAcrossAllTracks)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              midi_clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 2000.0, 4000.0);
+  ASSERT_NE (midi_clip, nullptr);
+  auto * midi_lane = first_lane (*track_collection_->tracks ().back ().get ());
+  auto * note = add_note (dispatcher, *midi_clip, 0.0, 4000.0);
+  ASSERT_NE (note, nullptr);
+
+  auto * audio_clip =
+    add_audio_clip (dispatcher, *track_factory_, *track_collection_);
+  ASSERT_NE (audio_clip, nullptr);
+  auto * audio_track = track_collection_->tracks ().back ().get ();
+  auto * audio_lane = first_lane (*audio_track);
+  audio_clip->position ()->setTicks (3000.0);
+  audio_clip->length ()->setTicks (2000.0);
+
+  auto * automation_track =
+    audio_track->automationTracklist ()->automation_track_at (0);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        clip_add_automation_operation (), audio_track, automation_track,
+        at (1000.0), units::ticks (5000.0), std::nullopt)
+      .applied ());
+
+  auto * chord_clip =
+    add_chord_clip (dispatcher, singleton_tracks_->chordTrack ());
+  ASSERT_NE (chord_clip, nullptr);
+  chord_clip->position ()->setTicks (0.0);
+  chord_clip->length ()->setTicks (6000.0);
+
+  const int count = undo_stack_->count ();
+
+  // No clip spans 9000: applied with empty splits and no undo entry.
+  auto report = split_timeline (dispatcher, 9000.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_TRUE (report.result["splits"].empty ());
+  EXPECT_EQ (undo_stack_->count (), count);
+
+  // Split timeline at 4500: splits all four clips in one undo step without
+  // splitting the note inside the MIDI clip.
+  report = split_timeline (dispatcher, 4500.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (report.result["splits"].size (), 4u);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (midi_lane->MidiClips::get_children_view ().size (), 2u);
+  EXPECT_EQ (audio_lane->AudioClips::get_children_view ().size (), 2u);
+  EXPECT_EQ (
+    automation_track->AutomationClips::get_children_view ().size (), 2u);
+  EXPECT_EQ (
+    singleton_tracks_->chordTrack ()->ChordClips::get_children_view ().size (),
+    2u);
+  EXPECT_EQ (midi_clip->MidiNotes::get_children_view ().size (), 1u);
+  EXPECT_DOUBLE_EQ (note->length ()->ticks (), 4000.0);
+
+  undo_stack_->undo ();
+  EXPECT_EQ (midi_lane->MidiClips::get_children_view ().size (), 1u);
+  EXPECT_EQ (audio_lane->AudioClips::get_children_view ().size (), 1u);
+  EXPECT_EQ (
+    automation_track->AutomationClips::get_children_view ().size (), 1u);
+  EXPECT_EQ (
+    singleton_tracks_->chordTrack ()->ChordClips::get_children_view ().size (),
+    1u);
+}
+
+TEST_F (OperationsTest, ClipSplitContentsSplitsMidiNotesAndChordObjects)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              midi_clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 2000.0, 4000.0);
+  ASSERT_NE (midi_clip, nullptr);
+  auto * note_a = add_note (dispatcher, *midi_clip, 500.0, 1000.0);
+  auto * note_b = add_note (dispatcher, *midi_clip, 1500.0, 1000.0);
+  ASSERT_NE (note_a, nullptr);
+  ASSERT_NE (note_b, nullptr);
+  const int midi_count = undo_stack_->count ();
+
+  // Content tick 1000 splits note A and leaves note B and the clip untouched.
+  auto report = split_clip_contents (dispatcher, midi_clip, 1000.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (report.result["splits"].size (), 1u);
+  EXPECT_EQ (undo_stack_->count (), midi_count + 1);
+  EXPECT_DOUBLE_EQ (midi_clip->length ()->ticks (), 4000.0);
+  EXPECT_DOUBLE_EQ (note_a->length ()->ticks (), 500.0);
+  EXPECT_DOUBLE_EQ (note_b->length ()->ticks (), 1000.0);
+  const auto notes = midi_clip->MidiNotes::get_children_view ();
+  ASSERT_EQ (notes.size (), 3u);
+  auto * right_note =
+    child_at_ticks<structure::arrangement::MidiNote> (notes, 1000.0);
+  ASSERT_NE (right_note, nullptr);
+  EXPECT_DOUBLE_EQ (right_note->length ()->ticks (), 500.0);
+
+  // Chord clip with chord A at 500 and chord B at 2500 inside length 4000.
+  auto * chord_clip =
+    add_chord_clip (dispatcher, singleton_tracks_->chordTrack ());
+  ASSERT_NE (chord_clip, nullptr);
+  chord_clip->position ()->setTicks (2000.0);
+  chord_clip->length ()->setTicks (4000.0);
+  ASSERT_NE (add_chord (dispatcher, *chord_clip, 500.0), nullptr);
+  ASSERT_NE (add_chord (dispatcher, *chord_clip, 2500.0), nullptr);
+  const int chord_count = undo_stack_->count ();
+
+  // Boundaries push nothing and return empty splits.
+  for (const double pos : { 0.0, 100.0, 500.0, 2500.0, 4000.0 })
+    {
+      report = split_clip_contents (dispatcher, chord_clip, pos);
+      ASSERT_TRUE (report.applied ()) << "pos=" << pos << ": " << report.message;
+      EXPECT_TRUE (report.result["splits"].empty ()) << "pos=" << pos;
+    }
+  EXPECT_EQ (undo_stack_->count (), chord_count);
+
+  // Inside chord A's span [500, 2500) and chord B's span [2500, 4000).
+  report = split_clip_contents (dispatcher, chord_clip, 1000.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (report.result["splits"].size (), 1u);
+  report = split_clip_contents (dispatcher, chord_clip, 3000.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (report.result["splits"].size (), 1u);
+  const auto chords = chord_clip->ChordObjects::get_children_view ();
+  ASSERT_EQ (chords.size (), 4u);
+  EXPECT_NE (
+    child_at_ticks<structure::arrangement::ChordObject> (chords, 1000.0),
+    nullptr);
+  EXPECT_NE (
+    child_at_ticks<structure::arrangement::ChordObject> (chords, 3000.0),
+    nullptr);
+
+  // Over JSON, an audio clip is rejected by the clip parameter schema.
+  auto * audio_clip =
+    add_audio_clip (dispatcher, *track_factory_, *track_collection_);
+  ASSERT_NE (audio_clip, nullptr);
+  report = dispatch (
+    {
+      "clip", "split_contents"
+  },
+    nlohmann::json{ { "clip", id_of (*audio_clip) }, { "ticks", 500 } });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
+  EXPECT_NE (
+    report.message.find ("no midi clip or chord clip with UUID"),
+    std::string::npos);
 }
 
 } // namespace zrythm::operations

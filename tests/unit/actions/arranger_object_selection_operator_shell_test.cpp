@@ -1,17 +1,20 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <limits>
 #include <ranges>
 #include <utility>
 #include <vector>
 
 #include "actions/arranger_object_selection_operator.h"
+#include "dsp/chord_descriptor.h"
 #include "dsp/tick_types.h"
 #include "services/clipboard.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_list_model.h"
 #include "structure/arrangement/arranger_object_owner.h"
 #include "structure/project/project.h"
+#include "structure/tracks/chord_track.h"
 #include "undo/undo_stack.h"
 #include "utils/composite_object_registry.h"
 #include "utils/registry_utils.h"
@@ -39,6 +42,8 @@ using structure::arrangement::ArrangerObjectUuidReference;
 using structure::arrangement::AudioClip;
 using structure::arrangement::AutomationClip;
 using structure::arrangement::AutomationPoint;
+using structure::arrangement::ChordClip;
+using structure::arrangement::ChordObject;
 using structure::arrangement::Marker;
 using structure::arrangement::MidiClip;
 using structure::arrangement::MidiNote;
@@ -89,8 +94,7 @@ protected:
       clipboard_,
       [this] () {
         return project_->project_id ().toString (QUuid::WithoutBraces);
-      },
-      [] (ArrangerObjectSelectionOperator::ArrangerObjectVisitor) { });
+      });
   }
 
   void TearDown () override
@@ -677,6 +681,159 @@ TEST_F (
     nullptr, commands::ResizeType::Bounds, commands::ResizeDirection::FromEnd,
     0.0));
   EXPECT_EQ (undo_stack_->count (), 0);
+}
+
+// cutObjectsAt filters the selection to objects that span the cut
+// position and splits them through arranger.split.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  CutObjectsAtSplitsSpanningSelectionAndSkipsNonSpanning)
+{
+  auto [clip, note] = add_track_with_clip_and_note ();
+  clip->position ()->setTicks (0.0);
+  clip->length ()->setTicks (4000.0);
+  auto * marker = add_custom_marker ();
+  marker->position ()->setTicks (2000.0);
+  auto * lane =
+    project_->tracklist ()
+      ->collection ()
+      ->tracks ()
+      .back ()
+      .get ()
+      ->lanes ()
+      ->getFirstLane ();
+  const int  count = undo_stack_->count ();
+  QSignalSpy refused (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
+
+  ObjectSelection mixed{ reference_of (*clip), reference_of (*marker) };
+  mixed.select (*clip);
+  mixed.select (*marker);
+
+  // Boundary, empty selection, negative and NaN ticks return false with no
+  // signal.
+  EXPECT_FALSE (operator_->cutObjectsAt (nullptr, 2000.0));
+  EXPECT_FALSE (operator_->cutObjectsAt (&mixed.selection, 0.0));
+  EXPECT_FALSE (operator_->cutObjectsAt (&mixed.selection, 4000.0));
+  EXPECT_FALSE (operator_->cutObjectsAt (&mixed.selection, -10.0));
+  EXPECT_FALSE (operator_->cutObjectsAt (
+    &mixed.selection, std::numeric_limits<double>::quiet_NaN ()));
+  EXPECT_EQ (undo_stack_->count (), count);
+  EXPECT_EQ (refused.size (), 0);
+
+  // Inside the clip's span: splits the clip and skips the marker.
+  EXPECT_TRUE (operator_->cutObjectsAt (&mixed.selection, 2000.0));
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (
+    lane->ArrangerObjectOwner<MidiClip>::get_children_view ().size (), 2u);
+  EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 2000.0);
+  EXPECT_EQ (refused.size (), 0);
+
+  // An unowned clip spans the position, so the operation refuses it and the
+  // operator emits operationRefused.
+  auto orphan_ref = utils::create_object<MidiClip> (
+    project_->get_registry (), *project_->getTempoMap (),
+    project_->get_registry ());
+  auto * orphan = orphan_ref.get_object_as<MidiClip> ();
+  orphan->position ()->setTicks (0.0);
+  orphan->length ()->setTicks (4000.0);
+  ObjectSelection orphan_selection{ orphan_ref };
+  orphan_selection.select (*orphan);
+  EXPECT_FALSE (operator_->cutObjectsAt (&orphan_selection.selection, 2000.0));
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (refused.size (), 1);
+}
+
+// cutAllObjectsAt splits timeline clips through arranger.split_timeline
+// when clip is null, and splits clip children through clip.split_contents
+// when clip is given.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  CutAllObjectsAtSplitsTimelineClipsAndClipContents)
+{
+  auto [midi_clip, note] = add_track_with_clip_and_note ();
+  midi_clip->position ()->setTicks (1000.0);
+  midi_clip->length ()->setTicks (4000.0);
+  note->position ()->setTicks (500.0);
+  note->length ()->setTicks (1000.0);
+  auto * midi_lane =
+    project_->tracklist ()
+      ->collection ()
+      ->tracks ()
+      .back ()
+      .get ()
+      ->lanes ()
+      ->getFirstLane ();
+  auto * audio_clip = add_audio_clip ();
+  audio_clip->position ()->setTicks (0.0);
+  audio_clip->length ()->setTicks (4000.0);
+  auto * audio_lane =
+    project_->tracklist ()
+      ->collection ()
+      ->tracks ()
+      .back ()
+      .get ()
+      ->lanes ()
+      ->getFirstLane ();
+  auto * chord_track = project_->tracklist ()->singletonTracks ()->chordTrack ();
+  ASSERT_TRUE (
+    dispatcher_
+      ->invoke (
+        operations::clip_add_chord_operation (), chord_track,
+        dsp::TimelineTick{ units::ticks (1000.0) }, units::ticks (4000.0),
+        std::nullopt)
+      .applied ());
+  auto * chord_clip =
+    chord_track->ArrangerObjectOwner<ChordClip>::get_children_view ().front ();
+  ASSERT_TRUE (
+    dispatcher_
+      ->invoke (
+        operations::chord_add_operation (), chord_clip,
+        dsp::ContentTick{ units::ticks (500.0) }, dsp::MusicalNote::C,
+        dsp::ChordType::Major, dsp::ChordAccent::None, std::nullopt, 0)
+      .applied ());
+  const int  count = undo_stack_->count ();
+  QSignalSpy refused (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
+
+  // Audio clips have no splittable children.
+  EXPECT_FALSE (operator_->cutAllObjectsAt (2000.0, audio_clip));
+  // Timeline tick 500 is before midi_clip's start (1000).
+  EXPECT_FALSE (operator_->cutAllObjectsAt (500.0, midi_clip));
+  // NaN ticks return false silently in both clip and timeline contexts.
+  EXPECT_FALSE (operator_->cutAllObjectsAt (
+    std::numeric_limits<double>::quiet_NaN (), midi_clip));
+  EXPECT_FALSE (operator_->cutAllObjectsAt (
+    std::numeric_limits<double>::quiet_NaN (), nullptr));
+  EXPECT_EQ (undo_stack_->count (), count);
+  EXPECT_EQ (refused.size (), 0);
+
+  // Editor context: timeline tick 2000 maps to content tick 1000 inside
+  // midi_clip and chord_clip.
+  EXPECT_TRUE (operator_->cutAllObjectsAt (2000.0, midi_clip));
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (
+    midi_clip->ArrangerObjectOwner<MidiNote>::get_children_view ().size (), 2u);
+  EXPECT_DOUBLE_EQ (note->length ()->ticks (), 500.0);
+
+  EXPECT_TRUE (operator_->cutAllObjectsAt (2000.0, chord_clip));
+  EXPECT_EQ (undo_stack_->count (), count + 2);
+  EXPECT_EQ (
+    chord_clip->ArrangerObjectOwner<ChordObject>::get_children_view ().size (),
+    2u);
+
+  // Timeline context: splits all three spanning clips in one undo step.
+  EXPECT_TRUE (operator_->cutAllObjectsAt (3000.0, nullptr));
+  EXPECT_EQ (undo_stack_->count (), count + 3);
+  EXPECT_EQ (
+    midi_lane->ArrangerObjectOwner<MidiClip>::get_children_view ().size (), 2u);
+  EXPECT_EQ (
+    audio_lane->ArrangerObjectOwner<AudioClip>::get_children_view ().size (),
+    2u);
+  EXPECT_EQ (
+    chord_track->ArrangerObjectOwner<ChordClip>::get_children_view ().size (),
+    2u);
+  EXPECT_EQ (refused.size (), 0);
 }
 
 } // namespace zrythm::actions

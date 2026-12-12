@@ -263,6 +263,14 @@ interface ZrythmClipResizeFadeArgs {
   ticks: number;
 }
 
+/** The arguments of `clip.split_contents`. */
+interface ZrythmClipSplitContentsArgs {
+  /** UUID of the MIDI clip or chord clip */
+  clip: string;
+  /** Position to split at, in ticks from the start of the clip; 960 ticks per quarter note */
+  ticks: number;
+}
+
 /** The arguments of `scale.add`. */
 interface ZrythmScaleAddArgs {
   /** UUID of the chord track */
@@ -425,6 +433,20 @@ interface ZrythmArrangerResizeArgs {
   ticks: number;
 }
 
+/** The arguments of `arranger.split`. */
+interface ZrythmArrangerSplitArgs {
+  /** UUIDs of the clips, MIDI notes or chord objects to split (1 to 100000) */
+  objects: string[];
+  /** Timeline position to split at, in ticks; 960 ticks per quarter note */
+  ticks: number;
+}
+
+/** The arguments of `arranger.split_timeline`. */
+interface ZrythmArrangerSplitTimelineArgs {
+  /** Timeline position to split at, in ticks; 960 ticks per quarter note */
+  ticks: number;
+}
+
 /** The arguments of `transport.set_playhead_position`. */
 interface ZrythmTransportSetPlayheadPositionArgs {
   /** Target position in ticks; 960 ticks per quarter note */
@@ -555,6 +577,10 @@ declare const zrythm: {
     move (args: ZrythmArrangerMoveArgs, expectedRevision: number): ZrythmOperationReport;
     /** Make arranger objects longer or shorter. Kind: edit. */
     resize (args: ZrythmArrangerResizeArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Split arranger objects at a timeline position. Kind: edit. */
+    split (args: ZrythmArrangerSplitArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Split every clip on the timeline at a position. Kind: edit. */
+    split_timeline (args: ZrythmArrangerSplitTimelineArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   automation: {
@@ -584,6 +610,8 @@ declare const zrythm: {
     resize_loop (args: ZrythmClipResizeLoopArgs, expectedRevision: number): ZrythmOperationReport;
     /** Make the fade-in or the fade-out of audio clips longer or shorter. Kind: edit. */
     resize_fade (args: ZrythmClipResizeFadeArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Split every MIDI note or chord object inside a clip at a position. Kind: edit. */
+    split_contents (args: ZrythmClipSplitContentsArgs, expectedRevision: number): ZrythmOperationReport;
     /** Describe a clip and list its objects. Kind: query. */
     get (args: ZrythmClipGetArgs): ZrythmOperationReport;
   };

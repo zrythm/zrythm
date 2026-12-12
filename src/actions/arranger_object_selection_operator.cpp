@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include "utils/format_qt.h"
 
@@ -19,6 +21,8 @@
 #include "commands/resize_arranger_objects_command.h"
 #include "commands/set_audio_clip_transforms_command.h"
 #include "commands/transform_arranger_objects_command.h"
+#include "dsp/content_time_warp.h"
+#include "dsp/tick_types.h"
 #include "dsp/timebase.h"
 #include "dsp/timestretch_engine.h"
 #include "structure/arrangement/arranger_object_all.h"
@@ -42,118 +46,15 @@
 #include "operations/arranger_operations.h"
 #include "operations/operation.h"
 #include "operations/operation_dispatcher.h"
+#include "operations/param_types.h"
 
 namespace zrythm::actions
 {
 
-/**
- * @brief Configures a freshly cloned object as the right half of a cut.
- *
- * The clone is made to start at the content position the original plays at
- * @p cut_pos and end at the original's timeline end, such that playback
- * across the cut is identical to the uncut original.
- */
-template <structure::arrangement::BoundedObject ObjectT>
-static void
-configure_cut_right_half (
-  const ObjectT    &orig,
-  ObjectT          &right,
-  dsp::TimelineTick cut_pos,
-  dsp::TimelineTick orig_timeline_end)
-{
-  if constexpr (structure::arrangement::ClipObject<ObjectT>)
-    {
-      right.position ()->setTicks (cut_pos.asDouble ());
-      // Length: end at the original's timeline end. Must be set after the
-      // position (the warp mapping is relative to it) and before the loop
-      // range (bounds-tracking may reset the loop positions when the length
-      // changes).
-      structure::arrangement::set_end_from_timeline_ticks (
-        right, orig_timeline_end);
-
-      // Clip start: the content position the original plays at the cut,
-      // accounting for the clip start and looping (same convention as
-      // playback).
-      right.set_loop_range (
-        orig.content_position_at_timeline (cut_pos),
-        orig.loopStartPosition ()->asTick (),
-        orig.loopEndPosition ()->asTick ());
-    }
-  else
-    {
-      // Non-clip bounded objects (e.g. MIDI notes) live in their parent
-      // clip's content coordinates and are edited in the clip editor's
-      // unwound content space: start at the unwound content position under
-      // the cut, keeping the original's other properties (from the clone)
-      // and the remaining length.
-      const auto * parent_clip = qobject_cast<
-        const structure::arrangement::Clip *> (orig.parentObject ());
-      if (parent_clip != nullptr)
-        {
-          const auto content_at_cut =
-            parent_clip->contentWarp ()->timelineToContent (cut_pos);
-          const auto orig_content_end =
-            orig.position ()->asTick () + orig.length ()->asTick ();
-          right.position ()->setTicks (content_at_cut.asDouble ());
-          right.length ()->setTicks (
-            (orig_content_end - content_at_cut).asDouble ());
-        }
-    }
-
-  if constexpr (structure::arrangement::FadeableObject<ObjectT>)
-    {
-      // Shift the fade offsets so the fades continue seamlessly across the
-      // cut. Fade offsets are not warped (see ArrangerObjectFadeRange), so
-      // the timeline-domain cut offset applies directly.
-      const auto o_cut = cut_pos - orig.position ()->asTick ();
-      right.fadeRange ()->fadeInLength ()->setTicks (
-        std::max (
-          dsp::TimelineTick{
-            units::ticks (orig.fadeRange ()->fadeInLength ()->ticks ()) }
-            - o_cut,
-          dsp::TimelineTick{})
-          .asDouble ());
-      right.fadeRange ()->fadeOutLength ()->setTicks (
-        std::max (
-          dsp::TimelineTick{
-            units::ticks (orig.fadeRange ()->fadeOutLength ()->ticks ()) }
-            - o_cut,
-          dsp::TimelineTick{})
-          .asDouble ());
-    }
-}
-
-/**
- * @brief Returns the content position of the first chord strictly after
- * @p chord in its parent clip, or std::nullopt if there is none.
- */
-static std::optional<dsp::ContentTick>
-next_chord_content_position (const structure::arrangement::ChordObject &chord)
-{
-  const auto * clip = qobject_cast<const structure::arrangement::ChordClip *> (
-    chord.parentObject ());
-  if (clip == nullptr)
-    return std::nullopt;
-  const auto                      pos = chord.position ()->asTick ();
-  std::optional<dsp::ContentTick> next;
-  for (const auto * other : clip->get_sorted_children_view ())
-    {
-      const auto other_pos = other->position ()->asTick ();
-      if (other_pos > pos)
-        {
-          // The view is sorted by position: the first child after @p chord
-          // is the next one
-          next = other_pos;
-          break;
-        }
-    }
-  return next;
-}
-
-/** The reason of a removal report that did not apply, as text for a
+/** The reason of an operation report that did not apply, as text for a
  * signal. */
 static QString
-removal_reason_of (const operations::OperationReport &report)
+report_reason_of (const operations::OperationReport &report)
 {
   return utils::Utf8String::from_utf8_encoded_string (report.message)
     .to_qstring ();
@@ -168,16 +69,13 @@ ArrangerObjectSelectionOperator::ArrangerObjectSelectionOperator (
   structure::project::ProjectRegistry           &projectRegistry,
   services::Clipboard                           &clipboard,
   ProjectIdProvider                              projectIdProvider,
-  TimelineObjectsEnumerator                      timelineObjectsEnumerator,
   QObject *                                      parent)
     : QObject (parent), undo_stack_ (undoStack),
       operation_dispatcher_ (operation_dispatcher),
       object_owner_provider_ (std::move (objectOwnerProvider)),
       track_for_object_provider_ (std::move (trackForObjectProvider)),
       object_factory_ (objectFactory), project_registry_ (projectRegistry),
-      clipboard_ (clipboard),
-      project_id_provider_ (std::move (projectIdProvider)),
-      timeline_objects_enumerator_ (std::move (timelineObjectsEnumerator))
+      clipboard_ (clipboard), project_id_provider_ (std::move (projectIdProvider))
 {
   QObject::connect (
     &clipboard_, &services::Clipboard::payloadChanged, this,
@@ -912,7 +810,7 @@ ArrangerObjectSelectionOperator::deleteObjects (
   const auto report = remove_objects (std::move (objects));
   if (report.applied ())
     return true;
-  report_removal_problem (report);
+  report_operation_problem ("Removing objects", report);
   return false;
 }
 
@@ -1007,7 +905,7 @@ ArrangerObjectSelectionOperator::deleteObject (
     return true;
   if (report.failed ())
     {
-      report_removal_problem (report);
+      report_operation_problem ("Removing objects", report);
       return false;
     }
   z_warning ("Removing objects was refused: {}", report.message);
@@ -1015,7 +913,7 @@ ArrangerObjectSelectionOperator::deleteObject (
   if (undo_stack_.macroActive () && delete_refusal_emitted_)
     return false;
   delete_refusal_emitted_ = true;
-  Q_EMIT operationRefused (removal_reason_of (report));
+  Q_EMIT operationRefused (report_reason_of (report));
   return false;
 }
 
@@ -1028,12 +926,13 @@ ArrangerObjectSelectionOperator::remove_objects (
 }
 
 void
-ArrangerObjectSelectionOperator::report_removal_problem (
+ArrangerObjectSelectionOperator::report_operation_problem (
+  std::string_view                   what,
   const operations::OperationReport &report)
 {
   if (report.failed ())
-    z_error ("Removing objects failed: {}", report.message);
-  refuse_operation (removal_reason_of (report));
+    z_error ("{} failed: {}", what, report.message);
+  refuse_operation (report_reason_of (report));
 }
 
 bool
@@ -1042,20 +941,36 @@ ArrangerObjectSelectionOperator::cutObjectsAt (
   double                ticks)
 {
   auto selected_objects = extractSelectedObjects (selectionModel);
-  if (selected_objects.empty ())
+  auto objects = live_objects (selected_objects);
+  if (objects.empty ())
     {
       z_debug ("No objects selected to cut");
       return false;
     }
-
-  SelectedObjectsVector targets;
-  for (const auto &obj_ref : selected_objects)
+  if (!(ticks >= 0.0 && ticks <= operations::kMaxTicks))
     {
-      if (is_cuttable_at (obj_ref, ticks))
-        targets.push_back (obj_ref);
+      z_debug ("No cuttable objects at position {}", ticks);
+      return false;
     }
 
-  return cut_objects (targets, ticks);
+  const dsp::TimelineTick cut_pos{ units::ticks (ticks) };
+  auto                    targets =
+    objects | std::views::filter ([cut_pos] (const auto * object) {
+      return operations::detail::can_split_at (*object, cut_pos);
+    })
+    | std::ranges::to<std::vector> ();
+  if (targets.empty ())
+    {
+      z_debug ("No cuttable objects at position {}", ticks);
+      return false;
+    }
+
+  const auto report = operation_dispatcher_.invoke (
+    operations::arranger_split_operation (), std::move (targets), cut_pos);
+  if (report.applied ())
+    return true;
+  report_operation_problem ("Splitting objects", report);
+  return false;
 }
 
 bool
@@ -1063,252 +978,61 @@ ArrangerObjectSelectionOperator::cutAllObjectsAt (
   double                         ticks,
   structure::arrangement::Clip * clip)
 {
-  SelectedObjectsVector targets;
-  const auto            collect_if_cuttable = [&] (const auto &obj_ref) {
-    if (is_cuttable_at (obj_ref, ticks))
-      targets.push_back (obj_ref);
-  };
-
-  if (clip != nullptr)
-    {
-      // Editor context: cut the bounded children of the given clip.
-      for (auto * model : clip->get_child_list_models ())
-        {
-          const int rows = model->rowCount ();
-          for (int i = 0; i < rows; ++i)
-            {
-              auto variant = model->data (
-                model->index (i, 0),
-                structure::arrangement::ArrangerObjectListModel::
-                  ArrangerObjectUuidReferenceRole);
-              if (
-                auto * obj_ref =
-                  variant.value<
-                    structure::arrangement::ArrangerObjectUuidReference *> ())
-                {
-                  collect_if_cuttable (*obj_ref);
-                }
-            }
-        }
-    }
-  else
-    {
-      // Timeline context: cut across all tracks and lanes.
-      if (!timeline_objects_enumerator_)
-        {
-          z_warning ("No timeline objects enumerator set - cannot cut all");
-          return false;
-        }
-      timeline_objects_enumerator_ (collect_if_cuttable);
-    }
-
-  return cut_objects (targets, ticks);
-}
-
-bool
-ArrangerObjectSelectionOperator::is_cuttable_at (
-  const structure::arrangement::ArrangerObjectUuidReference &obj_ref,
-  double                                                     ticks)
-{
-  const dsp::TimelineTick cut_pos{ units::ticks (ticks) };
-  auto                    obj_var = utils::convert_to_variant_qobj<
-    structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-  return std::visit (
-    [&] (const auto &obj) {
-      using ObjectT = utils::base_type<decltype (obj)>;
-      if constexpr (std::is_same_v<ObjectT, structure::arrangement::ChordObject>)
-        {
-          // Chords are unbounded but effectively span from their position
-          // until the next chord or the clip's end, so they are cuttable
-          // strictly inside that span.
-          const auto * clip = qobject_cast<const structure::arrangement::Clip *> (
-            obj->parentObject ());
-          if (clip == nullptr)
-            return false;
-          if (
-            cut_pos <= structure::arrangement::timeline_ticks (*clip)
-            || cut_pos >= structure::arrangement::timeline_end_ticks (*clip))
-            return false;
-          const auto cut_content =
-            clip->contentWarp ()->timelineToContent (cut_pos);
-          if (cut_content <= obj->position ()->asTick ())
-            return false;
-          const auto next = next_chord_content_position (*obj);
-          return !next.has_value () || cut_content < *next;
-        }
-      else if constexpr (!structure::arrangement::BoundedObject<ObjectT>)
-        {
-          return false;
-        }
-      else
-        {
-          if constexpr (!structure::arrangement::ClipObject<ObjectT>)
-            {
-              // Non-clip bounded objects (e.g. notes) live in their parent
-              // clip's content coordinates — a parent clip is needed to map
-              // the cut position.
-              if (
-                qobject_cast<const structure::arrangement::Clip *> (
-                  obj->parentObject ())
-                == nullptr)
-                return false;
-            }
-          return cut_pos > structure::arrangement::timeline_ticks (*obj)
-                 && cut_pos < structure::arrangement::timeline_end_ticks (*obj);
-        }
-    },
-    obj_var);
-}
-
-bool
-ArrangerObjectSelectionOperator::cut_objects (
-  const SelectedObjectsVector &objects,
-  double                       ticks)
-{
-  if (objects.empty ())
+  if (!(ticks >= 0.0 && ticks <= operations::kMaxTicks))
     {
       z_debug ("No cuttable objects at position {}", ticks);
       return false;
     }
 
-  const dsp::TimelineTick cut_pos{ units::ticks (ticks) };
-
-  // Resolve owners up front: objects without an owner are skipped, and if
-  // none can be cut the operation is a no-op (no empty undo step).
-  struct ResolvedTarget
-  {
-    structure::arrangement::ArrangerObjectUuidReference obj_ref;
-    structure::arrangement::ArrangerObjectPtrVariant    obj_var;
-    ArrangerObjectOwnerPtrVariant                       owner_var;
-  };
-  std::vector<ResolvedTarget> targets;
-  targets.reserve (objects.size ());
-  for (const auto &obj_ref : objects)
+  const dsp::TimelineTick     cut_pos{ units::ticks (ticks) };
+  operations::OperationReport report;
+  if (clip != nullptr)
     {
-      auto obj_var = utils::convert_to_variant_qobj<
-        structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-      auto       owner_var = object_owner_provider_ (obj_var);
-      const bool has_owner = std::visit (
-        [] (const auto &owner) { return owner != nullptr; }, owner_var);
-      if (!has_owner)
+      const auto target_clip =
+        [clip] () -> std::optional<operations::SplittableClipParam::ValueType> {
+        if (
+          auto * midi_clip =
+            qobject_cast<structure::arrangement::MidiClip *> (clip))
+          {
+            return midi_clip;
+          }
+        if (
+          auto * chord_clip =
+            qobject_cast<structure::arrangement::ChordClip *> (clip))
+          {
+            return chord_clip;
+          }
+        return std::nullopt;
+      }();
+      if (!target_clip.has_value ())
         {
-          z_warning ("No owner found for object {}", obj_ref.id ());
-          continue;
-        }
-      targets.push_back (
-        { obj_ref, std::move (obj_var), std::move (owner_var) });
-    }
-  if (targets.empty ())
-    {
-      z_debug ("No objects with owners to cut at position {}", ticks);
-      return false;
-    }
-
-  // Construct all commands before opening the macro: a construction
-  // failure (owner validation) leaves the stack untouched
-  try
-    {
-      std::vector<std::unique_ptr<commands::Command>> cut_commands;
-      cut_commands.reserve (targets.size () * 2);
-      for (const auto &target : targets)
-        {
-          std::visit (
-            [&] (const auto &obj) {
-              using ObjectT = utils::base_type<decltype (obj)>;
-
-              std::optional<structure::arrangement::ArrangerObjectUuidReference>
-                new_obj_ref_opt;
-              if constexpr (structure::arrangement::BoundedObject<ObjectT>)
-                {
-                  const auto tl_end =
-                    structure::arrangement::timeline_end_ticks (*obj);
-
-                  // Right half: clone and configure BEFORE resizing the
-                  // original (the resize may change the original's loop range
-                  // via bounds-tracking)
-                  auto new_obj_ref =
-                    object_factory_.clone_new_object_identity (*obj);
-                  auto * new_obj =
-                    new_obj_ref.template get_object_as<ObjectT> ();
-                  configure_cut_right_half (*obj, *new_obj, cut_pos, tl_end);
-
-                  // Left half: resize the original to end at the cut position.
-                  // For clips the delta is in timeline ticks; for objects
-                  // inside a clip (e.g. notes, edited in the clip's unwound
-                  // content space) it is in content ticks, ending the original
-                  // at the unwound content position under the cut.
-                  double resize_delta = (cut_pos - tl_end).asDouble ();
-                  if constexpr (!structure::arrangement::ClipObject<ObjectT>)
-                    {
-                      const auto * parent_clip =
-                        qobject_cast<const structure::arrangement::Clip *> (
-                          obj->parentObject ());
-                      const auto content_at_cut =
-                        parent_clip->contentWarp ()->timelineToContent (cut_pos);
-                      resize_delta =
-                        (content_at_cut
-                         - (obj->position ()->asTick () + obj->length ()->asTick ()))
-                          .asDouble ();
-                    }
-                  cut_commands.push_back (
-                    std::make_unique<commands::ResizeArrangerObjectsCommand> (
-                      std::vector{ target.obj_ref }, commands::ResizeType::Bounds,
-                      commands::ResizeDirection::FromEnd, resize_delta));
-
-                  new_obj_ref_opt = std::move (new_obj_ref);
-                }
-              else if constexpr (
-                std::is_same_v<ObjectT, structure::arrangement::ChordObject>)
-                {
-                  // Chords are unbounded and play until the next chord: the
-                  // clone starting at the cut automatically ends the original's
-                  // effective span, so no resize is needed. Like other editor
-                  // content, the clone is placed at the unwound content
-                  // position under the cut.
-                  const auto * clip = qobject_cast<
-                    const structure::arrangement::Clip *> (obj->parentObject ());
-                  if (clip != nullptr)
-                    {
-                      auto new_obj_ref =
-                        object_factory_.clone_new_object_identity (*obj);
-                      auto * new_obj =
-                        new_obj_ref.template get_object_as<ObjectT> ();
-                      new_obj->position ()->setTicks (
-                        clip->contentWarp ()
-                          ->timelineToContent (cut_pos)
-                          .asDouble ());
-                      new_obj_ref_opt = std::move (new_obj_ref);
-                    }
-                }
-              if (!new_obj_ref_opt.has_value ())
-                return;
-
-              // Add the right half to the same owner.
-              cut_commands.push_back (
-                std::make_unique<commands::AddArrangerObjectCommand<ObjectT>> (
-                  commands::to_owner_ref (target.owner_var, project_registry_),
-                  *new_obj_ref_opt));
-            },
-            target.obj_var);
+          return false;
         }
 
-      undo::UndoStack::ScopedMacro macro (
-        undo_stack_, QObject::tr ("Cut %1 Objects").arg (targets.size ()));
-      for (auto &command : cut_commands)
+      const auto cut_content = clip->contentWarp ()->timelineToContent (cut_pos);
+      if (
+        !(cut_content >= dsp::ContentTick{}
+          && cut_content
+               <= dsp::ContentTick{ units::ticks (operations::kMaxTicks) }))
         {
-          undo_stack_.push (std::move (command));
+          return false;
         }
-
-      return true;
+      report = operation_dispatcher_.invoke (
+        operations::clip_split_contents_operation (), *target_clip, cut_content);
     }
-  catch (const std::exception &e)
+  else
     {
-      // Construction failures are invariant violations (owner/object
-      // mismatches): logged as errors and refused whole
-      z_error ("Failed to construct cut commands: {}", e.what ());
-      refuse_operation (QObject::tr ("The objects could not be cut"));
-      return false;
+      report = operation_dispatcher_.invoke (
+        operations::arranger_split_timeline_operation (), cut_pos);
     }
+
+  if (report.applied ())
+    {
+      return report.result.contains ("splits")
+             && !report.result["splits"].empty ();
+    }
+  report_operation_problem ("Splitting objects", report);
+  return false;
 }
 
 bool

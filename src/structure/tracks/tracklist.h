@@ -83,18 +83,6 @@ public:
   AutomationTrack *
   getAutomationTrackForObject (const arrangement::AutomationClip * clip) const;
 
-  /**
-   * @brief Calls @p visitor for every arranger object owned by the
-   * tracklist.
-   *
-   * Covers all clips across all track lanes, chord clips, scale objects,
-   * markers and automation clips. Tempo/time-signature objects are not
-   * included (they are owned by the project's TempoObjectManager).
-   */
-  void for_each_arranger_object (
-    const std::function<void (arrangement::ArrangerObjectUuidReference)>
-      &visitor) const;
-
   Q_INVOKABLE bool isTrackPinned (const Track * track) const
   {
     return is_track_pinned (track->get_uuid ());

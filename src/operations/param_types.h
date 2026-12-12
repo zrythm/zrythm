@@ -866,6 +866,20 @@ private:
 };
 
 /**
+ * A position on the timeline, in ticks.
+ *
+ * A quarter note is 960 ticks.
+ */
+using TimelineTicksParam = TickParam<dsp::TimelineTick, 0.0, kMaxTicks>;
+
+/**
+ * A position inside a clip, in ticks from the start of the clip.
+ *
+ * A quarter note is 960 ticks.
+ */
+using ContentTicksParam = TickParam<dsp::ContentTick, 0.0, kMaxTicks>;
+
+/**
  * A required parameter identifying a channel send by its UUID.
  *
  * Parses the UUID and resolves it against the object registry; a UUID
@@ -2535,5 +2549,10 @@ using ClipOwnerParam = VariantParam<TrackParam, TrackLaneParam, ClipSlotParam>;
  * automation clip. */
 using ClipParam =
   VariantParam<MidiClipParam, AudioClipParam, ChordClipParam, AutomationClipParam>;
+
+/**
+ * A clip whose contents can be split: a MIDI clip or a chord clip.
+ */
+using SplittableClipParam = VariantParam<MidiClipParam, ChordClipParam>;
 
 } // namespace zrythm::operations
