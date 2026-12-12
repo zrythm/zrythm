@@ -5,20 +5,31 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
 
 #include "commands/change_qobject_property_command.h"
+#include "commands/command.h"
 #include "commands/resize_arranger_objects_command.h"
+#include "dsp/timebase.h"
+#include "dsp/timestretch_engine.h"
 #include "services/clipboard.h"
+#include "structure/arrangement/arranger_object.h"
 #include "structure/arrangement/arranger_object_factory.h"
 #include "structure/arrangement/arranger_object_fwd.h"
 #include "structure/arrangement/arranger_object_owner_variant.h"
-#include "structure/tracks/track_fwd.h"
+#include "structure/arrangement/audio_clip.h"
+#include "structure/arrangement/audio_function.h"
+#include "structure/arrangement/clip.h"
+#include "structure/arrangement/midi_clip.h"
+#include "structure/project/project_registry.h"
+#include "structure/tracks/track.h"
 #include "undo/undo_stack.h"
 #include "utils/units.h"
 
+#include <QColor>
 #include <QItemSelectionModel>
 #include <QtQmlIntegration/qqmlintegration.h>
 
