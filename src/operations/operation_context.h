@@ -147,6 +147,15 @@ public:
     return report;
   }
 
+  /** Builds an error report for an operation that failed or ran only partly. */
+  [[nodiscard]] OperationReport error (std::string message) const
+  {
+    OperationReport report;
+    report.status = OperationStatus::Error;
+    report.message = std::move (message);
+    return report;
+  }
+
   /**
    * Returns why @p uuid may not be the target of an Edit, or no value
    * when it may.

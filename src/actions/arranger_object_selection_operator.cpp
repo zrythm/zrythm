@@ -18,7 +18,6 @@
 #include "commands/change_timebase_override_command.h"
 #include "commands/change_uuid_identifiable_object_property_command.h"
 #include "commands/move_arranger_objects_command.h"
-#include "commands/remove_arranger_object_command.h"
 #include "commands/resize_arranger_objects_command.h"
 #include "commands/set_audio_clip_transforms_command.h"
 #include "commands/transform_arranger_objects_command.h"
@@ -32,8 +31,6 @@
 #include "structure/arrangement/audio_source_object.h"
 #include "structure/arrangement/automation_function.h"
 #include "structure/arrangement/midi_function.h"
-#include "structure/tracks/track_all.h"
-#include "structure/tracks/tracklist.h"
 #include "utils/exceptions.h"
 #include "utils/logger.h"
 #include "utils/math_utils.h"
@@ -43,6 +40,7 @@
 #include "utils/views.h"
 
 #include <QObject>
+#include <QStringList>
 #include <QVariantList>
 
 #include "operations/arranger_object_operations.h"
@@ -50,6 +48,7 @@
 #include "operations/operation.h"
 #include "operations/operation_dispatcher.h"
 #include "operations/param_types.h"
+#include <nlohmann/json.hpp>
 
 namespace zrythm::actions
 {
@@ -63,6 +62,28 @@ report_reason_of (const operations::OperationReport &report)
     .to_qstring ();
 }
 
+/** Extracts an array of UUID strings from @p result under @p key. */
+static QVariantList
+extract_uuid_list (const nlohmann::json &result, std::string_view key)
+{
+  QVariantList ids;
+  if (const auto it = result.find (key); it != result.end () && it->is_array ())
+    {
+      ids.reserve (static_cast<qsizetype> (it->size ()));
+      for (const auto &entry : *it)
+        {
+          if (entry.is_string ())
+            {
+              ids.push_back (
+                utils::Utf8String::from_utf8_encoded_string (
+                  entry.get_ref<const std::string &> ())
+                  .to_qstring ());
+            }
+        }
+    }
+  return ids;
+}
+
 ArrangerObjectSelectionOperator::ArrangerObjectSelectionOperator (
   undo::UndoStack                               &undoStack,
   operations::OperationDispatcher               &operation_dispatcher,
@@ -71,14 +92,13 @@ ArrangerObjectSelectionOperator::ArrangerObjectSelectionOperator (
   structure::arrangement::ArrangerObjectFactory &objectFactory,
   structure::project::ProjectRegistry           &projectRegistry,
   services::Clipboard                           &clipboard,
-  ProjectIdProvider                              projectIdProvider,
   QObject *                                      parent)
     : QObject (parent), undo_stack_ (undoStack),
       operation_dispatcher_ (operation_dispatcher),
       object_owner_provider_ (std::move (objectOwnerProvider)),
       track_for_object_provider_ (std::move (trackForObjectProvider)),
       object_factory_ (objectFactory), project_registry_ (projectRegistry),
-      clipboard_ (clipboard), project_id_provider_ (std::move (projectIdProvider))
+      clipboard_ (clipboard)
 {
   QObject::connect (
     &clipboard_, &services::Clipboard::payloadChanged, this,
@@ -818,83 +838,6 @@ ArrangerObjectSelectionOperator::deleteObjects (
 }
 
 bool
-ArrangerObjectSelectionOperator::all_objects_copyable (
-  const SelectedObjectsVector &objects)
-{
-  return std::ranges::all_of (objects, [] (const auto &obj_ref) {
-    auto obj_var = utils::convert_to_variant_qobj<
-      structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-    return std::visit (
-      [] (const auto * obj) {
-        return structure::arrangement::is_arranger_object_copyable (*obj);
-      },
-      obj_var);
-  });
-}
-
-std::expected<std::vector<std::unique_ptr<commands::Command>>, QString>
-ArrangerObjectSelectionOperator::remove_commands_for (
-  const SelectedObjectsVector &objects,
-  OwnerResolver               &resolver)
-{
-  // Resolve all owners first: either all objects are deleted or none
-  struct DeleteTarget
-  {
-    structure::arrangement::ArrangerObjectPtrVariant    obj_var;
-    structure::arrangement::ArrangerObjectUuidReference obj_ref;
-    ArrangerObjectOwnerPtrVariant                       owner_var;
-  };
-  std::vector<DeleteTarget> targets;
-  targets.reserve (objects.size ());
-  for (const auto &obj_ref : objects)
-    {
-      auto obj_var = utils::convert_to_variant_qobj<
-        structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-      auto owner_var = resolver.resolve (obj_var);
-      if (
-        std::visit (
-          [] (const auto &owner) { return owner == nullptr; }, owner_var))
-        {
-          z_warning ("No owner found for object {}", obj_ref.id ());
-          return std::unexpected (
-            QObject::tr ("An object's owner could not be found"));
-        }
-      targets.push_back ({ std::move (obj_var), obj_ref, owner_var });
-    }
-
-  if (targets.empty ())
-    return std::unexpected (QObject::tr ("No objects to delete"));
-
-  // Construct all commands: a construction failure (owner validation)
-  // refuses the whole batch
-  try
-    {
-      std::vector<std::unique_ptr<commands::Command>> remove_commands;
-      remove_commands.reserve (targets.size ());
-      for (auto &target : targets)
-        {
-          std::visit (
-            [&] (auto * obj) {
-              using ObjectT = utils::base_type<decltype (obj)>;
-              remove_commands.push_back (
-                std::make_unique<commands::RemoveArrangerObjectCommand<ObjectT>> (
-                  commands::to_owner_ref (target.owner_var, project_registry_),
-                  target.obj_ref));
-            },
-            target.obj_var);
-        }
-      return remove_commands;
-    }
-  catch (const std::exception &e)
-    {
-      // Construction failures are invariant violations (owner/object
-      // mismatches): logged as errors, refused as a whole batch
-      z_error ("Failed to construct delete commands: {}", e.what ());
-      return std::unexpected (QObject::tr ("The objects could not be deleted"));
-    }
-}
-
-bool
 ArrangerObjectSelectionOperator::deleteObject (
   structure::arrangement::ArrangerObject * object)
 {
@@ -1111,151 +1054,45 @@ ArrangerObjectSelectionOperator::copyObjects (
       return false;
     }
 
-  OwnerResolver resolver{ object_owner_provider_ };
-  return copy_objects (copyable_objects (selected_objects), resolver);
-}
-
-ArrangerObjectSelectionOperator::SelectedObjectsVector
-ArrangerObjectSelectionOperator::copyable_objects (
-  const SelectedObjectsVector &objects)
-{
-  SelectedObjectsVector copyable;
-  for (const auto &obj_ref : objects)
-    {
-      auto obj_var = utils::convert_to_variant_qobj<
-        structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-      const bool copyable_object = std::visit (
-        [] (const auto &obj) {
-          return structure::arrangement::is_arranger_object_copyable (*obj);
-        },
-        obj_var);
-      if (copyable_object)
-        copyable.push_back (obj_ref);
-      else
-        {
-          z_warning ("Object {} cannot be copied and is skipped", obj_ref.id ());
-        }
-    }
-  return copyable;
-}
-
-ArrangerObjectSelectionOperator::ArrangerObjectOwnerPtrVariant
-ArrangerObjectSelectionOperator::OwnerResolver::resolve (
-  const structure::arrangement::ArrangerObjectPtrVariant &obj_var)
-{
-  const auto * raw = std::visit (
-    [] (const auto * obj) -> const QObject * { return obj; }, obj_var);
-  if (const auto it = cache_.find (raw); it != cache_.end ())
-    return it->second;
-  auto owner_var = provider_ (obj_var);
-  cache_.emplace (raw, owner_var);
-  return owner_var;
-}
-
-bool
-ArrangerObjectSelectionOperator::can_delete_objects (
-  const SelectedObjectsVector &objects,
-  OwnerResolver               &resolver) const
-{
-  return std::ranges::all_of (objects, [&resolver] (const auto &obj_ref) {
-    auto obj_var = utils::convert_to_variant_qobj<
-      structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-    const bool deletable = std::visit (
-      [] (const auto &obj) {
-        return structure::arrangement::is_arranger_object_deletable (*obj);
-      },
-      obj_var);
-    if (!deletable)
-      return false;
-    const auto owner_var = resolver.resolve (obj_var);
-    return std::visit (
-      [] (const auto &owner) { return owner != nullptr; }, owner_var);
-  });
-}
-
-bool
-ArrangerObjectSelectionOperator::copy_objects (
-  const SelectedObjectsVector &objects,
-  OwnerResolver               &resolver)
-{
+  auto objects = copyable_objects (live_objects (selected_objects));
   if (objects.empty ())
     {
       z_warning ("No copyable objects selected");
       return false;
     }
 
-  if (!selection_in_single_position_space (objects))
-    {
-      z_warning (
-        "Cannot copy a selection that spans different position spaces or "
-        "clips");
-      return false;
-    }
+  const auto report = operation_dispatcher_.invoke (
+    operations::arranger_copy_operation (), std::move (objects));
+  if (report.applied ())
+    return true;
+  report_operation_problem ("Copying objects", report);
+  return false;
+}
 
-  // The paste anchor is the earliest position in the selection's position
-  // space (timeline ticks on the timeline, content ticks in an editor —
-  // uniform within one arranger pane).
-  const auto anchor = std::ranges::min (object_positions (objects));
-
-  // Remember the source lane of lane clips so paste can use the same lane
-  // when the target track has one. The owner variant only knows the
-  // ArrangerObjectOwner<T> base, so recover the concrete track lane (the
-  // only owner type that is a track lane) with a cross-cast.
-  nlohmann::json lane_indices = nlohmann::json::object ();
-  for (const auto &obj_ref : objects)
+std::vector<structure::arrangement::ArrangerObject *>
+ArrangerObjectSelectionOperator::copyable_objects (
+  std::span<structure::arrangement::ArrangerObject * const> objects)
+{
+  std::vector<structure::arrangement::ArrangerObject *> copyable;
+  copyable.reserve (objects.size ());
+  for (auto * obj_ptr : objects)
     {
       auto obj_var = utils::convert_to_variant_qobj<
-        structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-      auto owner_var = resolver.resolve (obj_var);
-      std::visit (
-        [&] (auto &owner) {
-          if (owner == nullptr)
-            return;
-          auto * lane = dynamic_cast<structure::tracks::TrackLane *> (owner);
-          if (lane == nullptr)
-            return;
-          const auto * lane_list = lane->owner_list ();
-          const auto   lane_idx =
-            lane_list != nullptr ? lane_list->indexOfLane (lane) : std::nullopt;
-          if (lane_idx.has_value ())
-            {
-              lane_indices
-                [type_safe::get (obj_ref.id ())
-                   .toString (QUuid::WithoutBraces)
-                   .toStdString ()] = *lane_idx;
-            }
+        structure::arrangement::ArrangerObjectPtrVariant> (obj_ptr);
+      const bool copyable_object = std::visit (
+        [] (const auto * obj) {
+          return structure::arrangement::is_arranger_object_copyable (*obj);
         },
-        owner_var);
+        obj_var);
+      if (copyable_object)
+        copyable.push_back (obj_ptr);
+      else
+        {
+          z_warning (
+            "Object {} cannot be copied and is skipped", obj_ptr->get_uuid ());
+        }
     }
-
-  auto metadata = nlohmann::json::object ();
-  metadata[structure::project::ClipboardPayload::kAnchorTicksMetadataKey] =
-    anchor.in (units::ticks);
-  if (!lane_indices.empty ())
-    metadata[structure::project::ClipboardPayload::kLaneIndicesMetadataKey] =
-      std::move (lane_indices);
-
-  std::vector<QUuid> roots;
-  roots.reserve (objects.size ());
-  for (const auto &obj_ref : objects)
-    roots.push_back (type_safe::get (obj_ref.id ()));
-
-  try
-    {
-      clipboard_.set_payload (
-        structure::project::ClipboardPayload::create (
-          project_registry_,
-          structure::project::ClipboardPayload::Type::ArrangerObjects, roots,
-          project_id_provider_ (), std::move (metadata)));
-    }
-  catch (const std::exception &e)
-    {
-      z_warning ("Failed to store copied objects: {}", e.what ());
-      refuse_operation (
-        QObject::tr ("The objects could not be copied to the clipboard"));
-      return false;
-    }
-  return true;
+  return copyable;
 }
 
 bool
@@ -1263,47 +1100,19 @@ ArrangerObjectSelectionOperator::cutObjects (
   QItemSelectionModel * selectionModel)
 {
   auto selected_objects = extractSelectedObjects (selectionModel);
-  if (selected_objects.empty ())
+  auto objects = live_objects (selected_objects);
+  if (objects.empty ())
     {
       z_debug ("No objects selected to cut");
       return false;
     }
 
-  // Refuse before copying so cut never copies without deleting: cut
-  // needs every selected object copyable and deletable. One resolver is
-  // shared by the can-delete/copy/delete phases.
-  OwnerResolver resolver{ object_owner_provider_ };
-  if (
-    !all_objects_copyable (selected_objects)
-    || !can_delete_objects (selected_objects, resolver))
-    {
-      z_warning ("Some selected objects cannot be cut");
-      refuse_operation (QObject::tr ("Some selected objects cannot be cut"));
-      return false;
-    }
-
-  // Delete exactly the objects that were copied
-  const auto copyable = copyable_objects (selected_objects);
-
-  // Construct the delete commands before copying: a construction failure
-  // refuses the cut before the clipboard is overwritten
-  auto remove_commands = remove_commands_for (copyable, resolver);
-  if (!remove_commands.has_value ())
-    {
-      refuse_operation (remove_commands.error ());
-      return false;
-    }
-
-  if (!copy_objects (copyable, resolver))
-    return false;
-
-  undo::UndoStack::ScopedMacro macro (
-    undo_stack_, QObject::tr ("Cut %1 Objects").arg (copyable.size ()));
-  for (auto &command : *remove_commands)
-    {
-      undo_stack_.push (std::move (command));
-    }
-  return true;
+  const auto report = operation_dispatcher_.invoke (
+    operations::arranger_cut_operation (), std::move (objects));
+  if (report.applied ())
+    return true;
+  report_operation_problem ("Cutting objects", report);
+  return false;
 }
 
 void
@@ -1334,419 +1143,65 @@ ArrangerObjectSelectionOperator::duplicateObjects (
       return {};
     }
 
-  QVariantList new_ids;
-  if (
-    const auto it = report.result.find ("duplicates");
-    it != report.result.end () && it->is_array ())
+  return extract_uuid_list (report.result, "duplicates");
+}
+
+QVariantList
+ArrangerObjectSelectionOperator::handle_paste_report (
+  const operations::OperationReport &report)
+{
+  if (!report.applied ())
     {
-      new_ids.reserve (static_cast<qsizetype> (it->size ()));
+      report_operation_problem ("Pasting objects", report);
+      return {};
+    }
+
+  auto new_ids = extract_uuid_list (report.result, "objects");
+  if (
+    const auto it = report.result.find ("warnings");
+    it != report.result.end () && it->is_array () && !it->empty ())
+    {
+      QStringList warnings;
+      warnings.reserve (static_cast<qsizetype> (it->size ()));
       for (const auto &entry : *it)
         {
           if (entry.is_string ())
             {
-              new_ids.push_back (
+              warnings.push_back (
                 utils::Utf8String::from_utf8_encoded_string (
                   entry.get_ref<const std::string &> ())
                   .to_qstring ());
             }
         }
+      if (!warnings.isEmpty ())
+        {
+          const auto summary = warnings.join (QStringLiteral ("\n"));
+          z_warning (
+            "Paste modified content: {}",
+            utils::Utf8String::from_qstring (summary).view ());
+          Q_EMIT pasteContentModified (summary);
+        }
     }
   return new_ids;
-}
-
-ArrangerObjectSelectionOperator::PasteOwnerResolver
-ArrangerObjectSelectionOperator::timeline_paste_owner_resolver (
-  structure::tracks::Track *                   targetTrack,
-  structure::tracks::MarkerTrack *             markerTrack,
-  structure::tracks::ChordTrack *              chordTrack,
-  structure::arrangement::TempoObjectManager * tempoObjectManager) const
-{
-  return
-    [targetTrack, markerTrack, chordTrack, tempoObjectManager] (
-      const PreparedPaste                              &paste,
-      const structure::arrangement::ArrangerObjectUuid &root_uuid,
-      structure::arrangement::ArrangerObjectPtrVariant  obj_var)
-      -> std::optional<ArrangerObjectOwnerPtrVariant> {
-      std::optional<ArrangerObjectOwnerPtrVariant> owner_var = std::nullopt;
-      std::visit (
-        [&] (const auto * obj) {
-          using ObjectT = utils::base_type<decltype (obj)>;
-          if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::MidiClip>
-            || std::is_same_v<ObjectT, structure::arrangement::AudioClip>)
-            {
-              // Lane clips are pasted into the target track's lanes, using
-              // the copied lane index when the target track has that lane
-              const bool track_compatible = [&] {
-                if constexpr (
-                  std::is_same_v<ObjectT, structure::arrangement::MidiClip>)
-                  return qobject_cast<const structure::tracks::InstrumentTrack *> (
-                           targetTrack)
-                           != nullptr
-                         || qobject_cast<const structure::tracks::MidiTrack *> (
-                              targetTrack)
-                              != nullptr;
-                else
-                  return qobject_cast<const structure::tracks::AudioTrack *> (
-                           targetTrack)
-                         != nullptr;
-              }();
-              const auto * lanes =
-                targetTrack != nullptr ? targetTrack->lanes () : nullptr;
-              if (!track_compatible || lanes == nullptr || lanes->empty ())
-                {
-                  z_warning (
-                    "Cannot paste a {} onto the given track", obj->type ());
-                  return;
-                }
-              std::size_t lane_idx = 0;
-              if (
-                const auto lane_it = paste.lane_indices.find (root_uuid);
-                lane_it != paste.lane_indices.end ())
-                {
-                  lane_idx = lane_it->second;
-                }
-              if (lane_idx >= lanes->size ())
-                {
-                  z_warning (
-                    "Cannot paste a {} into lane {} (target track has {} "
-                    "lanes)",
-                    obj->type (), lane_idx, lanes->size ());
-                  return;
-                }
-              owner_var = static_cast<
-                structure::arrangement::ArrangerObjectOwner<ObjectT> *> (
-                lanes->at (lane_idx));
-            }
-          else if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::Marker>)
-            {
-              if (markerTrack == nullptr)
-                {
-                  z_warning ("Cannot paste a marker without a marker track");
-                  return;
-                }
-              owner_var = static_cast<
-                structure::arrangement::ArrangerObjectOwner<ObjectT> *> (
-                markerTrack);
-            }
-          else if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::ScaleObject>
-            || std::is_same_v<ObjectT, structure::arrangement::ChordClip>)
-            {
-              if (chordTrack == nullptr)
-                {
-                  z_warning ("Cannot paste without a chord track");
-                  return;
-                }
-              owner_var = static_cast<
-                structure::arrangement::ArrangerObjectOwner<ObjectT> *> (
-                chordTrack);
-            }
-          else if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::TempoObject>
-            || std::is_same_v<
-              ObjectT, structure::arrangement::TimeSignatureObject>)
-            {
-              if (tempoObjectManager == nullptr)
-                {
-                  z_warning ("Cannot paste without a tempo object manager");
-                  return;
-                }
-              owner_var = static_cast<
-                structure::arrangement::ArrangerObjectOwner<ObjectT> *> (
-                tempoObjectManager);
-            }
-          else
-            {
-              // Automation clips need their automation track and editor
-              // objects their clip: neither is known on the timeline
-              z_warning (
-                "{} objects cannot be pasted on the timeline", obj->type ());
-            }
-        },
-        obj_var);
-      return owner_var;
-    };
 }
 
 QVariantList
 ArrangerObjectSelectionOperator::pasteObjectsOnTimeline (
-  structure::tracks::Track *                   targetTrack,
-  structure::tracks::MarkerTrack *             markerTrack,
-  structure::tracks::ChordTrack *              chordTrack,
-  structure::arrangement::TempoObjectManager * tempoObjectManager,
-  double                                       playheadTicks)
+  structure::tracks::Track * targetTrack,
+  double                     playheadTicks)
 {
-  // Owners resolve through the project registry: an unregistered owner
-  // would fail during command construction, after the paste's imports
-  const auto owner_registered =
-    [this] (const utils::UuidIdentifiableObject * owner) {
-      return owner == nullptr || project_registry_.contains (owner->raw_uuid ());
-    };
-  if (
-    !owner_registered (targetTrack) || !owner_registered (markerTrack)
-    || !owner_registered (chordTrack) || !owner_registered (tempoObjectManager))
+  if (!clipboard_.payload ().has_value ())
     {
-      z_warning (
-        "Paste target owners must be registered in the project registry");
+      z_debug ("No clipboard payload to paste");
       return {};
     }
 
-  const auto paste_target = prepare_paste (units::ticks (playheadTicks));
-  if (!paste_target.has_value ())
-    return {};
-
-  return attach_paste_targets (
-    *paste_target,
-    timeline_paste_owner_resolver (
-      targetTrack, markerTrack, chordTrack, tempoObjectManager));
-}
-
-QVariantList
-ArrangerObjectSelectionOperator::attach_paste_targets (
-  const PreparedPaste      &paste,
-  const PasteOwnerResolver &resolve_owner)
-{
-  struct PasteTarget
-  {
-    structure::arrangement::ArrangerObjectUuidReference root_ref;
-    ArrangerObjectOwnerPtrVariant                       owner_var;
-  };
-  std::vector<PasteTarget> targets;
-  std::vector<QUuid>       pasted_root_ids;
-  // Set when a root must refuse the whole paste; handled after the loop:
-  // the collected root references are dropped first so the discard can
-  // sweep the imports
-  bool    paste_refused = false;
-  QString refusal_reason;
-
-  for (const auto &root_id : paste.payload.roots ())
-    {
-      const auto root_uuid =
-        structure::arrangement::ArrangerObjectUuid (root_id);
-      structure::arrangement::ArrangerObjectUuidReference root_ref{
-        root_uuid, project_registry_
-      };
-      if (root_ref.get () == nullptr)
-        {
-          z_warning ("Clipboard: imported object {} not found", root_id);
-          continue;
-        }
-
-      auto obj_var = utils::convert_to_variant_qobj<
-        structure::arrangement::ArrangerObjectPtrVariant> (root_ref.get ());
-      const auto owner_var = resolve_owner (paste, root_uuid, obj_var);
-      if (!owner_var.has_value ())
-        continue;
-
-      // The payload's anchor is untrusted metadata: validate the
-      // position the root will actually hold after the shift — editor
-      // objects shift in clip-relative ticks, timeline objects in
-      // absolute ticks (the same rule interactive moves follow)
-      if (
-        root_ref.get ()->position ()->ticks () + paste.delta.in (units::ticks)
-        < 0.0)
-        {
-          z_warning (
-            "Cannot paste: object {} would land before the start of the "
-            "destination",
-            root_id.toString (QUuid::WithoutBraces));
-          paste_refused = true;
-          refusal_reason = QObject::tr (
-            "Objects cannot be placed before the start of the destination");
-          break;
-        }
-
-      // Time signatures are only allowed at bar boundaries
-      if (!operations::detail::time_signature_lands_on_bar (
-            *root_ref.get (), dsp::TimelineTick{ paste.delta }))
-        {
-          z_warning ("Cannot paste: a time signature would land off a bar");
-          paste_refused = true;
-          refusal_reason = QObject::tr (
-            "Time signatures can only be placed at bar boundaries");
-          break;
-        }
-
-      targets.push_back ({ std::move (root_ref), *owner_var });
-      pasted_root_ids.push_back (root_id);
-    }
-
-  if (paste_refused)
-    {
-      // Drop the references of already-collected roots first: their
-      // destruction releases (and cascades away) the imported objects, so
-      // the discard below only needs to sweep what is left
-      targets.clear ();
-      paste.payload.cleanup_failed_import (
-        project_registry_, paste.imported_ids);
-      refuse_operation (refusal_reason);
-      return {};
-    }
-
-  if (targets.empty ())
-    {
-      paste.payload.cleanup_failed_import (
-        project_registry_, paste.imported_ids);
-      z_warning ("None of the clipboard objects could be pasted here");
-      refuse_operation (
-        QObject::tr ("The clipboard objects could not be pasted here"));
-      return {};
-    }
-
-  // Shift the validated roots into place
-  for (auto &target : targets)
-    {
-      target.root_ref.get ()->position ()->addTicks (
-        paste.delta.in (units::ticks));
-    }
-
-  // Sweep the imports the pasted roots do not need. Copied payloads
-  // carry exactly their closure, so this is a no-op for them; payloads
-  // carrying surplus entries get them deregistered instead of leaving
-  // unowned objects behind
-  paste.payload.discard_imports_except (
-    project_registry_, paste.imported_ids, pasted_root_ids);
-
-  // Construct all commands before the macro opens: a construction
-  // failure (owner validation) leaves the stack untouched
-  std::vector<std::unique_ptr<commands::Command>> add_commands;
-  try
-    {
-      add_commands.reserve (targets.size ());
-      for (auto &target : targets)
-        {
-          std::visit (
-            [&] (auto * obj) {
-              using ObjectT = utils::base_type<decltype (obj)>;
-              add_commands.push_back (
-                std::make_unique<commands::AddArrangerObjectCommand<ObjectT>> (
-                  commands::to_owner_ref (target.owner_var, project_registry_),
-                  target.root_ref));
-            },
-            utils::convert_to_variant_qobj<
-              structure::arrangement::ArrangerObjectPtrVariant> (
-              target.root_ref.get ()));
-        }
-    }
-  catch (const std::exception &e)
-    {
-      z_error ("Failed to construct paste commands: {}", e.what ());
-      // Drop every reference that holds an import alive: the built
-      // commands and the collected targets both hold root references,
-      // and the discard below can only sweep unreferenced imports
-      add_commands.clear ();
-      targets.clear ();
-      paste.payload.cleanup_failed_import (
-        project_registry_, paste.imported_ids);
-      refuse_operation (
-        QObject::tr ("The clipboard objects could not be pasted here"));
-      return {};
-    }
-
-  QVariantList                 new_ids;
-  undo::UndoStack::ScopedMacro macro (
-    undo_stack_, QObject::tr ("Paste %1 Objects").arg (targets.size ()));
-  for (auto &command : add_commands)
-    {
-      undo_stack_.push (std::move (command));
-    }
-  for (const auto &target : targets)
-    {
-      new_ids.push_back (
-        type_safe::get (target.root_ref.id ()).toString (QUuid::WithoutBraces));
-    }
-
-  // Surface cross-project content loss after a successful paste (the
-  // pasted remainder is intact; what is gone is gone either way)
-  if (paste.dropped_audio_objects > 0 || paste.severed_references > 0)
-    {
-      QStringList parts;
-      if (paste.dropped_audio_objects > 0)
-        parts << QObject::tr (
-          "%n audio item(s) were dropped", nullptr,
-          static_cast<int> (paste.dropped_audio_objects));
-      if (paste.severed_references > 0)
-        parts << QObject::tr (
-          "%n routing(s) were severed", nullptr,
-          static_cast<int> (paste.severed_references));
-      const auto summary =
-        parts.join (QStringLiteral (" · "))
-        + QObject::tr (
-          " (content from another project could not be resolved here)");
-      z_warning (
-        "Paste modified cross-project content: {}", summary.toStdString ());
-      Q_EMIT pasteContentModified (summary);
-    }
-
-  return new_ids;
-}
-
-ArrangerObjectSelectionOperator::PasteOwnerResolver
-ArrangerObjectSelectionOperator::clip_paste_owner_resolver (
-  structure::arrangement::Clip * clip)
-{
-  return
-    [clip] (
-      const PreparedPaste & /*paste*/,
-      const structure::arrangement::ArrangerObjectUuid & /*root_uuid*/,
-      structure::arrangement::ArrangerObjectPtrVariant obj_var)
-      -> std::optional<ArrangerObjectOwnerPtrVariant> {
-      std::optional<ArrangerObjectOwnerPtrVariant> owner_var = std::nullopt;
-      std::visit (
-        [&] (const auto * obj) {
-          using ObjectT = utils::base_type<decltype (obj)>;
-          if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::MidiNote>
-            || std::is_same_v<ObjectT, structure::arrangement::MidiControlEvent>)
-            {
-              if (
-                auto * target_clip =
-                  qobject_cast<structure::arrangement::MidiClip *> (clip))
-                owner_var = static_cast<
-                  structure::arrangement::ArrangerObjectOwner<ObjectT> *> (
-                  target_clip);
-            }
-          else if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::AutomationPoint>)
-            {
-              if (
-                auto * target_clip =
-                  qobject_cast<structure::arrangement::AutomationClip *> (clip))
-                owner_var = static_cast<
-                  structure::arrangement::ArrangerObjectOwner<ObjectT> *> (
-                  target_clip);
-            }
-          else if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::ChordObject>)
-            {
-              if (
-                auto * target_clip =
-                  qobject_cast<structure::arrangement::ChordClip *> (clip))
-                owner_var = static_cast<
-                  structure::arrangement::ArrangerObjectOwner<ObjectT> *> (
-                  target_clip);
-            }
-          else if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::AudioSourceObject>)
-            {
-              if (
-                auto * target_clip =
-                  qobject_cast<structure::arrangement::AudioClip *> (clip))
-                owner_var = static_cast<
-                  structure::arrangement::ArrangerObjectOwner<ObjectT> *> (
-                  target_clip);
-            }
-          if (!owner_var.has_value ())
-            {
-              z_warning (
-                "{} objects cannot be pasted into this clip", obj->type ());
-            }
-        },
-        obj_var);
-      return owner_var;
-    };
+  const auto report = operation_dispatcher_.invoke (
+    operations::arranger_paste_operation (),
+    dsp::TimelineTick{ units::ticks (playheadTicks) },
+    targetTrack != nullptr ? std::optional{ targetTrack } : std::nullopt,
+    std::optional<structure::tracks::AutomationTrack *>{});
+  return handle_paste_report (report);
 }
 
 QVariantList
@@ -1759,131 +1214,35 @@ ArrangerObjectSelectionOperator::pasteObjectsIntoClip (
       z_warning ("No clip given to paste into");
       return {};
     }
-
-  const auto paste_target = prepare_paste (units::ticks (positionTicks));
-  if (!paste_target.has_value ())
-    return {};
-
-  return attach_paste_targets (*paste_target, clip_paste_owner_resolver (clip));
-}
-
-auto
-ArrangerObjectSelectionOperator::prepare_paste (units::precise_tick_t position)
-  -> std::optional<PreparedPaste>
-{
-  const auto &clipboard_payload = clipboard_.payload ();
-  if (!clipboard_payload.has_value ())
+  if (!clipboard_.payload ().has_value ())
     {
       z_debug ("No clipboard payload to paste");
-      return std::nullopt;
+      return {};
     }
-  if (
-    clipboard_payload->type ()
-    != structure::project::ClipboardPayload::Type::ArrangerObjects)
+
+  const auto target_clip =
+    [clip] () -> std::optional<operations::PasteableClipParam::ValueType> {
+    if (auto * midi = qobject_cast<structure::arrangement::MidiClip *> (clip))
+      return midi;
+    if (
+      auto * automation =
+        qobject_cast<structure::arrangement::AutomationClip *> (clip))
+      return automation;
+    if (auto * chord = qobject_cast<structure::arrangement::ChordClip *> (clip))
+      return chord;
+    return std::nullopt;
+  }();
+  if (!target_clip.has_value ())
     {
-      z_warning ("The clipboard does not contain arranger objects");
       refuse_operation (
-        QObject::tr ("The clipboard contents could not be pasted"));
-      return std::nullopt;
+        QObject::tr ("The clipboard objects could not be pasted here"));
+      return {};
     }
 
-  // Arranger-object pastes cannot attach plugins or tracks: refuse
-  // payloads that carry any, or their objects would stay unowned
-  // (import_into()'s instantiation-wait contract is the caller's job)
-  {
-    const auto &registry = clipboard_payload->registry_json ();
-    for (
-      const auto bucket_key :
-      { structure::project::ProjectRegistry::kPluginsKey,
-        structure::project::ProjectRegistry::kTracksKey })
-      {
-        const auto bucket_it = registry.find (bucket_key);
-        if (bucket_it != registry.end () && !bucket_it->empty ())
-          {
-            z_warning (
-              "The clipboard payload contains {} and cannot be pasted as "
-              "arranger objects",
-              bucket_key);
-            refuse_operation (
-              QObject::tr ("The clipboard contents could not be pasted"));
-            return std::nullopt;
-          }
-      }
-  }
-
-  PreparedPaste prepared;
-  try
-    {
-      auto filtered = clipboard_payload->filtered_for_target (project_registry_);
-      if (!filtered.payload.has_value ())
-        {
-          z_warning (
-            "The clipboard contents cannot be pasted into this project");
-          refuse_operation (
-            QObject::tr ("The clipboard contents could not be pasted"));
-          return std::nullopt;
-        }
-      prepared.dropped_audio_objects = filtered.dropped_audio_objects;
-      prepared.severed_references = filtered.severed_references;
-
-      prepared.payload = structure::project::ClipboardPayload::
-        with_regenerated_uuids (std::move (*filtered.payload));
-      const auto anchor = units::ticks (prepared.payload.metadata ().value (
-        structure::project::ClipboardPayload::kAnchorTicksMetadataKey, 0.0));
-      prepared.delta = position - anchor;
-      if (
-        prepared.payload.metadata ().contains (
-          structure::project::ClipboardPayload::kLaneIndicesMetadataKey))
-        {
-          for (
-            const auto &[key, value] :
-            prepared.payload.metadata ()
-              .at (structure::project::ClipboardPayload::kLaneIndicesMetadataKey)
-              .items ())
-            {
-              if (value.is_number_unsigned ())
-                {
-                  prepared.lane_indices.emplace (
-                    structure::arrangement::ArrangerObjectUuid (
-                      QUuid::fromString (QString::fromStdString (key))),
-                    value.get<std::size_t> ());
-                }
-            }
-        }
-      prepared.imported_ids = prepared.payload.import_into (project_registry_);
-    }
-  catch (const std::exception &e)
-    {
-      z_warning (
-        "Failed to prepare the clipboard contents for pasting: {}", e.what ());
-      refuse_operation (
-        QObject::tr ("The clipboard contents could not be pasted"));
-      return std::nullopt;
-    }
-  return prepared;
-}
-
-bool
-ArrangerObjectSelectionOperator::selection_in_single_position_space (
-  const SelectedObjectsVector &objects)
-{
-  return operations::detail::share_position_space (live_objects (objects));
-}
-
-std::vector<units::precise_tick_t>
-ArrangerObjectSelectionOperator::object_positions (
-  const SelectedObjectsVector &objects)
-{
-  return objects | std::views::transform ([] (const auto &obj_ref) {
-           auto obj_var = utils::convert_to_variant_qobj<
-             structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-           return std::visit (
-             [] (const auto * obj) {
-               return obj->position ()->asTick ().asQuantity ();
-             },
-             obj_var);
-         })
-         | std::ranges::to<std::vector> ();
+  const auto report = operation_dispatcher_.invoke (
+    operations::clip_paste_contents_operation (), *target_clip,
+    dsp::ContentTick{ units::ticks (positionTicks) });
+  return handle_paste_report (report);
 }
 
 bool

@@ -8,6 +8,7 @@
 
 #include "bootstrap/active_session_manager.h"
 #include "bootstrap/session.h"
+#include "services/clipboard.h"
 #include "structure/project/project.h"
 #include "structure/project/project_directory.h"
 #include "structure/project/project_path_provider.h"
@@ -49,7 +50,7 @@ protected:
   utils::QObjectUniquePtr<Session> make_session ()
   {
     return utils::make_qobject_unique<Session> (
-      *app_settings_, *registry_, create_minimal_project (),
+      *app_settings_, *registry_, clipboard_, create_minimal_project (),
       Session::HostHooks{});
   }
 
@@ -127,7 +128,8 @@ protected:
    */
   std::function<void ()> on_session_built_;
 
-  int prepare_count_{ 0 };
+  int                 prepare_count_{};
+  services::Clipboard clipboard_;
 };
 
 // A creation that starts saves the project, makes it the active

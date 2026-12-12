@@ -91,7 +91,8 @@ OperationEnvironment::OperationEnvironment (
   dsp::TempoMapWrapper                          &tempo_map,
   structure::scenes::SceneList                  &scenes,
   dsp::Transport *                               transport,
-  SessionHooks                                   hooks)
+  SessionHooks                                   hooks,
+  ClipboardSupport                               clipboard)
     : object_registry_ (object_registry),
       project_object_registry_ (project_object_registry),
       undo_stack_ (undo_stack), track_collection_ (track_collection),
@@ -102,6 +103,7 @@ OperationEnvironment::OperationEnvironment (
       arranger_object_factory_ (arranger_object_factory),
       tempo_object_manager_ (tempo_object_manager), tempo_map_ (tempo_map),
       scenes_ (scenes), transport_ (transport), hooks_ (std::move (hooks)),
+      clipboard_ (std::move (clipboard)),
       jobs_ (utils::make_qobject_unique<JobTracker> ())
 {
 }
@@ -194,6 +196,26 @@ dsp::Transport *
 OperationEnvironment::transport () const
 {
   return transport_;
+}
+
+services::Clipboard *
+OperationEnvironment::clipboard () const
+{
+  return clipboard_.clipboard ();
+}
+
+structure::project::ProjectRegistry *
+OperationEnvironment::project_registry () const
+{
+  return clipboard_.project_registry ();
+}
+
+QString
+OperationEnvironment::project_id () const
+{
+  return clipboard_.project_id_provider ()
+           ? clipboard_.project_id_provider () ()
+           : QString{};
 }
 
 std::expected<std::vector<ObjectRef>, utils::RefusalReason>

@@ -4,12 +4,14 @@
 #pragma once
 
 #include <array>
+#include <cassert>
 #include <expected>
 #include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "utils/composite_object_registry.h"
@@ -19,6 +21,7 @@
 
 #include <QFuture>
 #include <QObject>
+#include <QString>
 #include <QUuid>
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -35,6 +38,12 @@ class Transport;
 namespace zrythm::structure::project
 {
 class PortConnectionsManager;
+class ProjectRegistry;
+}
+
+namespace zrythm::services
+{
+class Clipboard;
 }
 
 namespace zrythm::structure::tracks
@@ -201,6 +210,52 @@ using LoadRequest = std::function<std::expected<void, utils::RefusalReason> (
   bool                         discard_unsaved_changes)>;
 
 /**
+ * Returns the persistent identity of the open project (Project::project_id(),
+ * which survives reloads and is regenerated on Save As).
+ */
+using ProjectIdProvider = std::function<QString ()>;
+
+/**
+ * The clipboard services a session gives its operations.
+ *
+ * Default-construct in hosts or tests without a clipboard; clipboard
+ * operations then refuse with Unavailable. When wired, all three
+ * dependencies are provided together.
+ */
+class ClipboardSupport
+{
+public:
+  ClipboardSupport () = default;
+
+  ClipboardSupport (
+    services::Clipboard                 &clipboard,
+    structure::project::ProjectRegistry &project_registry,
+    ProjectIdProvider                    project_id_provider)
+      : clipboard_ (&clipboard), project_registry_ (&project_registry),
+        project_id_provider_ (std::move (project_id_provider))
+  {
+    assert (
+      static_cast<bool> (project_id_provider_)
+      && "ClipboardSupport requires a project ID provider");
+  }
+
+  [[nodiscard]] services::Clipboard * clipboard () const { return clipboard_; }
+  [[nodiscard]] structure::project::ProjectRegistry * project_registry () const
+  {
+    return project_registry_;
+  }
+  [[nodiscard]] const ProjectIdProvider &project_id_provider () const
+  {
+    return project_id_provider_;
+  }
+
+private:
+  services::Clipboard *                 clipboard_{};
+  structure::project::ProjectRegistry * project_registry_{};
+  ProjectIdProvider                     project_id_provider_;
+};
+
+/**
  * The callouts a session gives its operations.
  *
  * A session fills in the ones it has; each use states what an empty
@@ -246,7 +301,8 @@ public:
     dsp::TempoMapWrapper                          &tempo_map,
     structure::scenes::SceneList                  &scenes,
     dsp::Transport *                               transport = nullptr,
-    SessionHooks                                   hooks = {});
+    SessionHooks                                   hooks = {},
+    ClipboardSupport                               clipboard = {});
 
   utils::CompositeObjectRegistry &object_registry () const;
 
@@ -321,6 +377,18 @@ public:
    */
   dsp::Transport * transport () const;
 
+  /** The shared clipboard of the host, or null when unwired. */
+  services::Clipboard * clipboard () const;
+
+  /**
+   * The concrete project registry for clipboard serialization and import, or
+   * null when unwired.
+   */
+  structure::project::ProjectRegistry * project_registry () const;
+
+  /** The persistent identity of the open project, or empty when unwired. */
+  [[nodiscard]] QString project_id () const;
+
   /**
    * Returns why @p send's output may not be wired to @p destination in
    * the processing graph, or no value when it may.
@@ -364,6 +432,7 @@ private:
   structure::scenes::SceneList                  &scenes_;
   dsp::Transport *                               transport_;
   SessionHooks                                   hooks_;
+  ClipboardSupport                               clipboard_;
   utils::QObjectUniquePtr<JobTracker>            jobs_;
 };
 

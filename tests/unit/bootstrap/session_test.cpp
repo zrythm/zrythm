@@ -8,6 +8,7 @@
 #include "bootstrap/session.h"
 #include "frontends/mcp/mcp_endpoint.h"
 #include "frontends/scripting/script_service.h"
+#include "services/clipboard.h"
 #include "services/project_file.h"
 #include "structure/project/project_directory.h"
 #include "structure/project/project_path_provider.h"
@@ -94,7 +95,8 @@ protected:
   {
     auto project = create_minimal_project ();
     return utils::make_qobject_unique<Session> (
-      *app_settings_, app_registry_, std::move (project), std::move (hooks));
+      *app_settings_, app_registry_, clipboard_, std::move (project),
+      std::move (hooks));
   }
 
   /**
@@ -220,6 +222,7 @@ protected:
   test_helpers::ScopedEnvVar port_guard_{ "ZRYTHM_MCP_PORT" };
   // declared before any session so that they outlive it
   utils::ObjectRegistry              app_registry_;
+  services::Clipboard                clipboard_;
   int                                quit_request_count_{};
   std::vector<std::string>           status_messages_;
   std::vector<operations::ObjectRef> selected_;
@@ -1051,6 +1054,67 @@ TEST_F (SessionTest, SessionEndStopsAScriptThatWaitsForAJob)
   EXPECT_NE (result.message.find ("session ended"), std::string::npos);
   EXPECT_TRUE (status_messages_.empty ());
   EXPECT_FALSE (script_service_->running ());
+}
+
+// Clipboard operations are wired through the session's shared clipboard and
+// reflect project identity across sessions.
+TEST_F (SessionTest, ClipboardOperationsWorkAcrossSessions)
+{
+  auto session_a = make_session ();
+  session_a->project ()->add_default_tracks ();
+  const auto empty =
+    dispatch (*session_a, { "clipboard", "get" }, nlohmann::json::object ());
+  ASSERT_TRUE (empty.applied ()) << empty.message;
+  EXPECT_TRUE (empty.result.at ("empty").get<bool> ());
+
+  const auto marker_track_id =
+    utils::Utf8String::from_qstring (
+      session_a->project ()
+        ->tracklist ()
+        ->singletonTracks ()
+        ->markerTrack ()
+        ->raw_uuid ()
+        .toString (QUuid::WithoutBraces))
+      .str ();
+  const auto added = dispatch (
+    *session_a,
+    {
+      "marker", "add"
+  },
+    { { "track", marker_track_id }, { "name", "Verse" }, { "ticks", 960.0 } });
+  ASSERT_TRUE (added.applied ()) << added.message;
+  const auto marker_id = added.result.at ("marker").get<std::string> ();
+
+  const auto copied = dispatch (
+    *session_a,
+    {
+      "arranger", "copy"
+  },
+    { { "objects", nlohmann::json::array ({ marker_id }) } });
+  ASSERT_TRUE (copied.applied ()) << copied.message;
+
+  const auto info_a =
+    dispatch (*session_a, { "clipboard", "get" }, nlohmann::json::object ());
+  ASSERT_TRUE (info_a.applied ());
+  EXPECT_FALSE (info_a.result.at ("empty").get<bool> ());
+  EXPECT_EQ (info_a.result.at ("type").get<std::string> (), "arranger_objects");
+  EXPECT_TRUE (info_a.result.at ("same_project").get<bool> ());
+
+  auto session_b = make_session ();
+  session_b->project ()->add_default_tracks ();
+  const auto info_b =
+    dispatch (*session_b, { "clipboard", "get" }, nlohmann::json::object ());
+  ASSERT_TRUE (info_b.applied ());
+  EXPECT_FALSE (info_b.result.at ("same_project").get<bool> ());
+
+  const auto pasted = dispatch (
+    *session_b,
+    {
+      "arranger", "paste"
+  },
+    { { "ticks", 3840.0 } });
+  ASSERT_TRUE (pasted.applied ()) << pasted.message;
+  EXPECT_EQ (pasted.result.at ("objects").size (), 1u);
 }
 
 } // namespace zrythm::bootstrap

@@ -4,8 +4,10 @@
 #pragma once
 
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <optional>
+#include <utility>
 
 #include "structure/project/clipboard_payload.h"
 
@@ -51,6 +53,35 @@ public:
   };
 
   /**
+   * @brief A payload already encoded as clipboard text and verified against
+   * ClipboardPayload::kMaxClipboardTextLength.
+   *
+   * Constructed by prepare_payload() and published with set_prepared_payload()
+   * so validation and publication share one encoding pass.
+   */
+  class PreparedPayload
+  {
+  public:
+    PreparedPayload (PreparedPayload &&) noexcept = default;
+    PreparedPayload &operator= (PreparedPayload &&) noexcept = default;
+    PreparedPayload (const PreparedPayload &) = delete;
+    PreparedPayload &operator= (const PreparedPayload &) = delete;
+
+  private:
+    friend class Clipboard;
+
+    PreparedPayload (
+      structure::project::ClipboardPayload payload,
+      QString                              encoded_text)
+        : payload_ (std::move (payload)), encoded_text_ (std::move (encoded_text))
+    {
+    }
+
+    structure::project::ClipboardPayload payload_;
+    QString                              encoded_text_;
+  };
+
+  /**
    * @brief Creates a clipboard.
    *
    * @param text_source The source of the text the clipboard exchanges
@@ -59,6 +90,25 @@ public:
    * @param parent The parent object.
    */
   explicit Clipboard (TextSource text_source = {}, QObject * parent = nullptr);
+
+  /**
+   * @brief Encodes @p payload and checks its length against
+   * ClipboardPayload::kMaxClipboardTextLength.
+   *
+   * @return The prepared payload, or the encoded character count when it
+   * exceeds ClipboardPayload::kMaxClipboardTextLength.
+   */
+  [[nodiscard]] static std::expected<PreparedPayload, qsizetype>
+  prepare_payload (structure::project::ClipboardPayload payload);
+
+  /**
+   * @brief Publishes a payload prepared by prepare_payload() in this process
+   * and, with a text source, writes its encoded text there.
+   *
+   * If writing to the text source throws, the clipboard keeps its previous
+   * payload and does not emit payloadChanged().
+   */
+  void set_prepared_payload (PreparedPayload prepared);
 
   /**
    * @brief Stores a payload in this process and, with a text source, as

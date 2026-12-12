@@ -215,6 +215,7 @@ public:
     Session                                       &session,
     utils::AppSettings                            &app_settings,
     utils::IObjectRegistry                        &app_registry,
+    services::Clipboard                           &clipboard,
     std::unique_ptr<structure::project::Project> &&project,
     HostHooks                                      hooks)
       : session_ (session), app_settings_ (app_settings),
@@ -289,7 +290,13 @@ public:
                   bool                         discard_unsaved_changes)
                 -> std::expected<void, utils::RefusalReason> {
                 return request_load (project_dir, discard_unsaved_changes);
-              } })),
+              } },
+            operations::ClipboardSupport (
+              clipboard,
+              project_->projectRegistry (),
+              [this] () -> QString {
+                return project_->project_id ().toString (QUuid::WithoutBraces);
+              }))),
         operation_registry_ (std::make_unique<operations::OperationRegistry> ()),
         operation_dispatcher_ (
           utils::make_qobject_unique<operations::OperationDispatcher> (
@@ -838,6 +845,7 @@ private:
 Session::Session (
   utils::AppSettings                            &app_settings,
   utils::IObjectRegistry                        &app_registry,
+  services::Clipboard                           &clipboard,
   std::unique_ptr<structure::project::Project> &&project,
   HostHooks                                      hooks,
   QObject *                                      parent)
@@ -847,6 +855,7 @@ Session::Session (
           *this,
           app_settings,
           app_registry,
+          clipboard,
           std::move (project),
           std::move (hooks)))
 {

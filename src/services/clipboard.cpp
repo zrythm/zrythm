@@ -55,36 +55,65 @@ Clipboard::has_plugins () const
          && payload_->type () == structure::project::ClipboardPayload::Type::Plugins;
 }
 
-void
-Clipboard::set_payload (structure::project::ClipboardPayload payload)
+std::expected<Clipboard::PreparedPayload, qsizetype>
+Clipboard::prepare_payload (structure::project::ClipboardPayload payload)
 {
-  // Encode first: if it throws, the clipboard keeps its previous payload
-  // and listeners are not told about a payload that never landed
-  const auto text = payload.encode_to_clipboard_text ();
-
+  auto text = payload.encode_to_clipboard_text ();
   // Refuse at the source: the decoder rejects texts this large, so a
   // payload that encodes past the cap could never be adopted by another
   // instance (including this one after a restart)
   if (
     text.size () > structure::project::ClipboardPayload::kMaxClipboardTextLength)
     {
+      return std::unexpected (text.size ());
+    }
+  return PreparedPayload (std::move (payload), std::move (text));
+}
+
+void
+Clipboard::set_prepared_payload (PreparedPayload prepared)
+{
+  auto       previous_payload = std::move (payload_);
+  const auto previous_length = last_seen_text_length_;
+  auto       previous_hash = last_seen_text_hash_;
+
+  payload_ = std::move (prepared.payload_);
+  ++payload_generation_;
+  remember_text (prepared.encoded_text_);
+  if (text_source_.write_text)
+    {
+      try
+        {
+          text_source_.write_text (prepared.encoded_text_);
+        }
+      catch (...)
+        {
+          payload_ = std::move (previous_payload);
+          last_seen_text_length_ = previous_length;
+          last_seen_text_hash_ = std::move (previous_hash);
+          throw;
+        }
+    }
+
+  Q_EMIT payloadChanged ();
+}
+
+void
+Clipboard::set_payload (structure::project::ClipboardPayload payload)
+{
+  // Encode first: if it throws, the clipboard keeps its previous payload
+  // and listeners are not told about a payload that never landed
+  auto prepared = prepare_payload (std::move (payload));
+  if (!prepared.has_value ())
+    {
       throw utils::ZrythmException (
         fmt::format (
           "Clipboard payload of {} characters exceeds the maximum of {} "
           "and cannot be copied",
-          text.size (),
+          prepared.error (),
           structure::project::ClipboardPayload::kMaxClipboardTextLength));
     }
-
-  payload_ = std::move (payload);
-  ++payload_generation_;
-  remember_text (text);
-  if (text_source_.write_text)
-    {
-      text_source_.write_text (text);
-    }
-
-  Q_EMIT payloadChanged ();
+  set_prepared_payload (std::move (*prepared));
 }
 
 bool

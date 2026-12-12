@@ -1,0 +1,1278 @@
+// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-License-Identifier: LicenseRef-ZrythmLicense
+
+#include <chrono>
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "dsp/file_audio_source.h"
+#include "dsp/tempo_map.h"
+#include "dsp/tempo_map_qml_adapter.h"
+#include "dsp/tick_types.h"
+#include "dsp/timebase.h"
+#include "plugins/plugin_factory.h"
+#include "services/clipboard.h"
+#include "structure/arrangement/arranger_object_all.h"
+#include "structure/arrangement/arranger_object_owner.h"
+#include "structure/project/clipboard_payload.h"
+#include "structure/project/port_connections_manager.h"
+#include "structure/project/project_registry.h"
+#include "structure/tracks/automation_track.h"
+#include "structure/tracks/automation_tracklist.h"
+#include "structure/tracks/channel_send_routing.h"
+#include "structure/tracks/singleton_tracks.h"
+#include "structure/tracks/track_all.h"
+#include "structure/tracks/track_collection.h"
+#include "structure/tracks/track_factory.h"
+#include "structure/tracks/track_lane.h"
+#include "structure/tracks/track_lane_list.h"
+#include "structure/tracks/track_routing.h"
+#include "undo/undo_stack.h"
+#include "utils/audio.h"
+#include "utils/composite_object_registry.h"
+#include "utils/main_thread_dispatcher.h"
+#include "utils/object_registry.h"
+#include "utils/refusal.h"
+#include "utils/registry_utils.h"
+#include "utils/units.h"
+#include "utils/utf8_string.h"
+
+#include <QObject>
+#include <QString>
+#include <QUuid>
+
+#include "helpers/arranger_object_parts.h"
+#include "helpers/mock_plugin_host_window.h"
+#include "helpers/scoped_qcoreapplication.h"
+
+#include "operations/arranger_operations.h"
+#include "operations/builtin_operations.h"
+#include "operations/clipboard_operations.h"
+#include "operations/operation_dispatcher.h"
+#include "operations/operation_environment.h"
+#include "operations/operation_registry.h"
+#include "operations/param_types.h"
+#include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
+#include <type_safe/strong_typedef.hpp>
+
+namespace zrythm::operations
+{
+
+namespace
+{
+
+using structure::arrangement::ArrangerObject;
+using structure::arrangement::ArrangerObjectOwner;
+using structure::arrangement::AudioClip;
+using structure::arrangement::AudioSourceObject;
+using structure::arrangement::AutomationClip;
+using structure::arrangement::AutomationPoint;
+using structure::arrangement::ChordClip;
+using structure::arrangement::ChordObject;
+using structure::arrangement::Marker;
+using structure::arrangement::MidiClip;
+using structure::arrangement::MidiControlEvent;
+using structure::arrangement::MidiNote;
+using structure::arrangement::ScaleObject;
+using structure::arrangement::TempoObject;
+using structure::arrangement::TimeSignatureObject;
+
+constexpr double kBarTicks = 3840.0;
+
+std::string
+id_of (const utils::UuidIdentifiableObject &object)
+{
+  return utils::Utf8String::
+    from_qstring (object.raw_uuid ().toString (QUuid::WithoutBraces))
+      .str ();
+}
+
+template <typename ObjectT, typename OwnerT>
+const ObjectT *
+find_owned_object (const OwnerT &owner, std::string_view uuid_str)
+{
+  const auto target_id = structure::arrangement::ArrangerObjectUuid (
+    QUuid::fromString (
+      utils::Utf8String::from_utf8_encoded_string (uuid_str).to_qstring ()));
+  for (
+    const auto * candidate :
+    owner.template ArrangerObjectOwner<ObjectT>::get_children_view ())
+    {
+      if (candidate->get_uuid () == target_id)
+        {
+          return candidate;
+        }
+    }
+  return nullptr;
+}
+
+/**
+ * Self-contained project registry, factories, tracks and operation dispatcher
+ * wired to a shared Clipboard.
+ */
+struct ClipboardProjectHost
+{
+  ClipboardProjectHost (
+    services::Clipboard                &clipboard,
+    utils::MainThreadClosureDispatcher &main_dispatcher,
+    QString                             project_id)
+      : project_id_ (std::move (project_id)),
+        composite_registry_ (registry_, app_registry_),
+        track_collection_ (registry_), track_routing_ (registry_),
+        channel_send_routing_ (track_collection_),
+        arranger_parts_ (tempo_map_wrapper_, registry_, track_collection_)
+  {
+    const structure::tracks::FinalTrackDependencies track_deps{
+      tempo_map_wrapper_,
+      registry_,
+      structure::tracks::SoloedTracksExistGetter{ [] { return false; } },
+      {}
+    };
+    track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
+      [track_deps] { return track_deps; });
+    plugin_factory_ = std::make_unique<
+      plugins::PluginFactory> (plugins::PluginFactory::CommonFactoryDependencies{
+      .registry = registry_,
+      .create_plugin_instance_async_func_ =
+        [] (
+          const juce::PluginDescription &, double, int,
+          juce::AudioPluginFormat::PluginCreationCallback callback) {
+          callback (nullptr, "No plugin in clipboard operation tests");
+        },
+      .sample_rate_provider_ = [] { return units::sample_rate (44100); },
+      .buffer_size_provider_ = [] { return units::samples (256u); },
+      .top_level_window_provider_ =
+        test_helpers::make_mock_plugin_host_window_factory (
+          std::make_shared<test_helpers::MockPluginHostWindowState> ()),
+      .main_thread_dispatcher_ = main_dispatcher });
+    registry_.set_deserialization_dependencies (
+      { *track_factory_, arranger_parts_.arranger_object_factory (),
+        *plugin_factory_, tempo_map_wrapper_ });
+
+    undo_stack_ = std::make_unique<undo::UndoStack> ([this] (auto action, bool) {
+      ++engine_request_count_;
+      if (
+        drop_push_requests_from_ == 0
+        || engine_request_count_ < drop_push_requests_from_)
+        {
+          action ();
+        }
+    });
+
+    auto marker_ref =
+      track_factory_->create_empty_track<structure::tracks::MarkerTrack> ();
+    auto chord_ref =
+      track_factory_->create_empty_track<structure::tracks::ChordTrack> ();
+    auto master_ref =
+      track_factory_->create_empty_track<structure::tracks::MasterTrack> ();
+    singleton_tracks_.setMarkerTrack (
+      marker_ref.get_object_as<structure::tracks::MarkerTrack> ());
+    singleton_tracks_.setChordTrack (
+      chord_ref.get_object_as<structure::tracks::ChordTrack> ());
+    singleton_tracks_.setMasterTrack (
+      master_ref.get_object_as<structure::tracks::MasterTrack> ());
+    track_collection_.add_track (marker_ref);
+    track_collection_.add_track (chord_ref);
+    track_collection_.add_track (master_ref);
+
+    register_builtin_operations (operation_registry_);
+    environment_ = std::make_unique<OperationEnvironment> (
+      composite_registry_, registry_, *undo_stack_, track_collection_,
+      *track_factory_, track_routing_, channel_send_routing_, singleton_tracks_,
+      port_connections_manager_, arranger_parts_.arranger_object_factory (),
+      arranger_parts_.tempo_object_manager (), tempo_map_wrapper_,
+      arranger_parts_.scenes (), nullptr, SessionHooks{},
+      ClipboardSupport (clipboard, registry_, [this] { return project_id_; }));
+    dispatcher_ = std::make_unique<OperationDispatcher> (
+      operation_registry_, *environment_);
+  }
+
+  OperationReport dispatch (
+    OperationId            id,
+    nlohmann::json         args = nlohmann::json::object (),
+    const DispatchOptions &options = {}) const
+  {
+    const auto * op = operation_registry_.find (id);
+    if (
+      !options.expected_revision.has_value () && op != nullptr
+      && op->requires_expected_revision ())
+      {
+        auto with_revision = options;
+        with_revision.expected_revision = undo_stack_->revision ();
+        return operation_registry_.dispatch (
+          id, args, *environment_, with_revision);
+      }
+    return operation_registry_.dispatch (id, args, *environment_, options);
+  }
+
+  std::size_t arranger_object_count () const
+  {
+    return nlohmann::json (registry_)
+      .at (structure::project::ProjectRegistry::kArrangerObjectsKey)
+      .size ();
+  }
+
+  structure::tracks::MidiTrack * add_midi_track ()
+  {
+    auto ref =
+      track_factory_->create_empty_track<structure::tracks::MidiTrack> ();
+    track_collection_.add_track (ref);
+    return ref.get_object_as<structure::tracks::MidiTrack> ();
+  }
+
+  structure::tracks::AudioTrack * add_audio_track ()
+  {
+    auto ref =
+      track_factory_->create_empty_track<structure::tracks::AudioTrack> ();
+    track_collection_.add_track (ref);
+    return ref.get_object_as<structure::tracks::AudioTrack> ();
+  }
+
+  Marker * add_marker (Marker::MarkerType type, double ticks)
+  {
+    auto ref =
+      utils::create_object<Marker> (registry_, tempo_map_wrapper_, type);
+    auto * marker = ref.get_object_as<Marker> ();
+    marker->position ()->setTicks (ticks);
+    singleton_tracks_.markerTrack ()->ArrangerObjectOwner<Marker>::add_object (
+      ref);
+    return marker;
+  }
+
+  MidiClip *
+  add_midi_clip (structure::tracks::MidiTrack &track, double ticks, double len)
+  {
+    auto ref =
+      utils::create_object<MidiClip> (registry_, tempo_map_wrapper_, registry_);
+    auto * clip = ref.get_object_as<MidiClip> ();
+    clip->position ()->setTicks (ticks);
+    clip->length ()->setTicks (len);
+    track.lanes ()->getFirstLane ()->ArrangerObjectOwner<MidiClip>::add_object (
+      ref);
+    return clip;
+  }
+
+  AudioClip * add_audio_clip (
+    structure::tracks::AudioTrack &track,
+    double                         ticks,
+    double                         len,
+    bool                           with_source = false)
+  {
+    auto ref = utils::create_object<AudioClip> (
+      registry_, tempo_map_wrapper_, registry_);
+    auto * clip = ref.get_object_as<AudioClip> ();
+    clip->position ()->setTicks (ticks);
+    clip->length ()->setTicks (len);
+    if (with_source)
+      {
+        auto fas_ref = utils::create_object<dsp::FileAudioSource> (
+          registry_, utils::audio::AudioBuffer (2, 64),
+          dsp::FileAudioSource::BitDepth::BIT_DEPTH_16,
+          units::sample_rate (44100), units::bpm (120.0),
+          utils::Utf8String::from_utf8_encoded_string ("test"));
+        auto src_ref = utils::create_object<AudioSourceObject> (
+          registry_, tempo_map_wrapper_, registry_, fas_ref);
+        clip->ArrangerObjectOwner<AudioSourceObject>::add_object (src_ref);
+      }
+    track.lanes ()->getFirstLane ()->ArrangerObjectOwner<AudioClip>::add_object (
+      ref);
+    return clip;
+  }
+
+  MidiNote * add_note (MidiClip &clip, double ticks, double len)
+  {
+    auto   ref = utils::create_object<MidiNote> (registry_, tempo_map_wrapper_);
+    auto * note = ref.get_object_as<MidiNote> ();
+    note->position ()->setTicks (ticks);
+    note->length ()->setTicks (len);
+    clip.ArrangerObjectOwner<MidiNote>::add_object (ref);
+    return note;
+  }
+
+  QString              project_id_;
+  dsp::TempoMap        tempo_map_{ units::sample_rate (44100.0) };
+  dsp::TempoMapWrapper tempo_map_wrapper_{ tempo_map_ };
+  structure::project::ProjectRegistry              registry_;
+  utils::ObjectRegistry                            app_registry_;
+  utils::CompositeObjectRegistry                   composite_registry_;
+  structure::tracks::SingletonTracks               singleton_tracks_;
+  structure::tracks::TrackCollection               track_collection_;
+  structure::tracks::TrackRouting                  track_routing_;
+  structure::tracks::ChannelSendRouting            channel_send_routing_;
+  structure::project::PortConnectionsManager       port_connections_manager_;
+  test_helpers::ArrangerObjectParts                arranger_parts_;
+  std::unique_ptr<structure::tracks::TrackFactory> track_factory_;
+  std::unique_ptr<plugins::PluginFactory>          plugin_factory_;
+  std::unique_ptr<undo::UndoStack>                 undo_stack_;
+  OperationRegistry                                operation_registry_;
+  std::unique_ptr<OperationEnvironment>            environment_;
+  std::unique_ptr<OperationDispatcher>             dispatcher_;
+  int                                              engine_request_count_{};
+  int                                              drop_push_requests_from_{};
+};
+
+class ClipboardOperationsTest : public ::testing::Test
+{
+protected:
+  void SetUp () override
+  {
+    app_ = std::make_unique<test_helpers::ScopedQCoreApplication> ();
+    dispatcher_context_ = std::make_unique<QObject> ();
+    main_dispatcher_ = std::make_unique<utils::MainThreadClosureDispatcher> (
+      *dispatcher_context_, std::chrono::milliseconds{ 10 });
+    host_ = std::make_unique<ClipboardProjectHost> (
+      clipboard_, *main_dispatcher_, QStringLiteral ("project-a"));
+  }
+
+  void TearDown () override
+  {
+    host_.reset ();
+    main_dispatcher_.reset ();
+    dispatcher_context_.reset ();
+    app_.reset ();
+  }
+
+  std::unique_ptr<ClipboardProjectHost> make_other_project ()
+  {
+    return std::make_unique<ClipboardProjectHost> (
+      clipboard_, *main_dispatcher_, QStringLiteral ("project-b"));
+  }
+
+  std::unique_ptr<test_helpers::ScopedQCoreApplication> app_;
+  std::unique_ptr<QObject>                              dispatcher_context_;
+  std::unique_ptr<utils::MainThreadClosureDispatcher>   main_dispatcher_;
+  services::Clipboard                                   clipboard_;
+  std::unique_ptr<ClipboardProjectHost>                 host_;
+};
+
+TEST_F (ClipboardOperationsTest, ClipboardGetReportsEmptyAndPopulatedPayloads)
+{
+  auto report = host_->dispatch ({ "clipboard", "get" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_TRUE (report.result.at ("empty").get<bool> ());
+  EXPECT_EQ (report.result.at ("count").get<std::size_t> (), 0u);
+
+  auto * marker = host_->add_marker (Marker::MarkerType::Custom, 960.0);
+  ASSERT_TRUE (
+    host_->dispatcher_
+      ->invoke (
+        arranger_copy_operation (), std::vector<ArrangerObject *>{ marker })
+      .applied ());
+
+  report = host_->dispatch ({ "clipboard", "get" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_FALSE (report.result.at ("empty").get<bool> ());
+  EXPECT_EQ (report.result.at ("type").get<std::string> (), "arranger_objects");
+  EXPECT_EQ (report.result.at ("count").get<std::size_t> (), 1u);
+  EXPECT_FALSE (report.result.contains ("source_project_id"));
+  EXPECT_TRUE (report.result.at ("same_project").get<bool> ());
+
+  auto other = make_other_project ();
+  report = other->dispatch ({ "clipboard", "get" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_FALSE (report.result.at ("same_project").get<bool> ());
+
+  // Tracks and plugins payload types report their wire names.
+  clipboard_.set_payload (
+    structure::project::ClipboardPayload::create (
+      host_->registry_, structure::project::ClipboardPayload::Type::Tracks, {},
+      QStringLiteral ("project-a")));
+  report = host_->dispatch ({ "clipboard", "get" });
+  ASSERT_TRUE (report.applied ());
+  EXPECT_EQ (report.result.at ("type").get<std::string> (), "tracks");
+
+  clipboard_.set_payload (
+    structure::project::ClipboardPayload::create (
+      host_->registry_, structure::project::ClipboardPayload::Type::Plugins, {},
+      QStringLiteral ("project-a")));
+  report = host_->dispatch ({ "clipboard", "get" });
+  ASSERT_TRUE (report.applied ());
+  EXPECT_EQ (report.result.at ("type").get<std::string> (), "plugins");
+
+  // Unwired environment refuses clipboard operations with Unavailable.
+  OperationEnvironment unwired (
+    host_->composite_registry_, host_->registry_, *host_->undo_stack_,
+    host_->track_collection_, *host_->track_factory_, host_->track_routing_,
+    host_->channel_send_routing_, host_->singleton_tracks_,
+    host_->port_connections_manager_,
+    host_->arranger_parts_.arranger_object_factory (),
+    host_->arranger_parts_.tempo_object_manager (), host_->tempo_map_wrapper_,
+    host_->arranger_parts_.scenes ());
+  OperationDispatcher unwired_dispatcher (host_->operation_registry_, unwired);
+  report = unwired_dispatcher.invoke (clipboard_get_operation ());
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+  report = unwired_dispatcher.invoke (
+    arranger_copy_operation (), std::vector<ArrangerObject *>{ marker });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+}
+
+TEST_F (
+  ClipboardOperationsTest,
+  ArrangerCopyStoresAnchorAndLaneIndicesAndRefusesInvalidInputs)
+{
+  auto * marker = host_->add_marker (Marker::MarkerType::Custom, 480.0);
+  auto * start_marker = host_->add_marker (Marker::MarkerType::Start, 0.0);
+  auto * midi_track = host_->add_midi_track ();
+  auto * clip1 = host_->add_midi_clip (*midi_track, 2000.0, 4000.0);
+  auto * clip2 = host_->add_midi_clip (*midi_track, 7000.0, 2000.0);
+  auto * note1 = host_->add_note (*clip1, 100.0, 400.0);
+  auto * note2 = host_->add_note (*clip2, 200.0, 400.0);
+  auto * audio_track = host_->add_audio_track ();
+  auto * audio_clip =
+    host_->add_audio_clip (*audio_track, 3000.0, 1000.0, /*with_source=*/true);
+  auto * audio_source =
+    audio_clip->ArrangerObjectOwner<AudioSourceObject>::get_children_view ()
+      .front ();
+  auto orphan_ref = utils::create_object<ScaleObject> (
+    host_->registry_, host_->tempo_map_wrapper_);
+  auto * orphan = orphan_ref.get_object_as<ScaleObject> ();
+
+  // Copy marker + lane clip: Control operation pushes no undo step, stores
+  // earliest position as anchor and lane index of the lane clip.
+  auto report = host_->dispatcher_->invoke (
+    arranger_copy_operation (), std::vector<ArrangerObject *>{ marker, clip1 });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (report.result.at ("copied").get<std::size_t> (), 2u);
+  EXPECT_EQ (host_->undo_stack_->count (), 0);
+  EXPECT_TRUE (report.affected_objects.empty ());
+  const auto &payload = clipboard_.payload ();
+  ASSERT_TRUE (payload.has_value ());
+  EXPECT_DOUBLE_EQ (
+    payload->metadata ()
+      .at (structure::project::ClipboardPayload::kAnchorTicksMetadataKey)
+      .get<double> (),
+    480.0);
+  EXPECT_EQ (
+    payload->metadata ()
+      .at (structure::project::ClipboardPayload::kLaneIndicesMetadataKey)
+      .at (id_of (*clip1))
+      .get<std::size_t> (),
+    0u);
+
+  // Pre-start clip child with negative content ticks encodes and decodes
+  // through the clipboard schema for cross-instance paste.
+  auto * pre_start_note = host_->add_note (*clip1, -120.0, 240.0);
+  report = host_->dispatcher_->invoke (
+    arranger_copy_operation (), std::vector<ArrangerObject *>{ pre_start_note });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (clipboard_.payload ().has_value ());
+  const auto decoded_negative_anchor =
+    structure::project::ClipboardPayload::decode_from_clipboard_text (
+      clipboard_.payload ()->encode_to_clipboard_text ());
+  ASSERT_TRUE (decoded_negative_anchor.has_value ());
+  EXPECT_DOUBLE_EQ (
+    decoded_negative_anchor->metadata ()
+      .at (structure::project::ClipboardPayload::kAnchorTicksMetadataKey)
+      .get<double> (),
+    -120.0);
+
+  // Refusals: duplicate UUID, parent+child, mixed spaces, different clips,
+  // start marker, audio source, unowned object.
+  report = host_->dispatcher_->invoke (
+    arranger_copy_operation (), std::vector<ArrangerObject *>{ marker, marker });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  report = host_->dispatcher_->invoke (
+    arranger_copy_operation (), std::vector<ArrangerObject *>{ clip1, note1 });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  report = host_->dispatcher_->invoke (
+    arranger_copy_operation (), std::vector<ArrangerObject *>{ marker, note1 });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  report = host_->dispatcher_->invoke (
+    arranger_copy_operation (), std::vector<ArrangerObject *>{ note1, note2 });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  report = host_->dispatcher_->invoke (
+    arranger_copy_operation (), std::vector<ArrangerObject *>{ start_marker });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unsupported);
+
+  report = host_->dispatcher_->invoke (
+    arranger_copy_operation (), std::vector<ArrangerObject *>{ audio_source });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unsupported);
+
+  report = host_->dispatcher_->invoke (
+    arranger_copy_operation (), std::vector<ArrangerObject *>{ orphan });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+}
+
+TEST_F (
+  ClipboardOperationsTest,
+  ArrangerCutCopiesAndDeletesInOneUndoStepAndStaysAtomicOnRefusal)
+{
+  auto * marker = host_->add_marker (Marker::MarkerType::Custom, 960.0);
+  auto * start_marker = host_->add_marker (Marker::MarkerType::Start, 0.0);
+  auto * midi_track = host_->add_midi_track ();
+  auto * clip = host_->add_midi_clip (*midi_track, 1920.0, 2000.0);
+  auto * lane = midi_track->lanes ()->getFirstLane ();
+  auto   tempo_ref = utils::create_object<TempoObject> (
+    host_->registry_, host_->tempo_map_wrapper_);
+  auto * tempo = tempo_ref.get_object_as<TempoObject> ();
+  tempo->position ()->setTicks (3840.0);
+  host_->arranger_parts_.tempo_object_manager ()
+    .ArrangerObjectOwner<TempoObject>::add_object (tempo_ref);
+
+  // Refusal on start marker leaves clipboard empty and project untouched.
+  auto report = host_->dispatcher_->invoke (
+    arranger_cut_operation (),
+    std::vector<ArrangerObject *>{ marker, start_marker });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unsupported);
+  EXPECT_FALSE (clipboard_.payload ().has_value ());
+  EXPECT_EQ (host_->undo_stack_->count (), 0);
+  EXPECT_TRUE (
+    host_->singleton_tracks_.markerTrack ()
+      ->ArrangerObjectOwner<Marker>::contains_object (marker->get_uuid ()));
+
+  // Refused engine pause leaves both project and clipboard untouched.
+  host_->drop_push_requests_from_ = host_->engine_request_count_ + 1;
+  report = host_->dispatcher_->invoke (
+    arranger_cut_operation (), std::vector<ArrangerObject *>{ marker, tempo });
+  EXPECT_TRUE (report.failed ());
+  EXPECT_FALSE (clipboard_.payload ().has_value ());
+  EXPECT_EQ (host_->undo_stack_->count (), 0);
+  EXPECT_TRUE (
+    host_->singleton_tracks_.markerTrack ()
+      ->ArrangerObjectOwner<Marker>::contains_object (marker->get_uuid ()));
+  host_->drop_push_requests_from_ = 0;
+
+  // Successful cut copies and deletes both objects in one undo step.
+  const auto marker_id = marker->get_uuid ();
+  const auto clip_id = clip->get_uuid ();
+  report = host_->dispatcher_->invoke (
+    arranger_cut_operation (), std::vector<ArrangerObject *>{ marker, clip });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (report.result.at ("cut").get<std::size_t> (), 2u);
+  EXPECT_EQ (report.affected_objects.size (), 2u);
+  ASSERT_TRUE (clipboard_.payload ().has_value ());
+  EXPECT_EQ (clipboard_.payload ()->roots ().size (), 2u);
+  EXPECT_FALSE (
+    host_->singleton_tracks_.markerTrack ()
+      ->ArrangerObjectOwner<Marker>::contains_object (marker_id));
+  EXPECT_FALSE (lane->ArrangerObjectOwner<MidiClip>::contains_object (clip_id));
+  EXPECT_EQ (host_->undo_stack_->count (), 1);
+
+  // Single undo restores both objects.
+  host_->undo_stack_->undo ();
+  EXPECT_TRUE (
+    host_->singleton_tracks_.markerTrack ()
+      ->ArrangerObjectOwner<Marker>::contains_object (marker_id));
+  EXPECT_TRUE (lane->ArrangerObjectOwner<MidiClip>::contains_object (clip_id));
+
+  // A clipboard text-source write failure after deletions returns Error with
+  // command_texts and affected_objects populated, result null, and the
+  // previous clipboard payload intact.
+  services::Clipboard failing_clipboard (
+    services::Clipboard::TextSource{
+      .read_text = [] { return QString{}; },
+      .write_text =
+        [] (const QString &) {
+          throw std::runtime_error ("OS clipboard unavailable");
+        } });
+  ClipboardProjectHost failing_host (
+    failing_clipboard, *main_dispatcher_, QStringLiteral ("project-fail"));
+  auto * failing_marker =
+    failing_host.add_marker (Marker::MarkerType::Custom, 480.0);
+  report = failing_host.dispatcher_->invoke (
+    arranger_cut_operation (), std::vector<ArrangerObject *>{ failing_marker });
+  EXPECT_TRUE (report.failed ());
+  EXPECT_TRUE (report.result.is_null ());
+  EXPECT_EQ (report.command_texts.size (), 1u);
+  EXPECT_EQ (report.affected_objects.size (), 1u);
+  EXPECT_FALSE (failing_clipboard.payload ().has_value ());
+  EXPECT_FALSE (
+    failing_host.singleton_tracks_.markerTrack ()->ArrangerObjectOwner<Marker>::
+      contains_object (failing_marker->get_uuid ()));
+}
+
+TEST_F (
+  ClipboardOperationsTest,
+  ArrangerPasteOnTimelineAttachesTimelineObjectsAndAutomationClips)
+{
+  auto * marker = host_->add_marker (Marker::MarkerType::Custom, 0.0);
+  auto * midi_track = host_->add_midi_track ();
+  auto * midi_clip = host_->add_midi_clip (*midi_track, 960.0, 1920.0);
+  auto * scale_ref_owner = host_->singleton_tracks_.chordTrack ();
+  auto   scale_ref = utils::create_object<ScaleObject> (
+    host_->registry_, host_->tempo_map_wrapper_);
+  auto * scale = scale_ref.get_object_as<ScaleObject> ();
+  scale->position ()->setTicks (1920.0);
+  scale_ref_owner->ArrangerObjectOwner<ScaleObject>::add_object (scale_ref);
+  auto chord_clip_ref = utils::create_object<ChordClip> (
+    host_->registry_, host_->tempo_map_wrapper_, host_->registry_);
+  auto * chord_clip = chord_clip_ref.get_object_as<ChordClip> ();
+  chord_clip->position ()->setTicks (1920.0);
+  chord_clip->length ()->setTicks (960.0);
+  scale_ref_owner->ArrangerObjectOwner<ChordClip>::add_object (chord_clip_ref);
+  auto ts_ref = utils::create_object<TimeSignatureObject> (
+    host_->registry_, host_->tempo_map_wrapper_);
+  auto * ts = ts_ref.get_object_as<TimeSignatureObject> ();
+  ts->position ()->setTicks (0.0);
+  host_->arranger_parts_.tempo_object_manager ()
+    .ArrangerObjectOwner<TimeSignatureObject>::add_object (ts_ref);
+
+  // Copy and paste marker + MIDI clip + scale + chord clip + time signature
+  // at bar 2 (3840 ticks) via JSON dispatch.
+  ASSERT_TRUE (
+    host_->dispatcher_
+      ->invoke (
+        arranger_copy_operation (),
+        std::vector<ArrangerObject *>{ marker, midi_clip, scale, chord_clip, ts })
+      .applied ());
+
+  auto report = host_->dispatch (
+    {
+      "arranger", "paste"
+  },
+    nlohmann::json{ { "ticks", kBarTicks }, { "track", id_of (*midi_track) } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_EQ (report.result.at ("objects").size (), 5u);
+  EXPECT_FALSE (report.result.contains ("warnings"));
+  EXPECT_EQ (host_->undo_stack_->count (), 1);
+
+  const auto  &pasted_ids = report.result.at ("objects");
+  const auto * pasted_marker = find_owned_object<Marker> (
+    *host_->singleton_tracks_.markerTrack (),
+    pasted_ids.at (0).get<std::string> ());
+  const auto * pasted_midi_clip = find_owned_object<MidiClip> (
+    *midi_track->lanes ()->getFirstLane (),
+    pasted_ids.at (1).get<std::string> ());
+  const auto * pasted_scale = find_owned_object<ScaleObject> (
+    *scale_ref_owner, pasted_ids.at (2).get<std::string> ());
+  const auto * pasted_chord_clip = find_owned_object<ChordClip> (
+    *scale_ref_owner, pasted_ids.at (3).get<std::string> ());
+  const auto * pasted_ts = find_owned_object<TimeSignatureObject> (
+    host_->arranger_parts_.tempo_object_manager (),
+    pasted_ids.at (4).get<std::string> ());
+  ASSERT_NE (pasted_marker, nullptr);
+  ASSERT_NE (pasted_midi_clip, nullptr);
+  ASSERT_NE (pasted_scale, nullptr);
+  ASSERT_NE (pasted_chord_clip, nullptr);
+  ASSERT_NE (pasted_ts, nullptr);
+  EXPECT_DOUBLE_EQ (pasted_marker->position ()->ticks (), kBarTicks);
+  EXPECT_DOUBLE_EQ (pasted_midi_clip->position ()->ticks (), kBarTicks + 960.0);
+  EXPECT_DOUBLE_EQ (pasted_scale->position ()->ticks (), kBarTicks + 1920.0);
+  EXPECT_DOUBLE_EQ (
+    pasted_chord_clip->position ()->ticks (), kBarTicks + 1920.0);
+  EXPECT_DOUBLE_EQ (pasted_ts->position ()->ticks (), kBarTicks);
+
+  // Single undo removes all 5 pasted objects from their owners.
+  host_->undo_stack_->undo ();
+  EXPECT_EQ (
+    host_->singleton_tracks_.markerTrack ()
+      ->ArrangerObjectOwner<Marker>::get_children_view ()
+      .size (),
+    1u);
+  EXPECT_EQ (
+    midi_track->lanes ()
+      ->getFirstLane ()
+      ->ArrangerObjectOwner<MidiClip>::get_children_view ()
+      .size (),
+    1u);
+  EXPECT_EQ (
+    scale_ref_owner->ArrangerObjectOwner<ScaleObject>::get_children_view ()
+      .size (),
+    1u);
+  EXPECT_EQ (
+    scale_ref_owner->ArrangerObjectOwner<ChordClip>::get_children_view ().size (),
+    1u);
+  EXPECT_EQ (
+    host_->arranger_parts_.tempo_object_manager ()
+      .ArrangerObjectOwner<TimeSignatureObject>::get_children_view ()
+      .size (),
+    1u);
+
+  // Pasting a second time produces fresh, independent UUIDs.
+  auto second = host_->dispatch (
+    {
+      "arranger", "paste"
+  },
+    nlohmann::json{
+      { "ticks", kBarTicks * 2.0 }, { "track", id_of (*midi_track) } });
+  ASSERT_TRUE (second.applied ()) << second.message;
+  ASSERT_EQ (second.result.at ("objects").size (), 5u);
+  EXPECT_NE (
+    report.result.at ("objects").at (0), second.result.at ("objects").at (0));
+
+  // Same-project AudioClip pastes onto an AudioTrack at the shifted position.
+  auto * audio_track = host_->add_audio_track ();
+  auto * audio_clip =
+    host_->add_audio_clip (*audio_track, 480.0, 1000.0, /*with_source=*/true);
+  ASSERT_TRUE (
+    host_->dispatcher_
+      ->invoke (
+        arranger_copy_operation (), std::vector<ArrangerObject *>{ audio_clip })
+      .applied ());
+  auto audio_paste = host_->dispatch (
+    {
+      "arranger", "paste"
+  },
+    nlohmann::json{ { "ticks", 3000.0 }, { "track", id_of (*audio_track) } });
+  ASSERT_TRUE (audio_paste.applied ()) << audio_paste.message;
+  ASSERT_EQ (audio_paste.result.at ("objects").size (), 1u);
+  EXPECT_FALSE (audio_paste.result.contains ("warnings"));
+  const auto * pasted_audio = find_owned_object<AudioClip> (
+    *audio_track->lanes ()->getFirstLane (),
+    audio_paste.result.at ("objects").at (0).get<std::string> ());
+  ASSERT_NE (pasted_audio, nullptr);
+  EXPECT_DOUBLE_EQ (pasted_audio->position ()->ticks (), 3000.0);
+
+  // Automation clip pastes into an explicit automation_track parameter.
+  auto * atl = audio_track->automationTracklist ();
+  ASSERT_NE (atl, nullptr);
+  ASSERT_FALSE (atl->automation_tracks ().empty ());
+  auto * auto_track = atl->automation_tracks ().front ();
+  auto   auto_clip_ref = utils::create_object<AutomationClip> (
+    host_->registry_, host_->tempo_map_wrapper_, host_->registry_);
+  auto * auto_clip = auto_clip_ref.get_object_as<AutomationClip> ();
+  auto_clip->position ()->setTicks (480.0);
+  auto_clip->length ()->setTicks (960.0);
+  auto_track->ArrangerObjectOwner<AutomationClip>::add_object (auto_clip_ref);
+
+  ASSERT_TRUE (
+    host_->dispatcher_
+      ->invoke (
+        arranger_copy_operation (), std::vector<ArrangerObject *>{ auto_clip })
+      .applied ());
+  auto auto_paste = host_->dispatch (
+    {
+      "arranger", "paste"
+  },
+    nlohmann::json{
+      { "ticks", 2400.0 }, { "automation_track", id_of (*auto_track) } });
+  ASSERT_TRUE (auto_paste.applied ()) << auto_paste.message;
+  ASSERT_EQ (auto_paste.result.at ("objects").size (), 1u);
+  const auto * pasted_auto_clip = find_owned_object<AutomationClip> (
+    *auto_track, auto_paste.result.at ("objects").at (0).get<std::string> ());
+  ASSERT_NE (pasted_auto_clip, nullptr);
+  EXPECT_DOUBLE_EQ (pasted_auto_clip->position ()->ticks (), 2400.0);
+  EXPECT_EQ (
+    auto_track->ArrangerObjectOwner<AutomationClip>::get_children_view ().size (),
+    2u);
+
+  // Single undo removes the pasted automation clip.
+  host_->undo_stack_->undo ();
+  EXPECT_EQ (
+    auto_track->ArrangerObjectOwner<AutomationClip>::get_children_view ().size (),
+    1u);
+}
+
+TEST_F (
+  ClipboardOperationsTest,
+  ArrangerPasteOnTimelineRefusesInvalidPayloadsAndRollsBackImports)
+{
+  auto * marker = host_->add_marker (Marker::MarkerType::Custom, 0.0);
+  auto * audio_track = host_->add_audio_track ();
+  auto * midi_track = host_->add_midi_track ();
+  auto * audio_clip = host_->add_audio_clip (*audio_track, 960.0, 1000.0);
+  auto   ts_ref = utils::create_object<TimeSignatureObject> (
+    host_->registry_, host_->tempo_map_wrapper_);
+  auto * ts = ts_ref.get_object_as<TimeSignatureObject> ();
+  ts->position ()->setTicks (0.0);
+  host_->arranger_parts_.tempo_object_manager ()
+    .ArrangerObjectOwner<TimeSignatureObject>::add_object (ts_ref);
+
+  // Empty clipboard -> InvalidState.
+  auto report = host_->dispatch (
+    {
+      "arranger", "paste"
+  },
+    { { "ticks", 0.0 } });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+
+  // Tracks and plugins payloads -> InvalidState.
+  clipboard_.set_payload (
+    structure::project::ClipboardPayload::create (
+      host_->registry_, structure::project::ClipboardPayload::Type::Tracks, {},
+      QStringLiteral ("project-a")));
+  report = host_->dispatch (
+    {
+      "arranger", "paste"
+  },
+    { { "ticks", 0.0 } });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+
+  clipboard_.set_payload (
+    structure::project::ClipboardPayload::create (
+      host_->registry_, structure::project::ClipboardPayload::Type::Plugins, {},
+      QStringLiteral ("project-a")));
+  report = host_->dispatch (
+    {
+      "arranger", "paste"
+  },
+    { { "ticks", 0.0 } });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+
+  // Arranger payload smuggling a track bucket -> InvalidState before import.
+  {
+    const auto base_payload = structure::project::ClipboardPayload::create (
+      host_->registry_,
+      structure::project::ClipboardPayload::Type::ArrangerObjects,
+      { type_safe::get (marker->get_uuid ()) }, QStringLiteral ("project-a"));
+    nlohmann::json j = base_payload;
+    nlohmann::json track_json;
+    host_->registry_.serialize_object_by_uuid (
+      type_safe::get (midi_track->get_uuid ()), track_json);
+    j["registry"][structure::project::ProjectRegistry::kTracksKey].push_back (
+      std::move (track_json));
+    clipboard_.set_payload (j.get<structure::project::ClipboardPayload> ());
+    report = host_->dispatch (
+      {
+        "arranger", "paste"
+    },
+      { { "ticks", 0.0 } });
+    EXPECT_TRUE (report.refused ());
+    EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+  }
+
+  // Duplicate root UUIDs are rejected both by the clipboard schema decoder and
+  // by arranger.paste before import.
+  {
+    const auto before_dup = host_->arranger_object_count ();
+    const auto base_payload = structure::project::ClipboardPayload::create (
+      host_->registry_,
+      structure::project::ClipboardPayload::Type::ArrangerObjects,
+      { type_safe::get (marker->get_uuid ()) }, QStringLiteral ("project-a"));
+    nlohmann::json j = base_payload;
+    j["roots"].push_back (j["roots"].at (0));
+    auto dup_payload = j.get<structure::project::ClipboardPayload> ();
+    EXPECT_FALSE (
+      structure::project::ClipboardPayload::decode_from_clipboard_text (
+        dup_payload.encode_to_clipboard_text ())
+        .has_value ());
+    clipboard_.set_payload (std::move (dup_payload));
+    report = host_->dispatch (
+      {
+        "arranger", "paste"
+    },
+      { { "ticks", kBarTicks } });
+    EXPECT_TRUE (report.refused ());
+    EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+    EXPECT_EQ (host_->arranger_object_count (), before_dup);
+  }
+
+  // Incompatible target track for audio clip -> Unsupported, no leaked imports.
+  ASSERT_TRUE (
+    host_->dispatcher_
+      ->invoke (
+        arranger_copy_operation (), std::vector<ArrangerObject *>{ audio_clip })
+      .applied ());
+  const auto before = host_->arranger_object_count ();
+  report = host_->dispatch (
+    {
+      "arranger", "paste"
+  },
+    { { "ticks", 0.0 }, { "track", id_of (*midi_track) } });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unsupported);
+  EXPECT_EQ (host_->arranger_object_count (), before);
+
+  // Off-bar time signature -> OutOfRange, imports rolled back.
+  ASSERT_TRUE (
+    host_->dispatcher_
+      ->invoke (arranger_copy_operation (), std::vector<ArrangerObject *>{ ts })
+      .applied ());
+  report = host_->dispatch (
+    {
+      "arranger", "paste"
+  },
+    { { "ticks", 100.0 } });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_EQ (host_->arranger_object_count (), before);
+
+  // Lying anchor shifting before tick 0 -> OutOfRange, imports rolled back.
+  {
+    auto payload = structure::project::ClipboardPayload::create (
+      host_->registry_,
+      structure::project::ClipboardPayload::Type::ArrangerObjects,
+      { type_safe::get (ts->get_uuid ()) }, QStringLiteral ("project-a"));
+    nlohmann::json j = payload;
+    j["metadata"]
+     [structure::project::ClipboardPayload::kAnchorTicksMetadataKey] = 1000000.0;
+    clipboard_.set_payload (j.get<structure::project::ClipboardPayload> ());
+    report = host_->dispatch (
+      {
+        "arranger", "paste"
+    },
+      { { "ticks", kBarTicks } });
+    EXPECT_TRUE (report.refused ());
+    EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+    EXPECT_EQ (host_->arranger_object_count (), before);
+  }
+
+  // Surplus unreferenced entry in payload is swept on paste.
+  {
+    auto payload = structure::project::ClipboardPayload::create (
+      host_->registry_,
+      structure::project::ClipboardPayload::Type::ArrangerObjects,
+      { type_safe::get (ts->get_uuid ()) }, QStringLiteral ("project-a"));
+    nlohmann::json j = payload;
+    nlohmann::json surplus_json;
+    host_->registry_.serialize_object_by_uuid (
+      type_safe::get (marker->get_uuid ()), surplus_json);
+    j["registry"][structure::project::ProjectRegistry::kArrangerObjectsKey]
+      .push_back (std::move (surplus_json));
+    clipboard_.set_payload (j.get<structure::project::ClipboardPayload> ());
+    report = host_->dispatch (
+      {
+        "arranger", "paste"
+    },
+      { { "ticks", kBarTicks } });
+    ASSERT_TRUE (report.applied ()) << report.message;
+    EXPECT_EQ (host_->arranger_object_count (), before + 1);
+  }
+
+  // Refused engine pause leaves nothing attached and sweeps imported objects.
+  ASSERT_TRUE (
+    host_->dispatcher_
+      ->invoke (
+        arranger_copy_operation (), std::vector<ArrangerObject *>{ marker, ts })
+      .applied ());
+  const auto before_pause_refusal = host_->arranger_object_count ();
+  const int  undo_before = host_->undo_stack_->count ();
+  host_->drop_push_requests_from_ = host_->engine_request_count_ + 1;
+  report = host_->dispatch (
+    {
+      "arranger", "paste"
+  },
+    { { "ticks", kBarTicks } });
+  EXPECT_TRUE (report.failed ());
+  EXPECT_EQ (host_->undo_stack_->count (), undo_before);
+  EXPECT_EQ (host_->arranger_object_count (), before_pause_refusal);
+  host_->drop_push_requests_from_ = 0;
+
+  // Unregistered track passed directly via C++ invoke -> InvalidState before
+  // importing anything.
+  structure::tracks::MidiTrack unregistered_track (
+    structure::tracks::FinalTrackDependencies{
+      host_->tempo_map_wrapper_,
+      host_->registry_,
+      structure::tracks::SoloedTracksExistGetter{ [] { return false; } },
+      {} });
+  report = host_->dispatcher_->invoke (
+    arranger_paste_operation (), dsp::TimelineTick{ units::ticks (kBarTicks) },
+    std::optional<structure::tracks::Track *>{ &unregistered_track },
+    std::optional<structure::tracks::AutomationTrack *>{});
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_EQ (host_->arranger_object_count (), before_pause_refusal);
+
+  // Automation track belonging to an undoably deleted track (kept alive in the
+  // registry by a reference, like an undo command) -> InvalidState;
+  // automation track with no parameter -> Unsupported.
+  auto *     deleted_track = host_->add_audio_track ();
+  const auto deleted_track_ref =
+    host_->track_collection_.track_ref_at_id (deleted_track->get_uuid ());
+  auto * deleted_auto_track =
+    deleted_track->automationTracklist ()->automation_tracks ().front ();
+  host_->track_collection_.remove_track (deleted_track->get_uuid ());
+  report = host_->dispatch (
+    {
+      "arranger", "paste"
+  },
+    { { "ticks", kBarTicks },
+      { "automation_track", id_of (*deleted_auto_track) } });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+
+  auto empty_at_ref = utils::create_object<structure::tracks::AutomationTrack> (
+    host_->registry_, host_->tempo_map_wrapper_, host_->registry_);
+  auto * empty_auto_track =
+    audio_track->automationTracklist ()->add_automation_track (empty_at_ref);
+  ASSERT_EQ (empty_auto_track->parameter (), nullptr);
+  report = host_->dispatch (
+    {
+      "arranger", "paste"
+  },
+    { { "ticks", kBarTicks },
+      { "automation_track", id_of (*empty_auto_track) } });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unsupported);
+}
+
+TEST_F (
+  ClipboardOperationsTest,
+  ArrangerPasteCrossProjectFiltersPoolBoundAudioAndWarns)
+{
+  auto * marker = host_->add_marker (Marker::MarkerType::Custom, 0.0);
+  auto * audio_track = host_->add_audio_track ();
+  auto * audio_clip =
+    host_->add_audio_clip (*audio_track, 1920.0, 1000.0, /*with_source=*/true);
+
+  // Audio-only payload pasted into another project without the pool source is
+  // refused because nothing pasteable remains.
+  ASSERT_TRUE (
+    host_->dispatcher_
+      ->invoke (
+        arranger_copy_operation (), std::vector<ArrangerObject *>{ audio_clip })
+      .applied ());
+  auto   target = make_other_project ();
+  auto * target_audio_track = target->add_audio_track ();
+  auto   report = target->dispatch (
+    {
+      "arranger", "paste"
+  },
+    { { "ticks", 3840.0 }, { "track", id_of (*target_audio_track) } });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_EQ (target->undo_stack_->count (), 0);
+
+  // Mixed marker + audio clip payload drops the audio clip, pastes the marker,
+  // and includes a plain warning about the skipped audio clip.
+  ASSERT_TRUE (
+    host_->dispatcher_
+      ->invoke (
+        arranger_copy_operation (),
+        std::vector<ArrangerObject *>{ marker, audio_clip })
+      .applied ());
+  report = target->dispatch (
+    {
+      "arranger", "paste"
+  },
+    { { "ticks", 3840.0 }, { "track", id_of (*target_audio_track) } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_EQ (report.result.at ("objects").size (), 1u);
+  ASSERT_TRUE (report.result.contains ("warnings"));
+  ASSERT_EQ (report.result.at ("warnings").size (), 1u);
+  EXPECT_EQ (
+    report.result.at ("warnings").at (0).get<std::string> (),
+    "1 audio clip was skipped because its audio file is not in this project");
+  EXPECT_EQ (target->undo_stack_->count (), 1);
+}
+
+TEST_F (
+  ClipboardOperationsTest,
+  ClipPasteContentsPastesChildrenAndValidatesClipBoundsThroughContentWarp)
+{
+  auto * midi_track = host_->add_midi_track ();
+  auto * midi_clip = host_->add_midi_clip (*midi_track, 1920.0, 4000.0);
+  auto * note = host_->add_note (*midi_clip, 1000.0, 960.0);
+  auto * audio_track = host_->add_audio_track ();
+  auto * audio_clip =
+    host_->add_audio_clip (*audio_track, 0.0, 2000.0, /*with_source=*/true);
+  auto * chord_clip = [&] {
+    auto ref = utils::create_object<ChordClip> (
+      host_->registry_, host_->tempo_map_wrapper_, host_->registry_);
+    auto * c = ref.get_object_as<ChordClip> ();
+    c->position ()->setTicks (0.0);
+    c->length ()->setTicks (4000.0);
+    host_->singleton_tracks_.chordTrack ()
+      ->ArrangerObjectOwner<ChordClip>::add_object (ref);
+    return c;
+  }();
+  auto chord_ref = utils::create_object<ChordObject> (
+    host_->registry_, host_->tempo_map_wrapper_);
+  auto * chord = chord_ref.get_object_as<ChordObject> ();
+  chord->position ()->setTicks (500.0);
+  chord_clip->ArrangerObjectOwner<ChordObject>::add_object (chord_ref);
+
+  // Copy note and paste into midi_clip at content tick 300.
+  ASSERT_TRUE (
+    host_->dispatcher_
+      ->invoke (arranger_copy_operation (), std::vector<ArrangerObject *>{ note })
+      .applied ());
+  auto report = host_->dispatch (
+    {
+      "clip", "paste_contents"
+  },
+    { { "clip", id_of (*midi_clip) }, { "ticks", 300.0 } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_EQ (report.result.at ("objects").size (), 1u);
+  EXPECT_FALSE (report.result.contains ("warnings"));
+  EXPECT_EQ (
+    midi_clip->ArrangerObjectOwner<MidiNote>::get_children_view ().size (), 2u);
+  const auto pasted_uuid = structure::arrangement::ArrangerObjectUuid (
+    QUuid::fromString (
+      utils::Utf8String::from_utf8_encoded_string (
+        report.result.at ("objects").at (0).get<std::string> ())
+        .to_qstring ()));
+  const auto * pasted_note = [&] () -> const MidiNote * {
+    for (
+      const auto * candidate :
+      midi_clip->ArrangerObjectOwner<MidiNote>::get_children_view ())
+      {
+        if (candidate->get_uuid () == pasted_uuid)
+          return candidate;
+      }
+    return nullptr;
+  }();
+  ASSERT_NE (pasted_note, nullptr);
+  EXPECT_DOUBLE_EQ (pasted_note->position ()->ticks (), 300.0);
+  EXPECT_DOUBLE_EQ (pasted_note->length ()->ticks (), 960.0);
+
+  // MIDI control event pastes into midi_clip; automation point pastes into
+  // an automation clip.
+  auto cc_ref = utils::create_object<MidiControlEvent> (
+    host_->registry_, host_->tempo_map_wrapper_);
+  auto * cc = cc_ref.get_object_as<MidiControlEvent> ();
+  cc->position ()->setTicks (120.0);
+  midi_clip->ArrangerObjectOwner<MidiControlEvent>::add_object (cc_ref);
+  ASSERT_TRUE (
+    host_->dispatcher_
+      ->invoke (arranger_copy_operation (), std::vector<ArrangerObject *>{ cc })
+      .applied ());
+  report = host_->dispatch (
+    {
+      "clip", "paste_contents"
+  },
+    { { "clip", id_of (*midi_clip) }, { "ticks", 600.0 } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_EQ (report.result.at ("objects").size (), 1u);
+  const auto * pasted_cc = find_owned_object<MidiControlEvent> (
+    *midi_clip, report.result.at ("objects").at (0).get<std::string> ());
+  ASSERT_NE (pasted_cc, nullptr);
+  EXPECT_DOUBLE_EQ (pasted_cc->position ()->ticks (), 600.0);
+
+  auto * auto_track =
+    audio_track->automationTracklist ()->automation_tracks ().front ();
+  auto auto_clip_ref = utils::create_object<AutomationClip> (
+    host_->registry_, host_->tempo_map_wrapper_, host_->registry_);
+  auto * auto_clip = auto_clip_ref.get_object_as<AutomationClip> ();
+  auto_clip->position ()->setTicks (0.0);
+  auto_clip->length ()->setTicks (4000.0);
+  auto_track->ArrangerObjectOwner<AutomationClip>::add_object (auto_clip_ref);
+  auto ap_ref = utils::create_object<AutomationPoint> (
+    host_->registry_, host_->tempo_map_wrapper_);
+  auto * ap = ap_ref.get_object_as<AutomationPoint> ();
+  ap->position ()->setTicks (240.0);
+  auto_clip->ArrangerObjectOwner<AutomationPoint>::add_object (ap_ref);
+  ASSERT_TRUE (
+    host_->dispatcher_
+      ->invoke (arranger_copy_operation (), std::vector<ArrangerObject *>{ ap })
+      .applied ());
+  report = host_->dispatch (
+    {
+      "clip", "paste_contents"
+  },
+    { { "clip", id_of (*auto_clip) }, { "ticks", 840.0 } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_EQ (report.result.at ("objects").size (), 1u);
+  const auto * pasted_ap = find_owned_object<AutomationPoint> (
+    *auto_clip, report.result.at ("objects").at (0).get<std::string> ());
+  ASSERT_NE (pasted_ap, nullptr);
+  EXPECT_DOUBLE_EQ (pasted_ap->position ()->ticks (), 840.0);
+
+  // Restore note on the clipboard for the refusal checks below.
+  ASSERT_TRUE (
+    host_->dispatcher_
+      ->invoke (arranger_copy_operation (), std::vector<ArrangerObject *>{ note })
+      .applied ());
+
+  // Pasting MIDI note into chord_clip -> Unsupported, no leaked imports.
+  const auto before = host_->arranger_object_count ();
+  report = host_->dispatch (
+    {
+      "clip", "paste_contents"
+  },
+    { { "clip", id_of (*chord_clip) }, { "ticks", 0.0 } });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unsupported);
+  EXPECT_EQ (host_->arranger_object_count (), before);
+
+  // AudioClip is refused by PasteableClipParam.
+  report = host_->dispatch (
+    {
+      "clip", "paste_contents"
+  },
+    { { "clip", id_of (*audio_clip) }, { "ticks", 0.0 } });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
+
+  // Lying anchor shifting note before content tick 0 -> OutOfRange, rolled back.
+  {
+    auto payload = structure::project::ClipboardPayload::create (
+      host_->registry_,
+      structure::project::ClipboardPayload::Type::ArrangerObjects,
+      { type_safe::get (note->get_uuid ()) }, QStringLiteral ("project-a"));
+    nlohmann::json j = payload;
+    j["metadata"]
+     [structure::project::ClipboardPayload::kAnchorTicksMetadataKey] = 4000.0;
+    clipboard_.set_payload (j.get<structure::project::ClipboardPayload> ());
+    report = host_->dispatch (
+      {
+        "clip", "paste_contents"
+    },
+      { { "clip", id_of (*midi_clip) }, { "ticks", 0.0 } });
+    EXPECT_TRUE (report.refused ());
+    EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+    EXPECT_EQ (host_->arranger_object_count (), before);
+  }
+
+  // Non-identity warp upper bound: source BPM 60 under 120 BPM (1 content tick
+  // = 2 timeline ticks), so pasting at 0.6 * kMaxTicks exceeds kMaxTicks on the
+  // timeline.
+  midi_clip->set_source_bpm (units::bpm (60.0));
+  midi_clip->timebaseProvider ()->setOverride (dsp::Timebase::Absolute);
+  ASSERT_TRUE (
+    host_->dispatcher_
+      ->invoke (arranger_copy_operation (), std::vector<ArrangerObject *>{ note })
+      .applied ());
+  report = host_->dispatch (
+    {
+      "clip", "paste_contents"
+  },
+    { { "clip", id_of (*midi_clip) }, { "ticks", kMaxTicks * 0.6 } });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_EQ (host_->arranger_object_count (), before);
+
+  // Mixed note + chord payload pasted into midi_clip attaches note and sweeps
+  // skipped chord object.
+  {
+    auto payload = structure::project::ClipboardPayload::create (
+      host_->registry_,
+      structure::project::ClipboardPayload::Type::ArrangerObjects,
+      { type_safe::get (note->get_uuid ()), type_safe::get (chord->get_uuid ()) },
+      QStringLiteral ("project-a"));
+    nlohmann::json j = payload;
+    j["metadata"]
+     [structure::project::ClipboardPayload::kAnchorTicksMetadataKey] = 500.0;
+    clipboard_.set_payload (j.get<structure::project::ClipboardPayload> ());
+    const auto chords_before = host_->registry_.count_matching<ChordObject> ();
+    report = host_->dispatch (
+      {
+        "clip", "paste_contents"
+    },
+      { { "clip", id_of (*midi_clip) }, { "ticks", 0.0 } });
+    ASSERT_TRUE (report.applied ()) << report.message;
+    EXPECT_EQ (report.result.at ("objects").size (), 1u);
+    EXPECT_EQ (host_->registry_.count_matching<ChordObject> (), chords_before);
+  }
+
+  // Unowned (deleted) clip -> InvalidState.
+  auto orphan_clip_ref = utils::create_object<MidiClip> (
+    host_->registry_, host_->tempo_map_wrapper_, host_->registry_);
+  auto * orphan_clip = orphan_clip_ref.get_object_as<MidiClip> ();
+  report = host_->dispatch (
+    {
+      "clip", "paste_contents"
+  },
+    { { "clip", id_of (*orphan_clip) }, { "ticks", 0.0 } });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+}
+
+} // namespace
+
+} // namespace zrythm::operations

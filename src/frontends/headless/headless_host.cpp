@@ -26,6 +26,7 @@
 #include "frontends/headless/headless_host.h"
 #include "frontends/scripting/script_service.h"
 #include "plugins/plugin.h"
+#include "services/clipboard.h"
 #include "structure/project/project.h"
 #include "structure/tracks/track.h"
 #include "structure/tracks/track_processor.h"
@@ -91,6 +92,9 @@ public:
 
   /** The MIDI hardware of the run: no device. */
   dsp::DummyHardwareMidiInterface midi_interface_;
+
+  /** In-process clipboard shared across sessions of this headless run. */
+  utils::QObjectUniquePtr<services::Clipboard> clipboard_;
 
   // Members die in reverse declaration order, so the sessions of the
   // manager die before the hardware interfaces and the services of the
@@ -216,6 +220,7 @@ HeadlessHost::initialize (const bootstrap::command_line::Request &request)
   z_info ("Using the dummy audio and MIDI engine");
   impl_->hw_audio_interface_ =
     std::make_unique<dsp::DummyHardwareAudioInterface> ();
+  impl_->clipboard_ = utils::make_qobject_unique<services::Clipboard> ();
 
   impl_->active_session_manager_ = utils::make_qobject_unique<
     bootstrap::ActiveSessionManager> (
@@ -282,7 +287,8 @@ HeadlessHost::make_session (const std::filesystem::path &project_dir)
       std::optional<structure::tracks::TrackProcessor::ConstStereoPortPair>,
       units::sample_u32_t) { });
   auto session = utils::make_qobject_unique<bootstrap::Session> (
-    core.app_settings (), core.app_scope ().registry (), std::move (project),
+    core.app_settings (), core.app_scope ().registry (), *impl_->clipboard_,
+    std::move (project),
     bootstrap::Session::HostHooks{
       .selection_provider = nullptr,
       .status_message_sink =

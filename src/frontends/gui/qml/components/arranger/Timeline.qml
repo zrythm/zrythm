@@ -16,7 +16,6 @@ Arranger {
   required property bool pinned
   required property FileImporter fileImporter
   required property PluginImporter pluginImporter
-  required property TempoObjectManager tempoObjectManager
   required property var timeline
   required property Tracklist tracklist
   required property TrackSelectionModel trackSelectionModel
@@ -381,9 +380,6 @@ Arranger {
   function pasteOnTimeline(): list<string> {
     return root.selectionOperator.pasteObjectsOnTimeline(
       root.firstSelectedTrack(),
-      root.tracklist.singletonTracks.markerTrack,
-      root.tracklist.singletonTracks.chordTrack,
-      root.tempoObjectManager,
       root.transport.playhead.ticks);
   }
 

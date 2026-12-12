@@ -1092,6 +1092,46 @@ clip_split_contents_operation ()
 }
 
 /**
+ * Pastes clip-content objects from the session clipboard into a MIDI,
+ * automation or chord clip. Edit; takes the clip and the content position in
+ * ticks from the start of the clip (a quarter note is 960 ticks) where the
+ * copied group's anchor lands. Pastes MIDI notes and MIDI control events into
+ * MIDI clips, automation points into automation clips, and chord objects into
+ * chord clips; incompatible roots are skipped and swept. One call is one undo
+ * step, "Paste N Object(s)". Returns result.objects as an array of the pasted
+ * objects' UUIDs.
+ *
+ * Refuses the whole call, leaving the project unchanged, when this session
+ * has no clipboard (Unavailable); when the clipboard is empty, holds another
+ * object family, carries duplicate roots or unsupported buckets, has no
+ * content resolvable in this project, or the clip is unowned or not
+ * registered in the project registry (InvalidState); when none of the
+ * clipboard objects can attach to the clip (Unsupported); or when any pasted
+ * object would start before content tick 0 or end past the timeline tick
+ * bound (OutOfRange).
+ */
+inline const auto &
+clip_paste_contents_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "clip", "paste_contents"
+  },
+    "Paste arranger objects from the clipboard into a clip",
+    std::array<ParamSpec, 2>{
+      { { "clip", "UUID of the MIDI, automation or chord clip" },
+        { "ticks",
+          "Content position where the copied group's earliest object lands, "
+          "in ticks from the start of the clip; 960 ticks per quarter note" } } },
+    [] (OperationContext &ctx, PasteableClipParam clip, ContentTicksParam ticks)
+      -> OperationReport {
+      return detail::paste_clip_contents (ctx, clip.value (), ticks.value ());
+    });
+  return operation;
+}
+
+/**
  * Adds a scale object to the chord track. Edit; takes the chord track,
  * the position of the scale object in ticks on the timeline, its root
  * note and its scale type. Refuses a track that is not the chord

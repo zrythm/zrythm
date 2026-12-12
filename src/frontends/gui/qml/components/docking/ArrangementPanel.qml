@@ -208,7 +208,6 @@ SplitView {
           tempoMap: root.project.tempoMap
           tempoObjectManager: root.project.tempoObjectManager
           tool: root.session.uiState.tool
-          tracklist: root.project.tracklist
           transport: root.project.transport
           transportController: root.session.transportController
           undoStack: root.session.undoStack
@@ -232,7 +231,6 @@ SplitView {
         selectionOperator: timelinePane.selectionOperator
         snapGrid: root.session.uiState.snapGridTimeline
         tempoMap: root.project.tempoMap
-        tempoObjectManager: root.project.tempoObjectManager
         timeline: root.session.uiState.timeline
         tool: root.session.uiState.tool
         tracklist: root.project.tracklist
@@ -294,7 +292,6 @@ SplitView {
         selectionOperator: timelinePane.selectionOperator
         snapGrid: root.session.uiState.snapGridTimeline
         tempoMap: root.project.tempoMap
-        tempoObjectManager: root.project.tempoObjectManager
         timeline: root.session.uiState.timeline
         tool: root.session.uiState.tool
         tracklist: root.project.tracklist

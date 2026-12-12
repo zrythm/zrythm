@@ -6,6 +6,7 @@
 #include "operations/arranger_object_queries.h"
 #include "operations/arranger_operations.h"
 #include "operations/builtin_operations.h"
+#include "operations/clipboard_operations.h"
 #include "operations/history_operations.h"
 #include "operations/job_operations.h"
 #include "operations/parameter_operations.h"
@@ -25,6 +26,7 @@ register_builtin_operations (OperationRegistry &registry)
   registry.register_operations (make_arranger_object_operations ());
   registry.register_operations (make_arranger_object_queries ());
   registry.register_operations (make_arranger_operations ());
+  registry.register_operations (make_clipboard_operations ());
   registry.register_operations (make_transport_operations ());
   registry.register_operations (make_port_connection_operations ());
   registry.register_operations (make_parameter_operations ());

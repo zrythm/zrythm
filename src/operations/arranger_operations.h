@@ -14,6 +14,8 @@
 #include "commands/resize_arranger_objects_command.h"
 #include "dsp/tick_types.h"
 #include "structure/arrangement/arranger_object_fwd.h"
+#include "structure/tracks/automation_track.h"
+#include "structure/tracks/track.h"
 #include "utils/units.h"
 
 #include "operations/operation_context.h"
@@ -115,6 +117,47 @@ duplicate_objects (
   OperationContext                                         &ctx,
   std::span<structure::arrangement::ArrangerObject * const> objects,
   std::optional<units::precise_tick_t>                      ticks);
+
+/**
+ * Copies @p objects to the session clipboard under the contract of
+ * arranger_copy_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+copy_objects (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects);
+
+/**
+ * Cuts @p objects to the session clipboard under the contract of
+ * arranger_cut_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+cut_objects (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects);
+
+/**
+ * Pastes the clipboard's arranger objects onto the timeline at @p position
+ * under the contract of arranger_paste_operation() and returns the report of
+ * the call.
+ */
+[[nodiscard]] OperationReport
+paste_on_timeline (
+  OperationContext                    &ctx,
+  dsp::TimelineTick                    position,
+  structure::tracks::Track *           target_track,
+  structure::tracks::AutomationTrack * target_automation_track);
+
+/**
+ * Pastes the clipboard's arranger objects into @p clip at @p position under
+ * the contract of clip_paste_contents_operation() and returns the report of
+ * the call.
+ */
+[[nodiscard]] OperationReport
+paste_clip_contents (
+  OperationContext             &ctx,
+  PasteableClipParam::ValueType clip,
+  dsp::ContentTick              position);
 
 /**
  * Returns whether every object in @p objects shares one position space:
@@ -451,6 +494,117 @@ arranger_duplicate_operation ()
       OperationContext &ctx, ArrangerObjectsParam objects,
       OptionalParam<TickDeltaParam> ticks) -> OperationReport {
       return detail::duplicate_objects (ctx, objects.value (), ticks.value ());
+    });
+  return operation;
+}
+
+/**
+ * Copies arranger objects to the session clipboard. Control; takes the
+ * objects (at least one, each named once) sharing one position space (all
+ * timeline objects, or all clip-content objects belonging to the same clip).
+ * Records the group's earliest position as the paste anchor and, for lane
+ * clips, each clip's source lane index. Pushes no undo step. Returns
+ * result.copied with the count of copied objects.
+ *
+ * Refuses the whole call, and leaves the clipboard unchanged, when this
+ * session has no clipboard (Unavailable); when the list names an object
+ * twice, names both a clip and one of its children, or spans different
+ * position spaces or clips (InvalidParameter); when an object cannot be
+ * copied, such as the start or end marker of the song or an audio source
+ * object (Unsupported); when an object has no owner or serialization fails
+ * (InvalidState); or when the encoded payload exceeds the clipboard size
+ * limit (OutOfRange).
+ */
+inline const auto &
+arranger_copy_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Control, { "arranger", "copy" },
+    "Copy arranger objects to the clipboard",
+    std::array<ParamSpec, 1>{
+      { { "objects", "UUIDs of the arranger objects to copy (1 to 100000)" } } },
+    [] (OperationContext &ctx, ArrangerObjectsParam objects) -> OperationReport {
+      return detail::copy_objects (ctx, objects.value ());
+    });
+  return operation;
+}
+
+/**
+ * Cuts arranger objects to the session clipboard and removes them from their
+ * owners. Edit; takes the objects (at least one, each named once) sharing one
+ * position space (all timeline objects, or all clip-content objects belonging
+ * to the same clip). One call is one undo step, "Cut N Object(s)". Returns
+ * result.cut with the count of cut objects and lists each removed object as
+ * affected.
+ *
+ * Refuses the whole call, leaving both the project and the clipboard
+ * unchanged, for the same reasons as arranger_copy_operation() or when an
+ * object cannot be removed (Unsupported) or the removal commands cannot be
+ * built (InvalidState). If the undo stack refuses a command, the clipboard is
+ * left unchanged.
+ */
+inline const auto &
+arranger_cut_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, { "arranger", "cut" },
+    "Cut arranger objects to the clipboard",
+    std::array<ParamSpec, 1>{
+      { { "objects", "UUIDs of the arranger objects to cut (1 to 100000)" } } },
+    [] (OperationContext &ctx, ArrangerObjectsParam objects) -> OperationReport {
+      return detail::cut_objects (ctx, objects.value ());
+    });
+  return operation;
+}
+
+/**
+ * Pastes arranger objects from the session clipboard onto the timeline. Edit;
+ * takes the timeline position in ticks (a quarter note is 960 ticks) where
+ * the copied group's anchor lands, an optional target track for MIDI and
+ * audio clips, and an optional target automation track for automation clips.
+ * Markers attach to the marker track, scale objects and chord clips to the
+ * chord track, and tempo and time signature events to the tempo object
+ * manager. Objects incompatible with the destination are skipped and swept;
+ * one call is one undo step, "Paste N Object(s)". Returns result.objects as
+ * an array of the pasted objects' UUIDs, plus result.warnings (an array of
+ * plain warning strings) only when audio content had to be skipped because
+ * its audio file is absent from this project.
+ *
+ * Refuses the whole call, leaving the project unchanged, when this session
+ * has no clipboard (Unavailable); when the clipboard is empty, holds another
+ * object family, carries duplicate roots or unsupported buckets, has no
+ * content resolvable in this project, a target track or automation track is
+ * not live in this project, or an owner is not registered in the project
+ * registry (InvalidState); when the target automation track has no parameter
+ * or none of the clipboard objects can attach to the destination
+ * (Unsupported); or when any pasted object would start before timeline tick
+ * 0, end past the tick bound, or place a time signature off a bar boundary
+ * (OutOfRange).
+ */
+inline const auto &
+arranger_paste_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "arranger", "paste"
+  },
+    "Paste arranger objects from the clipboard onto the timeline",
+    std::array<ParamSpec, 3>{
+      { { "ticks",
+          "Timeline position where the copied group's earliest object lands, "
+          "in ticks; 960 ticks per quarter note" },
+        { "track", "Optional UUID of the target track for MIDI or audio clips" },
+        { "automation_track",
+          "Optional UUID of the target automation track for automation "
+          "clips" } } },
+    [] (
+      OperationContext &ctx, TimelineTicksParam ticks,
+      OptionalParam<TrackParam>           track,
+      OptionalParam<AutomationTrackParam> automation_track) -> OperationReport {
+      return detail::paste_on_timeline (
+        ctx, ticks.value (), track.value ().value_or (nullptr),
+        automation_track.value ().value_or (nullptr));
     });
   return operation;
 }

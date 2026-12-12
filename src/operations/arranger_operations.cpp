@@ -2,15 +2,21 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
+#include <array>
+#include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <variant>
@@ -27,18 +33,24 @@
 #include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/tick_types.h"
+#include "services/clipboard.h"
 #include "structure/arrangement/arranger_object.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_factory.h"
 #include "structure/arrangement/arranger_object_owner.h"
 #include "structure/arrangement/arranger_object_owner_variant.h"
 #include "structure/arrangement/marker.h"
+#include "structure/project/clipboard_payload.h"
+#include "structure/project/project_registry.h"
 #include "structure/tracks/arranger_object_owner_lookup.h"
+#include "structure/tracks/audio_track.h"
 #include "structure/tracks/automation_track.h"
 #include "structure/tracks/automation_tracklist.h"
 #include "structure/tracks/chord_track.h"
+#include "structure/tracks/instrument_track.h"
 #include "structure/tracks/marker_track.h"
 #include "structure/tracks/master_track.h"
+#include "structure/tracks/midi_track.h"
 #include "structure/tracks/singleton_tracks.h"
 #include "structure/tracks/track.h"
 #include "structure/tracks/track_collection.h"
@@ -48,16 +60,20 @@
 #include "utils/logger.h"
 #include "utils/traits.h"
 #include "utils/units.h"
+#include "utils/utf8_string.h"
+#include "utils/uuid_identifiable_object.h"
 #include "utils/variant_helpers.h"
 
 #include <QObject>
 #include <QString>
+#include <QUuid>
 
 #include "operations/arranger_object_kinds.h"
 #include "operations/arranger_operations.h"
 #include <au/math.hh>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
+#include <type_safe/strong_typedef.hpp>
 
 namespace zrythm::operations::detail
 {
@@ -219,6 +235,19 @@ parent_and_child_refusal (
   return std::nullopt;
 }
 
+/** Position of @p object in its own tick domain (timeline or content). */
+units::precise_tick_t
+own_position_of (const structure::arrangement::ArrangerObject &object)
+{
+  const auto obj_var = utils::convert_to_variant_qobj<
+    structure::arrangement::ArrangerObjectPtrVariant> (&object);
+  return std::visit (
+    [] (const auto * candidate) {
+      return candidate->position ()->asTick ().asQuantity ();
+    },
+    obj_var);
+}
+
 /**
  * Returns the automatic offset for duplicating @p objects (assumed to
  * share one position space): the span from the earliest start to the
@@ -235,17 +264,6 @@ automatic_duplicate_shift (
     {
       return std::nullopt;
     }
-  const auto own_position_of =
-    [] (const structure::arrangement::ArrangerObject &object) {
-      const auto obj_var = utils::convert_to_variant_qobj<
-        structure::arrangement::ArrangerObjectPtrVariant> (&object);
-      return std::visit (
-        [] (const auto * candidate) {
-          return candidate->position ()->asTick ().asQuantity ();
-        },
-        obj_var);
-    };
-
   const auto own_end_of =
     [] (const structure::arrangement::ArrangerObject &object) {
       const auto obj_var = utils::convert_to_variant_qobj<
@@ -957,6 +975,405 @@ apply_splits (OperationContext &ctx, std::span<const SplitTarget> targets)
   });
 }
 
+/**
+ * Builds a clipboard payload for @p targets (assumed non-empty and in one
+ * position space), recording the earliest position as the paste anchor and
+ * each lane clip's source lane index.
+ */
+structure::project::ClipboardPayload
+build_arranger_clipboard_payload (
+  const structure::project::ProjectRegistry &project_registry,
+  const QString                             &project_id,
+  std::span<const OwnedObjectTarget>         targets)
+{
+  auto anchor = std::visit (
+    [] (const auto * obj) { return own_position_of (*obj); },
+    targets.front ().object);
+  for (const auto &target : targets | std::views::drop (1))
+    {
+      anchor = min (
+        anchor,
+        std::visit (
+          [] (const auto * obj) { return own_position_of (*obj); },
+          target.object));
+    }
+
+  nlohmann::json lane_indices = nlohmann::json::object ();
+  for (const auto &target : targets)
+    {
+      std::visit (
+        [&] (auto * owner) {
+          if (owner == nullptr)
+            return;
+          auto * lane = dynamic_cast<structure::tracks::TrackLane *> (owner);
+          if (lane == nullptr)
+            return;
+          const auto * lane_list = lane->owner_list ();
+          const auto   lane_idx =
+            lane_list != nullptr ? lane_list->indexOfLane (lane) : std::nullopt;
+          if (lane_idx.has_value ())
+            {
+              const auto uuid = std::visit (
+                [] (const auto * obj) { return uuid_to_string (*obj); },
+                target.object);
+              lane_indices[uuid] = *lane_idx;
+            }
+        },
+        target.owner);
+    }
+
+  auto metadata = nlohmann::json::object ();
+  metadata[structure::project::ClipboardPayload::kAnchorTicksMetadataKey] =
+    anchor.in (units::ticks);
+  if (!lane_indices.empty ())
+    {
+      metadata[structure::project::ClipboardPayload::kLaneIndicesMetadataKey] =
+        std::move (lane_indices);
+    }
+
+  const auto roots =
+    targets | std::views::transform ([] (const OwnedObjectTarget &target) {
+      return std::visit (
+        [] (const auto * obj) { return type_safe::get (obj->get_uuid ()); },
+        target.object);
+    })
+    | std::ranges::to<std::vector> ();
+
+  return structure::project::ClipboardPayload::create (
+    project_registry,
+    structure::project::ClipboardPayload::Type::ArrangerObjects, roots,
+    project_id, std::move (metadata));
+}
+
+/**
+ * A clipboard payload filtered, identity-regenerated and imported into the
+ * project registry, ready to validate and attach.
+ */
+struct PreparedArrangerPaste
+{
+  structure::project::ClipboardPayload payload;
+  std::unordered_map<structure::arrangement::ArrangerObjectUuid, std::size_t>
+                        lane_indices;
+  units::precise_tick_t delta{};
+  std::vector<QUuid>    imported_ids;
+  std::size_t           dropped_audio_clips{};
+  std::size_t           dropped_audio_objects{};
+};
+
+/**
+ * Resolves the destination owner for one imported root, or std::nullopt when
+ * the root does not fit the destination.
+ */
+using PasteOwnerResolver = std::function<std::optional<
+  structure::arrangement::ArrangerObjectOwnerPtrVariant> (
+  const PreparedArrangerPaste                      &paste,
+  const structure::arrangement::ArrangerObjectUuid &root_uuid,
+  structure::arrangement::ArrangerObjectPtrVariant  obj_var)>;
+
+/**
+ * Returns why placing an imported root shifted by @p delta ticks violates
+ * destination bounds or alignment, or std::nullopt when valid.
+ */
+using PasteBoundsValidator = std::function<std::optional<Refusal> (
+  const structure::arrangement::ArrangerObject &object,
+  units::precise_tick_t                         delta)>;
+
+/**
+ * Validates the session clipboard payload, filters it for the target project,
+ * regenerates UUIDs and imports the objects into the project registry.
+ */
+std::expected<PreparedArrangerPaste, Refusal>
+prepare_arranger_paste (
+  const OperationEnvironment &env,
+  units::precise_tick_t       position)
+{
+  const auto * clipboard = env.clipboard ();
+  auto *       project_registry = env.project_registry ();
+  if (clipboard == nullptr || project_registry == nullptr)
+    {
+      return std::unexpected (
+        Refusal{
+          utils::RefusalKind::Unavailable, "this session has no clipboard" });
+    }
+
+  const auto &clipboard_payload = clipboard->payload ();
+  if (!clipboard_payload.has_value ())
+    {
+      return std::unexpected (
+        Refusal{ utils::RefusalKind::InvalidState, "the clipboard is empty" });
+    }
+  if (
+    clipboard_payload->type ()
+    != structure::project::ClipboardPayload::Type::ArrangerObjects)
+    {
+      return std::unexpected (
+        Refusal{
+          utils::RefusalKind::InvalidState,
+          "the clipboard does not hold arranger objects" });
+    }
+
+  {
+    std::unordered_set<structure::arrangement::ArrangerObjectUuid> seen_roots;
+    seen_roots.reserve (clipboard_payload->roots ().size ());
+    for (const auto &root_id : clipboard_payload->roots ())
+      {
+        if (
+          !seen_roots
+             .insert (structure::arrangement::ArrangerObjectUuid (root_id))
+             .second)
+          {
+            z_warning (
+              "The clipboard payload lists root {} more than once", root_id);
+            return std::unexpected (
+              Refusal{
+                utils::RefusalKind::InvalidState,
+                "the clipboard payload lists an object more than once" });
+          }
+      }
+  }
+
+  // Arranger pastes cannot attach tracks or plugins; refuse payloads that
+  // carry any before importing so nothing is left unowned.
+  {
+    const auto &registry = clipboard_payload->registry_json ();
+    for (
+      const auto bucket_key :
+      { structure::project::ProjectRegistry::kPluginsKey,
+        structure::project::ProjectRegistry::kTracksKey })
+      {
+        const auto bucket_it = registry.find (bucket_key);
+        if (bucket_it != registry.end () && !bucket_it->empty ())
+          {
+            z_warning (
+              "The clipboard payload contains {} and cannot be pasted as "
+              "arranger objects",
+              bucket_key);
+            return std::unexpected (
+              Refusal{
+                utils::RefusalKind::InvalidState,
+                "the clipboard payload cannot be pasted as arranger objects" });
+          }
+      }
+  }
+
+  PreparedArrangerPaste prepared;
+  try
+    {
+      auto filtered = clipboard_payload->filtered_for_target (*project_registry);
+      if (!filtered.payload.has_value ())
+        {
+          return std::unexpected (
+            Refusal{
+              utils::RefusalKind::InvalidState,
+              "the clipboard contents cannot be pasted into this project" });
+        }
+      prepared.dropped_audio_clips =
+        clipboard_payload->roots ().size () - filtered.payload->roots ().size ();
+      prepared.dropped_audio_objects = filtered.dropped_audio_objects;
+
+      prepared.payload = structure::project::ClipboardPayload::
+        with_regenerated_uuids (std::move (*filtered.payload));
+      const auto anchor = units::ticks (prepared.payload.metadata ().value (
+        structure::project::ClipboardPayload::kAnchorTicksMetadataKey, 0.0));
+      prepared.delta = position - anchor;
+      if (
+        prepared.payload.metadata ().contains (
+          structure::project::ClipboardPayload::kLaneIndicesMetadataKey))
+        {
+          for (
+            const auto &[key, value] :
+            prepared.payload.metadata ()
+              .at (structure::project::ClipboardPayload::kLaneIndicesMetadataKey)
+              .items ())
+            {
+              if (value.is_number_unsigned ())
+                {
+                  prepared.lane_indices.emplace (
+                    structure::arrangement::ArrangerObjectUuid (
+                      QUuid::fromString (
+                        utils::Utf8String::from_utf8_encoded_string (key)
+                          .to_qstring ())),
+                    value.get<std::size_t> ());
+                }
+            }
+        }
+      prepared.imported_ids = prepared.payload.import_into (*project_registry);
+    }
+  catch (const std::exception &e)
+    {
+      z_warning (
+        "Failed to prepare the clipboard contents for pasting: {}", e.what ());
+      return std::unexpected (
+        Refusal{
+          utils::RefusalKind::InvalidState,
+          "the clipboard contents could not be pasted" });
+    }
+  return prepared;
+}
+
+/**
+ * Validates, shifts and attaches @p paste's imported roots through @p
+ * resolve_owner and @p validate_bounds inside a single undo macro, sweeping
+ * any skipped or unpushed imports from the project registry.
+ */
+OperationReport
+attach_arranger_paste (
+  OperationContext            &ctx,
+  PreparedArrangerPaste       &paste,
+  const PasteOwnerResolver    &resolve_owner,
+  const PasteBoundsValidator  &validate_bounds,
+  std::span<const std::string> warnings = {})
+{
+  auto  &env = ctx.environment ();
+  auto * project_registry = env.project_registry ();
+
+  struct PasteTarget
+  {
+    structure::arrangement::ArrangerObjectUuidReference   root_ref;
+    structure::arrangement::ArrangerObjectOwnerPtrVariant owner;
+  };
+
+  std::vector<PasteTarget> targets;
+  std::vector<QUuid>       pasted_root_ids;
+  std::optional<Refusal>   refusal;
+
+  for (const auto &root_id : paste.payload.roots ())
+    {
+      const auto root_uuid =
+        structure::arrangement::ArrangerObjectUuid (root_id);
+      structure::arrangement::ArrangerObjectUuidReference root_ref{
+        root_uuid, *project_registry
+      };
+      if (root_ref.get () == nullptr)
+        {
+          z_warning ("Clipboard: imported object {} not found", root_id);
+          continue;
+        }
+
+      auto obj_var = utils::convert_to_variant_qobj<
+        structure::arrangement::ArrangerObjectPtrVariant> (root_ref.get ());
+      const auto owner_var = resolve_owner (paste, root_uuid, obj_var);
+      if (!owner_var.has_value ())
+        {
+          continue;
+        }
+
+      if (auto bounds_refusal = validate_bounds (*root_ref.get (), paste.delta))
+        {
+          refusal = std::move (*bounds_refusal);
+          break;
+        }
+
+      targets.push_back (
+        PasteTarget{ .root_ref = std::move (root_ref), .owner = *owner_var });
+      pasted_root_ids.push_back (root_id);
+    }
+
+  if (refusal.has_value ())
+    {
+      // Release collected references before sweeping the registry.
+      targets.clear ();
+      paste.payload.cleanup_failed_import (
+        *project_registry, paste.imported_ids);
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+
+  if (targets.empty ())
+    {
+      paste.payload.cleanup_failed_import (
+        *project_registry, paste.imported_ids);
+      return ctx.refused (
+        utils::RefusalKind::Unsupported,
+        "none of the clipboard objects can be pasted at this destination");
+    }
+
+  for (const auto &target : targets)
+    {
+      target.root_ref.get ()->position ()->addTicks (
+        paste.delta.in (units::ticks));
+    }
+
+  // Sweep surplus entries or imports belonging only to skipped roots.
+  paste.payload.discard_imports_except (
+    *project_registry, paste.imported_ids, pasted_root_ids);
+
+  std::vector<PendingObjectCommand> pending;
+  nlohmann::json                    pasted_uuids = nlohmann::json::array ();
+  pending.reserve (targets.size ());
+
+  try
+    {
+      for (const auto &target : targets)
+        {
+          std::visit (
+            [&] (auto * obj) {
+              using ObjectT = utils::base_type<decltype (obj)>;
+              auto uuid = uuid_to_string (*obj);
+              pasted_uuids.push_back (uuid);
+              pending.push_back (
+                PendingObjectCommand{
+                  .command = std::make_unique<
+                    commands::AddArrangerObjectCommand<ObjectT>> (
+                    commands::to_owner_ref (target.owner, *project_registry),
+                    target.root_ref),
+                  .affected = ObjectRef{
+                                        .uuid = std::move (uuid),
+                                        .kind = std::string (kind_of (obj->type ())) }
+              });
+            },
+            utils::convert_to_variant_qobj<
+              structure::arrangement::ArrangerObjectPtrVariant> (
+              target.root_ref.get ()));
+        }
+    }
+  catch (const std::exception &e)
+    {
+      z_error ("Failed to build the paste commands: {}", e.what ());
+      pending.clear ();
+      targets.clear ();
+      paste.payload.cleanup_failed_import (
+        *project_registry, paste.imported_ids);
+      return ctx.refused (
+        utils::RefusalKind::InvalidState,
+        "the clipboard objects could not be pasted here");
+    }
+
+  {
+    undo::UndoStack::ScopedMacro macro (
+      env.undo_stack (),
+      QObject::tr ("Paste %n Object(s)", "", static_cast<int> (targets.size ())));
+    push_pending_pause_first (ctx, pending);
+  }
+
+  if (ctx.failed_push_count () > 0)
+    {
+      std::vector<QUuid> pushed_root_ids;
+      for (
+        const auto &[entry, root_id] :
+        std::views::zip (pending, pasted_root_ids))
+        {
+          if (entry.pushed)
+            {
+              pushed_root_ids.push_back (root_id);
+            }
+        }
+      pending.clear ();
+      targets.clear ();
+      paste.payload.discard_imports_except (
+        *project_registry, paste.imported_ids, pushed_root_ids);
+      return ctx.applied ();
+    }
+
+  nlohmann::json result{
+    { "objects", std::move (pasted_uuids) }
+  };
+  if (!warnings.empty ())
+    {
+      result["warnings"] = warnings;
+    }
+  return ctx.applied (std::move (result));
+}
+
 } // namespace
 
 bool
@@ -1575,6 +1992,582 @@ duplicate_objects (
 }
 
 OperationReport
+copy_objects (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects)
+{
+  auto        &env = ctx.environment ();
+  auto *       clipboard = env.clipboard ();
+  const auto * project_registry = env.project_registry ();
+  if (clipboard == nullptr || project_registry == nullptr)
+    {
+      return ctx.refused (
+        utils::RefusalKind::Unavailable, "this session has no clipboard");
+    }
+  if (const auto refusal = named_twice_refusal (objects, "objects"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  if (const auto refusal = parent_and_child_refusal (objects, "objects"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+
+  std::vector<OwnedObjectTarget> targets;
+  targets.reserve (objects.size ());
+  for (auto * object : objects)
+    {
+      auto object_var = utils::convert_to_variant_qobj<
+        structure::arrangement::ArrangerObjectPtrVariant> (object);
+      const bool copyable = std::visit (
+        [] (const auto * candidate) {
+          return structure::arrangement::is_arranger_object_copyable (
+            *candidate);
+        },
+        object_var);
+      if (!copyable)
+        {
+          return ctx.refused (
+            utils::RefusalKind::Unsupported,
+            unmodifiable_reason_of (*object, "copied"));
+        }
+      auto owner = owned_by (ctx, *object);
+      if (!owner.has_value ())
+        {
+          return ctx.refused (owner.error ().kind, owner.error ().reason);
+        }
+      targets.push_back (
+        OwnedObjectTarget{
+          .object = std::move (object_var), .owner = std::move (*owner) });
+    }
+
+  if (!share_position_space (objects))
+    {
+      return ctx.refused (
+        utils::RefusalKind::InvalidParameter,
+        "objects cannot span different position spaces or clips");
+    }
+
+  try
+    {
+      auto payload = build_arranger_clipboard_payload (
+        *project_registry, env.project_id (), targets);
+      auto prepared = services::Clipboard::prepare_payload (std::move (payload));
+      if (!prepared.has_value ())
+        {
+          return ctx.refused (
+            utils::RefusalKind::OutOfRange,
+            "the copied objects exceed the clipboard size limit");
+        }
+      clipboard->set_prepared_payload (std::move (*prepared));
+    }
+  catch (const std::exception &e)
+    {
+      z_warning ("Failed to store copied objects: {}", e.what ());
+      return ctx.refused (
+        utils::RefusalKind::InvalidState,
+        "the objects could not be copied to the clipboard");
+    }
+
+  return ctx.applied (
+    nlohmann::json{
+      { "copied", targets.size () }
+  });
+}
+
+OperationReport
+cut_objects (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects)
+{
+  auto        &env = ctx.environment ();
+  auto *       clipboard = env.clipboard ();
+  const auto * project_registry = env.project_registry ();
+  if (clipboard == nullptr || project_registry == nullptr)
+    {
+      return ctx.refused (
+        utils::RefusalKind::Unavailable, "this session has no clipboard");
+    }
+  if (const auto refusal = named_twice_refusal (objects, "objects"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  if (const auto refusal = parent_and_child_refusal (objects, "objects"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+
+  std::vector<OwnedObjectTarget> targets;
+  targets.reserve (objects.size ());
+  for (auto * object : objects)
+    {
+      auto object_var = utils::convert_to_variant_qobj<
+        structure::arrangement::ArrangerObjectPtrVariant> (object);
+      const bool cuttable = std::visit (
+        [] (const auto * candidate) {
+          return structure::arrangement::is_arranger_object_copyable (*candidate)
+                 && structure::arrangement::is_arranger_object_deletable (
+                   *candidate);
+        },
+        object_var);
+      if (!cuttable)
+        {
+          return ctx.refused (
+            utils::RefusalKind::Unsupported,
+            unmodifiable_reason_of (*object, "cut"));
+        }
+      auto owner = owned_by (ctx, *object);
+      if (!owner.has_value ())
+        {
+          return ctx.refused (owner.error ().kind, owner.error ().reason);
+        }
+      targets.push_back (
+        OwnedObjectTarget{
+          .object = std::move (object_var), .owner = std::move (*owner) });
+    }
+
+  if (!share_position_space (objects))
+    {
+      return ctx.refused (
+        utils::RefusalKind::InvalidParameter,
+        "objects cannot span different position spaces or clips");
+    }
+
+  auto                             &registry = env.project_object_registry ();
+  std::vector<PendingObjectCommand> pending;
+  pending.reserve (targets.size ());
+  try
+    {
+      for (const auto &target : targets)
+        {
+          std::visit (
+            [&] (auto * object) {
+              using ObjectT = utils::base_type<decltype (object)>;
+              pending.push_back (
+                PendingObjectCommand{
+                  .command = std::make_unique<
+                    commands::RemoveArrangerObjectCommand<ObjectT>> (
+                    commands::to_owner_ref (target.owner, registry),
+                    structure::arrangement::ArrangerObjectUuidReference (
+                      object->get_uuid (), registry)),
+                  .affected = ObjectRef{
+                                        .uuid = uuid_to_string (*object),
+                                        .kind = std::string (kind_of (object->type ())) }
+              });
+            },
+            target.object);
+        }
+    }
+  catch (const std::exception &e)
+    {
+      z_error ("Failed to build the cut removal commands: {}", e.what ());
+      return ctx.refused (
+        utils::RefusalKind::InvalidState, "the objects could not be cut");
+    }
+
+  // Build, encode and size-check the clipboard payload once before mutating
+  // the project so a serialization or size failure leaves both project and
+  // clipboard intact.
+  std::optional<services::Clipboard::PreparedPayload> prepared_payload;
+  try
+    {
+      auto payload = build_arranger_clipboard_payload (
+        *project_registry, env.project_id (), targets);
+      auto prepared = services::Clipboard::prepare_payload (std::move (payload));
+      if (!prepared.has_value ())
+        {
+          return ctx.refused (
+            utils::RefusalKind::OutOfRange,
+            "the copied objects exceed the clipboard size limit");
+        }
+      prepared_payload = std::move (*prepared);
+    }
+  catch (const std::exception &e)
+    {
+      z_warning ("Failed to prepare cut clipboard payload: {}", e.what ());
+      return ctx.refused (
+        utils::RefusalKind::InvalidState, "the objects could not be cut");
+    }
+
+  {
+    undo::UndoStack::ScopedMacro macro (
+      env.undo_stack (),
+      QObject::tr ("Cut %n Object(s)", "", static_cast<int> (targets.size ())));
+    push_pending_pause_first (ctx, pending);
+  }
+  if (ctx.failed_push_count () > 0)
+    {
+      return ctx.applied ();
+    }
+
+  try
+    {
+      clipboard->set_prepared_payload (std::move (*prepared_payload));
+    }
+  catch (const std::exception &e)
+    {
+      z_error ("Failed to store cut objects on the clipboard: {}", e.what ());
+      return ctx.error (
+        "the objects were removed, but updating the clipboard failed");
+    }
+
+  return ctx.applied (
+    nlohmann::json{
+      { "cut", targets.size () }
+  });
+}
+
+OperationReport
+paste_on_timeline (
+  OperationContext                    &ctx,
+  dsp::TimelineTick                    position,
+  structure::tracks::Track *           target_track,
+  structure::tracks::AutomationTrack * target_automation_track)
+{
+  auto  &env = ctx.environment ();
+  auto * project_registry = env.project_registry ();
+  if (env.clipboard () == nullptr || project_registry == nullptr)
+    {
+      return ctx.refused (
+        utils::RefusalKind::Unavailable, "this session has no clipboard");
+    }
+
+  auto * marker_track = env.singleton_tracks ().markerTrack ();
+  auto * chord_track = env.singleton_tracks ().chordTrack ();
+  auto * tempo_mgr = &env.tempo_object_manager ();
+  const std::array<const structure::tracks::Track *, 3> singleton_tracks{
+    chord_track, marker_track, env.singleton_tracks ().masterTrack ()
+  };
+  if (
+    target_track != nullptr
+    && !std::ranges::contains (singleton_tracks, target_track)
+    && env.find_track (target_track->raw_uuid ()) != target_track)
+    {
+      return ctx.refused (
+        utils::RefusalKind::InvalidState,
+        "the target track is not in this project");
+    }
+  if (target_automation_track != nullptr)
+    {
+      const auto track_holds =
+        [target_automation_track] (const structure::tracks::Track * track) {
+          if (track == nullptr)
+            return false;
+          const auto * atl = track->automationTracklist ();
+          return atl != nullptr
+                 && std::ranges::contains (
+                   atl->automation_tracks (), target_automation_track);
+        };
+      const bool live_automation_track =
+        std::ranges::any_of (singleton_tracks, track_holds)
+        || std::ranges::any_of (
+          env.track_collection ().tracks (),
+          [&] (const auto &ref) { return track_holds (ref.get ()); });
+      if (!live_automation_track)
+        {
+          return ctx.refused (
+            utils::RefusalKind::InvalidState,
+            "the automation track does not belong to a track in this project");
+        }
+      if (target_automation_track->parameter () == nullptr)
+        {
+          return ctx.refused (
+            utils::RefusalKind::Unsupported,
+            "the automation track has no parameter");
+        }
+    }
+  const auto owner_registered =
+    [project_registry] (const utils::UuidIdentifiableObject * owner) {
+      return owner == nullptr || project_registry->contains (owner->raw_uuid ());
+    };
+  if (
+    !owner_registered (target_track)
+    || !owner_registered (target_automation_track)
+    || !owner_registered (marker_track) || !owner_registered (chord_track)
+    || !owner_registered (tempo_mgr))
+    {
+      return ctx.refused (
+        utils::RefusalKind::InvalidState,
+        "paste target owners must be registered in the project registry");
+    }
+
+  auto prepared = prepare_arranger_paste (env, position.asQuantity ());
+  if (!prepared.has_value ())
+    {
+      return ctx.refused (prepared.error ().kind, prepared.error ().reason);
+    }
+
+  const PasteOwnerResolver resolve_owner =
+    [target_track, target_automation_track, marker_track, chord_track,
+     tempo_mgr] (
+      const PreparedArrangerPaste                      &paste,
+      const structure::arrangement::ArrangerObjectUuid &root_uuid,
+      structure::arrangement::ArrangerObjectPtrVariant  obj_var)
+    -> std::optional<structure::arrangement::ArrangerObjectOwnerPtrVariant> {
+    std::optional<structure::arrangement::ArrangerObjectOwnerPtrVariant>
+      owner_var;
+    std::visit (
+      [&] (const auto * obj) {
+        using ObjectT = utils::base_type<decltype (obj)>;
+        if constexpr (
+          std::is_same_v<ObjectT, structure::arrangement::MidiClip>
+          || std::is_same_v<ObjectT, structure::arrangement::AudioClip>)
+          {
+            const bool track_compatible = [&] {
+              if constexpr (
+                std::is_same_v<ObjectT, structure::arrangement::MidiClip>)
+                return qobject_cast<const structure::tracks::InstrumentTrack *> (
+                         target_track)
+                         != nullptr
+                       || qobject_cast<const structure::tracks::MidiTrack *> (
+                            target_track)
+                            != nullptr;
+              else
+                return qobject_cast<const structure::tracks::AudioTrack *> (
+                         target_track)
+                       != nullptr;
+            }();
+            const auto * lanes =
+              target_track != nullptr ? target_track->lanes () : nullptr;
+            if (!track_compatible || lanes == nullptr || lanes->empty ())
+              {
+                z_warning (
+                  "Cannot paste a {} onto the given track", obj->type ());
+                return;
+              }
+            std::size_t lane_idx = 0;
+            if (
+              const auto lane_it = paste.lane_indices.find (root_uuid);
+              lane_it != paste.lane_indices.end ())
+              {
+                lane_idx = lane_it->second;
+              }
+            if (lane_idx >= lanes->size ())
+              {
+                z_warning (
+                  "Cannot paste a {} into lane {} (target track has {} lanes)",
+                  obj->type (), lane_idx, lanes->size ());
+                return;
+              }
+            owner_var = static_cast<structure::arrangement::ArrangerObjectOwner<
+              ObjectT> *> (lanes->at (lane_idx));
+          }
+        else if constexpr (
+          std::is_same_v<ObjectT, structure::arrangement::AutomationClip>)
+          {
+            if (target_automation_track == nullptr)
+              {
+                z_warning (
+                  "Cannot paste an automation clip without an automation track");
+                return;
+              }
+            owner_var = static_cast<structure::arrangement::ArrangerObjectOwner<
+              ObjectT> *> (target_automation_track);
+          }
+        else if constexpr (
+          std::is_same_v<ObjectT, structure::arrangement::Marker>)
+          {
+            if (marker_track == nullptr)
+              {
+                z_warning ("Cannot paste a marker without a marker track");
+                return;
+              }
+            owner_var = static_cast<structure::arrangement::ArrangerObjectOwner<
+              ObjectT> *> (marker_track);
+          }
+        else if constexpr (
+          std::is_same_v<ObjectT, structure::arrangement::ScaleObject>
+          || std::is_same_v<ObjectT, structure::arrangement::ChordClip>)
+          {
+            if (chord_track == nullptr)
+              {
+                z_warning ("Cannot paste without a chord track");
+                return;
+              }
+            owner_var = static_cast<structure::arrangement::ArrangerObjectOwner<
+              ObjectT> *> (chord_track);
+          }
+        else if constexpr (
+          std::is_same_v<ObjectT, structure::arrangement::TempoObject>
+          || std::is_same_v<ObjectT, structure::arrangement::TimeSignatureObject>)
+          {
+            owner_var = static_cast<structure::arrangement::ArrangerObjectOwner<
+              ObjectT> *> (tempo_mgr);
+          }
+        else
+          {
+            z_warning (
+              "{} objects cannot be pasted on the timeline", obj->type ());
+          }
+      },
+      obj_var);
+    return owner_var;
+  };
+
+  const PasteBoundsValidator validate_bounds =
+    [] (
+      const structure::arrangement::ArrangerObject &object,
+      units::precise_tick_t delta) -> std::optional<Refusal> {
+    return timeline_shift_refusal_of (object, delta, name_of (object));
+  };
+
+  std::vector<std::string> warnings;
+  if (prepared->dropped_audio_clips > 0)
+    {
+      warnings.push_back (
+        prepared->dropped_audio_clips == 1
+          ? "1 audio clip was skipped because its audio file is not in this "
+            "project"
+          : fmt::format (
+              "{} audio clips were skipped because their audio files are not "
+              "in this project",
+              prepared->dropped_audio_clips));
+    }
+  else if (prepared->dropped_audio_objects > 0)
+    {
+      warnings.push_back (
+        prepared->dropped_audio_objects == 1
+          ? "1 audio source was skipped because its audio file is not in this "
+            "project"
+          : fmt::format (
+              "{} audio sources were skipped because their audio files are not "
+              "in this project",
+              prepared->dropped_audio_objects));
+    }
+
+  return attach_arranger_paste (
+    ctx, *prepared, resolve_owner, validate_bounds, warnings);
+}
+
+OperationReport
+paste_clip_contents (
+  OperationContext             &ctx,
+  PasteableClipParam::ValueType clip,
+  dsp::ContentTick              position)
+{
+  auto  &env = ctx.environment ();
+  auto * project_registry = env.project_registry ();
+  if (env.clipboard () == nullptr || project_registry == nullptr)
+    {
+      return ctx.refused (
+        utils::RefusalKind::Unavailable, "this session has no clipboard");
+    }
+
+  auto * base_clip = std::visit (
+    [] (auto * c) -> structure::arrangement::Clip * { return c; }, clip);
+  if (
+    base_clip == nullptr || !project_registry->contains (base_clip->raw_uuid ()))
+    {
+      return ctx.refused (
+        utils::RefusalKind::InvalidState,
+        "paste target clip must be registered in the project registry");
+    }
+  if (auto owner = owned_by (ctx, *base_clip); !owner.has_value ())
+    {
+      return ctx.refused (owner.error ().kind, owner.error ().reason);
+    }
+
+  auto prepared = prepare_arranger_paste (env, position.asQuantity ());
+  if (!prepared.has_value ())
+    {
+      return ctx.refused (prepared.error ().kind, prepared.error ().reason);
+    }
+
+  const PasteOwnerResolver resolve_owner =
+    [clip] (
+      const PreparedArrangerPaste & /*paste*/,
+      const structure::arrangement::ArrangerObjectUuid & /*root_uuid*/,
+      structure::arrangement::ArrangerObjectPtrVariant obj_var)
+    -> std::optional<structure::arrangement::ArrangerObjectOwnerPtrVariant> {
+    std::optional<structure::arrangement::ArrangerObjectOwnerPtrVariant>
+      owner_var;
+    std::visit (
+      [&] (const auto * obj) {
+        using ObjectT = utils::base_type<decltype (obj)>;
+        if constexpr (
+          std::is_same_v<ObjectT, structure::arrangement::MidiNote>
+          || std::is_same_v<ObjectT, structure::arrangement::MidiControlEvent>)
+          {
+            if (
+              auto * const * midi_clip =
+                std::get_if<structure::arrangement::MidiClip *> (&clip))
+              {
+                owner_var = static_cast<
+                  structure::arrangement::ArrangerObjectOwner<ObjectT> *> (
+                  *midi_clip);
+              }
+          }
+        else if constexpr (
+          std::is_same_v<ObjectT, structure::arrangement::AutomationPoint>)
+          {
+            if (
+              auto * const * automation_clip =
+                std::get_if<structure::arrangement::AutomationClip *> (&clip))
+              {
+                owner_var = static_cast<
+                  structure::arrangement::ArrangerObjectOwner<ObjectT> *> (
+                  *automation_clip);
+              }
+          }
+        else if constexpr (
+          std::is_same_v<ObjectT, structure::arrangement::ChordObject>)
+          {
+            if (
+              auto * const * chord_clip =
+                std::get_if<structure::arrangement::ChordClip *> (&clip))
+              {
+                owner_var = static_cast<
+                  structure::arrangement::ArrangerObjectOwner<ObjectT> *> (
+                  *chord_clip);
+              }
+          }
+        if (!owner_var.has_value ())
+          {
+            z_warning (
+              "{} objects cannot be pasted into this clip", obj->type ());
+          }
+      },
+      obj_var);
+    return owner_var;
+  };
+
+  const PasteBoundsValidator validate_bounds =
+    [base_clip] (
+      const structure::arrangement::ArrangerObject &object,
+      units::precise_tick_t delta) -> std::optional<Refusal> {
+    const auto * content_pos =
+      qobject_cast<const dsp::ContentPosition *> (object.position ());
+    assert (content_pos != nullptr);
+    const auto new_content_start =
+      content_pos->asTick () + dsp::ContentTick{ delta };
+    if (!(new_content_start >= dsp::ContentTick{}))
+      {
+        return Refusal{
+          utils::RefusalKind::OutOfRange,
+          fmt::format (
+            "the start of the {} would be before the start of the clip",
+            name_of (object))
+        };
+      }
+    const auto new_content_end =
+      object.length () != nullptr
+        ? new_content_start + object.length ()->asTick ()
+        : new_content_start;
+    const auto new_end =
+      base_clip->contentWarp ()->contentToTimeline (new_content_end);
+    if (
+      auto checked = check_end (new_end.asQuantity (), name_of (object));
+      !checked.has_value ())
+      {
+        return checked.error ();
+      }
+    return std::nullopt;
+  };
+
+  return attach_arranger_paste (ctx, *prepared, resolve_owner, validate_bounds);
+}
+
+OperationReport
 apply_move (
   OperationContext                                         &ctx,
   std::span<structure::arrangement::ArrangerObject * const> objects,
@@ -1645,6 +2638,9 @@ make_arranger_operations ()
     Operation{ arranger_split_operation () },
     Operation{ arranger_split_timeline_operation () },
     Operation{ arranger_duplicate_operation () },
+    Operation{ arranger_copy_operation () },
+    Operation{ arranger_cut_operation () },
+    Operation{ arranger_paste_operation () },
   };
 }
 

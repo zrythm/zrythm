@@ -26,6 +26,11 @@ class Project;
 class ProjectUiState;
 }
 
+namespace zrythm::services
+{
+class Clipboard;
+}
+
 namespace zrythm::undo
 {
 class UndoStack;
@@ -108,6 +113,8 @@ public:
    * @param app_registry Registry of the application scope. The
    *   operations of the session resolve objects in it next to the
    *   registry of @p project.
+   * @param clipboard Application-wide clipboard shared by sessions of the
+   *   host.
    * @param project The project of the session. The session takes
    *   ownership.
    * @param hooks The callouts of the host.
@@ -116,6 +123,7 @@ public:
   Session (
     utils::AppSettings                            &app_settings,
     utils::IObjectRegistry                        &app_registry,
+    services::Clipboard                           &clipboard,
     std::unique_ptr<structure::project::Project> &&project,
     HostHooks                                      hooks,
     QObject *                                      parent = nullptr);

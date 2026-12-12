@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 add_executable(zrythm_operations_unit_tests
+  clipboard_operations_test.cpp
   job_tracker_test.cpp
   operations_test.cpp
   param_types_test.cpp

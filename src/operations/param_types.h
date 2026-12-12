@@ -2555,4 +2555,11 @@ using ClipParam =
  */
 using SplittableClipParam = VariantParam<MidiClipParam, ChordClipParam>;
 
+/**
+ * A clip whose contents can receive pasted objects: a MIDI clip, an
+ * automation clip or a chord clip.
+ */
+using PasteableClipParam =
+  VariantParam<MidiClipParam, AutomationClipParam, ChordClipParam>;
+
 } // namespace zrythm::operations

@@ -271,6 +271,14 @@ interface ZrythmClipSplitContentsArgs {
   ticks: number;
 }
 
+/** The arguments of `clip.paste_contents`. */
+interface ZrythmClipPasteContentsArgs {
+  /** UUID of the MIDI, automation or chord clip */
+  clip: string;
+  /** Content position where the copied group's earliest object lands, in ticks from the start of the clip; 960 ticks per quarter note */
+  ticks: number;
+}
+
 /** The arguments of `scale.add`. */
 interface ZrythmScaleAddArgs {
   /** UUID of the chord track */
@@ -455,6 +463,28 @@ interface ZrythmArrangerDuplicateArgs {
   ticks?: number;
 }
 
+/** The arguments of `arranger.copy`. */
+interface ZrythmArrangerCopyArgs {
+  /** UUIDs of the arranger objects to copy (1 to 100000) */
+  objects: string[];
+}
+
+/** The arguments of `arranger.cut`. */
+interface ZrythmArrangerCutArgs {
+  /** UUIDs of the arranger objects to cut (1 to 100000) */
+  objects: string[];
+}
+
+/** The arguments of `arranger.paste`. */
+interface ZrythmArrangerPasteArgs {
+  /** Timeline position where the copied group's earliest object lands, in ticks; 960 ticks per quarter note */
+  ticks: number;
+  /** Optional UUID of the target track for MIDI or audio clips */
+  track?: string;
+  /** Optional UUID of the target automation track for automation clips */
+  automation_track?: string;
+}
+
 /** The arguments of `transport.set_playhead_position`. */
 interface ZrythmTransportSetPlayheadPositionArgs {
   /** Target position in ticks; 960 ticks per quarter note */
@@ -591,6 +621,12 @@ declare const zrythm: {
     split_timeline (args: ZrythmArrangerSplitTimelineArgs, expectedRevision: number): ZrythmOperationReport;
     /** Duplicate arranger objects. Kind: edit. */
     duplicate (args: ZrythmArrangerDuplicateArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Copy arranger objects to the clipboard. Kind: control. */
+    copy (args: ZrythmArrangerCopyArgs): ZrythmOperationReport;
+    /** Cut arranger objects to the clipboard. Kind: edit. */
+    cut (args: ZrythmArrangerCutArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Paste arranger objects from the clipboard onto the timeline. Kind: edit. */
+    paste (args: ZrythmArrangerPasteArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   automation: {
@@ -622,8 +658,15 @@ declare const zrythm: {
     resize_fade (args: ZrythmClipResizeFadeArgs, expectedRevision: number): ZrythmOperationReport;
     /** Split every MIDI note or chord object inside a clip at a position. Kind: edit. */
     split_contents (args: ZrythmClipSplitContentsArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Paste arranger objects from the clipboard into a clip. Kind: edit. */
+    paste_contents (args: ZrythmClipPasteContentsArgs, expectedRevision: number): ZrythmOperationReport;
     /** Describe a clip and list its objects. Kind: query. */
     get (args: ZrythmClipGetArgs): ZrythmOperationReport;
+  };
+
+  clipboard: {
+    /** Describe the current contents of the clipboard. Kind: query. */
+    get (): ZrythmOperationReport;
   };
 
   history: {

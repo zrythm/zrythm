@@ -13,7 +13,6 @@ Arranger {
   required property int laneHeight
   required property int laneSpacing
   required property TempoObjectManager tempoObjectManager
-  required property Tracklist tracklist
 
   beginObjectCreation: root.beginTempoObjectCreation
   createObjectAt: root.createTempoObjectAt
@@ -69,9 +68,6 @@ Arranger {
   function pasteOnTimeline(): list<string> {
     return root.selectionOperator.pasteObjectsOnTimeline(
       null,
-      root.tracklist.singletonTracks.markerTrack,
-      root.tracklist.singletonTracks.chordTrack,
-      root.tempoObjectManager,
       root.transport.playhead.ticks);
   }
 

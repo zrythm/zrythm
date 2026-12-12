@@ -1024,6 +1024,48 @@
       "summary": "Split every MIDI note or chord object inside a clip at a position"
     },
     {
+      "id": "clip.paste_contents",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clip",
+          "required": true,
+          "schema": {
+            "anyOf": [
+              {
+                "description": "a midi clip",
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "description": "an automation clip",
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "description": "a chord clip",
+                "format": "uuid",
+                "type": "string"
+              }
+            ],
+            "description": "UUID of the MIDI, automation or chord clip"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Content position where the copied group's earliest object lands, in ticks from the start of the clip; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Paste arranger objects from the clipboard into a clip"
+    },
+    {
       "id": "scale.add",
       "kind": "edit",
       "parameters": [
@@ -1949,6 +1991,93 @@
       ],
       "requires_expected_revision": true,
       "summary": "Duplicate arranger objects"
+    },
+    {
+      "id": "arranger.copy",
+      "kind": "control",
+      "parameters": [
+        {
+          "name": "objects",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the arranger objects to copy (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Copy arranger objects to the clipboard"
+    },
+    {
+      "id": "arranger.cut",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "objects",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the arranger objects to cut (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Cut arranger objects to the clipboard"
+    },
+    {
+      "id": "arranger.paste",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "ticks",
+          "required": true,
+          "schema": {
+            "description": "Timeline position where the copied group's earliest object lands, in ticks; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "track",
+          "required": false,
+          "schema": {
+            "description": "Optional UUID of the target track for MIDI or audio clips",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "automation_track",
+          "required": false,
+          "schema": {
+            "description": "Optional UUID of the target automation track for automation clips",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Paste arranger objects from the clipboard onto the timeline"
+    },
+    {
+      "id": "clipboard.get",
+      "kind": "query",
+      "parameters": [],
+      "requires_expected_revision": false,
+      "summary": "Describe the current contents of the clipboard"
     },
     {
       "id": "transport.play",

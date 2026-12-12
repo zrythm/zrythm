@@ -59,6 +59,7 @@ ProjectSession::ProjectSession (
     : bootstrap::Session (
         settings,
         app_registry,
+        clipboard,
         std::unique_ptr<structure::project::Project> (project_ptr.release ()),
         bootstrap::Session::HostHooks{
           .selection_provider =
@@ -100,9 +101,6 @@ ProjectSession::ProjectSession (
           *project ()->arrangerObjectFactory (),
           project ()->projectRegistry (),
           clipboard_,
-          [this] () -> QString {
-            return project ()->project_id ().toString (QUuid::WithoutBraces);
-          },
           this)),
       track_creator_ (
         utils::make_qobject_unique<actions::TrackCreator> (

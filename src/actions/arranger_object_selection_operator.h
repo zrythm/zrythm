@@ -3,11 +3,11 @@
 
 #pragma once
 
-#include <expected>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string_view>
-#include <unordered_map>
+#include <vector>
 
 #include "commands/change_qobject_property_command.h"
 #include "commands/resize_arranger_objects_command.h"
@@ -15,7 +15,6 @@
 #include "structure/arrangement/arranger_object_factory.h"
 #include "structure/arrangement/arranger_object_fwd.h"
 #include "structure/arrangement/arranger_object_owner_variant.h"
-#include "structure/arrangement/tempo_object_manager.h"
 #include "structure/tracks/track_fwd.h"
 #include "undo/undo_stack.h"
 #include "utils/units.h"
@@ -53,18 +52,6 @@ public:
     structure::arrangement::ArrangerObject *)>;
 
   /**
-   * @brief Returns the persistent identity of the project the selection
-   * operator acts on (Project::project_id(), a UUID that survives reloads
-   * and is regenerated on Save As).
-   *
-   * Copied payloads record it as their source project identity. Paste
-   * decisions about unresolvable content are registry-membership based
-   * (see ClipboardPayload::filtered_for_target()); project identity is
-   * a routing input for track and plugin pastes.
-   */
-  using ProjectIdProvider = std::function<QString ()>;
-
-  /**
    * @brief Constructs a session-scoped selection operator.
    *
    * @p operation_dispatcher runs the operations the methods of this
@@ -82,7 +69,6 @@ public:
     structure::arrangement::ArrangerObjectFactory &objectFactory,
     structure::project::ProjectRegistry           &projectRegistry,
     services::Clipboard                           &clipboard,
-    ProjectIdProvider                              projectIdProvider,
     QObject *                                      parent = nullptr);
 
 Q_SIGNALS:
@@ -366,22 +352,23 @@ public:
   Q_INVOKABLE bool cloneObjects (QItemSelectionModel * selectionModel);
 
   /**
-   * @brief Copies the selected objects to the clipboard.
+   * @brief Copies the selected copyable objects to the clipboard through
+   * arranger.copy.
    *
-   * Non-copyable objects (e.g. the start/end markers) are skipped with a
-   * warning. The payload records the earliest selected position as the
-   * paste anchor and, for lane clips, the source lane index.
+   * Non-copyable objects (such as the song start and end markers) are skipped
+   * before invoking the operation.
    *
-   * @return false if nothing copyable is selected.
+   * @return false when nothing copyable is selected or the copy did not
+   * apply; a refusal or failure is logged and emitted through
+   * operationRefused().
    */
   Q_INVOKABLE bool copyObjects (QItemSelectionModel * selectionModel);
 
   /**
-   * @brief Copies the selected objects to the clipboard and deletes them,
-   * in a single undo step.
+   * @brief Cuts the selected objects to the clipboard through arranger.cut.
    *
-   * @return false if nothing selected or some object is not deletable (in
-   * which case nothing is copied or deleted).
+   * @return false when nothing is selected or the cut did not apply; a
+   * refusal or failure is logged and emitted through operationRefused().
    */
   Q_INVOKABLE bool cutObjects (QItemSelectionModel * selectionModel);
 
@@ -397,41 +384,27 @@ public:
   duplicateObjects (QItemSelectionModel * selectionModel);
 
   /**
-   * @brief Pastes the clipboard's arranger objects onto the timeline so
-   * that the earliest pasted object lands at @p playheadTicks.
+   * @brief Pastes the clipboard's arranger objects onto the timeline at
+   * @p playheadTicks through arranger.paste.
    *
-   * Owners for the object types that live on singleton tracks are passed
-   * by the caller. Incompatible objects are skipped with a warning (lane
-   * clips pasted only onto tracks with matching lanes, automation clips
-   * and editor objects are not pastable on the timeline); the imports of
-   * skipped roots are rolled back. If nothing can be pasted, all imported
-   * payload content is discarded and an empty list returned; otherwise
-   * each pasted root is attached with one undoable command inside a
-   * single undo macro.
+   * Lane clips attach to @p targetTrack when provided and compatible;
+   * singleton owners (marker track, chord track, tempo object manager) come
+   * from the session environment. Emits pasteContentModified() when
+   * the paste report carries warnings.
    *
-   * @pre Every passed owner must be registered in the project registry:
-   * pastes resolve their targets' owners through it. An owner failing
-   * this is refused before any payload content is imported.
-   *
-   * @return The pasted objects' UUIDs (for selection), or an empty list on
-   * failure.
+   * @return The pasted objects' UUIDs, or an empty list when the clipboard is
+   * empty or the paste did not apply.
    */
   Q_INVOKABLE QVariantList pasteObjectsOnTimeline (
-    structure::tracks::Track *                   targetTrack,
-    structure::tracks::MarkerTrack *             markerTrack,
-    structure::tracks::ChordTrack *              chordTrack,
-    structure::arrangement::TempoObjectManager * tempoObjectManager,
-    double                                       playheadTicks);
+    structure::tracks::Track * targetTrack,
+    double                     playheadTicks);
 
   /**
-   * @brief Pastes the clipboard's arranger objects into @p clip (editor
-   * context), so that the earliest pasted object lands at @p
-   * positionTicks in the clip's content space.
+   * @brief Pastes the clipboard's arranger objects into @p clip at content
+   * position @p positionTicks through clip.paste_contents.
    *
-   * Objects that the clip type does not own are skipped with a warning.
-   *
-   * @return The pasted objects' UUIDs (for selection), or an empty list on
-   * failure.
+   * @return The pasted objects' UUIDs, or an empty list when @p clip is null,
+   * the clipboard is empty, or the paste did not apply.
    */
   Q_INVOKABLE QVariantList pasteObjectsIntoClip (
     structure::arrangement::Clip * clip,
@@ -501,96 +474,6 @@ private:
     const operations::OperationReport &report);
 
   /**
-   * @brief Returns whether is_arranger_object_copyable() holds for every
-   * object.
-   */
-  static bool all_objects_copyable (const SelectedObjectsVector &objects);
-
-  /**
-   * @brief A payload prepared for pasting: identity-regenerated, filtered
-   * for this project and imported into the registry.
-   */
-  struct PreparedPaste
-  {
-    structure::project::ClipboardPayload payload;
-    /** Source lane index per pasted lane-clip root. */
-    std::unordered_map<structure::arrangement::ArrangerObjectUuid, std::size_t>
-      lane_indices;
-    /** Shift applied to pasted positions: paste position - anchor. */
-    units::precise_tick_t delta;
-    /** IDs of the objects newly registered by import_into(). */
-    std::vector<QUuid> imported_ids;
-    /** Pool-bound audio objects the target project cannot resolve (dropped
-     * from a cross-project payload). */
-    std::size_t dropped_audio_objects = 0;
-    /** External references that did not resolve in the target project and
-     * were severed. */
-    std::size_t severed_references = 0;
-  };
-
-  /**
-   * @brief Resolves the owner for one pasted root, or std::nullopt if the
-   * root cannot be pasted into the target context (with a warning logged).
-   *
-   * @param paste The prepared paste (lane indices for lane clips).
-   * @param root_uuid UUID of the root being resolved.
-   * @param obj_var Pointer variant of the imported root object.
-   */
-  using PasteOwnerResolver = std::function<std::optional<
-    ArrangerObjectOwnerPtrVariant> (
-    const PreparedPaste                              &paste,
-    const structure::arrangement::ArrangerObjectUuid &root_uuid,
-    structure::arrangement::ArrangerObjectPtrVariant  obj_var)>;
-
-  /**
-   * @brief Memoizes object_owner_provider_ results for one operation.
-   *
-   * The provider scans all tracks and lanes per call; an operation that
-   * resolves the same object's owner more than once resolves it once
-   * instead.
-   */
-  class OwnerResolver
-  {
-  public:
-    explicit OwnerResolver (const ObjectOwnerProvider &provider)
-        : provider_ (provider)
-    {
-    }
-
-    ArrangerObjectOwnerPtrVariant
-    resolve (const structure::arrangement::ArrangerObjectPtrVariant &obj_var);
-
-  private:
-    const ObjectOwnerProvider &provider_;
-    std::unordered_map<const QObject *, ArrangerObjectOwnerPtrVariant> cache_;
-  };
-
-  /**
-   * @brief Constructs one remove command per object in @p objects.
-   *
-   * All owners are resolved first and all commands are constructed before
-   * any is returned: an unresolvable owner or a construction failure
-   * (owner validation) refuses the whole batch.
-   *
-   * @return The commands to push, or a user-facing refusal reason.
-   */
-  [[nodiscard]] std::expected<
-    std::vector<std::unique_ptr<commands::Command>>,
-    QString>
-  remove_commands_for (
-    const SelectedObjectsVector &objects,
-    OwnerResolver               &resolver);
-
-  /**
-   * @brief Returns whether every object in @p objects is deletable and
-   * has an owner. @p resolver is shared across the phases of the
-   * operation.
-   */
-  [[nodiscard]] bool can_delete_objects (
-    const SelectedObjectsVector &objects,
-    OwnerResolver               &resolver) const;
-
-  /**
    * @brief Removes @p objects through the arranger.remove operation.
    *
    * @return The report of the call.
@@ -629,62 +512,20 @@ private:
     const QString                                            &text);
 
   /**
-   * @brief Returns the owner resolver pasting on the timeline: lane clips
-   * into @p targetTrack's matching lane, markers into @p markerTrack,
-   * scales/chord clips into @p chordTrack, tempo objects into @p
-   * tempoObjectManager.
-   */
-  [[nodiscard]] PasteOwnerResolver timeline_paste_owner_resolver (
-    structure::tracks::Track *                   targetTrack,
-    structure::tracks::MarkerTrack *             markerTrack,
-    structure::tracks::ChordTrack *              chordTrack,
-    structure::arrangement::TempoObjectManager * tempoObjectManager) const;
-
-  /**
-   * @brief Returns the owner resolver pasting editor objects into @p clip
-   * (notes/CC into MIDI clips, automation points into automation clips,
-   * chords into chord clips, audio sources into audio clips).
-   */
-  [[nodiscard]] static PasteOwnerResolver
-  clip_paste_owner_resolver (structure::arrangement::Clip * clip);
-
-  /**
    * @brief Filters @p objects down to the copyable ones, logging a warning
    * per skipped object (e.g. the start/end markers).
    */
-  [[nodiscard]] static SelectedObjectsVector
-  copyable_objects (const SelectedObjectsVector &objects);
+  [[nodiscard]] static std::vector<structure::arrangement::ArrangerObject *>
+  copyable_objects (
+    std::span<structure::arrangement::ArrangerObject * const> objects);
 
   /**
-   * @brief Copies @p objects (already filtered by copyable_objects()) to
-   * the clipboard.
-   *
-   * @return Whether a payload was stored on the clipboard.
+   * @brief Translates the report of a paste operation into the list of pasted
+   * UUIDs, emitting operationRefused() on failure and pasteContentModified()
+   * when the paste report carries warnings.
    */
-  [[nodiscard]] bool
-  copy_objects (const SelectedObjectsVector &objects, OwnerResolver &resolver);
-
-  /**
-   * @brief Returns the clipboard's arranger-objects payload prepared for
-   * pasting at @p position, or std::nullopt if the clipboard holds nothing
-   * pasteable or the preparation failed.
-   */
-  [[nodiscard]] std::optional<PreparedPaste>
-  prepare_paste (units::precise_tick_t position);
-
-  /**
-   * @brief Attaches the prepared paste's roots to the owners given by @p
-   * resolve_owner, pushing one add command per attached root inside a
-   * single undo macro.
-   *
-   * Imports of roots that cannot be attached are rolled back (all of them
-   * if none attach).
-   *
-   * @return The new objects' UUIDs, or an empty list on failure.
-   */
-  [[nodiscard]] QVariantList attach_paste_targets (
-    const PreparedPaste      &paste,
-    const PasteOwnerResolver &resolve_owner);
+  [[nodiscard]] QVariantList
+  handle_paste_report (const operations::OperationReport &report);
 
   /**
    * @brief Result of cloning an arranger object for attachment: the
@@ -712,23 +553,6 @@ private:
     const std::function<void (structure::arrangement::ArrangerObject &)>
       &mutate = {});
 
-  /**
-   * @brief Returns the positions of @p objects in their own position
-   * space, which is uniform per arranger pane (timeline or content).
-   */
-  static std::vector<units::precise_tick_t>
-  object_positions (const SelectedObjectsVector &objects);
-
-  /**
-   * @brief Returns whether @p objects all live in the same position space
-   * (all timeline or all clip-content objects).
-   *
-   * Anchor and span computations are meaningless across mixed spaces, so
-   * callers refuse such selections.
-   */
-  [[nodiscard]] static bool
-  selection_in_single_position_space (const SelectedObjectsVector &objects);
-
 private:
   undo::UndoStack                               &undo_stack_;
   operations::OperationDispatcher               &operation_dispatcher_;
@@ -737,7 +561,6 @@ private:
   structure::arrangement::ArrangerObjectFactory &object_factory_;
   structure::project::ProjectRegistry           &project_registry_;
   services::Clipboard                           &clipboard_;
-  ProjectIdProvider                              project_id_provider_;
 
   /**
    * Whether operationRefused() was emitted for a refusal of

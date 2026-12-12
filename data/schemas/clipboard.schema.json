@@ -43,7 +43,7 @@
       "properties": {
         "anchorTicks": {
           "type": "number",
-          "minimum": 0,
+          "minimum": -1000000000000,
           "maximum": 1000000000000,
           "description": "Timeline/content position of the earliest root object; the pasted selection is anchored at the playhead with this offset. Bounded to reject hostile magnitudes"
         },
@@ -207,6 +207,7 @@
       "items": {
         "$ref": "common.schema.json#/definitions/uuid"
       },
+      "uniqueItems": true,
       "maxItems": 100000
     }
   },

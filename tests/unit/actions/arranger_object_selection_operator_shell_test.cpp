@@ -81,7 +81,12 @@ protected:
       *project_->tracklist ()->singletonTracks (),
       *project_->port_connections_manager_, *project_->arrangerObjectFactory (),
       *project_->tempoObjectManager (), *project_->getTempoMap (),
-      *project_->clipLauncher ()->scenes (), project_->getTransport ());
+      *project_->clipLauncher ()->scenes (), project_->getTransport (),
+      operations::SessionHooks{},
+      operations::ClipboardSupport (
+        clipboard_, project_->projectRegistry (), [this] () {
+          return project_->project_id ().toString (QUuid::WithoutBraces);
+        }));
     dispatcher_ = std::make_unique<operations::OperationDispatcher> (
       operation_registry_, *environment_);
     operator_ = std::make_unique<ArrangerObjectSelectionOperator> (
@@ -92,10 +97,7 @@ protected:
       },
       [] (ArrangerObject *) -> Track * { return nullptr; },
       *project_->arrangerObjectFactory (), project_->projectRegistry (),
-      clipboard_,
-      [this] () {
-        return project_->project_id ().toString (QUuid::WithoutBraces);
-      });
+      clipboard_);
   }
 
   void TearDown () override
@@ -929,6 +931,171 @@ TEST_F (ArrangerObjectSelectionOperatorShellTest, CloneObjectsClonesInPlace)
   EXPECT_FALSE (operator_->cloneObjects (&start_sel.selection));
   EXPECT_EQ (undo_stack_->count (), count + 1);
   EXPECT_EQ (refused.size (), 1);
+}
+
+// copyObjects skips non-copyable items in the selection, updates
+// canPasteObjects, and emits operationRefused when copy is refused.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  CopyObjectsSkipsNonCopyableAndUpdatesCanPaste)
+{
+  auto [clip, note] = add_track_with_clip_and_note ();
+  auto * marker = add_custom_marker ();
+  auto * start = start_marker ();
+  ASSERT_NE (start, nullptr);
+  QSignalSpy refused (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
+  QSignalSpy can_paste_changed (
+    operator_.get (), &ArrangerObjectSelectionOperator::canPasteObjectsChanged);
+
+  EXPECT_FALSE (operator_->canPasteObjects ());
+  EXPECT_FALSE (operator_->copyObjects (nullptr));
+  EXPECT_EQ (refused.size (), 0);
+
+  // Start marker is skipped; custom marker is copied.
+  ObjectSelection markers{ reference_of (*start), reference_of (*marker) };
+  markers.select (*start);
+  markers.select (*marker);
+  EXPECT_TRUE (operator_->copyObjects (&markers.selection));
+  EXPECT_TRUE (operator_->canPasteObjects ());
+  EXPECT_EQ (can_paste_changed.size (), 1);
+  EXPECT_EQ (refused.size (), 0);
+  ASSERT_TRUE (clipboard_.payload ().has_value ());
+  ASSERT_EQ (clipboard_.payload ()->roots ().size (), 1u);
+  EXPECT_EQ (
+    clipboard_.payload ()->roots ().front (),
+    type_safe::get (marker->get_uuid ()));
+
+  // Mixed timeline and clip-content selection refuses with operationRefused.
+  ObjectSelection mixed{ reference_of (*marker), reference_of (*note) };
+  mixed.select (*marker);
+  mixed.select (*note);
+  EXPECT_FALSE (operator_->copyObjects (&mixed.selection));
+  EXPECT_EQ (refused.size (), 1);
+}
+
+// cutObjects copies and deletes the selection in one undo step, and emits
+// operationRefused without touching the clipboard when refused.
+TEST_F (ArrangerObjectSelectionOperatorShellTest, CutObjectsCopiesAndDeletes)
+{
+  auto * marker = add_custom_marker ();
+  auto * start = start_marker ();
+  ASSERT_NE (start, nullptr);
+  const int  count = undo_stack_->count ();
+  QSignalSpy refused (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
+
+  ObjectSelection start_sel{ reference_of (*start) };
+  start_sel.select (*start);
+  EXPECT_FALSE (operator_->cutObjects (&start_sel.selection));
+  EXPECT_FALSE (clipboard_.payload ().has_value ());
+  EXPECT_EQ (undo_stack_->count (), count);
+  EXPECT_EQ (refused.size (), 1);
+
+  ObjectSelection marker_sel{ reference_of (*marker) };
+  marker_sel.select (*marker);
+  EXPECT_TRUE (operator_->cutObjects (&marker_sel.selection));
+  EXPECT_TRUE (clipboard_.payload ().has_value ());
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_FALSE (
+    marker_track ()->ArrangerObjectOwner<Marker>::contains_object (
+      marker->get_uuid ()));
+}
+
+// pasteObjectsOnTimeline and pasteObjectsIntoClip attach pasted objects, treat
+// an empty clipboard as a silent no-op, emit operationRefused on refusal, and
+// emit pasteContentModified when cross-project audio is dropped.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  PasteObjectsOnTimelineAndIntoClipAttachAndReportModifications)
+{
+  auto [clip, note] = add_track_with_clip_and_note ();
+  auto * marker = add_custom_marker ();
+  marker->position ()->setTicks (0.0);
+  note->position ()->setTicks (1000.0);
+  note->length ()->setTicks (480.0);
+  QSignalSpy refused (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
+  QSignalSpy modified (
+    operator_.get (), &ArrangerObjectSelectionOperator::pasteContentModified);
+
+  // Empty clipboard is a silent no-op for both paste entry points.
+  EXPECT_TRUE (operator_->pasteObjectsOnTimeline (nullptr, 3840.0).isEmpty ());
+  EXPECT_TRUE (operator_->pasteObjectsIntoClip (clip, 0.0).isEmpty ());
+  EXPECT_EQ (refused.size (), 0);
+
+  // Paste marker on the timeline.
+  ObjectSelection marker_sel{ reference_of (*marker) };
+  marker_sel.select (*marker);
+  ASSERT_TRUE (operator_->copyObjects (&marker_sel.selection));
+  const auto pasted_timeline =
+    operator_->pasteObjectsOnTimeline (nullptr, 3840.0);
+  ASSERT_EQ (pasted_timeline.size (), 1);
+  EXPECT_EQ (refused.size (), 0);
+  EXPECT_EQ (modified.size (), 0);
+
+  // Paste MIDI note into the clip.
+  ObjectSelection note_sel{ reference_of (*note) };
+  note_sel.select (*note);
+  ASSERT_TRUE (operator_->copyObjects (&note_sel.selection));
+  const auto pasted_clip = operator_->pasteObjectsIntoClip (clip, 240.0);
+  ASSERT_EQ (pasted_clip.size (), 1);
+  EXPECT_EQ (
+    clip->ArrangerObjectOwner<MidiNote>::get_children_view ().size (), 2u);
+
+  // Pasting a MIDI note onto the timeline is refused and emits
+  // operationRefused.
+  EXPECT_TRUE (operator_->pasteObjectsOnTimeline (nullptr, 3840.0).isEmpty ());
+  EXPECT_EQ (refused.size (), 1);
+
+  // Cross-project paste with an unresolvable audio clip drops the audio item,
+  // pastes the marker, and emits pasteContentModified.
+  auto *          audio_clip = add_audio_clip ();
+  ObjectSelection mixed_timeline{
+    reference_of (*marker), reference_of (*audio_clip)
+  };
+  mixed_timeline.select (*marker);
+  mixed_timeline.select (*audio_clip);
+  ASSERT_TRUE (operator_->copyObjects (&mixed_timeline.selection));
+  auto other_project = create_minimal_project ();
+  other_project->add_default_tracks ();
+  undo::UndoStack       other_undo ([] (auto action, bool) { action (); });
+  utils::ObjectRegistry other_app_reg;
+  utils::CompositeObjectRegistry other_comp (
+    other_project->get_registry (), other_app_reg);
+  operations::OperationEnvironment other_env (
+    other_comp, other_project->get_registry (), other_undo,
+    *other_project->tracklist ()->collection (), *other_project->track_factory_,
+    *other_project->tracklist ()->trackRouting (),
+    *other_project->tracklist ()->channelSendRouting (),
+    *other_project->tracklist ()->singletonTracks (),
+    *other_project->port_connections_manager_,
+    *other_project->arrangerObjectFactory (),
+    *other_project->tempoObjectManager (), *other_project->getTempoMap (),
+    *other_project->clipLauncher ()->scenes (), other_project->getTransport (),
+    operations::SessionHooks{},
+    operations::ClipboardSupport (
+      clipboard_, other_project->projectRegistry (), [&other_project] () {
+        return other_project->project_id ().toString (QUuid::WithoutBraces);
+      }));
+  operations::OperationDispatcher other_dispatcher (
+    operation_registry_, other_env);
+  ArrangerObjectSelectionOperator other_op (
+    other_undo, other_dispatcher,
+    [] (structure::arrangement::ArrangerObjectPtrVariant)
+      -> ArrangerObjectSelectionOperator::ArrangerObjectOwnerPtrVariant {
+      return static_cast<ArrangerObjectOwner<MidiClip> *> (nullptr);
+    },
+    [] (ArrangerObject *) -> Track * { return nullptr; },
+    *other_project->arrangerObjectFactory (), other_project->projectRegistry (),
+    clipboard_);
+  QSignalSpy other_modified (
+    &other_op, &ArrangerObjectSelectionOperator::pasteContentModified);
+  const auto cross_pasted = other_op.pasteObjectsOnTimeline (nullptr, 3840.0);
+  ASSERT_EQ (cross_pasted.size (), 1);
+  ASSERT_EQ (other_modified.size (), 1);
+  EXPECT_TRUE (other_modified.takeFirst ().at (0).toString ().contains (
+    QStringLiteral ("1 audio clip was skipped")));
 }
 
 } // namespace zrythm::actions
