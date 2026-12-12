@@ -1263,49 +1263,107 @@ if(WIN32)
   "
   COMPONENT Runtime)
 elseif(APPLE)
+  # Request a secure timestamp only for non-ad-hoc identities.
+  set(_macos_codesign_timestamp_arg "")
+  if(NOT APPLE_APP_CODESIGN_IDENTITY STREQUAL "-")
+    set(_macos_codesign_timestamp_arg "$<$<NOT:$<CONFIG:Debug>>:--timestamp>")
+  endif()
+
   install(CODE "
     set(ZRYTHM_APP_BUNDLE_DIR \"\$\{CMAKE_INSTALL_PREFIX\}/$<TARGET_BUNDLE_DIR_NAME:zrythm>\")
 
-    # Deploy Qt dependencies
+    # Deploy Qt dependencies without ad-hoc signing; all nested binaries
+    # and the bundle are signed inside-out below.
     execute_process(
       COMMAND \"${MACDEPLOYQT_EXECUTABLE}\"
         \"\$\{ZRYTHM_APP_BUNDLE_DIR\}\"
         -qmldir=${CMAKE_BINARY_DIR}
         -always-overwrite
+        -no-codesign
         \"-executable=\$\{ZRYTHM_APP_BUNDLE_DIR\}/Contents/MacOS/$<TARGET_FILE_NAME:plugin-scanner>\"
         \"-executable=\$\{ZRYTHM_APP_BUNDLE_DIR\}/Contents/MacOS/$<TARGET_FILE_NAME:zrythm-headless>\"
       COMMAND_ERROR_IS_FATAL ANY
     )
 
-    # Sign bundled VST3 plugins explicitly (required for notarization)
-    file(GLOB VST3_PLUGINS \"\$\{ZRYTHM_APP_BUNDLE_DIR\}/Contents/Resources/vst3/*.vst3\")
-    foreach(VST3_PLUGIN \$\{VST3_PLUGINS\})
+    set(_codesign_common_args
+      --sign \"${APPLE_APP_CODESIGN_IDENTITY}\"
+      --force --verbose
+      $<$<NOT:$<CONFIG:Debug>>:--options;runtime>
+      ${_macos_codesign_timestamp_arg}
+    )
+
+    # Sign nested shared libraries first, skipping symlinks. Every nested
+    # binary location in the bundle must be listed here before the outer
+    # bundle is signed; the final --verify --deep --strict check catches
+    # omissions.
+    file(GLOB_RECURSE _nested_libs
+      \"\$\{ZRYTHM_APP_BUNDLE_DIR\}/Contents/Frameworks/*.dylib\"
+      \"\$\{ZRYTHM_APP_BUNDLE_DIR\}/Contents/Frameworks/*.so\"
+      \"\$\{ZRYTHM_APP_BUNDLE_DIR\}/Contents/PlugIns/*.dylib\"
+      \"\$\{ZRYTHM_APP_BUNDLE_DIR\}/Contents/PlugIns/*.so\"
+      \"\$\{ZRYTHM_APP_BUNDLE_DIR\}/Contents/Resources/qml/*.dylib\"
+      \"\$\{ZRYTHM_APP_BUNDLE_DIR\}/Contents/Resources/qml/*.so\"
+    )
+    foreach(_lib \$\{_nested_libs\})
+      if(NOT IS_SYMLINK \"\$\{_lib\}\")
+        execute_process(
+          COMMAND codesign \$\{_codesign_common_args\} \"\$\{_lib\}\"
+          COMMAND_ERROR_IS_FATAL ANY
+        )
+      endif()
+    endforeach()
+
+    # Sign frameworks after their nested libraries.
+    file(GLOB _frameworks \"\$\{ZRYTHM_APP_BUNDLE_DIR\}/Contents/Frameworks/*.framework\")
+    foreach(_framework \$\{_frameworks\})
+      if(NOT IS_SYMLINK \"\$\{_framework\}\")
+        execute_process(
+          COMMAND codesign \$\{_codesign_common_args\} \"\$\{_framework\}\"
+          COMMAND_ERROR_IS_FATAL ANY
+        )
+      endif()
+    endforeach()
+
+    # Sign helper executables explicitly with the app entitlements so they
+    # receive the Hardened Runtime exceptions needed to load third-party
+    # plugins.
+    set(_helper_executables
+      \"\$\{ZRYTHM_APP_BUNDLE_DIR\}/Contents/MacOS/$<TARGET_FILE_NAME:plugin-scanner>\"
+      \"\$\{ZRYTHM_APP_BUNDLE_DIR\}/Contents/MacOS/$<TARGET_FILE_NAME:zrythm-headless>\"
+    )
+    foreach(_helper \$\{_helper_executables\})
       execute_process(
         COMMAND codesign
-          --force --verbose $<$<CONFIG:Release>:--options;runtime> $<$<CONFIG:Release>:--timestamp>
-          --sign \"${APPLE_APP_CODESIGN_IDENTITY}\"
-          \"\$\{VST3_PLUGIN\}\"
+          \$\{_codesign_common_args\}
+          --entitlements \"${CMAKE_SOURCE_DIR}/data/platform/macos/Zrythm.entitlements\"
+          \"\$\{_helper\}\"
         COMMAND_ERROR_IS_FATAL ANY
       )
     endforeach()
 
-    # Code sign the app bundle
+    # Code sign the outer app bundle last without --deep so nested code
+    # keeps its individual signatures and entitlements.
     # No need to notarize since we'll notarize the .dmg later, and it covers
     # the .app too
     execute_process(
       COMMAND codesign
-        --deep --force --verbose $<$<CONFIG:Release>:--options;runtime> $<$<CONFIG:Release>:--timestamp>
+        \$\{_codesign_common_args\}
         --entitlements \"${CMAKE_SOURCE_DIR}/data/platform/macos/Zrythm.entitlements\"
-        --sign \"${APPLE_APP_CODESIGN_IDENTITY}\"
         \"\$\{ZRYTHM_APP_BUNDLE_DIR\}\"
       COMMAND_ERROR_IS_FATAL ANY
     )
     execute_process(
       COMMAND codesign
-      --verify --deep --verbose
-      \"\$\{ZRYTHM_APP_BUNDLE_DIR\}\"
+        --verify --deep --strict --verbose
+        \"\$\{ZRYTHM_APP_BUNDLE_DIR\}\"
       COMMAND_ERROR_IS_FATAL ANY
     )
+    foreach(_helper \$\{_helper_executables\})
+      execute_process(
+        COMMAND codesign --verify --strict --verbose \"\$\{_helper\}\"
+        COMMAND_ERROR_IS_FATAL ANY
+      )
+    endforeach()
   "
   COMPONENT Runtime)
 else()
