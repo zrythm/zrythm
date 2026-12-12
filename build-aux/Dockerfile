@@ -221,8 +221,11 @@ RUN apt-get install -y \
 RUN apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-# Create a non-root user for runtime
-RUN useradd -m appuser
+# Create a non-root user for runtime. GitLab Runner runs job scripts in a
+# login shell, which executes ~/.bash_logout in every job; the default file
+# calls clear_console, which fails without a terminal
+RUN useradd -m appuser && \
+    : > /home/appuser/.bash_logout
 
 # Switch to non-root user
 USER appuser
