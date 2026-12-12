@@ -114,8 +114,9 @@ public:
 /**
  * @brief A Position whose ticks are content-space (clip-local) ticks.
  *
- * All durations, loop bounds, and fade offsets are ContentPosition.
- * Convert to timeline coordinates via ContentTimeWarp::contentToTimeline().
+ * All durations and loop bounds are ContentPosition. Convert to timeline
+ * coordinates via ContentTimeWarp::contentToTimeline(). Fade offsets are
+ * plain @ref Position values in project ticks.
  */
 class ContentPosition : public Position
 {

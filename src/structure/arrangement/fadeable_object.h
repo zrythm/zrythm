@@ -98,11 +98,12 @@ private:
 
 private:
   /**
-   * @brief Fade-in end position, as content ticks from the clip start.
+   * @brief Length of the fade-in, in project ticks counted from the clip
+   * start.
    *
-   * Unlike loop bounds and note positions, fade offsets are NOT warped through
-   * ContentTimeWarp. They represent plain project-tick offsets from the clip
-   * start, applied to the already-stretched output audio.
+   * Fade offsets are not warped through ContentTimeWarp: they are lengths of
+   * the already-stretched output audio, counted in project ticks from the clip
+   * start.
    *
    * @note Currently tick-based only. Future work may add a seconds-based mode
    * (for real-time fade durations independent of tempo). The most natural
@@ -114,12 +115,10 @@ private:
   utils::QObjectUniquePtr<dsp::Position> start_offset_;
 
   /**
-   * @brief Fade-out start position.
+   * @brief Length of the fade-out, in project ticks.
    *
-   * @note Currently stored as ticks offset from the object's start. This may be
-   * redefined as an absolute content position (ticks from clip start) in a
-   * future change. Not a @c ContentPosition because fades are not warped —
-   * see @ref start_offset_ for details.
+   * The fade-out covers the last @c end_offset_ ticks of the clip. It is not
+   * warped; see @ref start_offset_.
    */
   utils::QObjectUniquePtr<dsp::Position> end_offset_;
 

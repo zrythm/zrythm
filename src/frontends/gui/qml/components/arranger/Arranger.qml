@@ -941,7 +941,10 @@ Item {
                 const obj = root.getObjectAtCurrentIndex();
                 let delta = 0;
                 if (obj.fadeRange) {
-                  delta = startTicks - obj.fadeRange.startOffset.ticks;
+                  // The fade-in ends at the pointer: its length is the
+                  // distance from the clip start.
+                  const fadeInTicks = Math.max(startTicks - ArrangerObjectHelper.timelineTicks(obj), 0);
+                  delta = fadeInTicks - obj.fadeRange.startOffset.ticks;
                 }
                 root.selectionOperator.resizeObjects(root.arrangerSelectionModel, resizeType, ArrangerObjectSelectionOperator.FromStart, delta);
               } else {
@@ -983,7 +986,10 @@ Item {
                   const obj = root.getObjectAtCurrentIndex();
                   let delta = 0;
                   if (obj.fadeRange) {
-                    delta = endTicks - obj.fadeRange.endOffset.ticks;
+                    // The fade-out starts at the pointer: its length is the
+                    // distance to the clip end.
+                    const fadeOutTicks = Math.max(ArrangerObjectHelper.timelineEndTicks(obj) - endTicks, 0);
+                    delta = fadeOutTicks - obj.fadeRange.endOffset.ticks;
                   }
                   root.selectionOperator.resizeObjects(root.arrangerSelectionModel, resizeType, ArrangerObjectSelectionOperator.FromEnd, delta);
                 } else {
