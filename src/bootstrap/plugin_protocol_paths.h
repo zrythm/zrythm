@@ -3,6 +3,9 @@
 
 #pragma once
 
+#include <functional>
+#include <memory>
+
 #include "plugins/plugin_protocol.h"
 #include "utils/app_settings.h"
 #include "utils/file_path_list.h"
@@ -22,28 +25,25 @@ public:
    * @param directory_manager Supplies the directories of the bundled plugins.
    */
   PluginProtocolPaths (
-    utils::AppSettings &app_settings,
-    IDirectoryManager  &directory_manager);
+    const utils::AppSettings &app_settings,
+    IDirectoryManager        &directory_manager);
 
   std::unique_ptr<utils::FilePathList>
-  get_for_protocol (Protocol::ProtocolType protocol);
+  get_for_protocol (Protocol::ProtocolType protocol) const;
 
-  utils::Utf8String
-  get_for_protocol_separated (Protocol::ProtocolType protocol);
-
-  std::unique_ptr<utils::FilePathList> get_lv2_paths ();
-  std::unique_ptr<utils::FilePathList> get_vst2_paths ();
-  std::unique_ptr<utils::FilePathList> get_vst3_paths ();
-  std::unique_ptr<utils::FilePathList> get_sf_paths (bool sf2);
-  std::unique_ptr<utils::FilePathList> get_dssi_paths ();
-  std::unique_ptr<utils::FilePathList> get_ladspa_paths ();
-  std::unique_ptr<utils::FilePathList> get_clap_paths ();
-  std::unique_ptr<utils::FilePathList> get_jsfx_paths ();
-  std::unique_ptr<utils::FilePathList> get_au_paths ();
+  std::unique_ptr<utils::FilePathList> get_lv2_paths () const;
+  std::unique_ptr<utils::FilePathList> get_vst2_paths () const;
+  std::unique_ptr<utils::FilePathList> get_vst3_paths () const;
+  std::unique_ptr<utils::FilePathList> get_sf_paths (bool sf2) const;
+  std::unique_ptr<utils::FilePathList> get_dssi_paths () const;
+  std::unique_ptr<utils::FilePathList> get_ladspa_paths () const;
+  std::unique_ptr<utils::FilePathList> get_clap_paths () const;
+  std::unique_ptr<utils::FilePathList> get_jsfx_paths () const;
+  std::unique_ptr<utils::FilePathList> get_au_paths () const;
 
 private:
-  utils::AppSettings &app_settings_;
-  IDirectoryManager  &directory_manager_;
+  std::reference_wrapper<const utils::AppSettings> app_settings_;
+  std::reference_wrapper<IDirectoryManager>        directory_manager_;
 };
 
 } // namespace zrythm::bootstrap

@@ -51,7 +51,7 @@ Dialog {
       color: palette.text
       font: ZrythmTheme.smallTextFont
       opacity: 0.55
-      text: qsTr("Leave the list empty to use the default locations.")
+      text: qsTr("Default plugin locations are always scanned in addition to these folders.")
       wrapMode: Text.WordWrap
     }
 

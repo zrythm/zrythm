@@ -1,45 +1,109 @@
 // SPDX-FileCopyrightText: © 2018-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include "zrythm-config.h"
+
+#include <algorithm>
+#include <filesystem>
+#include <memory>
+#include <string_view>
+
 #include "bootstrap/plugin_protocol_paths.h"
 #include "utils/directory_manager.h"
 #include "utils/io_utils.h"
 #include "utils/logger.h"
+#include "utils/utf8_string.h"
+
+#include <QStringList>
 
 using namespace zrythm;
 
-static void
-add_expanded_paths (auto &arr, const QStringList &paths_from_settings)
+namespace
+{
+
+void
+add_unique_path (utils::FilePathList &list, const std::filesystem::path &path)
+{
+  if (path.empty ())
+    return;
+  const auto normalized =
+    utils::io::path_strip_trailing_separators (path.lexically_normal ());
+  if (std::ranges::contains (list, normalized))
+    return;
+  list.add_path (normalized);
+}
+
+void
+add_expanded_paths (
+  utils::FilePathList &list,
+  const QStringList   &paths_from_settings)
 {
   for (const auto &path : paths_from_settings)
     {
-      auto expanded_cur_path =
+      const auto expanded_cur_path =
         utils::Utf8String::from_qstring (path).expand_env_vars ();
       /* split because the env might contain multiple paths */
-      auto expanded_paths =
+      const auto expanded_paths =
         utils::io::split_paths (expanded_cur_path.to_qstring ());
-      for (auto &expanded_path : expanded_paths)
+      for (const auto &expanded_path : expanded_paths)
         {
-          arr->add_path (utils::Utf8String::from_qstring (expanded_path));
+          add_unique_path (
+            list, utils::Utf8String::from_qstring (expanded_path).to_path ());
         }
     }
 }
+
+void
+add_macos_plugin_paths (utils::FilePathList &list, std::string_view subdir)
+{
+  add_unique_path (
+    list, std::filesystem::path{ "/Library/Audio/Plug-Ins" } / subdir);
+  add_unique_path (
+    list,
+    utils::io::get_home_path () / "Library" / "Audio" / "Plug-Ins" / subdir);
+}
+
+#ifndef FLATPAK_BUILD
+void
+add_unix_system_plugin_paths (utils::FilePathList &list, std::string_view subdir)
+{
+  add_unique_path (list, std::filesystem::path{ "/usr/lib" } / subdir);
+  add_unique_path (list, std::filesystem::path{ "/usr/local/lib" } / subdir);
+#  if ZRYTHM_IS_INSTALLER_VER
+  add_unique_path (list, std::filesystem::path{ "/usr/lib64" } / subdir);
+  add_unique_path (list, std::filesystem::path{ "/usr/local/lib64" } / subdir);
+#  else
+  if constexpr (std::string_view{ LIBDIR_NAME } != "lib")
+    {
+      add_unique_path (
+        list, std::filesystem::path{ "/usr" } / LIBDIR_NAME / subdir);
+      add_unique_path (
+        list, std::filesystem::path{ "/usr/local" } / LIBDIR_NAME / subdir);
+    }
+#  endif
+}
+#endif
+
+} // namespace
 
 namespace zrythm::bootstrap
 {
 
 PluginProtocolPaths::PluginProtocolPaths (
-  utils::AppSettings &app_settings,
-  IDirectoryManager  &directory_manager)
+  const utils::AppSettings &app_settings,
+  IDirectoryManager        &directory_manager)
     : app_settings_ (app_settings), directory_manager_ (directory_manager)
 {
 }
 
 std::unique_ptr<utils::FilePathList>
-PluginProtocolPaths::get_for_protocol (const Protocol::ProtocolType protocol)
+PluginProtocolPaths::get_for_protocol (
+  const Protocol::ProtocolType protocol) const
 {
   switch (protocol)
     {
+    case Protocol::ProtocolType::Internal:
+      return std::make_unique<utils::FilePathList> ();
     case Protocol::ProtocolType::VST:
       return get_vst2_paths ();
     case Protocol::ProtocolType::VST3:
@@ -60,84 +124,37 @@ PluginProtocolPaths::get_for_protocol (const Protocol::ProtocolType protocol)
       return get_lv2_paths ();
     case Protocol::ProtocolType::AudioUnit:
       return get_au_paths ();
-    default:
-      z_return_val_if_reached (
-        {}); // Return empty container for unknown protocol types
-    }
-}
-
-utils::Utf8String
-PluginProtocolPaths::get_for_protocol_separated (
-  const Protocol::ProtocolType protocol)
-{
-  auto paths = get_for_protocol (protocol);
-  if (!paths->empty ())
-    {
-      auto path_strings =
-        std::views::transform (
-          paths->getPaths (),
-          [] (const auto &qstr) {
-            return utils::Utf8String::from_qstring (qstr);
-          })
-        | std::ranges::to<std::vector> ();
-      auto paths_separated = utils::Utf8String::join (
-        path_strings, utils::io::get_path_separator_string ());
-      return paths_separated;
     }
 
-  return {};
+  z_return_val_if_reached (std::make_unique<utils::FilePathList> ());
 }
 
 std::unique_ptr<utils::FilePathList>
-PluginProtocolPaths::get_lv2_paths ()
+PluginProtocolPaths::get_lv2_paths () const
 {
   auto ret = std::make_unique<utils::FilePathList> ();
 
-  auto paths_from_settings = app_settings_.lv2SearchPaths ();
-  if (paths_from_settings.empty ())
-    {
-      /* no paths given - use default */
 #ifdef _WIN32
-      ret->add_path (u"C:\\Program Files\\Common Files\\LV2");
+  add_unique_path (*ret, "C:\\Program Files\\Common Files\\LV2");
 #elifdef __APPLE__
-      ret->add_path ("/Library/Audio/Plug-ins/LV2");
+  add_macos_plugin_paths (*ret, "LV2");
 #elifdef FLATPAK_BUILD
-      ret->add_path ("/app/lib/lv2");
-      ret->add_path ("/app/extensions/Plugins/lv2");
-#else /* non-flatpak UNIX */
-      {
-        auto home_lv2 =
-          utils::Utf8String::from_qstring (QDir::homePath ()).to_path ()
-          / ".lv2";
-        ret->add_path (home_lv2);
-      }
-      ret->add_path ("/usr/lib/lv2");
-      ret->add_path ("/usr/local/lib/lv2");
-#  if ZRYTHM_IS_INSTALLER_VER
-      ret->add_path ("/usr/lib64/lv2");
-      ret->add_path ("/usr/local/lib64/lv2");
-#  else  /* else if unix and not installer ver */
-      if (std::string (LIBDIR_NAME) != "lib")
-        {
-          ret->add_path ("/usr/" LIBDIR_NAME "/lv2");
-          ret->add_path ("/usr/local/" LIBDIR_NAME "/lv2");
-        }
-#  endif /* endif non-flatpak UNIX */
-#endif   /* endif per-platform code */
-    }
-  else
-    {
-      /* use paths given */
-      add_expanded_paths (ret, paths_from_settings);
-    }
+  add_unique_path (*ret, "/app/lib/lv2");
+  add_unique_path (*ret, "/app/extensions/Plugins/lv2");
+#else
+  add_unique_path (*ret, utils::io::get_home_path () / ".lv2");
+  add_unix_system_plugin_paths (*ret, "lv2");
+#endif
+
+  add_expanded_paths (*ret, app_settings_.get ().lv2SearchPaths ());
 
   /* add special paths */
-  auto builtin_plugins_path = directory_manager_.get_dir (
+  auto builtin_plugins_path = directory_manager_.get ().get_dir (
     DirectoryManager::DirectoryType::SYSTEM_BUNDLED_PLUGINSDIR);
-  auto special_plugins_path = directory_manager_.get_dir (
+  auto special_plugins_path = directory_manager_.get ().get_dir (
     DirectoryManager::DirectoryType::SYSTEM_SPECIAL_LV2_PLUGINS_DIR);
-  ret->add_path (builtin_plugins_path);
-  ret->add_path (special_plugins_path);
+  add_unique_path (*ret, builtin_plugins_path);
+  add_unique_path (*ret, special_plugins_path);
 
   ret->print (u8"LV2 paths");
 
@@ -145,48 +162,25 @@ PluginProtocolPaths::get_lv2_paths ()
 }
 
 std::unique_ptr<utils::FilePathList>
-PluginProtocolPaths::get_vst2_paths ()
+PluginProtocolPaths::get_vst2_paths () const
 {
   auto ret = std::make_unique<utils::FilePathList> ();
 
-  auto paths_from_settings = app_settings_.vst2SearchPaths ();
-  if (paths_from_settings.empty ())
-    {
-      /* no paths given - use default */
 #ifdef _WIN32
-      ret->add_path ("C:\\Program Files\\Common Files\\VST2");
-      ret->add_path ("C:\\Program Files\\VSTPlugins");
-      ret->add_path ("C:\\Program Files\\Steinberg\\VSTPlugins");
-      ret->add_path ("C:\\Program Files\\Common Files\\VST2");
-      ret->add_path ("C:\\Program Files\\Common Files\\Steinberg\\VST2");
+  add_unique_path (*ret, "C:\\Program Files\\Common Files\\VST2");
+  add_unique_path (*ret, "C:\\Program Files\\VSTPlugins");
+  add_unique_path (*ret, "C:\\Program Files\\Steinberg\\VSTPlugins");
+  add_unique_path (*ret, "C:\\Program Files\\Common Files\\Steinberg\\VST2");
 #elifdef __APPLE__
-      ret->add_path ("/Library/Audio/Plug-ins/VST");
+  add_macos_plugin_paths (*ret, "VST");
 #elifdef FLATPAK_BUILD
-      ret->add_path ("/app/extensions/Plugins/vst");
-#else /* non-flatpak UNIX */
-      {
-        auto home_vst = utils::io::get_home_path () / u8".vst";
-        ret->add_path (home_vst);
-      }
-      ret->add_path ("/usr/lib/vst");
-      ret->add_path ("/usr/local/lib/vst");
-#  if ZRYTHM_IS_INSTALLER_VER
-      ret->add_path ("/usr/lib64/vst");
-      ret->add_path ("/usr/local/lib64/vst");
-#  else  /* else if unix and not installer ver */
-      if (std::string (LIBDIR_NAME) != "lib")
-        {
-          ret->add_path ("/usr/" LIBDIR_NAME "/vst");
-          ret->add_path ("/usr/local/" LIBDIR_NAME "/vst");
-        }
-#  endif /* endif non-flatpak UNIX */
-#endif   /* endif per-platform code */
-    }
-  else
-    {
-      /* use paths given */
-      add_expanded_paths (ret, paths_from_settings);
-    }
+  add_unique_path (*ret, "/app/extensions/Plugins/vst");
+#else
+  add_unique_path (*ret, utils::io::get_home_path () / u8".vst");
+  add_unix_system_plugin_paths (*ret, "vst");
+#endif
+
+  add_expanded_paths (*ret, app_settings_.get ().vst2SearchPaths ());
 
   ret->print (u8"VST2 paths");
 
@@ -194,49 +188,27 @@ PluginProtocolPaths::get_vst2_paths ()
 }
 
 std::unique_ptr<utils::FilePathList>
-PluginProtocolPaths::get_vst3_paths ()
+PluginProtocolPaths::get_vst3_paths () const
 {
   auto ret = std::make_unique<utils::FilePathList> ();
 
-  auto paths_from_settings = app_settings_.vst3SearchPaths ();
-  if (paths_from_settings.empty ())
-    {
-      /* no paths given - use default */
 #ifdef _WIN32
-      ret->add_path ("C:\\Program Files\\Common Files\\VST3");
+  add_unique_path (*ret, "C:\\Program Files\\Common Files\\VST3");
 #elifdef __APPLE__
-      ret->add_path ("/Library/Audio/Plug-ins/VST3");
+  add_macos_plugin_paths (*ret, "VST3");
 #elifdef FLATPAK_BUILD
-      ret->add_path ("/app/extensions/Plugins/vst3");
-#else /* non-flatpak UNIX */
-      {
-        auto home_vst3 = utils::io::get_home_path () / ".vst3";
-        ret->add_path (home_vst3);
-      }
-      ret->add_path ("/usr/lib/vst3");
-      ret->add_path ("/usr/local/lib/vst3");
-#  if ZRYTHM_IS_INSTALLER_VER
-      ret->add_path ("/usr/lib64/vst3");
-      ret->add_path ("/usr/local/lib64/vst3");
-#  else  /* else if unix and not installer ver */
-      if (std::string (LIBDIR_NAME) != "lib")
-        {
-          ret->add_path ("/usr/" LIBDIR_NAME "/vst3");
-          ret->add_path ("/usr/local/" LIBDIR_NAME "/vst3");
-        }
-#  endif /* endif non-flatpak UNIX */
-#endif   /* endif per-platform code */
-    }
-  else
-    {
-      /* use paths given */
-      add_expanded_paths (ret, paths_from_settings);
-    }
+  add_unique_path (*ret, "/app/extensions/Plugins/vst3");
+#else
+  add_unique_path (*ret, utils::io::get_home_path () / ".vst3");
+  add_unix_system_plugin_paths (*ret, "vst3");
+#endif
+
+  add_expanded_paths (*ret, app_settings_.get ().vst3SearchPaths ());
 
   /* add bundled VST3 plugins path */
-  auto bundled_vst3_path = directory_manager_.get_dir (
+  auto bundled_vst3_path = directory_manager_.get ().get_dir (
     DirectoryManager::DirectoryType::SYSTEM_BUNDLED_VST3_PLUGINSDIR);
-  ret->add_path (bundled_vst3_path);
+  add_unique_path (*ret, bundled_vst3_path);
 
   ret->print (u8"VST3 paths");
 
@@ -244,52 +216,31 @@ PluginProtocolPaths::get_vst3_paths ()
 }
 
 std::unique_ptr<utils::FilePathList>
-PluginProtocolPaths::get_sf_paths (bool sf2)
+PluginProtocolPaths::get_sf_paths (bool sf2) const
 {
   auto ret = std::make_unique<utils::FilePathList> ();
 
   auto paths_from_settings =
-    sf2 ? app_settings_.sf2SearchPaths () : app_settings_.sfzSearchPaths ();
-  add_expanded_paths (ret, paths_from_settings);
+    sf2 ? app_settings_.get ().sf2SearchPaths ()
+        : app_settings_.get ().sfzSearchPaths ();
+  add_expanded_paths (*ret, paths_from_settings);
 
   return ret;
 }
 
 std::unique_ptr<utils::FilePathList>
-PluginProtocolPaths::get_dssi_paths ()
+PluginProtocolPaths::get_dssi_paths () const
 {
   auto ret = std::make_unique<utils::FilePathList> ();
 
-  auto paths_from_settings = app_settings_.dssiSearchPaths ();
-  if (paths_from_settings.empty ())
-    {
-      /* no paths given - use default */
-#if defined(FLATPAK_BUILD)
-      ret->add_path ("/app/extensions/Plugins/dssi");
-#else /* non-flatpak UNIX */
-      {
-        auto home_dssi = utils::io::get_home_path () / ".dssi";
-        ret->add_path (home_dssi);
-      }
-      ret->add_path ("/usr/lib/dssi");
-      ret->add_path ("/usr/local/lib/dssi");
-#  if ZRYTHM_IS_INSTALLER_VER
-      ret->add_path ("/usr/lib64/dssi");
-      ret->add_path ("/usr/local/lib64/dssi");
-#  else  /* else if unix and not installer ver */
-      if (std::string (LIBDIR_NAME) != "lib")
-        {
-          ret->add_path ("/usr/" LIBDIR_NAME "/dssi");
-          ret->add_path ("/usr/local/" LIBDIR_NAME "/dssi");
-        }
-#  endif /* endif non-flatpak UNIX */
-#endif   /* endif per-platform code */
-    }
-  else
-    {
-      /* use paths given */
-      add_expanded_paths (ret, paths_from_settings);
-    }
+#ifdef FLATPAK_BUILD
+  add_unique_path (*ret, "/app/extensions/Plugins/dssi");
+#else
+  add_unique_path (*ret, utils::io::get_home_path () / ".dssi");
+  add_unix_system_plugin_paths (*ret, "dssi");
+#endif
+
+  add_expanded_paths (*ret, app_settings_.get ().dssiSearchPaths ());
 
   ret->print (u8"DSSI paths");
 
@@ -297,36 +248,17 @@ PluginProtocolPaths::get_dssi_paths ()
 }
 
 std::unique_ptr<utils::FilePathList>
-PluginProtocolPaths::get_ladspa_paths ()
+PluginProtocolPaths::get_ladspa_paths () const
 {
   auto ret = std::make_unique<utils::FilePathList> ();
 
-  auto paths_from_settings = app_settings_.ladspaSearchPaths ();
-  if (paths_from_settings.empty ())
-    {
-      /* no paths given - use default */
-#if defined(FLATPAK_BUILD)
-      ret->add_path ("/app/extensions/Plugins/ladspa");
-#else /* non-flatpak UNIX */
-      ret->add_path ("/usr/lib/ladspa");
-      ret->add_path ("/usr/local/lib/ladspa");
-#  if ZRYTHM_IS_INSTALLER_VER
-      ret->add_path ("/usr/lib64/ladspa");
-      ret->add_path ("/usr/local/lib64/ladspa");
-#  else  /* else if unix and not installer ver */
-      if (std::string (LIBDIR_NAME) != "lib")
-        {
-          ret->add_path ("/usr/" LIBDIR_NAME "/ladspa");
-          ret->add_path ("/usr/local/" LIBDIR_NAME "/ladspa");
-        }
-#  endif /* endif non-flatpak UNIX */
-#endif   /* endif per-platform code */
-    }
-  else
-    {
-      /* use paths given */
-      add_expanded_paths (ret, paths_from_settings);
-    }
+#ifdef FLATPAK_BUILD
+  add_unique_path (*ret, "/app/extensions/Plugins/ladspa");
+#else
+  add_unix_system_plugin_paths (*ret, "ladspa");
+#endif
+
+  add_expanded_paths (*ret, app_settings_.get ().ladspaSearchPaths ());
 
   ret->print (u8"LADSPA paths");
 
@@ -334,45 +266,23 @@ PluginProtocolPaths::get_ladspa_paths ()
 }
 
 std::unique_ptr<utils::FilePathList>
-PluginProtocolPaths::get_clap_paths ()
+PluginProtocolPaths::get_clap_paths () const
 {
   auto ret = std::make_unique<utils::FilePathList> ();
 
-  auto paths_from_settings = app_settings_.clapSearchPaths ();
-  if (paths_from_settings.empty ())
-    {
-      /* no paths given - use default */
 #ifdef _WIN32
-      ret->add_path ("C:\\Program Files\\Common Files\\CLAP");
-      ret->add_path ("C:\\Program Files (x86)\\Common Files\\CLAP");
+  add_unique_path (*ret, "C:\\Program Files\\Common Files\\CLAP");
+  add_unique_path (*ret, "C:\\Program Files (x86)\\Common Files\\CLAP");
 #elifdef __APPLE__
-      ret->add_path ("/Library/Audio/Plug-ins/CLAP");
+  add_macos_plugin_paths (*ret, "CLAP");
 #elifdef FLATPAK_BUILD
-      ret->add_path ("/app/extensions/Plugins/clap");
-#else /* non-flatpak UNIX */
-      {
-        auto home_clap = utils::io::get_home_path () / ".clap";
-        ret->add_path (home_clap);
-      }
-      ret->add_path ("/usr/lib/clap");
-      ret->add_path ("/usr/local/lib/clap");
-#  if ZRYTHM_IS_INSTALLER_VER
-      ret->add_path ("/usr/lib64/clap");
-      ret->add_path ("/usr/local/lib64/clap");
-#  else  /* else if unix and not installer ver */
-      if (std::string (LIBDIR_NAME) != "lib")
-        {
-          ret->add_path ("/usr/" LIBDIR_NAME "/clap");
-          ret->add_path ("/usr/local/" LIBDIR_NAME "/clap");
-        }
-#  endif /* endif non-flatpak UNIX */
-#endif   /* endif per-platform code */
-    }
-  else
-    {
-      /* use paths given */
-      add_expanded_paths (ret, paths_from_settings);
-    }
+  add_unique_path (*ret, "/app/extensions/Plugins/clap");
+#else
+  add_unique_path (*ret, utils::io::get_home_path () / ".clap");
+  add_unix_system_plugin_paths (*ret, "clap");
+#endif
+
+  add_expanded_paths (*ret, app_settings_.get ().clapSearchPaths ());
 
   ret->print (u8"CLAP paths");
 
@@ -380,16 +290,11 @@ PluginProtocolPaths::get_clap_paths ()
 }
 
 std::unique_ptr<utils::FilePathList>
-PluginProtocolPaths::get_jsfx_paths ()
+PluginProtocolPaths::get_jsfx_paths () const
 {
   auto ret = std::make_unique<utils::FilePathList> ();
 
-  auto paths_from_settings = app_settings_.jsfxSearchPaths ();
-  if (!paths_from_settings.empty ())
-    {
-      /* use paths given */
-      add_expanded_paths (ret, paths_from_settings);
-    }
+  add_expanded_paths (*ret, app_settings_.get ().jsfxSearchPaths ());
 
   ret->print (u8"JSFX paths");
 
@@ -397,25 +302,12 @@ PluginProtocolPaths::get_jsfx_paths ()
 }
 
 std::unique_ptr<utils::FilePathList>
-PluginProtocolPaths::get_au_paths ()
+PluginProtocolPaths::get_au_paths () const
 {
   auto ret = std::make_unique<utils::FilePathList> ();
 
-  auto paths_from_settings = app_settings_.auSearchPaths ();
-  if (paths_from_settings.empty ())
-    {
-      /* no paths given - use default */
-      ret->add_path ("/Library/Audio/Plug-ins/Components");
-      auto user_components =
-        utils::io::get_home_path () / "Library" / "Audio" / "Plug-ins"
-        / "Components";
-      ret->add_path (user_components);
-    }
-  else
-    {
-      /* use paths given */
-      add_expanded_paths (ret, paths_from_settings);
-    }
+  add_macos_plugin_paths (*ret, "Components");
+  add_expanded_paths (*ret, app_settings_.get ().auSearchPaths ());
 
   ret->print (u8"AU paths");
 
