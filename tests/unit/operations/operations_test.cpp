@@ -7,7 +7,6 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -7653,8 +7652,7 @@ TEST_F (OperationsTest, AutomationShiftValuesShiftsTheValueOfEachPoint)
   EXPECT_EQ (undo_stack_->count (), count + 1);
 }
 
-// A shift that would take one point below 0 or above 1 is refused as a
-// whole, and so is a shift by NaN
+// A shift that would take one point below 0 or above 1 is refused as a whole
 TEST_F (
   OperationsTest,
   AutomationShiftValuesRefusesAPointThatWouldLeaveTheRangeOfValues)
@@ -7676,13 +7674,6 @@ TEST_F (
   EXPECT_FLOAT_EQ (points[0]->value (), 0.5f);
   EXPECT_FLOAT_EQ (points[1]->value (), 0.9f);
   EXPECT_EQ (undo_stack_->count (), count);
-
-  const auto nan = shift_values (
-    dispatcher, { points[0] }, std::numeric_limits<double>::quiet_NaN ());
-
-  ASSERT_TRUE (nan.refused ()) << nan.message;
-  EXPECT_EQ (nan.refusal_kind, utils::RefusalKind::OutOfRange);
-  EXPECT_FLOAT_EQ (points[0]->value (), 0.5f);
 }
 
 // The points and the value are checked before the call runs

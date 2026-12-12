@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2024 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2024, 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "dsp/panning.h"
@@ -108,9 +108,6 @@ TEST_F (PanningTest, EdgeCases)
     -0.1f,
     1.1f,
     2.0f,
-    std::numeric_limits<float>::infinity (),
-    -std::numeric_limits<float>::infinity (),
-    // std::numeric_limits<float>::quiet_NaN ()
   };
 
   for (float pos : edge_cases)
@@ -178,8 +175,6 @@ TEST_F (PanningTest, BalanceControlEdgeCases)
     -0.1f,
     1.1f,
     2.0f,
-    std::numeric_limits<float>::infinity (),
-    -std::numeric_limits<float>::infinity (),
   };
 
   for (float pos : edge_cases)

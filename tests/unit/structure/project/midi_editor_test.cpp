@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <memory>
@@ -210,8 +210,6 @@ TEST_F (MidiEditorTest, QmlMethodEdgeCases)
   // EXPECT_EQ (midi_editor->getKeyAtY (std::numeric_limits<double>::max ()),
   // 0); EXPECT_EQ (
   //   midi_editor->getKeyAtY (std::numeric_limits<double>::lowest ()), 127);
-  // EXPECT_EQ (
-  // midi_editor->getKeyAtY (std::numeric_limits<double>::quiet_NaN ()), 127);
 
   // Test key methods with extreme values
   EXPECT_FALSE (MidiEditor::isBlackKey (std::numeric_limits<int>::max ()));

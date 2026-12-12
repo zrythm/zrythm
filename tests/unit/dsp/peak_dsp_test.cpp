@@ -1,9 +1,5 @@
-// SPDX-FileCopyrightText: © 2024 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2024, 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
-
-#include <cmath>
-#include <limits>
-#include <ranges>
 
 #include "dsp/peak_dsp.h"
 
@@ -105,31 +101,5 @@ TEST_F (PeakDspTest, AbsoluteValueDetection)
   auto [rms, peak] = meter_.read ();
   EXPECT_NEAR (peak, 0.7f, EPSILON);
 }
-
-#ifndef __FAST_MATH__
-TEST_F (PeakDspTest, EdgeCases)
-{
-  std::vector<float> signal (1024, 0.0f);
-  // Mix invalid values with valid ones
-  signal[0] = std::numeric_limits<float>::infinity ();
-  signal[1] = -std::numeric_limits<float>::infinity ();
-  signal[2] = std::numeric_limits<float>::quiet_NaN ();
-  signal[3] = 0.5f; // Valid value
-  signal[4] = 0.7f; // Valid value
-
-  // Process multiple times to allow the meter to stabilize
-  for (const auto _ : std::views::iota (0, 3))
-    {
-      meter_.process (signal.data (), signal.size ());
-    }
-
-  auto [rms, peak] = meter_.read ();
-
-  // Verify the results are valid and bounded
-  EXPECT_TRUE (std::isfinite (peak));
-  EXPECT_GE (peak, 0.0f);
-  EXPECT_LE (peak, 1.0f);
-}
-#endif
 
 } // namespace zrythm::dsp

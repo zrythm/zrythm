@@ -893,7 +893,7 @@ ArrangerObjectSelectionOperator::cutObjectsAt (
       z_debug ("No objects selected to cut");
       return false;
     }
-  if (!(ticks >= 0.0 && ticks <= operations::kMaxTicks))
+  if (ticks < 0.0 || ticks > operations::kMaxTicks)
     {
       z_debug ("No cuttable objects at position {}", ticks);
       return false;
@@ -924,7 +924,7 @@ ArrangerObjectSelectionOperator::cutAllObjectsAt (
   double                         ticks,
   structure::arrangement::Clip * clip)
 {
-  if (!(ticks >= 0.0 && ticks <= operations::kMaxTicks))
+  if (ticks < 0.0 || ticks > operations::kMaxTicks)
     {
       z_debug ("No cuttable objects at position {}", ticks);
       return false;
@@ -957,9 +957,8 @@ ArrangerObjectSelectionOperator::cutAllObjectsAt (
 
       const auto cut_content = clip->contentWarp ()->timelineToContent (cut_pos);
       if (
-        !(cut_content >= dsp::ContentTick{}
-          && cut_content
-               <= dsp::ContentTick{ units::ticks (operations::kMaxTicks) }))
+        cut_content < dsp::ContentTick{}
+        || cut_content > dsp::ContentTick{ units::ticks (operations::kMaxTicks) })
         {
           return false;
         }

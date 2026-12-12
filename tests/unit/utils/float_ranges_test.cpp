@@ -1,8 +1,7 @@
-// SPDX-FileCopyrightText: © 2024 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2024, 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <array>
-#include <cmath>
 
 #include "utils/float_ranges.h"
 
@@ -188,8 +187,6 @@ TEST (FloatRangesTest, NormalizeSilentBuffer)
   for (int i = 0; i < 4; i++)
     {
       EXPECT_FLOAT_EQ (dest[i], 0.0f);
-      EXPECT_FALSE (std::isnan (dest[i]));
-      EXPECT_FALSE (std::isinf (dest[i]));
     }
 }
 }

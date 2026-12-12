@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <concepts>
 #include <cstdint>
-#include <limits>
 #include <variant>
 
 #include "dsp/chord_descriptor.h"
@@ -680,10 +679,6 @@ TEST_F (ParamTypesTest, MidiNoteSpecParamParsesItsFieldsAndValidatesTheNote)
   too_far.start_ticks = units::ticks (480.0);
   too_far.end_ticks = units::ticks (1e12 + 1);
   EXPECT_FALSE (MidiNoteSpecParam::from_value (too_far).has_value ());
-  dsp::MidiFile::Note not_a_number = no_length_note;
-  not_a_number.end_ticks =
-    units::ticks (std::numeric_limits<double>::quiet_NaN ());
-  EXPECT_FALSE (MidiNoteSpecParam::from_value (not_a_number).has_value ());
   const nlohmann::json too_far_note{
     { "pitch",        60         },
     { "velocity",     90         },
@@ -728,9 +723,6 @@ TEST_F (ParamTypesTest, TickLengthParamTakesALengthFromOneTickToTheTickBound)
       ASSERT_FALSE (refused.has_value ()) << length;
       EXPECT_EQ (refused.error ().kind, utils::RefusalKind::OutOfRange);
     }
-  const auto not_a_number = TickLengthParam::from_value (
-    units::ticks (std::numeric_limits<double>::quiet_NaN ()));
-  EXPECT_FALSE (not_a_number.has_value ());
   EXPECT_FALSE (
     TickLengthParam::parse (nlohmann::json ("long"), environment_).has_value ());
   const auto schema = TickLengthParam::describe ();

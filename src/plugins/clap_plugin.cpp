@@ -2175,12 +2175,11 @@ ClapPlugin::ClapPluginImpl::handle_plugin_output_events (
                 log_invalid_output_event_drop ("note port index out of range"sv);
                 break;
               }
-            // Plugin-supplied fields are forwarded as raw MIDI bytes, so
-            // they must be in range (a NaN check is implied by the negated
-            // comparison)
+            // Plugin-supplied fields are forwarded as raw MIDI bytes, so they
+            // must be in range
             if (
               ev->channel < 0 || ev->channel > 15 || ev->key < 0
-              || ev->key > 127 || !(ev->velocity >= 0.0 && ev->velocity <= 1.0))
+              || ev->key > 127 || ev->velocity < 0.0 || ev->velocity > 1.0)
               {
                 log_invalid_output_event_drop ("note field out of range"sv);
                 break;

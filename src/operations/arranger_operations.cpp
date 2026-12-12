@@ -305,7 +305,7 @@ automatic_duplicate_shift (
     }
 
   auto shift = last_end - first_pos;
-  if (!(shift > units::precise_tick_t{}))
+  if (shift <= units::precise_tick_t{})
     {
       const auto first_pos_in_timeline = [&] () -> units::precise_tick_t {
         if (
@@ -329,7 +329,7 @@ automatic_duplicate_shift (
           .ticks_per_bar ();
     }
 
-  if (!(shift > units::precise_tick_t{}))
+  if (shift <= units::precise_tick_t{})
     {
       return std::nullopt;
     }
@@ -361,7 +361,7 @@ timeline_shift_refusal_of (
       // Compare against timeline tick 0 in content space (contentToTimeline()
       // clamps negative timeline times to 0 in Source mode).
       const auto min_content = warp->timelineToContent (dsp::TimelineTick{});
-      if (!(new_content_start >= min_content))
+      if (new_content_start < min_content)
         {
           return Refusal{
             utils::RefusalKind::OutOfRange,
@@ -386,7 +386,7 @@ timeline_shift_refusal_of (
 
   const dsp::TimelineTick shift{ delta };
   const auto new_start = structure::arrangement::timeline_ticks (object) + shift;
-  if (!(new_start >= dsp::TimelineTick{}))
+  if (new_start < dsp::TimelineTick{})
     {
       return Refusal{
         utils::RefusalKind::OutOfRange,
@@ -553,12 +553,13 @@ check_midi_note_split (
 {
   const auto orig_pos = note.position ()->asTick ();
   const auto orig_end = orig_pos + note.length ()->asTick ();
-  if (!(content_at_cut > orig_pos && content_at_cut < orig_end))
+  if (content_at_cut <= orig_pos || content_at_cut >= orig_end)
     {
       return ContentSplitCheck::OutsideSpan;
     }
-  if (!(content_at_cut - orig_pos >= kMinSplitHalfLength
-        && orig_end - content_at_cut >= kMinSplitHalfLength))
+  if (
+    content_at_cut - orig_pos < kMinSplitHalfLength
+    || orig_end - content_at_cut < kMinSplitHalfLength)
     {
       return ContentSplitCheck::HalfTooShort;
     }
@@ -597,7 +598,7 @@ split_position_for (
             structure::arrangement::timeline_ticks (*candidate);
           const auto orig_end =
             structure::arrangement::timeline_end_ticks (*candidate);
-          if (!(cut_pos > orig_start && cut_pos < orig_end))
+          if (cut_pos <= orig_start || cut_pos >= orig_end)
             {
               return std::unexpected (
                 Refusal{
@@ -610,8 +611,9 @@ split_position_for (
             candidate->contentWarp ()->timelineToContent (cut_pos);
           const auto right_content =
             candidate->length ()->asTick () - left_content;
-          if (!(left_content >= kMinSplitHalfLength
-                && right_content >= kMinSplitHalfLength))
+          if (
+            left_content < kMinSplitHalfLength
+            || right_content < kMinSplitHalfLength)
             {
               return std::unexpected (
                 Refusal{
@@ -673,9 +675,9 @@ split_position_for (
                   fmt::format ("the {} has no owner", name_of (object)) });
             }
           if (
-            !(cut_pos > structure::arrangement::timeline_ticks (*parent_clip)
-              && cut_pos
-                   < structure::arrangement::timeline_end_ticks (*parent_clip)))
+            cut_pos <= structure::arrangement::timeline_ticks (*parent_clip)
+            || cut_pos
+                 >= structure::arrangement::timeline_end_ticks (*parent_clip))
             {
               return std::unexpected (
                 Refusal{
@@ -1819,8 +1821,9 @@ split_clip_contents (
       else if constexpr (
         std::is_same_v<ClipT, structure::arrangement::ChordClip>)
         {
-          if (!(cut_pos > dsp::ContentTick{}
-                && cut_pos < target_clip->length ()->asTick ()))
+          if (
+            cut_pos <= dsp::ContentTick{}
+            || cut_pos >= target_clip->length ()->asTick ())
             return;
           auto * owner = static_cast<structure::arrangement::ArrangerObjectOwner<
             structure::arrangement::ChordObject> *> (target_clip);
@@ -2540,7 +2543,7 @@ paste_clip_contents (
     assert (content_pos != nullptr);
     const auto new_content_start =
       content_pos->asTick () + dsp::ContentTick{ delta };
-    if (!(new_content_start >= dsp::ContentTick{}))
+    if (new_content_start < dsp::ContentTick{})
       {
         return Refusal{
           utils::RefusalKind::OutOfRange,

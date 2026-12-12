@@ -4,13 +4,12 @@
 /* Two plugins for testing time:Position delivery: pos-probe declares a
  * single atom input supporting both MIDI and time:Position,
  * pos-probe-separate declares separate MIDI and Position atom inputs,
- * a latency control output that reports NaN, and a MIDI output that
+ * a negative latency control output, and a MIDI output that
  * echoes every received MIDI event into a buffer sized by the
  * rsz:minimumSize the plugin declares for it. Both emit the transport's
  * frames per second as a DC offset, plus the number of MIDI events
  * received. */
 
-#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -199,7 +198,7 @@ run (LV2_Handle instance, uint32_t n_samples)
   dc += (float) midi_events;
 
   if (self->latency != NULL)
-    self->latency[0] = NAN;
+    self->latency[0] = -1.0f;
 
   /* The echo output is written trusting the rsz:minimumSize this
    * plugin declares for the port (65536 bytes) */

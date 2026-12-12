@@ -39,8 +39,6 @@ public:
    * Setting the current value elides.
    *
    * @param value New base value in the normalized 0.0-1.0 range.
-   * Callers must pass a finite value; non-finite values are not
-   * validated.
    * @return Empty string on success, otherwise the refusal reason.
    */
   Q_INVOKABLE QString setValue (dsp::ProcessorParameter * param, qreal value);
@@ -52,8 +50,6 @@ public:
    * stack; it suits runtime control rather than document edits.
    *
    * @param value New base value in the normalized 0.0-1.0 range.
-   * Callers must pass a finite value; non-finite values are not
-   * validated.
    * @return Empty string on success, otherwise the refusal reason.
    */
   Q_INVOKABLE QString

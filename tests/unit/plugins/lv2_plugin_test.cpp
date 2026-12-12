@@ -1578,8 +1578,8 @@ TEST_F (Lv2PluginTest, SeparateTimePortReceivesPosition)
   EXPECT_NEAR (read_first_output_sample (), 1.f, 0.001f);
 }
 
-// A latency report that is not a finite number is ignored
-TEST_F (Lv2PluginTest, NonFiniteLatencyReportIsIgnored)
+// A negative latency report is ignored
+TEST_F (Lv2PluginTest, NegativeLatencyReportIsIgnored)
 {
   ASSERT_NO_FATAL_FAILURE (load_test_plugin (
     "pos-probe.lv2", /*prepare=*/true, /*pause_callbacks=*/true,
@@ -1832,7 +1832,7 @@ TEST_F (Lv2PluginTest, GarbageStateIsRefusedAndInstanceStaysHealthy)
   // The refused state leaves a healthy instance that still processes
   fill_input_with (1.f);
   process_blocks (1);
-  EXPECT_TRUE (std::isfinite (read_first_output_sample ()));
+  EXPECT_NEAR (read_first_output_sample (), 2.f, 0.01f);
 
   // A valid state applies to the live instance and restores the gain
   EXPECT_TRUE (plugin_->load_state (valid_state));

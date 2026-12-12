@@ -275,8 +275,7 @@ shift_automation_values (
   for (const auto * point : points)
     {
       const float value = point->value () + static_cast<float> (delta);
-      // a NaN fails both comparisons
-      if (!(value >= 0.0f && value <= 1.0f))
+      if (value < 0.0f || value > 1.0f)
         {
           return ctx.refused (
             utils::RefusalKind::OutOfRange,

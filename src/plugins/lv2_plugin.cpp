@@ -735,9 +735,9 @@ public:
     /** Control inputs/outputs relayed to the UI on each idle tick. */
     std::vector<RelayedControl> relayed_control_ins_;
     std::vector<RelayedControl> relayed_control_outs_;
-    /** Values last sent to the UI, inputs first then outputs (NaN
+    /** Values last sent to the UI, inputs first then outputs (empty
      * before the initial full send). */
-    std::vector<float> last_control_values_;
+    std::vector<std::optional<float>> last_control_values_;
     /** Scratch of one drained record body (audio-thread and
      * main-thread sides each use their own). */
     std::array<std::byte, kAtomBufferSize> event_scratch_{};
@@ -1499,9 +1499,7 @@ Lv2Plugin::Lv2PluginImpl::read_port_metadata ()
                 if (nodes == nullptr || lilv_nodes_size (nodes.get ()) == 0)
                   return std::nullopt;
                 const auto * node = lilv_nodes_get_first (nodes.get ());
-                // Non-numeric literals convert to NaN, which cannot be
-                // detected reliably in release builds: accept values by
-                // node type instead
+                // Accept only numeric or boolean nodes before converting to float
                 if (
                   !lilv_node_is_float (node) && !lilv_node_is_int (node)
                   && !lilv_node_is_bool (node))
@@ -1521,9 +1519,9 @@ Lv2Plugin::Lv2PluginImpl::read_port_metadata ()
               }();
               if (!range_usable)
                 {
-                  // LV2 requires a finite default/min/max with min < max on
-                  // input control ports; anything else falls back to a
-                  // usable dummy so the port can still be connected
+                  // LV2 requires default/min/max with min < max on input
+                  // control ports; anything else falls back to a usable
+                  // dummy so the port can still be connected
                   z_warning (
                     "LV2: control input port {} of '{}' has no usable "
                     "default/min/max; assuming 0..1",
@@ -4106,14 +4104,9 @@ Lv2Plugin::Lv2PluginImpl::read_control_outputs () noexcept
   if (latency_buf_index_ < 0)
     return;
 
-  // The finite check rejects non-finite reports with defined behavior
-  // in default builds; fast-math builds fold it away, where the integer
-  // bounds below still reject lround's mapping of non-finite input. A
-  // latency report is a non-negative sample count that fits 32 bits
+  // A latency report is a non-negative sample count that fits 32 bits
   const auto reported_value =
     control_out_bufs_[static_cast<size_t> (latency_buf_index_)];
-  if (!std::isfinite (reported_value))
-    return;
   const auto reported = static_cast<int64_t> (std::lround (reported_value));
   if (reported < 0 || reported > std::numeric_limits<int32_t>::max ())
     return;
@@ -5415,7 +5408,7 @@ Lv2Plugin::show_editor (bool force_float_window)
   ui.relayed_control_outs_ = collect_relayed (dsp::PortFlow::Output);
   ui.last_control_values_.assign (
     ui.relayed_control_ins_.size () + ui.relayed_control_outs_.size (),
-    std::numeric_limits<float>::quiet_NaN ());
+    std::nullopt);
   pimpl_->ui_dispatch_.store (true, std::memory_order_release);
   ui.idle_token_ = ui.run_loop_.register_timer (
     std::chrono::milliseconds{ 16 }, [this] { pimpl_->ui_idle_tick (); });
@@ -5998,8 +5991,8 @@ Lv2Plugin::Lv2PluginImpl::ui_idle_tick ()
   if (!session_alive ())
     return;
 
-  // Forward changed control values, inputs and outputs (the initial
-  // NaN shadow sends every value once). The audio thread writes these
+  // Forward changed control values, inputs and outputs (empty shadow
+  // entries send every value once). The audio thread writes these
   // buffers; they hold plain floats, so torn reads are benign
   // Returns false when a re-entrant call ended this session
   const auto relay_changed =
@@ -6010,7 +6003,7 @@ Lv2Plugin::Lv2PluginImpl::ui_idle_tick ()
         {
           auto  value = values[entry.buffer_index];
           auto &last = ui.last_control_values_[shadow_base + i];
-          if (utils::math::floats_equal (last, value))
+          if (last.has_value () && utils::math::floats_equal (*last, value))
             continue;
           last = value;
           if (ui.descriptor->port_event != nullptr)

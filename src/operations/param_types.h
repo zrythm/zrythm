@@ -647,8 +647,7 @@ public:
   /** Validates a value directly, with the same bounds as parse(). */
   static std::expected<BoundedFloatParam, Refusal> from_value (double value)
   {
-    // a NaN fails both comparisons
-    if (!(value >= Min && value <= Max))
+    if (value < Min || value > Max)
       {
         return std::unexpected (
           Refusal{
@@ -718,9 +717,7 @@ public:
   /** Validates a value directly, with the same bounds as parse(). */
   static std::expected<TickParam, Refusal> from_value (Tick value)
   {
-    // a NaN fails both comparisons
-    if (!(value >= Tick{ units::ticks (Min) }
-          && value <= Tick{ units::ticks (Max) }))
+    if (value < Tick{ units::ticks (Min) } || value > Tick{ units::ticks (Max) })
       {
         return std::unexpected (
           Refusal{
@@ -784,8 +781,7 @@ public:
   static std::expected<TickLengthParam, Refusal>
   from_value (units::precise_tick_t value)
   {
-    // a NaN fails both comparisons
-    if (!(value >= units::ticks (kMin) && value <= units::ticks (kMax)))
+    if (value < units::ticks (kMin) || value > units::ticks (kMax))
       {
         return std::unexpected (
           Refusal{
@@ -845,9 +841,7 @@ public:
   static std::expected<TickDeltaParam, Refusal>
   from_value (units::precise_tick_t value)
   {
-    // a NaN fails both comparisons
-    if (
-      !(value >= units::ticks (-kMaxTicks) && value <= units::ticks (kMaxTicks)))
+    if (value < units::ticks (-kMaxTicks) || value > units::ticks (kMaxTicks))
       {
         return std::unexpected (
           Refusal{

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2024-2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2024-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <cmath>
@@ -112,23 +112,6 @@ TEST_F (KMeterDspTest, RMSCalculation)
   // The actual RMS will be lower than theoretical due to the ballistic filtering
   EXPECT_GT (rms, 0.1f);
   EXPECT_LT (rms, 1.0f);
-}
-
-TEST_F (KMeterDspTest, EdgeCases)
-{
-  // Test with invalid values
-  std::vector<float> invalid_signal (1024);
-  invalid_signal[0] = std::numeric_limits<float>::infinity ();
-  invalid_signal[1] = -std::numeric_limits<float>::infinity ();
-  invalid_signal[2] = std::numeric_limits<float>::quiet_NaN ();
-
-  meter_.process (invalid_signal.data (), (int) invalid_signal.size ());
-  auto [rms, peak] = meter_.read ();
-
-  EXPECT_TRUE (std::isfinite (rms));
-  EXPECT_TRUE (std::isfinite (peak));
-  EXPECT_GE (rms, 0.0f);
-  EXPECT_GE (peak, 0.0f);
 }
 
 } // namespace zrythm::dsp

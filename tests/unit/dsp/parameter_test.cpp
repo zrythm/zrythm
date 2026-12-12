@@ -515,16 +515,11 @@ TEST_F (ProcessorParameterTest, Formatting)
   EXPECT_NE (param_str.find ("label_=Cutoff"), std::string::npos);
 }
 
-// Test that logarithmic convertTo0To1 returns a finite value when real_val is
-// zero (log(0) would produce -inf without a guard).
+// Logarithmic convertTo0To1 returns 0 for non-positive values.
 TEST_F (ProcessorParameterTest, LogarithmicConvertToNormalizedZeroValue)
 {
   ParameterRange log_range (ParameterRange::Type::Logarithmic, 20.f, 20000.f);
-  const float    result = log_range.convertTo0To1 (0.f);
-  EXPECT_TRUE (std::isfinite (result))
-    << "convertTo0To1(0) returned non-finite value: " << result;
-  EXPECT_GE (result, 0.f);
-  EXPECT_LE (result, 1.f);
+  EXPECT_FLOAT_EQ (log_range.convertTo0To1 (0.f), 0.f);
 }
 
 TEST_F (ProcessorParameterTest, EnumerationCreateAndGetLabels)

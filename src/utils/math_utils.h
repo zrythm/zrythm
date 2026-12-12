@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2018-2024 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2018-2024, 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 /*
  * This file incorporates work covered by the following copyright and
@@ -253,16 +253,6 @@ dbfs_to_fader_val (T dbfs)
 {
   return get_fader_val_from_amp (dbfs_to_amp (dbfs));
 }
-
-/**
- * Asserts that the value is non-nan.
- *
- * Not real-time safe.
- *
- * @return Whether the value is valid (nonnan).
- */
-bool
-assert_nonnann (float x);
 
 /**
  * Returns whether the given string is a valid float.

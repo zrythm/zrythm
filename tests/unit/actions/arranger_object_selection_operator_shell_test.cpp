@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include <limits>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -713,14 +712,11 @@ TEST_F (
   mixed.select (*clip);
   mixed.select (*marker);
 
-  // Boundary, empty selection, negative and NaN ticks return false with no
-  // signal.
+  // Boundary, empty selection and negative ticks return false with no signal.
   EXPECT_FALSE (operator_->cutObjectsAt (nullptr, 2000.0));
   EXPECT_FALSE (operator_->cutObjectsAt (&mixed.selection, 0.0));
   EXPECT_FALSE (operator_->cutObjectsAt (&mixed.selection, 4000.0));
   EXPECT_FALSE (operator_->cutObjectsAt (&mixed.selection, -10.0));
-  EXPECT_FALSE (operator_->cutObjectsAt (
-    &mixed.selection, std::numeric_limits<double>::quiet_NaN ()));
   EXPECT_EQ (undo_stack_->count (), count);
   EXPECT_EQ (refused.size (), 0);
 
@@ -803,11 +799,6 @@ TEST_F (
   EXPECT_FALSE (operator_->cutAllObjectsAt (2000.0, audio_clip));
   // Timeline tick 500 is before midi_clip's start (1000).
   EXPECT_FALSE (operator_->cutAllObjectsAt (500.0, midi_clip));
-  // NaN ticks return false silently in both clip and timeline contexts.
-  EXPECT_FALSE (operator_->cutAllObjectsAt (
-    std::numeric_limits<double>::quiet_NaN (), midi_clip));
-  EXPECT_FALSE (operator_->cutAllObjectsAt (
-    std::numeric_limits<double>::quiet_NaN (), nullptr));
   EXPECT_EQ (undo_stack_->count (), count);
   EXPECT_EQ (refused.size (), 0);
 

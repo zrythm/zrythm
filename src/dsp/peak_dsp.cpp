@@ -69,9 +69,6 @@ PeakDsp::process (const float * p, int n)
       t = std::max (t, max); // Update digital peak.
     }
 
-  if (!std::isfinite (t))
-    t = 0;
-
   if (flag_) // Display thread has read the rms value.
     {
       rms_ = max;

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2020-2021, 2024 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2020-2021, 2024, 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense OR GPL-2.0-or-later
 /*
  * This file incorporates work covered by the following copyright and
@@ -83,13 +83,6 @@ KMeterDsp::process (const float * p, int n)
       z1 += omega_ * (s - z1);      // Update first filter.
       z2 += 4 * omega_ * (z1 - z2); // Update second filter.
     }
-
-  if (std::isnan (z1))
-    z1 = 0;
-  if (std::isnan (z2))
-    z2 = 0;
-  if (!std::isfinite (t))
-    t = 0;
 
   // Save filter state. The added constants avoid denormals.
   z1_ = z1 + 1e-20f;

@@ -59,8 +59,7 @@ public:
    * one action.
    *
    * @param multiplier New multiplier: -1.0…1.0 for CV connections,
-   * -2.0…2.0 for audio connections. Callers must pass a finite value;
-   * non-finite values are not validated.
+   * -2.0…2.0 for audio connections.
    * @return Empty string on success, otherwise the refusal reason.
    */
   Q_INVOKABLE QString setConnectionMultiplier (
