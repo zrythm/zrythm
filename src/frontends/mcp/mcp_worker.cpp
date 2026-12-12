@@ -16,6 +16,8 @@
 #include <QCryptographicHash>
 #include <QFuture>
 #include <QHostAddress>
+#include <QMetaObject>
+#include <QThread>
 
 #include "operations/operation.h"
 #include <fmt/format.h>
@@ -385,6 +387,15 @@ McpWorkerController::start_server (Config config)
 }
 
 void
+McpWorkerController::stop_server ()
+{
+  // Destroying the server ends every stream and session, and its transport
+  // writes what the sockets hold before it closes them.
+  server_.reset ();
+  QThread::currentThread ()->quit ();
+}
+
+void
 McpWorkerController::fulfill_call (
   std::shared_ptr<QPromise<zrythm::mcp::CallToolResult>> completion,
   zrythm::mcp::CallToolResult                            result)
@@ -403,6 +414,38 @@ void
 McpWorkerController::set_jobs (std::vector<nlohmann::json> jobs)
 {
   jobs_->set_jobs (std::move (jobs));
+}
+
+McpWorkerThread::McpWorkerThread (
+  McpDispatchFn               dispatch_fn,
+  McpWorkerController::Config config)
+{
+  thread_ = std::make_unique<QThread> ();
+  worker_ = new McpWorkerController (std::move (dispatch_fn));
+  worker_->moveToThread (thread_.get ());
+  // The worker's objects (sockets, notifiers) belong to the worker thread;
+  // deleting it there while the thread finishes avoids cross-thread QObject
+  // destruction.
+  QObject::connect (
+    thread_.get (), &QThread::finished, worker_, &QObject::deleteLater);
+  // Queued before the thread starts, so the server starts when the thread's
+  // event loop runs.
+  QMetaObject::invokeMethod (
+    worker_,
+    [worker = worker_, config = std::move (config)] () mutable {
+      worker->start_server (std::move (config));
+    },
+    Qt::QueuedConnection);
+  thread_->start ();
+}
+
+McpWorkerThread::~McpWorkerThread ()
+{
+  // Queued after the results of the calls that the main thread dispatched,
+  // so the thread answers them before it ends.
+  QMetaObject::invokeMethod (
+    worker_, &McpWorkerController::stop_server, Qt::QueuedConnection);
+  thread_->wait ();
 }
 
 } // namespace zrythm::frontends::mcp

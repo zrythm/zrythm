@@ -20,7 +20,6 @@
 #include <QProcessEnvironment>
 #include <QRandomGenerator>
 #include <QSet>
-#include <QThread>
 
 #include "operations/job.h"
 #include "operations/operation_dispatcher.h"
@@ -411,33 +410,24 @@ McpService::start ()
     }
   worker_config.catalog = std::move (*catalog);
 
-  thread_ = new QThread (this);
-  worker_ = new McpWorkerController ([this] (const McpDispatchRequest &request) {
-    // Runs on the worker thread; queue the dispatch onto the main
-    // thread. If this service is destroyed before the event is
-    // delivered, Qt drops the event with it.
-    QMetaObject::invokeMethod (
-      this, [this, request] () mutable { run_dispatch (request); },
-      Qt::QueuedConnection);
-  });
-  worker_->moveToThread (thread_);
-  // The worker's objects (sockets, notifiers) belong to the worker thread;
-  // deleting it there while the thread finishes avoids cross-thread
-  // QObject destruction.
-  connect (thread_, &QThread::finished, worker_, &QObject::deleteLater);
-
-  connect (
-    thread_, &QThread::started, worker_,
-    [worker = worker_, config = std::move (worker_config)] () mutable {
-      worker->start_server (config);
+  worker_thread_ = std::make_unique<McpWorkerThread> (
+    [this] (const McpDispatchRequest &request) {
+      // Runs on the worker thread; queue the dispatch onto the main
+      // thread. If this service is destroyed before the event is
+      // delivered, Qt drops the event with it.
+      QMetaObject::invokeMethod (
+        this, [this, request] () mutable { run_dispatch (request); },
+        Qt::QueuedConnection);
     },
-    Qt::QueuedConnection);
+    std::move (worker_config));
+  auto * const worker = worker_thread_->controller ();
+
   // Each worker carries the number of its start. A report whose number
   // is not the latest one belongs to a worker that is gone because the
   // endpoint stopped or restarted, and it is ignored.
   const auto start_count = ++start_count_;
   connect (
-    worker_, &McpWorkerController::server_started, this,
+    worker, &McpWorkerController::server_started, this,
     [this, start_count] (quint16 port) {
       if (start_count != start_count_)
         {
@@ -451,7 +441,7 @@ McpService::start ()
       Q_EMIT started ();
     });
   connect (
-    worker_, &McpWorkerController::server_error, this,
+    worker, &McpWorkerController::server_error, this,
     [this, start_count] (const QString &message, const McpStartError reason) {
       if (start_count != start_count_)
         {
@@ -470,23 +460,21 @@ McpService::start ()
 
   // The journal callback runs synchronously on the main thread after each
   // undo stack mutation; entries are queued to the worker thread.
-  undo_stack_.set_journal_callback ([this] (const undo::JournalEntry &entry) {
+  undo_stack_.set_journal_callback ([worker] (const undo::JournalEntry &entry) {
     nlohmann::json json = nlohmann::json::object ();
     json["revision"] = entry.revision;
     json["kind"] = journal_kind_name (entry.kind);
     json["command_texts"] = entry.command_texts;
     QMetaObject::invokeMethod (
-      worker_,
-      [worker = worker_, entry_json = std::move (json)] () mutable {
+      worker,
+      [worker, entry_json = std::move (json)] () mutable {
         worker->push_journal_entry (std::move (entry_json));
       },
       Qt::QueuedConnection);
   });
 
-  // The jobs reach the worker before its thread starts, so the resource
-  // holds them when the server exists.
+  // The jobs of the session reach the worker as it starts.
   publish_jobs ();
-  thread_->start ();
 }
 
 void
@@ -494,7 +482,7 @@ McpService::publish_jobs ()
 {
   // The worker exists while the endpoint runs. A change while it is off
   // reaches the resource through the publication at the next start.
-  if (worker_ == nullptr)
+  if (worker_thread_ == nullptr)
     {
       return;
     }
@@ -505,8 +493,9 @@ McpService::publish_jobs ()
       })
     | std::ranges::to<std::vector> ();
   QMetaObject::invokeMethod (
-    worker_,
-    [worker = worker_, jobs_json = std::move (jobs)] () mutable {
+    worker_thread_->controller (),
+    [worker = worker_thread_->controller (),
+     jobs_json = std::move (jobs)] () mutable {
       worker->set_jobs (std::move (jobs_json));
     },
     Qt::QueuedConnection);
@@ -520,15 +509,11 @@ McpService::stop ()
       return;
     }
   // Clear the journal callback first: entries queued after this point
-  // would arrive at a dying worker. The worker is deleted by its
-  // deleteLater connection while the thread finishes, on the thread its
-  // objects live on.
+  // would arrive at a worker that is ending.
   undo_stack_.set_journal_callback ({});
-  worker_ = nullptr;
-  thread_->quit ();
-  thread_->wait ();
-  thread_->deleteLater ();
-  thread_ = nullptr;
+  // Destroying the worker thread ends it once it answered the calls that
+  // were dispatched already.
+  worker_thread_.reset ();
 }
 
 void
@@ -575,7 +560,7 @@ McpService::start_error_text (
 void
 McpService::run_dispatch (const McpDispatchRequest &request)
 {
-  if (worker_ == nullptr)
+  if (worker_thread_ == nullptr)
     {
       // The endpoint stopped before the call reached the main thread;
       // the transport that would carry the response is gone, so the
@@ -588,10 +573,9 @@ McpService::run_dispatch (const McpDispatchRequest &request)
     dispatcher_.dispatch (request.operation, request.arguments, options);
   const auto result = render_report (report);
   QMetaObject::invokeMethod (
-    worker_,
-    [worker = worker_, completion = request.completion, result] () mutable {
-      worker->fulfill_call (completion, result);
-    },
+    worker_thread_->controller (),
+    [worker = worker_thread_->controller (), completion = request.completion,
+     result] () mutable { worker->fulfill_call (completion, result); },
     Qt::QueuedConnection);
 }
 

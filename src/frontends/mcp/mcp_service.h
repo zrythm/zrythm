@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <optional>
 #include <span>
 
@@ -28,8 +29,6 @@ namespace zrythm::undo
 {
 class UndoStack;
 }
-
-class QThread;
 
 namespace zrythm::frontends::mcp
 {
@@ -102,7 +101,7 @@ public:
 
   /** Whether the worker thread runs. The state is Starting or
    * Listening while it does. */
-  [[nodiscard]] bool is_running () const { return worker_ != nullptr; }
+  [[nodiscard]] bool is_running () const { return worker_thread_ != nullptr; }
 
 Q_SIGNALS:
   /** The endpoint listens. state() is Listening and listeningPort()
@@ -139,9 +138,10 @@ private:
   operations::OperationDispatcher     &dispatcher_;
   undo::UndoStack                     &undo_stack_;
 
-  McpServiceConfig            config_;
-  QThread *                   thread_ = nullptr;
-  class McpWorkerController * worker_ = nullptr;
+  McpServiceConfig config_;
+  /** The worker thread of the running endpoint; null while the endpoint
+   * is off. */
+  std::unique_ptr<McpWorkerThread> worker_thread_;
   /** The number of the latest start. Each worker carries the number of
    * its own start. */
   std::uint64_t start_count_{};

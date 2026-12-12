@@ -18,6 +18,7 @@
 #include <QObject>
 #include <QPromise>
 #include <QString>
+#include <QThread>
 
 #include <mcpserver/mcp_server.h>
 #include <nlohmann/json.hpp>
@@ -107,6 +108,15 @@ public:
   /** Creates and starts the server; runs on the worker thread. */
   void start_server (Config config);
 
+  /**
+   * @brief Ends the endpoint; runs on the worker thread.
+   *
+   * The main thread queues this after the results of the calls it
+   * dispatched, so the thread answers those calls before it ends. The
+   * server then writes what its sockets hold and closes them.
+   */
+  void stop_server ();
+
   /** Fulfills a call marshaled back from the main thread. */
   void fulfill_call (
     std::shared_ptr<QPromise<zrythm::mcp::CallToolResult>> completion,
@@ -155,6 +165,31 @@ private:
   std::unique_ptr<JournalResource> journal_;
   std::unique_ptr<JobsResource>    jobs_;
   std::unique_ptr<Server>          server_;
+};
+
+/**
+ * @brief The worker thread of a running endpoint and the controller that
+ * runs on it.
+ *
+ * The controller is created on the main thread and moved to the thread, so
+ * every function of the controller runs there. Destroying this object ends
+ * the endpoint: the stop is queued on the worker thread after everything
+ * the main thread queued before it, so the thread answers the calls whose
+ * dispatch is done and then ends.
+ */
+class McpWorkerThread
+{
+public:
+  McpWorkerThread (McpDispatchFn dispatch_fn, McpWorkerController::Config config);
+  ~McpWorkerThread ();
+  Q_DISABLE_COPY_MOVE (McpWorkerThread)
+
+  /** The controller, which lives on the worker thread. */
+  [[nodiscard]] McpWorkerController * controller () const { return worker_; }
+
+private:
+  std::unique_ptr<QThread> thread_;
+  McpWorkerController *    worker_{};
 };
 
 } // namespace zrythm::frontends::mcp

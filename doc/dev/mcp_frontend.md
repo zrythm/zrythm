@@ -55,6 +55,12 @@ flowchart TB
   hashes, checks the grant of a call, hands an allowed call to the
   service, and fulfills the call when the service returns the report.
   It holds the two resources and answers the reads of the clients.
+- **`McpWorkerThread`** owns the worker thread and the controller on it.
+  It starts the server when it is created. Destroying it ends the
+  endpoint: the stop is queued on the worker thread after everything the
+  main thread queued before it, so the thread answers the calls whose
+  dispatch is done, and the server writes their replies before it closes
+  its sockets.
 - **`McpToolCatalog`** is the snapshot of the operations as tools,
   taken at each start of the endpoint. The worker thread reads it
   without synchronization.

@@ -28,6 +28,7 @@
 
 #include <QFuture>
 #include <QHostAddress>
+#include <QMetaObject>
 #include <QPromise>
 #include <QSignalSpy>
 #include <QTcpServer>
@@ -46,6 +47,7 @@
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
 #include "operations/project_operations.h"
+#include "operations/typed_operation.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
@@ -1170,6 +1172,49 @@ TEST_F (McpFrontendTest, ServiceIsNotRunningWhenItReportsAFailure)
       EXPECT_EQ (state, McpEndpoint::State::Failed);
       EXPECT_FALSE (running);
     }
+}
+
+// A call whose dispatch stops the endpoint on the next turn of the main
+// event loop gets its reply
+TEST_F (McpFrontendTest, CallWhoseDispatchStopsTheEndpointGetsItsReply)
+{
+  operation_registry_.register_operation (
+    operations::Operation{ operations::TypedOperation (
+      operations::OperationKind::Control, { "test", "stop_endpoint" },
+      "Stop the endpoint on the next turn of the main event loop",
+      std::array<operations::ParamSpec, 0>{},
+      [this] (operations::OperationContext &ctx) -> operations::OperationReport {
+        // A project load replaces the session on the next turn of the main
+        // event loop, and the endpoint ends with the session.
+        QMetaObject::invokeMethod (
+          service_.get (),
+          [this] { service_->apply_config (McpServiceConfig ()); },
+          Qt::QueuedConnection);
+        return ctx.applied ();
+      }) });
+
+  const auto port = http_test::McpHttpClient::pick_free_port ();
+  start_service (
+    { McpToken::from_secret (
+      QStringLiteral ("full"), McpGrant::Full, QStringLiteral ("full-secret")) },
+    port);
+
+  http_test::McpHttpClient client (port);
+  const auto               response = client.send (
+    http_test::McpHttpClient::Request{
+  }
+      .json_body (
+        http_test::rpc_request (
+          1, "tools/call",
+          http_test::stateless_params (
+            { { "name", "test_stop_endpoint" },
+              { "arguments", nlohmann::json::object () } })))
+      .stateless ("tools/call", "test_stop_endpoint")
+      .bearer ("full-secret"));
+  ASSERT_EQ (response.status, 200) << response.body.toStdString ();
+  EXPECT_EQ (
+    report_of (response.json ().at ("result")).at ("status"), "applied");
+  EXPECT_FALSE (service_->is_running ());
 }
 
 // ============================================================================
