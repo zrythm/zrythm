@@ -737,7 +737,7 @@ TEST_F (SessionTest, SessionRefusesASaveAsToATargetThatCannotHoldTheProject)
     };
 
   // a directory whose name is not a file name
-  auto refused = save_as (project_dir_ / "a:b");
+  auto refused = save_as (project_dir_ / "a|b");
   ASSERT_TRUE (refused.refused ());
   EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidParameter);
 

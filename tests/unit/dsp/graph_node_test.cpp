@@ -218,9 +218,9 @@ TEST_F (GraphNodeTest, LoopPointSplittingPreservesForkJoinExecutor)
   EXPECT_CALL (*processable_, process_block (_, _, _))
     .Times (2)
     .WillRepeatedly (
-      Invoke ([&captured] (ProcessBlockInfo info, const auto &, const auto &) {
+      [&captured] (ProcessBlockInfo info, const auto &, const auto &) {
         captured.push_back (info);
-      }));
+      });
 
   ForkJoinExecutor executor;
   auto             node = create_test_node ();
@@ -292,9 +292,9 @@ TEST_F (GraphNodeTest, ProcessingWithLoopAndLatency)
   EXPECT_CALL (*processable_, process_block (_, _, _))
     .Times (2)
     .WillRepeatedly (
-      Invoke ([&captured] (ProcessBlockInfo info, const auto &, const auto &) {
+      [&captured] (ProcessBlockInfo info, const auto &, const auto &) {
         captured.push_back (info);
-      }));
+      });
 
   const auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -340,10 +340,9 @@ TEST_F (GraphNodeTest, LatencyCompensationWithBufferOffset)
     units::samples (0), units::samples (0)) };
   EXPECT_CALL (*processable_, process_block (_, _, _))
     .Times (1)
-    .WillOnce (
-      Invoke ([&captured] (ProcessBlockInfo info, const auto &, const auto &) {
-        captured = info;
-      }));
+    .WillOnce ([&captured] (ProcessBlockInfo info, const auto &, const auto &) {
+      captured = info;
+    });
 
   // Simulate an engine split: base playhead=1000, buffer_offset=128,
   // nframes=128
@@ -381,10 +380,9 @@ TEST_F (GraphNodeTest, NonRollingTransportPositionIncludesBufferOffset)
     units::samples (0), units::samples (0)) };
   EXPECT_CALL (*processable_, process_block (_, _, _))
     .Times (1)
-    .WillOnce (
-      Invoke ([&captured] (ProcessBlockInfo info, const auto &, const auto &) {
-        captured = info;
-      }));
+    .WillOnce ([&captured] (ProcessBlockInfo info, const auto &, const auto &) {
+      captured = info;
+    });
 
   // Simulate an engine split during Paused transport:
   // playhead=500, buffer_offset=64, nframes=192
