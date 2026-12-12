@@ -66,6 +66,16 @@ stages:
   - $multiLineEnvVars.GetEnumerator() | ForEach-Object { Set-Item "Env:$($_.Key)" $_.Value }
   #- chcp 65001 # UTF-8
 
+# An AppImage extracts itself into $TMPDIR/appimage_extracted_<hash> and reuses
+# that directory when it exists, which fails when an earlier run left it
+# behind and this user cannot write it. Each job that runs an AppImage
+# extracts into a directory of its own and removes it when it ends.
+.appimage-tmp: &appimage-tmp
+  - >-
+    appimage_tmp=$(mktemp -d "$CI_PROJECT_DIR/.appimage-tmp.XXXXXX")
+    && export TMPDIR="$appimage_tmp"
+    && trap 'rm -rf "$appimage_tmp"' EXIT
+
 .gnu-linux-template:
   tags:
     - ubuntu22
@@ -104,6 +114,7 @@ stages:
     - cmake --preset default -DZRYTHM_UNITY_BUILD=OFF
     - cmake --build conanbuild/Debug --parallel
     - source conanbuild/Debug/generators/conanrun.sh && ctest --test-dir conanbuild/Debug --rerun-failed --output-on-failure
+    - *appimage-tmp
     - >-
       if [ "${CREATE_APPIMAGE}" = "ON" ]; then
         APPIMAGE_EXTRACT_AND_RUN=1 cpack -G AppImage -C Debug --config conanbuild/Debug/CPackConfig.cmake -B package-${SANITIZER_OPTION}-debug;
@@ -592,6 +603,7 @@ build:gnu/linux:
     # lock file pins the version
     - if [ -n "${ZRYTHM_MCP_INSPECTOR_COMMAND:-}" ]; then npm ci --prefix tools/mcp-inspector; fi
     - *unix_test_cmd
+    - *appimage-tmp
     - APPIMAGE_EXTRACT_AND_RUN=1 cpack -G AppImage -C ${BUILD_TYPE} --config conanbuild/${BUILD_TYPE}/CPackConfig.cmake -B package-${BUILD_TYPE}
     # run the packaged app's installation selfcheck
     - APPIMAGE_EXTRACT_AND_RUN=1 package-${BUILD_TYPE}/*.AppImage --verify-installation
@@ -627,6 +639,7 @@ build:gnu/linux-aarch64:
   script:
     - cmake --build conanbuild/${BUILD_TYPE} --config ${BUILD_TYPE} --parallel --target all all_verify_interface_header_sets
     - *unix_test_cmd
+    - *appimage-tmp
     - APPIMAGE_EXTRACT_AND_RUN=1 cpack -G AppImage -C ${BUILD_TYPE} --config conanbuild/${BUILD_TYPE}/CPackConfig.cmake -B package-${BUILD_TYPE}
     # run the packaged app's installation selfcheck
     - APPIMAGE_EXTRACT_AND_RUN=1 package-${BUILD_TYPE}/*.AppImage --verify-installation
