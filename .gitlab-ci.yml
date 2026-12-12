@@ -386,7 +386,12 @@ check:qmllint:
     - (cmake --build conanbuild/Debug --config Debug --target all_qmllint 2>&1 || true) | tee qmllint_output.txt
     - python3 tools/check_qmllint.py qmllint_output.txt
 
-# Checks the sources changed by the last commit
+# Checks the sources changed since the tip of the branch before the push.
+# A merge request pipeline has no such tip and replaces the branch
+# pipeline, so it checks the sources changed since the base of the merge
+# request. GitLab sets CI_COMMIT_BEFORE_SHA to zeros when a push did not
+# cause the pipeline and for the first commit of a new branch. The job
+# then passes with a message.
 check:clang-tidy:
   extends: .gnu-linux-template
   stage: check
@@ -394,7 +399,15 @@ check:clang-tidy:
     - job: configure-for-tools:gnu/linux
       artifacts: true
   script:
-    - python3 tools/run_clang_tidy.py --changed-since HEAD^
+    - |
+      revision="$CI_COMMIT_BEFORE_SHA"
+      if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
+        revision="${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-$CI_MERGE_REQUEST_DIFF_BASE_SHA}"
+      elif [ "$revision" = "0000000000000000000000000000000000000000" ]; then
+        echo "This pipeline was not caused by a push, so there is nothing to check."
+        exit 0
+      fi
+    - python3 tools/run_clang_tidy.py --changed-since "$revision"
 
 build:sanitizer-asan-ubsan:gnu-linux:
   extends: .sanitizer-template
