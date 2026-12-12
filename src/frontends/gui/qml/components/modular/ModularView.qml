@@ -10,7 +10,6 @@ import QtQuick.Shapes
 import Zrythm
 import ZrythmGui
 import ZrythmStyle
-import Qt.labs.synchronizer
 
 ColumnLayout {
   id: root

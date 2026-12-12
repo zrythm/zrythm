@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 import QtQuick
-import QtQuick.Effects
-import ZrythmStyle 1.0
+import ZrythmStyle
 
 Rectangle {
   id: root

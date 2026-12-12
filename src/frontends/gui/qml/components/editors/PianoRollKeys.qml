@@ -6,7 +6,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Zrythm
-import ZrythmStyle
 
 // Keys on the left side of the MIDI editor
 Item {

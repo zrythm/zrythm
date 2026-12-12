@@ -37,7 +37,7 @@ GridLayout {
   readonly property Track track: root.project.tracklist.getTrackForTimelineObject(root.chordClip)
   required property EditorArrangerObjectsModel unifiedObjectsModel
 
-  function _selectedChordObjects(): QVariantList {
+  function _selectedChordObjects(): list<var> {
     const list = [];
     const idxs = paneSelectionModel.selectedIndexes;
     for (let i = 0; i < idxs.length; i++) {

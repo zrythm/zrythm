@@ -10,7 +10,6 @@ import QtQuick.Layouts
 import Zrythm
 import ZrythmMcp
 import ZrythmStyle
-import "../config.js" as Config
 
 ApplicationWindow {
   id: root
@@ -119,7 +118,7 @@ ApplicationWindow {
    * Otherwise the window stays open and closeCancelled() is reported.
    */
   function saveThenClose() {
-    if (!saveController.save()) {
+    if (!windowSaveController.save()) {
       root.closeCancelled();
       return;
     }
@@ -168,20 +167,20 @@ ApplicationWindow {
   menuBar: MainMenuBar {
     id: mainMenuBar
 
-    aboutDialog: aboutDialog
+    aboutDialog: windowAboutDialog
     copyAction: root.copyAction
     cutAction: root.cutAction
     deleteAction: root.deleteAction
     deviceManager: root.deviceManager
     dockWorkspace: projectDockWorkspace
     duplicateAction: root.duplicateAction
-    exportDialog: exportDialog
-    importFileDialog: importFileDialog
-    loadController: loadController
+    exportDialog: windowExportDialog
+    importFileDialog: windowImportFileDialog
+    loadController: windowLoadController
     pasteAction: root.pasteAction
-    preferencesDialog: preferencesDialog
-    saveController: saveController
-    scriptFileDialog: scriptFileDialog
+    preferencesDialog: windowPreferencesDialog
+    saveController: windowSaveController
+    scriptFileDialog: windowScriptFileDialog
     session: root.session
   }
 
@@ -307,8 +306,8 @@ ApplicationWindow {
 
       // Auto-deselect tracks when removed from the project
       for (let i = first; i <= last; ++i) {
-        const trackModelIndex = trackSelectionModel.getModelIndex(i);
-        trackSelectionModel.select(trackModelIndex, ItemSelectionModel.Deselect);
+        const trackModelIndex = windowTrackSelectionModel.getModelIndex(i);
+        windowTrackSelectionModel.select(trackModelIndex, ItemSelectionModel.Deselect);
       }
     }
 
@@ -318,8 +317,8 @@ ApplicationWindow {
         return;
 
       // Auto-select tracks when added to the project
-      const trackModelIndex = trackSelectionModel.getModelIndex(last);
-      trackSelectionModel.selectSingleTrack(trackModelIndex);
+      const trackModelIndex = windowTrackSelectionModel.getModelIndex(last);
+      windowTrackSelectionModel.selectSingleTrack(trackModelIndex);
     }
 
     function onRowsRemoved(modelIndex: var, first: int, last: int) {
@@ -328,7 +327,7 @@ ApplicationWindow {
         return;
 
       // Ensure at least 1 track is always selected
-      if (!trackSelectionModel.hasSelection) {
+      if (!windowTrackSelectionModel.hasSelection) {
         const numTracks = root.project.tracklist.collection.rowCount();
 
         // Select next track, or prev track if next doesn't exist
@@ -337,8 +336,8 @@ ApplicationWindow {
           --indexToSelect;
         }
 
-        const trackModelIndex = trackSelectionModel.getModelIndex(indexToSelect);
-        trackSelectionModel.selectSingleTrack(trackModelIndex);
+        const trackModelIndex = windowTrackSelectionModel.getModelIndex(indexToSelect);
+        windowTrackSelectionModel.selectSingleTrack(trackModelIndex);
       }
     }
 
@@ -346,11 +345,11 @@ ApplicationWindow {
   }
 
   AboutDialog {
-    id: aboutDialog
+    id: windowAboutDialog
   }
 
   ExportDialog {
-    id: exportDialog
+    id: windowExportDialog
 
     exportDirectory: root.session.projectDirectory + "/exports"
     notificationCenter: root.notificationCenter
@@ -358,7 +357,7 @@ ApplicationWindow {
   }
 
   PreferencesDialog {
-    id: preferencesDialog
+    id: windowPreferencesDialog
 
     appSettings: root.appSettings
     mcpEndpoint: root.session.mcpEndpoint
@@ -366,7 +365,7 @@ ApplicationWindow {
   }
 
   FileDialog {
-    id: importFileDialog
+    id: windowImportFileDialog
 
     fileMode: FileDialog.OpenFiles
     nameFilters: [
@@ -379,14 +378,14 @@ ApplicationWindow {
     title: qsTr("Import Files")
 
     onAccepted: {
-      const paths = Array.from(importFileDialog.selectedFiles).map(
+      const paths = Array.from(windowImportFileDialog.selectedFiles).map(
         url => QmlUtils.toPathString(url));
       root.session.fileImporter.importFiles(paths, 0, null);
     }
   }
 
   FileDialog {
-    id: scriptFileDialog
+    id: windowScriptFileDialog
 
     fileMode: FileDialog.OpenFile
     nameFilters: [
@@ -396,7 +395,7 @@ ApplicationWindow {
     title: qsTr("Run Script")
 
     onAccepted: {
-      GlobalState.application.scriptRunner.runFile(root.session.operationDispatcher, scriptFileDialog.selectedFile);
+      GlobalState.application.scriptRunner.runFile(root.session.operationDispatcher, windowScriptFileDialog.selectedFile);
     }
   }
 
@@ -458,7 +457,7 @@ ApplicationWindow {
   }
 
   TrackSelectionModel {
-    id: trackSelectionModel
+    id: windowTrackSelectionModel
 
     // Map to track which tracks were automatically armed for recording
     // Key: track object, Value: boolean indicating if recording was set automatically
@@ -503,7 +502,7 @@ ApplicationWindow {
   }
 
   SelectionFeed {
-    model: trackSelectionModel
+    model: windowTrackSelectionModel
     scope: Operations.SelectionScope.Track
     source: root.session.selectionSource
   }
@@ -573,11 +572,11 @@ ApplicationWindow {
   }
 
   LoadController {
-    id: loadController
+    id: windowLoadController
   }
 
   SaveController {
-    id: saveController
+    id: windowSaveController
 
     notificationCenter: root.notificationCenter
     session: root.session
@@ -596,7 +595,7 @@ ApplicationWindow {
   }
 
   PlaybackCacheActivityAggregator {
-    id: cacheActivityAggregator
+    id: windowCacheActivityAggregator
 
     collection: root.project.tracklist.collection
   }
@@ -632,14 +631,14 @@ ApplicationWindow {
       Layout.fillHeight: true
       Layout.fillWidth: true
       appSettings: root.appSettings
-      cacheActivityAggregator: cacheActivityAggregator
+      cacheActivityAggregator: windowCacheActivityAggregator
       chordPresetManager: root.chordPresetManager
       controlRoom: root.controlRoom
       deviceManager: root.deviceManager
       dockPalette: root.palette
-      importFileDialog: importFileDialog
+      importFileDialog: windowImportFileDialog
       session: root.session
-      trackSelectionModel: trackSelectionModel
+      trackSelectionModel: windowTrackSelectionModel
 
       onFocusItemChanged: focusItem => root.updateActiveViewContext(focusItem)
     }
@@ -662,7 +661,7 @@ ApplicationWindow {
       ]
       rightItems: [
         StatusBarText {
-          text: qsTr("Cache: %1 pending · %2 complete").arg(cacheActivityAggregator.cachePendingCount).arg(cacheActivityAggregator.cacheCompleteCount)
+          text: qsTr("Cache: %1 pending · %2 complete").arg(windowCacheActivityAggregator.cachePendingCount).arg(windowCacheActivityAggregator.cacheCompleteCount)
           visible: root.appSettings.showCacheActivity
         }
       ]

@@ -108,9 +108,9 @@ Item {
   // Critical notifications posted before this area existed (e.g. during
   // startup, before the window is created) are presented on creation
   Component.onCompleted: {
-    if (root.Window.window !== null && root.Window.window.visible) {
-      root.notificationCenter?.unacknowledgedCriticals().forEach(
-        (notification) => root.present(notification));
+    if (root.notificationCenter !== null && root.Window.window !== null && root.Window.window.visible) {
+      for (const notification of root.notificationCenter.unacknowledgedCriticals())
+        root.present(notification);
     }
   }
 

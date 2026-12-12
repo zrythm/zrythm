@@ -21,7 +21,7 @@ T.Button {
   spacing: 4
 
   background: ButtonBackgroundRect {
-    control: control
+    button: control
   }
 
   contentItem: IconLabel {
