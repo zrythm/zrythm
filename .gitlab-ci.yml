@@ -259,8 +259,11 @@ configure:mac-arm:
     GIT_DEPTH: 0 # Fetch full history
   before_script:
     - *unix-activate-venv
+  # Cold-cache runs build Qt from source for both the build and host profiles
+  timeout: 8h
   script:
-    - conan install . -pr:h ${HOST_PROFILE} -pr:b appleclang_build --build=missing --lockfile=conan.lock
+    # Cap Conan parallel jobs to 4 on this runner, matching build:mac-arm
+    - conan install . -pr:h ${HOST_PROFILE} -pr:b appleclang_build -c:a tools.build:jobs=4 --build=missing --lockfile=conan.lock
     - >-
       cmake --preset default
       -DZRYTHM_UNITY_BUILD=ON
@@ -475,7 +478,8 @@ build:sanitizer-asan-ubsan:mac-arm:
   variables:
     HOST_PROFILE: "appleclang_debug"
   script:
-    - conan install . -pr:h ${HOST_PROFILE} -pr:b appleclang_build -o sanitizer=address_undefined --build=missing --lockfile=conan.lock
+    # Cap Conan parallel jobs to 4 on this runner, matching build:mac-arm
+    - conan install . -pr:h ${HOST_PROFILE} -pr:b appleclang_build -c:a tools.build:jobs=4 -o sanitizer=address_undefined --build=missing --lockfile=conan.lock
     - cmake --preset default -DZRYTHM_UNITY_BUILD=OFF
     - cmake --build conanbuild/Debug --parallel 4
     # LSan is not supported on macOS: ASan aborts at process start when
