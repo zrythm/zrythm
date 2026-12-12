@@ -130,16 +130,16 @@ ScriptRunner::runFile (
   service_.run_file (
     dispatcher, file,
     [guard = QPointer<ScriptRunner> (this), file,
-     on_ended = std::move (on_ended)] (
+     callback = std::move (on_ended)] (
       const frontends::scripting::ScriptRunResult &result) {
       // The runner may be gone when the run ends
       if (guard != nullptr)
         {
           guard->post_outcome (result, file);
         }
-      if (on_ended)
+      if (callback)
         {
-          on_ended (result);
+          callback (result);
         }
       // Last: a handler of runningChanged sees what the callbacks did
       if (guard != nullptr)

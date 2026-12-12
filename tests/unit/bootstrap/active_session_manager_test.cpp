@@ -113,9 +113,9 @@ protected:
   wait_for_active_title (ActiveSessionManager &manager, const char * title)
   {
     return QTest::qWaitFor (
-      [&manager, title = QString::fromUtf8 (title)] {
+      [&manager, expected = QString::fromUtf8 (title)] {
         return manager.active_session () != nullptr
-               && manager.active_session ()->title () == title;
+               && manager.active_session ()->title () == expected;
       },
       test_helpers::kFutureWaitTimeout);
   }

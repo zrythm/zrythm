@@ -6,6 +6,7 @@
 
 #include "utils/format_qt.h"
 
+#include "structure/tracks/track.h"
 #include "structure/tracks/track_lane_list.h"
 #include "utils/exceptions.h"
 #include "utils/logger.h"
