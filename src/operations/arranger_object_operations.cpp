@@ -333,8 +333,8 @@ resize_fades (
       const bool   fade_in = edge == ResizeEdge::Start;
       const double length =
         (fade_in
-           ? clip->fadeRange ()->startOffset ()
-           : clip->fadeRange ()->endOffset ())
+           ? clip->fadeRange ()->fadeInLength ()
+           : clip->fadeRange ()->fadeOutLength ())
           ->ticks ();
       if (length + ticks.in (units::ticks) < 0.0)
         {

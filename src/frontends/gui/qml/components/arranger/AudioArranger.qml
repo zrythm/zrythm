@@ -19,8 +19,8 @@ Arranger {
   required property int selectedTransformEntryIndex
   readonly property real clipWidth: root.audioClip ? root.audioClip.timelineLengthTicks * root.ruler.pxPerTick : 0
   readonly property real clipX: root.audioClip ? root.audioClip.position.ticks * root.ruler.pxPerTick : 0
-  readonly property real fadeInPx: root.audioClip && root.audioClip.fadeRange ? root.audioClip.fadeRange.startOffset.ticks * root.ruler.pxPerTick : 0
-  readonly property real fadeOutPx: root.audioClip && root.audioClip.fadeRange ? root.audioClip.fadeRange.endOffset.ticks * root.ruler.pxPerTick : 0
+  readonly property real fadeInPx: root.audioClip && root.audioClip.fadeRange ? root.audioClip.fadeRange.fadeInLength.ticks * root.ruler.pxPerTick : 0
+  readonly property real fadeOutPx: root.audioClip && root.audioClip.fadeRange ? root.audioClip.fadeRange.fadeOutLength.ticks * root.ruler.pxPerTick : 0
   // Editor waveform ink: the shared musical-content color over the
   // clip's own color where set, else the track color, so the editor
   // renders identically to in-clip waveforms (DESIGN.md "Clips")
@@ -173,8 +173,8 @@ Arranger {
       curvinessAction: Arranger.ResizingUpFadeIn
       fadePx: root.fadeInPx
       fadeType: FadeOverlayCanvas.FadeIn
-      offsetAction: Arranger.ResizingLFade
-      offsetObj: root.audioClip ? root.audioClip.fadeRange.startOffset : null
+      lengthAction: Arranger.ResizingLFade
+      lengthObj: root.audioClip ? root.audioClip.fadeRange.fadeInLength : null
       x: root.clipX
       y: 0
     }
@@ -184,8 +184,8 @@ Arranger {
       curvinessAction: Arranger.ResizingUpFadeOut
       fadePx: root.fadeOutPx
       fadeType: FadeOverlayCanvas.FadeOut
-      offsetAction: Arranger.ResizingRFade
-      offsetObj: root.audioClip ? root.audioClip.fadeRange.endOffset : null
+      lengthAction: Arranger.ResizingRFade
+      lengthObj: root.audioClip ? root.audioClip.fadeRange.fadeOutLength : null
       x: root.clipX + root.clipWidth - root.fadeOutPx
       y: 0
     }
@@ -225,8 +225,8 @@ Arranger {
     required property int curvinessAction
     required property real fadePx
     required property int fadeType
-    required property int offsetAction
-    required property Position offsetObj
+    required property int lengthAction
+    required property Position lengthObj
 
     height: contentItem.height
     width: Math.max(fadePx, 20)
@@ -236,7 +236,7 @@ Arranger {
       curveColor: contentItem.fadeCurveColor
       fadeType: fadeOverlayControl.fadeType
       height: parent.height
-      hovered: curvinessMouseArea.containsMouse || curvinessMouseArea.pressed || offsetMouseArea.containsMouse || offsetMouseArea.pressed
+      hovered: curvinessMouseArea.containsMouse || curvinessMouseArea.pressed || lengthMouseArea.containsMouse || lengthMouseArea.pressed
       overlayColor: contentItem.fadeOverlayColor
       pxPerTick: root.ruler.pxPerTick
       visible: fadeOverlayControl.fadePx > 0
@@ -297,14 +297,14 @@ Arranger {
     }
 
     Item {
-      id: offsetStrip
+      id: lengthHandle
 
       height: 12
       width: parent.width
       z: 2
 
       MouseArea {
-        id: offsetMouseArea
+        id: lengthMouseArea
 
         property real startContentX: 0
         property real startFadeTicks: 0
@@ -312,7 +312,7 @@ Arranger {
         acceptedButtons: Qt.LeftButton
         anchors.fill: parent
         cursorShape: Qt.SizeHorCursor
-        enabled: fadeOverlayControl.offsetObj != null
+        enabled: fadeOverlayControl.lengthObj != null
         hoverEnabled: true
         preventStealing: true
 
@@ -320,24 +320,24 @@ Arranger {
           if (!pressed)
             return;
           mouse.accepted = true;
-          const currentContentX = offsetMouseArea.mapToItem(contentItem, mouse.x, 0).x;
+          const currentContentX = lengthMouseArea.mapToItem(contentItem, mouse.x, 0).x;
           const dx = currentContentX - startContentX;
           const direction = fadeOverlayControl.fadeType === FadeOverlayCanvas.FadeIn ? 1 : -1;
-          fadeOverlayControl.offsetObj.ticks = Math.max(0, startFadeTicks + direction * dx / root.ruler.pxPerTick);
+          fadeOverlayControl.lengthObj.ticks = Math.max(0, startFadeTicks + direction * dx / root.ruler.pxPerTick);
         }
         onPressed: mouse => {
           mouse.accepted = true;
-          startContentX = offsetMouseArea.mapToItem(contentItem, mouse.x, 0).x;
-          root.currentAction = fadeOverlayControl.offsetAction;
-          startFadeTicks = fadeOverlayControl.offsetObj.ticks;
+          startContentX = lengthMouseArea.mapToItem(contentItem, mouse.x, 0).x;
+          root.currentAction = fadeOverlayControl.lengthAction;
+          startFadeTicks = fadeOverlayControl.lengthObj.ticks;
         }
         onReleased: mouse => {
           mouse.accepted = true;
           const op = root.fadePropertyOperator;
           if (op !== null) {
-            const finalVal = fadeOverlayControl.offsetObj.ticks;
-            fadeOverlayControl.offsetObj.ticks = startFadeTicks;
-            op.currentObject = fadeOverlayControl.offsetObj;
+            const finalVal = fadeOverlayControl.lengthObj.ticks;
+            fadeOverlayControl.lengthObj.ticks = startFadeTicks;
+            op.currentObject = fadeOverlayControl.lengthObj;
             op.setValue("ticks", finalVal);
           }
           root.currentAction = Arranger.None;

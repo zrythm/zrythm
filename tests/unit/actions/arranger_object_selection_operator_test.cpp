@@ -217,7 +217,7 @@ protected:
       ->setTicks (3000.0);
     audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ()
       ->fadeRange ()
-      ->endOffset ()
+      ->fadeOutLength ()
       ->setTicks (300.0);
 
     // Create undo stack with a recording callback so tests can assert whether
@@ -1801,8 +1801,8 @@ TEST_F (ArrangerObjectSelectionOperatorTest, CutObjectsAtAudioClipAdjustsFades)
     audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
   ASSERT_NE (clip, nullptr);
   clip->length ()->setTicks (2000.0); // spans [3000, 5000)
-  clip->fadeRange ()->startOffset ()->setTicks (1500.0);
-  clip->fadeRange ()->endOffset ()->setTicks (1800.0);
+  clip->fadeRange ()->fadeInLength ()->setTicks (1500.0);
+  clip->fadeRange ()->fadeOutLength ()->setTicks (1800.0);
 
   select_object (audio_clip_ref);
 
@@ -1811,8 +1811,8 @@ TEST_F (ArrangerObjectSelectionOperatorTest, CutObjectsAtAudioClipAdjustsFades)
 
   // Left half fades unchanged
   EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 1000.0);
-  EXPECT_DOUBLE_EQ (clip->fadeRange ()->startOffset ()->ticks (), 1500.0);
-  EXPECT_DOUBLE_EQ (clip->fadeRange ()->endOffset ()->ticks (), 1800.0);
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeInLength ()->ticks (), 1500.0);
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeOutLength ()->ticks (), 1800.0);
 
   // Right half fades shifted by the cut offset (1000)
   const auto &children = mock_owner_->structure::arrangement::ArrangerObjectOwner<
@@ -1822,8 +1822,8 @@ TEST_F (ArrangerObjectSelectionOperatorTest, CutObjectsAtAudioClipAdjustsFades)
     find_child_at<structure::arrangement::AudioClip> (children, 4000.0);
   ASSERT_NE (right, nullptr);
   EXPECT_DOUBLE_EQ (right->length ()->ticks (), 1000.0);
-  EXPECT_DOUBLE_EQ (right->fadeRange ()->startOffset ()->ticks (), 500.0);
-  EXPECT_DOUBLE_EQ (right->fadeRange ()->endOffset ()->ticks (), 800.0);
+  EXPECT_DOUBLE_EQ (right->fadeRange ()->fadeInLength ()->ticks (), 500.0);
+  EXPECT_DOUBLE_EQ (right->fadeRange ()->fadeOutLength ()->ticks (), 800.0);
 }
 
 // Test undo/redo of a cut restores the original object exactly

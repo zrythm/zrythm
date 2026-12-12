@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2024-2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2024-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "structure/arrangement/fadeable_object.h"
@@ -13,13 +13,13 @@ ArrangerObjectFadeRange::ArrangerObjectFadeRange (
   const dsp::TempoMapWrapper &tempo_map_wrapper,
   QObject *                   parent)
     : QObject (parent),
-      start_offset_ (
+      fade_in_length_ (
         utils::make_qobject_unique<dsp::Position> (
           [] (units::precise_tick_t ticks) {
             return max (ticks, units::ticks (0.0));
           },
           this)),
-      end_offset_ (
+      fade_out_length_ (
         utils::make_qobject_unique<dsp::Position> (
           [] (units::precise_tick_t ticks) {
             return max (ticks, units::ticks (0.0));
@@ -33,10 +33,10 @@ ArrangerObjectFadeRange::ArrangerObjectFadeRange (
           dsp::CurveOptionsQmlAdapter> (fade_out_opts_, this))
 {
   QObject::connect (
-    startOffset (), &dsp::Position::positionChanged, this,
+    fadeInLength (), &dsp::Position::positionChanged, this,
     &ArrangerObjectFadeRange::fadePropertiesChanged);
   QObject::connect (
-    endOffset (), &dsp::Position::positionChanged, this,
+    fadeOutLength (), &dsp::Position::positionChanged, this,
     &ArrangerObjectFadeRange::fadePropertiesChanged);
   QObject::connect (
     fadeInCurveOpts (), &dsp::CurveOptionsQmlAdapter::algorithmChanged, this,
@@ -56,8 +56,8 @@ void
 to_json (nlohmann::json &j, const ArrangerObjectFadeRange &object)
 {
   using T = ArrangerObjectFadeRange;
-  j[T::kFadeInOffsetKey] = *object.start_offset_;
-  j[T::kFadeOutOffsetKey] = *object.end_offset_;
+  j[T::kFadeInOffsetKey] = *object.fade_in_length_;
+  j[T::kFadeOutOffsetKey] = *object.fade_out_length_;
   j[T::kFadeInOptsKey] = object.fade_in_opts_;
   j[T::kFadeOutOptsKey] = object.fade_out_opts_;
 }
@@ -66,8 +66,8 @@ void
 from_json (const nlohmann::json &j, ArrangerObjectFadeRange &object)
 {
   using T = ArrangerObjectFadeRange;
-  j.at (T::kFadeInOffsetKey).get_to (*object.start_offset_);
-  j.at (T::kFadeOutOffsetKey).get_to (*object.end_offset_);
+  j.at (T::kFadeInOffsetKey).get_to (*object.fade_in_length_);
+  j.at (T::kFadeOutOffsetKey).get_to (*object.fade_out_length_);
   j.at (T::kFadeInOptsKey).get_to (object.fade_in_opts_);
   j.at (T::kFadeOutOptsKey).get_to (object.fade_out_opts_);
 }

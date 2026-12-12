@@ -48,13 +48,13 @@ ResizeArrangerObjectsCommand::ResizeArrangerObjectsCommand (
               state.boundsTracked = obj->trackBounds ();
             }
 
-          // Store fade offsets if this is an AudioClip
+          // Store the fade lengths if this is an AudioClip
           if constexpr (structure::arrangement::FadeableObject<ObjectT>)
             {
-              state.fadeInOffset =
-                units::ticks (obj->fadeRange ()->startOffset ()->ticks ());
-              state.fadeOutOffset =
-                units::ticks (obj->fadeRange ()->endOffset ()->ticks ());
+              state.fadeInLength =
+                units::ticks (obj->fadeRange ()->fadeInLength ()->ticks ());
+              state.fadeOutLength =
+                units::ticks (obj->fadeRange ()->fadeOutLength ()->ticks ());
             }
 
           if constexpr (structure::arrangement::ClipObject<ObjectT>)
@@ -108,13 +108,13 @@ ResizeArrangerObjectsCommand::undo ()
                 }
             }
 
-          // Restore fade offsets if this is an AudioClip
+          // Restore the fade lengths if this is an AudioClip
           if constexpr (structure::arrangement::FadeableObject<ObjectT>)
             {
-              obj->fadeRange ()->startOffset ()->setTicks (
-                original_state.fadeInOffset.in (units::ticks));
-              obj->fadeRange ()->endOffset ()->setTicks (
-                original_state.fadeOutOffset.in (units::ticks));
+              obj->fadeRange ()->fadeInLength ()->setTicks (
+                original_state.fadeInLength.in (units::ticks));
+              obj->fadeRange ()->fadeOutLength ()->setTicks (
+                original_state.fadeOutLength.in (units::ticks));
             }
 
           // Restore children positions
@@ -340,20 +340,21 @@ ResizeArrangerObjectsCommand::redo ()
                   {
                     if (direction_ == ResizeDirection::FromStart)
                       {
-                        // Adjust fade-in start offset
+                        // Adjust the fade-in length
                         const double new_fade_in = std::max (
-                          original_state.fadeInOffset.in (units::ticks) + delta_,
+                          original_state.fadeInLength.in (units::ticks) + delta_,
                           0.0);
-                        obj->fadeRange ()->startOffset ()->setTicks (
+                        obj->fadeRange ()->fadeInLength ()->setTicks (
                           new_fade_in);
                       }
                     else // FromEnd
                       {
-                        // Adjust fade-out end offset
+                        // Adjust the fade-out length
                         const double new_fade_out = std::max (
-                          original_state.fadeOutOffset.in (units::ticks) + delta_,
+                          original_state.fadeOutLength.in (units::ticks) + delta_,
                           0.0);
-                        obj->fadeRange ()->endOffset ()->setTicks (new_fade_out);
+                        obj->fadeRange ()->fadeOutLength ()->setTicks (
+                          new_fade_out);
                       }
                   }
                 break;

@@ -937,6 +937,8 @@ Item {
               if (resizeType === ArrangerObjectSelectionOperator.Fades) {
                 // Fades use direct manipulation (live resizeObjects) because the
                 // plain Rectangle temp view cannot represent fade curves.
+                // FIXME: no drag reaches this branch yet. Each mouse move
+                // pushes one resize command, and no undo macro wraps the drag.
                 const startTicks = root.calculateSnappedTimelinePosition(currentTimelineTicks, startTimelineTicks);
                 const obj = root.getObjectAtCurrentIndex();
                 let delta = 0;
@@ -944,7 +946,7 @@ Item {
                   // The fade-in ends at the pointer: its length is the
                   // distance from the clip start.
                   const fadeInTicks = Math.max(startTicks - ArrangerObjectHelper.timelineTicks(obj), 0);
-                  delta = fadeInTicks - obj.fadeRange.startOffset.ticks;
+                  delta = fadeInTicks - obj.fadeRange.fadeInLength.ticks;
                 }
                 root.selectionOperator.resizeObjects(root.arrangerSelectionModel, resizeType, ArrangerObjectSelectionOperator.FromStart, delta);
               } else {
@@ -983,13 +985,15 @@ Item {
                 if (resizeType === ArrangerObjectSelectionOperator.Fades) {
                   // Fades use direct manipulation (live resizeObjects) because the
                   // plain Rectangle temp view cannot represent fade curves.
+                  // FIXME: no drag reaches this branch yet. Each mouse move
+                  // pushes one resize command, and no undo macro wraps the drag.
                   const obj = root.getObjectAtCurrentIndex();
                   let delta = 0;
                   if (obj.fadeRange) {
                     // The fade-out starts at the pointer: its length is the
                     // distance to the clip end.
                     const fadeOutTicks = Math.max(ArrangerObjectHelper.timelineEndTicks(obj) - endTicks, 0);
-                    delta = fadeOutTicks - obj.fadeRange.endOffset.ticks;
+                    delta = fadeOutTicks - obj.fadeRange.fadeOutLength.ticks;
                   }
                   root.selectionOperator.resizeObjects(root.arrangerSelectionModel, resizeType, ArrangerObjectSelectionOperator.FromEnd, delta);
                 } else {

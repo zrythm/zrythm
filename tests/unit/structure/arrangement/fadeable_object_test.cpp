@@ -38,8 +38,8 @@ protected:
 // Test initial state
 TEST_F (ArrangerObjectFadeRangeTest, InitialState)
 {
-  EXPECT_EQ (range->startOffset ()->ticks (), 0);
-  EXPECT_EQ (range->endOffset ()->ticks (), 0);
+  EXPECT_EQ (range->fadeInLength ()->ticks (), 0);
+  EXPECT_EQ (range->fadeOutLength ()->ticks (), 0);
 
   // Test curve options defaults
   EXPECT_DOUBLE_EQ (range->fadeInCurveOpts ()->curviness (), 0.0);
@@ -52,39 +52,39 @@ TEST_F (ArrangerObjectFadeRangeTest, InitialState)
     dsp::CurveOptions::Algorithm::Exponent);
 }
 
-// Test setting offsets
-TEST_F (ArrangerObjectFadeRangeTest, SetOffsets)
+// Test setting the lengths
+TEST_F (ArrangerObjectFadeRangeTest, SetLengths)
 {
-  range->startOffset ()->setTicks (1000);
-  range->endOffset ()->setTicks (2000);
+  range->fadeInLength ()->setTicks (1000);
+  range->fadeOutLength ()->setTicks (2000);
 
-  EXPECT_EQ (range->startOffset ()->ticks (), 1000);
-  EXPECT_EQ (range->endOffset ()->ticks (), 2000);
+  EXPECT_EQ (range->fadeInLength ()->ticks (), 1000);
+  EXPECT_EQ (range->fadeOutLength ()->ticks (), 2000);
 }
 
 // Test non-negative constraint
 TEST_F (ArrangerObjectFadeRangeTest, NonNegativeConstraint)
 {
   // Test that negative values are clamped to 0
-  range->startOffset ()->setTicks (-100);
-  EXPECT_EQ (range->startOffset ()->ticks (), 0);
+  range->fadeInLength ()->setTicks (-100);
+  EXPECT_EQ (range->fadeInLength ()->ticks (), 0);
 
-  range->endOffset ()->setTicks (-200);
-  EXPECT_EQ (range->endOffset ()->ticks (), 0);
+  range->fadeOutLength ()->setTicks (-200);
+  EXPECT_EQ (range->fadeOutLength ()->ticks (), 0);
 
   // Test that positive values work normally
-  range->startOffset ()->setTicks (500);
-  EXPECT_EQ (range->startOffset ()->ticks (), 500);
+  range->fadeInLength ()->setTicks (500);
+  EXPECT_EQ (range->fadeInLength ()->ticks (), 500);
 
-  range->endOffset ()->setTicks (1000);
-  EXPECT_EQ (range->endOffset ()->ticks (), 1000);
+  range->fadeOutLength ()->setTicks (1000);
+  EXPECT_EQ (range->fadeOutLength ()->ticks (), 1000);
 
   // Test with different units
-  range->startOffset ()->setTicks (-1.0);
-  EXPECT_EQ (range->startOffset ()->ticks (), 0);
+  range->fadeInLength ()->setTicks (-1.0);
+  EXPECT_EQ (range->fadeInLength ()->ticks (), 0);
 
-  range->endOffset ()->setTicks (-480.0);
-  EXPECT_EQ (range->endOffset ()->ticks (), 0);
+  range->fadeOutLength ()->setTicks (-480.0);
+  EXPECT_EQ (range->fadeOutLength ()->ticks (), 0);
 }
 
 // Test curve options
@@ -168,8 +168,8 @@ TEST_F (ArrangerObjectFadeRangeTest, CurveOptionsSignals)
 TEST_F (ArrangerObjectFadeRangeTest, Serialization)
 {
   // Set initial state
-  range->startOffset ()->setTicks (1000);
-  range->endOffset ()->setTicks (2000);
+  range->fadeInLength ()->setTicks (1000);
+  range->fadeOutLength ()->setTicks (2000);
 
   // Set curve options
   range->fadeInCurveOpts ()->setCurviness (0.7);
@@ -190,8 +190,8 @@ TEST_F (ArrangerObjectFadeRangeTest, Serialization)
   from_json (j, *new_range);
 
   // Verify state
-  EXPECT_EQ (new_range->startOffset ()->ticks (), 1000);
-  EXPECT_EQ (new_range->endOffset ()->ticks (), 2000);
+  EXPECT_EQ (new_range->fadeInLength ()->ticks (), 1000);
+  EXPECT_EQ (new_range->fadeOutLength ()->ticks (), 2000);
   EXPECT_DOUBLE_EQ (new_range->fadeInCurveOpts ()->curviness (), 0.7);
   EXPECT_EQ (
     new_range->fadeInCurveOpts ()->algorithm (),

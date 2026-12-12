@@ -770,7 +770,7 @@ ClipRenderer::apply_clip_fades_pass (
     tempo_map
       .tick_to_samples_rounded (
         dsp::TimelineTick{
-          units::ticks (clip.fadeRange ()->startOffset ()->ticks ()) })
+          units::ticks (clip.fadeRange ()->fadeInLength ()->ticks ()) })
       .in (units::samples));
   const auto fade_out_pos_in_frames =
     clip_length_in_frames
@@ -778,14 +778,14 @@ ClipRenderer::apply_clip_fades_pass (
       tempo_map
         .tick_to_samples_rounded (
           dsp::TimelineTick{
-            units::ticks (clip.fadeRange ()->endOffset ()->ticks ()) })
+            units::ticks (clip.fadeRange ()->fadeOutLength ()->ticks ()) })
         .in (units::samples));
   const auto num_frames_in_fade_in_area = fade_in_pos_in_frames;
   const auto num_frames_in_fade_out_area = static_cast<int> (
     tempo_map
       .tick_to_samples_rounded (
         dsp::TimelineTick{
-          units::ticks (clip.fadeRange ()->endOffset ()->ticks ()) })
+          units::ticks (clip.fadeRange ()->fadeOutLength ()->ticks ()) })
       .in (units::samples));
 
   if constexpr (CLIP_SERIALIZER_DEBUG)

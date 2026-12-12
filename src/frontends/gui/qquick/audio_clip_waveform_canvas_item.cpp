@@ -39,9 +39,9 @@ AudioClipWaveformCanvasItem::take_snapshot () const -> ClipSnapshot
     return (abs_samples - clip_start_samples).in (units::samples);
   };
 
-  // Fade offsets are plain project ticks from the clip start — NOT warped.
-  // The caller passes the actual tick offset; for end_offset (which is stored
-  // backwards from the clip end), the caller computes length - end_offset.
+  // Fade lengths are plain project ticks from the clip start, not warped.
+  // The lambda takes the position where the fade starts, counted from the
+  // clip start.
   const auto unwarped_offset_samples = [&] (double ticks_from_start) -> int64_t {
     const auto abs_samples = tempo_map.tick_to_samples_rounded (
       audio_clip_->position ()->asTick ()
@@ -65,10 +65,10 @@ AudioClipWaveformCanvasItem::take_snapshot () const -> ClipSnapshot
   if (fade_range != nullptr)
     {
       snap.fade_in_samples =
-        unwarped_offset_samples (fade_range->startOffset ()->ticks ());
+        unwarped_offset_samples (fade_range->fadeInLength ()->ticks ());
       const auto length_ticks = audio_clip_->length ()->ticks ();
       snap.fade_out_samples = unwarped_offset_samples (
-        length_ticks - fade_range->endOffset ()->ticks ());
+        length_ticks - fade_range->fadeOutLength ()->ticks ());
     }
 
   return snap;

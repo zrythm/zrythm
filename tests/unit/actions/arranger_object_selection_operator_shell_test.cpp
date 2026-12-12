@@ -570,7 +570,7 @@ TEST_F (
   note->position ()->setTicks (960.0);
   note->length ()->setTicks (960.0);
   auto * audio_clip = add_audio_clip ();
-  audio_clip->fadeRange ()->endOffset ()->setTicks (300.0);
+  audio_clip->fadeRange ()->fadeOutLength ()->setTicks (300.0);
   const int count = undo_stack_->count ();
 
   // The bounds of the note, at the end edge and then at the start edge
@@ -605,12 +605,12 @@ TEST_F (
   EXPECT_TRUE (operator_->resizeObjects (
     &audio_clips.selection, commands::ResizeType::Fades,
     commands::ResizeDirection::FromEnd, 50.0));
-  EXPECT_DOUBLE_EQ (audio_clip->fadeRange ()->endOffset ()->ticks (), 350.0);
+  EXPECT_DOUBLE_EQ (audio_clip->fadeRange ()->fadeOutLength ()->ticks (), 350.0);
 
   // The four resizes are four undo steps
   EXPECT_EQ (undo_stack_->count (), count + 4);
   undo_stack_->undo ();
-  EXPECT_DOUBLE_EQ (audio_clip->fadeRange ()->endOffset ()->ticks (), 300.0);
+  EXPECT_DOUBLE_EQ (audio_clip->fadeRange ()->fadeOutLength ()->ticks (), 300.0);
   undo_stack_->undo ();
   EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 1920.0);
   EXPECT_FALSE (clip->looped ());

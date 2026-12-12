@@ -46,8 +46,8 @@ public:
     units::precise_tick_t loopStart = units::ticks (0);
     units::precise_tick_t loopEnd = units::ticks (0);
     bool                  boundsTracked{};
-    units::precise_tick_t fadeInOffset = units::ticks (0);
-    units::precise_tick_t fadeOutOffset = units::ticks (0);
+    units::precise_tick_t fadeInLength = units::ticks (0);
+    units::precise_tick_t fadeOutLength = units::ticks (0);
     // First child's original position (nullopt when the object has no
     // children). Used to restore child positions on undo.
     std::optional<units::precise_tick_t> firstChildTicks;

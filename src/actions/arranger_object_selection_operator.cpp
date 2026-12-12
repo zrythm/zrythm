@@ -106,17 +106,17 @@ configure_cut_right_half (
       // cut. Fade offsets are not warped (see ArrangerObjectFadeRange), so
       // the timeline-domain cut offset applies directly.
       const auto o_cut = cut_pos - orig.position ()->asTick ();
-      right.fadeRange ()->startOffset ()->setTicks (
+      right.fadeRange ()->fadeInLength ()->setTicks (
         std::max (
           dsp::TimelineTick{
-            units::ticks (orig.fadeRange ()->startOffset ()->ticks ()) }
+            units::ticks (orig.fadeRange ()->fadeInLength ()->ticks ()) }
             - o_cut,
           dsp::TimelineTick{})
           .asDouble ());
-      right.fadeRange ()->endOffset ()->setTicks (
+      right.fadeRange ()->fadeOutLength ()->setTicks (
         std::max (
           dsp::TimelineTick{
-            units::ticks (orig.fadeRange ()->endOffset ()->ticks ()) }
+            units::ticks (orig.fadeRange ()->fadeOutLength ()->ticks ()) }
             - o_cut,
           dsp::TimelineTick{})
           .asDouble ());

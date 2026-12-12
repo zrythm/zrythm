@@ -8223,13 +8223,13 @@ TEST_F (OperationsTest, ClipResizeFadeMakesEachFadeLongerOrShorter)
   OperationDispatcher dispatcher (operation_registry_, *environment_);
   auto * clip = add_audio_clip (dispatcher, *track_factory_, *track_collection_);
   ASSERT_NE (clip, nullptr);
-  clip->fadeRange ()->startOffset ()->setTicks (300.0);
-  clip->fadeRange ()->endOffset ()->setTicks (200.0);
+  clip->fadeRange ()->fadeInLength ()->setTicks (300.0);
+  clip->fadeRange ()->fadeOutLength ()->setTicks (200.0);
   const double clip_length = clip->length ()->ticks ();
   const int    count = undo_stack_->count ();
   const auto   expect_fades = [&] (double fade_in, double fade_out) {
-    EXPECT_DOUBLE_EQ (clip->fadeRange ()->startOffset ()->ticks (), fade_in);
-    EXPECT_DOUBLE_EQ (clip->fadeRange ()->endOffset ()->ticks (), fade_out);
+    EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeInLength ()->ticks (), fade_in);
+    EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeOutLength ()->ticks (), fade_out);
   };
 
   // Longer at the start edge: the fade-in
@@ -8337,7 +8337,7 @@ TEST_F (OperationsTest, ClipResizeOperationsRefuseAListThatNamesAnotherKind)
       { "edge", "Start" },
       { "ticks", 100 } });
   ASSERT_TRUE (report.applied ()) << report.message;
-  EXPECT_DOUBLE_EQ (audio_clip->fadeRange ()->startOffset ()->ticks (), 100.0);
+  EXPECT_DOUBLE_EQ (audio_clip->fadeRange ()->fadeInLength ()->ticks (), 100.0);
   EXPECT_EQ (undo_stack_->count (), count + 1);
 }
 

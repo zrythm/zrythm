@@ -75,8 +75,8 @@ protected:
         clip->loopEndPosition ()->setTicks (5000.0);
         if (clip->fadeRange () != nullptr)
           {
-            clip->fadeRange ()->startOffset ()->setTicks (200.0);
-            clip->fadeRange ()->endOffset ()->setTicks (300.0);
+            clip->fadeRange ()->fadeInLength ()->setTicks (200.0);
+            clip->fadeRange ()->fadeOutLength ()->setTicks (300.0);
           }
       }
   }
@@ -345,7 +345,7 @@ TEST_F (ResizeArrangerObjectsCommandTest, FadesResizeFromStart)
   // Execute resize
   command.redo ();
 
-  // Check that fade-in start offset was adjusted
+  // Check that the fade-in length was adjusted
   if (
     auto * clip =
       audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ())
@@ -353,9 +353,9 @@ TEST_F (ResizeArrangerObjectsCommandTest, FadesResizeFromStart)
       if (clip->fadeRange () != nullptr)
         {
           EXPECT_DOUBLE_EQ (
-            clip->fadeRange ()->startOffset ()->ticks (), 250.0); // 200 + 50
+            clip->fadeRange ()->fadeInLength ()->ticks (), 250.0); // 200 + 50
           EXPECT_DOUBLE_EQ (
-            clip->fadeRange ()->endOffset ()->ticks (), 300.0); // Unchanged
+            clip->fadeRange ()->fadeOutLength ()->ticks (), 300.0); // Unchanged
         }
     }
 
@@ -368,10 +368,10 @@ TEST_F (ResizeArrangerObjectsCommandTest, FadesResizeFromStart)
       if (clip->fadeRange () != nullptr)
         {
           EXPECT_DOUBLE_EQ (
-            clip->fadeRange ()->startOffset ()->ticks (),
+            clip->fadeRange ()->fadeInLength ()->ticks (),
             200.0); // Original restored
           EXPECT_DOUBLE_EQ (
-            clip->fadeRange ()->endOffset ()->ticks (),
+            clip->fadeRange ()->fadeOutLength ()->ticks (),
             300.0); // Original restored
         }
     }
@@ -391,7 +391,7 @@ TEST_F (ResizeArrangerObjectsCommandTest, FadesResizeFromEnd)
   // Execute resize
   command.redo ();
 
-  // Check that fade-out end offset was adjusted
+  // Check that the fade-out length was adjusted
   if (
     auto * clip =
       audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ())
@@ -399,9 +399,9 @@ TEST_F (ResizeArrangerObjectsCommandTest, FadesResizeFromEnd)
       if (clip->fadeRange () != nullptr)
         {
           EXPECT_DOUBLE_EQ (
-            clip->fadeRange ()->startOffset ()->ticks (), 200.0); // Unchanged
+            clip->fadeRange ()->fadeInLength ()->ticks (), 200.0); // Unchanged
           EXPECT_DOUBLE_EQ (
-            clip->fadeRange ()->endOffset ()->ticks (), 400.0); // 300 + 100
+            clip->fadeRange ()->fadeOutLength ()->ticks (), 400.0); // 300 + 100
         }
     }
 
@@ -414,10 +414,10 @@ TEST_F (ResizeArrangerObjectsCommandTest, FadesResizeFromEnd)
       if (clip->fadeRange () != nullptr)
         {
           EXPECT_DOUBLE_EQ (
-            clip->fadeRange ()->startOffset ()->ticks (),
+            clip->fadeRange ()->fadeInLength ()->ticks (),
             200.0); // Original restored
           EXPECT_DOUBLE_EQ (
-            clip->fadeRange ()->endOffset ()->ticks (),
+            clip->fadeRange ()->fadeOutLength ()->ticks (),
             300.0); // Original restored
         }
     }
@@ -454,7 +454,7 @@ TEST_F (ResizeArrangerObjectsCommandTest, FadeNonNegativeConstraint)
   std::vector<structure::arrangement::ArrangerObjectUuidReference> objects = {
     audio_clip_ref
   };
-  const double negative_delta = -300.0; // Would make fade offset negative
+  const double negative_delta = -300.0; // Would make the fade-in length negative
 
   ResizeArrangerObjectsCommand command (
     objects, ResizeType::Fades, ResizeDirection::FromStart, negative_delta);
@@ -462,7 +462,7 @@ TEST_F (ResizeArrangerObjectsCommandTest, FadeNonNegativeConstraint)
   // Execute resize
   command.redo ();
 
-  // Check that fade offset was clamped to 0
+  // Check that the fade-in length was clamped to 0
   if (
     auto * clip =
       audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ())
@@ -470,7 +470,7 @@ TEST_F (ResizeArrangerObjectsCommandTest, FadeNonNegativeConstraint)
       if (clip->fadeRange () != nullptr)
         {
           EXPECT_DOUBLE_EQ (
-            clip->fadeRange ()->startOffset ()->ticks (),
+            clip->fadeRange ()->fadeInLength ()->ticks (),
             0.0); // Should be clamped to 0
         }
     }
@@ -499,13 +499,13 @@ TEST_F (
   command.redo ();
 
   ASSERT_NE (clip->fadeRange (), nullptr);
-  EXPECT_DOUBLE_EQ (clip->fadeRange ()->startOffset ()->ticks (), 100.0);
-  EXPECT_DOUBLE_EQ (clip->fadeRange ()->endOffset ()->ticks (), 300.0);
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeInLength ()->ticks (), 100.0);
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeOutLength ()->ticks (), 300.0);
   EXPECT_DOUBLE_EQ (clip->position ()->ticks (), 0.0);
   EXPECT_DOUBLE_EQ (clip->length ()->ticks (), length);
 
   command.undo ();
-  EXPECT_DOUBLE_EQ (clip->fadeRange ()->startOffset ()->ticks (), 200.0);
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeInLength ()->ticks (), 200.0);
 }
 
 // Test command merging with same objects and type

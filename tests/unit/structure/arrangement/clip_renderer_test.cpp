@@ -1055,9 +1055,9 @@ TEST_F (ClipRendererTest, SerializeAudioClipWithBuiltinFadeOut)
 TEST_F (ClipRendererTest, SerializeAudioClipWithCustomFades)
 {
   // Set custom fade positions
-  audio_clip->fadeRange ()->startOffset ()->setTicks (
+  audio_clip->fadeRange ()->fadeInLength ()->setTicks (
     tempo_map->samples_to_tick (units::samples (100)).asDouble ());
-  audio_clip->fadeRange ()->endOffset ()->setTicks (
+  audio_clip->fadeRange ()->fadeOutLength ()->setTicks (
     tempo_map->samples_to_tick (units::samples (100)).asDouble ());
 
   juce::AudioSampleBuffer buffer;
@@ -1086,9 +1086,9 @@ TEST_F (ClipRendererTest, SerializeAudioClipFadesCombinedWithGain)
 {
   // Set gain and custom fades
   audio_clip->setGain (0.7f);
-  audio_clip->fadeRange ()->startOffset ()->setTicks (
+  audio_clip->fadeRange ()->fadeInLength ()->setTicks (
     tempo_map->samples_to_tick (units::samples (50)).asDouble ());
-  audio_clip->fadeRange ()->endOffset ()->setTicks (
+  audio_clip->fadeRange ()->fadeOutLength ()->setTicks (
     tempo_map->samples_to_tick (units::samples (50)).asDouble ());
 
   juce::AudioSampleBuffer buffer;
@@ -1427,9 +1427,9 @@ TEST_F (ClipRendererTest, SerializeAudioClipMusicalModeNonZeroPosition)
 TEST_F (ClipRendererTest, SerializeAudioClipMusicalModeFades)
 {
   auto clip = create_musical_test_clip (units::bpm (100.0));
-  clip->fadeRange ()->startOffset ()->setTicks (
+  clip->fadeRange ()->fadeInLength ()->setTicks (
     tempo_map->samples_to_tick (units::samples (500)).asDouble ());
-  clip->fadeRange ()->endOffset ()->setTicks (
+  clip->fadeRange ()->fadeOutLength ()->setTicks (
     tempo_map->samples_to_tick (units::samples (500)).asDouble ());
 
   juce::AudioSampleBuffer buf;
@@ -1549,9 +1549,9 @@ TEST_F (ClipRendererTest, SubRangeMatchesFullRenderAtNonZeroPosition)
 {
   auto clip = create_musical_test_clip (units::bpm (120.0), 44100, 2, 1920.0);
   // Disable object fades so only the 10-sample builtin edges differ.
-  clip->fadeRange ()->startOffset ()->setTicks (
+  clip->fadeRange ()->fadeInLength ()->setTicks (
     tempo_map->samples_to_tick (units::samples (0)).asDouble ());
-  clip->fadeRange ()->endOffset ()->setTicks (
+  clip->fadeRange ()->fadeOutLength ()->setTicks (
     tempo_map->samples_to_tick (units::samples (0)).asDouble ());
 
   juce::AudioSampleBuffer full_buf;
@@ -1596,9 +1596,9 @@ TEST_F (ClipRendererTest, SubRangeWithTempoChangesAtNonZeroPosition)
 
   // Clip at tick 1920, source BPM 120, 1 second of audio.
   auto clip = create_musical_test_clip (units::bpm (120.0), 44100, 2, 1920.0);
-  clip->fadeRange ()->startOffset ()->setTicks (
+  clip->fadeRange ()->fadeInLength ()->setTicks (
     tempo_map->samples_to_tick (units::samples (0)).asDouble ());
-  clip->fadeRange ()->endOffset ()->setTicks (
+  clip->fadeRange ()->fadeOutLength ()->setTicks (
     tempo_map->samples_to_tick (units::samples (0)).asDouble ());
 
   juce::AudioSampleBuffer full_buf;
@@ -1636,9 +1636,9 @@ TEST_F (ClipRendererTest, SubRangeGrownTailMatchesFullRender)
 {
   // Clip at tick 9600 (well past tick 0), source BPM 120, 1s audio.
   auto clip = create_musical_test_clip (units::bpm (120.0), 44100, 2, 9600.0);
-  clip->fadeRange ()->startOffset ()->setTicks (
+  clip->fadeRange ()->fadeInLength ()->setTicks (
     tempo_map->samples_to_tick (units::samples (0)).asDouble ());
-  clip->fadeRange ()->endOffset ()->setTicks (
+  clip->fadeRange ()->fadeOutLength ()->setTicks (
     tempo_map->samples_to_tick (units::samples (0)).asDouble ());
 
   juce::AudioSampleBuffer full_buf;

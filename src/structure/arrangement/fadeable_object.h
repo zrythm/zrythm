@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2024-2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2024-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
@@ -15,8 +15,8 @@ namespace zrythm::structure::arrangement
 class ArrangerObjectFadeRange : public QObject
 {
   Q_OBJECT
-  Q_PROPERTY (zrythm::dsp::Position * startOffset READ startOffset CONSTANT)
-  Q_PROPERTY (zrythm::dsp::Position * endOffset READ endOffset CONSTANT)
+  Q_PROPERTY (zrythm::dsp::Position * fadeInLength READ fadeInLength CONSTANT)
+  Q_PROPERTY (zrythm::dsp::Position * fadeOutLength READ fadeOutLength CONSTANT)
   Q_PROPERTY (
     zrythm::dsp::CurveOptionsQmlAdapter * fadeInCurveOpts READ fadeInCurveOpts
       CONSTANT)
@@ -36,8 +36,8 @@ public:
   // QML Interface
   // ========================================================================
 
-  dsp::Position * startOffset () const { return start_offset_.get (); }
-  dsp::Position * endOffset () const { return end_offset_.get (); }
+  dsp::Position * fadeInLength () const { return fade_in_length_.get (); }
+  dsp::Position * fadeOutLength () const { return fade_out_length_.get (); }
   dsp::CurveOptionsQmlAdapter * fadeInCurveOpts () const
   {
     return fade_in_opts_adapter_.get ();
@@ -73,8 +73,8 @@ protected:
     const ArrangerObjectFadeRange &other,
     utils::ObjectCloneType         clone_type)
   {
-    obj.start_offset_->setTicks (other.start_offset_->ticks ());
-    obj.end_offset_->setTicks (other.end_offset_->ticks ());
+    obj.fade_in_length_->setTicks (other.fade_in_length_->ticks ());
+    obj.fade_out_length_->setTicks (other.fade_out_length_->ticks ());
     obj.fade_in_opts_ = other.fade_in_opts_;
     obj.fade_out_opts_ = other.fade_out_opts_;
   }
@@ -94,16 +94,15 @@ private:
     (),
     (),
     (),
-    (start_offset_, end_offset_, fade_in_opts_, fade_out_opts_))
+    (fade_in_length_, fade_out_length_, fade_in_opts_, fade_out_opts_))
 
 private:
   /**
    * @brief Length of the fade-in, in project ticks counted from the clip
    * start.
    *
-   * Fade offsets are not warped through ContentTimeWarp: they are lengths of
-   * the already-stretched output audio, counted in project ticks from the clip
-   * start.
+   * Fade lengths are not warped through ContentTimeWarp: they apply to the
+   * already-stretched output audio.
    *
    * @note Currently tick-based only. Future work may add a seconds-based mode
    * (for real-time fade durations independent of tempo). The most natural
@@ -112,15 +111,15 @@ private:
    * wrapping a tick/second variant with a user-selectable mode. Plain
    * @c Position today does not constrain either option.
    */
-  utils::QObjectUniquePtr<dsp::Position> start_offset_;
+  utils::QObjectUniquePtr<dsp::Position> fade_in_length_;
 
   /**
    * @brief Length of the fade-out, in project ticks.
    *
-   * The fade-out covers the last @c end_offset_ ticks of the clip. It is not
-   * warped; see @ref start_offset_.
+   * The fade-out covers the last @c fade_out_length_ ticks of the clip. It is
+   * not warped; see @ref fade_in_length_.
    */
-  utils::QObjectUniquePtr<dsp::Position> end_offset_;
+  utils::QObjectUniquePtr<dsp::Position> fade_out_length_;
 
   /** Fade in curve options. */
   dsp::CurveOptions                                    fade_in_opts_;
