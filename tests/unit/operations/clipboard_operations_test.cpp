@@ -94,16 +94,16 @@ id_of (const utils::UuidIdentifiableObject &object)
       .str ();
 }
 
-template <typename ObjectT, typename OwnerT>
+template <typename ObjectT>
 const ObjectT *
-find_owned_object (const OwnerT &owner, std::string_view uuid_str)
+find_owned_object (
+  const ArrangerObjectOwner<ObjectT> &owner,
+  std::string_view                    uuid_str)
 {
   const auto target_id = structure::arrangement::ArrangerObjectUuid (
     QUuid::fromString (
       utils::Utf8String::from_utf8_encoded_string (uuid_str).to_qstring ()));
-  for (
-    const auto * candidate :
-    owner.template ArrangerObjectOwner<ObjectT>::get_children_view ())
+  for (const auto * candidate : owner.get_children_view ())
     {
       if (candidate->get_uuid () == target_id)
         {
