@@ -28,6 +28,7 @@
 #include "dsp/port.h"
 #include "dsp/tick_types.h"
 #include "structure/arrangement/arranger_object_all.h"
+#include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/automation_function.h"
 #include "structure/arrangement/editor_function_param.h"
 #include "structure/arrangement/midi_function.h"
@@ -1488,6 +1489,13 @@ private:
   int value_;
 };
 
+/** A half-open content range inside a clip, in ticks from the clip's start. */
+struct ContentTickRange
+{
+  dsp::ContentTick start;
+  dsp::ContentTick end;
+};
+
 namespace detail
 {
 
@@ -1946,23 +1954,28 @@ function_param_schema (const ParamSpec &spec)
   std::unreachable ();
 }
 
-/// The default value of @p spec as JSON: the default of a Choice
-/// parameter is the name of its choice.
+/// The value @p value of the domain of @p spec as JSON: the value of a
+/// Choice parameter is the name of its choice.
 inline nlohmann::json
-function_param_default (const ParamSpec &spec)
+function_param_value (const ParamSpec &spec, const ParamValue &value)
 {
   if (spec.kind == ParamSpec::Kind::Choice)
     {
       const auto choice = std::ranges::find (
-        spec.choices, std::get<int> (spec.default_value),
-        &ParamSpec::Choice::value);
+        spec.choices, std::get<int> (value), &ParamSpec::Choice::value);
       assert (choice != spec.choices.end ());
       return std::string (
         choice != spec.choices.end () ? choice->name : std::string_view{});
     }
   return std::visit (
-    [] (const auto &value) { return nlohmann::json (value); },
-    spec.default_value);
+    [] (const auto &number) { return nlohmann::json (number); }, value);
+}
+
+/// The default value of @p spec as JSON.
+inline nlohmann::json
+function_param_default (const ParamSpec &spec)
+{
+  return function_param_value (spec, spec.default_value);
 }
 
 /// The refusal of @p number lying outside the bounds of @p spec, or no
@@ -2102,7 +2115,7 @@ parse_function_param_value (const ParamSpec &spec, const nlohmann::json &value)
 }
 
 /// The schema of the function kind @p KindT as an object with a fixed "kind"
-/// field.
+/// field and its declared parameters.
 template <typename KindT>
 nlohmann::json
 function_kind_schema ()
@@ -2198,7 +2211,7 @@ function_named (std::string_view name)
  * Reads the object @p value as the function kind @p KindT.
  *
  * The fields of the object are "kind" and the id of each declared
- * parameter; a parameter whose field is absent or null keeps its
+ * parameter; a parameter whose field is absent or null takes its declared
  * default.
  */
 template <typename KindT>
@@ -2223,6 +2236,7 @@ parse_function_kind (const nlohmann::json &value)
       const auto key = std::string (param.id.view ());
       if (!value.contains (key) || value.at (key).is_null ())
         {
+          param.set (fn, param.spec.default_value);
           continue;
         }
       const auto parsed =
@@ -2677,13 +2691,13 @@ private:
 };
 
 /**
- * A required parameter selecting a MIDI editor function and its options,
- * as an object with a @c kind field.
+ * A required parameter selecting a function of @p KindVariant and its
+ * options, as an object with a @c kind field.
  */
-class MidiFunctionParam
+template <typename KindVariant> class FunctionObjectParam
 {
 public:
-  using ValueType = structure::arrangement::MidiFunction::Kind;
+  using ValueType = KindVariant;
 
   static constexpr bool is_required () { return true; }
 
@@ -2692,7 +2706,7 @@ public:
     return detail::function_union_schema<ValueType> ();
   }
 
-  static std::expected<MidiFunctionParam, Refusal>
+  static std::expected<FunctionObjectParam, Refusal>
   parse (const nlohmann::json &value, const OperationEnvironment &)
   {
     auto kind = detail::parse_function_variant<ValueType> (value);
@@ -2704,13 +2718,13 @@ public:
   }
 
   /** Validates a function kind directly, with the same bounds as parse(). */
-  static std::expected<MidiFunctionParam, Refusal> from_value (ValueType value)
+  static std::expected<FunctionObjectParam, Refusal>
+  from_value (ValueType value)
   {
     if (value.valueless_by_exception ())
       {
         return std::unexpected (
-          Refusal{
-            utils::RefusalKind::InvalidParameter, "MIDI function is empty" });
+          Refusal{ utils::RefusalKind::InvalidParameter, "function is empty" });
       }
     const auto refusal = std::visit (
       [] (const auto &fn) { return detail::function_kind_refusal (fn); }, value);
@@ -2718,18 +2732,26 @@ public:
       {
         return std::unexpected (*refusal);
       }
-    return MidiFunctionParam{ std::move (value) };
+    return FunctionObjectParam{ std::move (value) };
   }
 
   const ValueType &value () const { return function_; }
 
 private:
-  explicit MidiFunctionParam (ValueType function)
+  explicit FunctionObjectParam (ValueType function)
       : function_ (std::move (function))
   {
   }
   ValueType function_;
 };
+
+/** Selects a MIDI editor function and its options. */
+using MidiFunctionParam =
+  FunctionObjectParam<structure::arrangement::MidiFunction::Kind>;
+
+/** Selects an audio transform function and its options. */
+using AudioFunctionParam =
+  FunctionObjectParam<structure::arrangement::AudioFunction::Kind>;
 
 /**
  * A required parameter selecting an automation editor function by its wire
@@ -2799,6 +2821,113 @@ private:
   {
   }
   ValueType function_;
+};
+
+/**
+ * A required parameter giving a non-empty content range inside a clip, as
+ * an object with required `start_ticks` and `end_ticks` fields where
+ * `end_ticks > start_ticks`.
+ */
+class ContentTickRangeParam
+{
+public:
+  using ValueType = ContentTickRange;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    auto start_schema = detail::ClipTicks::describe ();
+    start_schema["description"] =
+      "Start of the range in ticks from the start of the clip; "
+      "960 ticks per quarter note";
+    auto end_schema = detail::ClipTicks::describe ();
+    end_schema["description"] =
+      "End of the range in ticks from the start of the clip (exclusive); "
+      "must be greater than start_ticks";
+    const detail::ObjectField fields[]{
+      { "start_ticks", std::move (start_schema) },
+      { "end_ticks",   std::move (end_schema)   },
+    };
+    auto schema = detail::object_schema (fields);
+    schema["additionalProperties"] = false;
+    return schema;
+  }
+
+  static std::expected<ContentTickRangeParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &env)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    if (!value.is_object ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            "expected an object with 'start_ticks' and 'end_ticks'" });
+      }
+    static constexpr std::array<std::string_view, 2> kAllowed{
+      "start_ticks", "end_ticks"
+    };
+    if (const auto refusal = detail::reject_unknown_fields (value, kAllowed))
+      {
+        return std::unexpected (*refusal);
+      }
+    detail::ObjectReader read{ value, env };
+    ContentTickRange     range;
+    range.start = read.read<detail::ClipTicks> ("start_ticks");
+    range.end = read.read<detail::ClipTicks> ("end_ticks");
+    if (const auto refusal = read.failure ())
+      {
+        return std::unexpected (*refusal);
+      }
+    return from_value (range);
+  }
+
+  /**
+   * Validates a range directly. Refuses ticks outside the bounds of the
+   * tick parameter and a range where `end <= start`.
+   */
+  static std::expected<ContentTickRangeParam, Refusal>
+  from_value (ContentTickRange range)
+  {
+    if (
+      const auto refusal =
+        detail::refusal_of (detail::ClipTicks::from_value (range.start)))
+      {
+        return std::unexpected (
+          Refusal{
+            refusal->kind,
+            fmt::format ("the field 'start_ticks': {}", refusal->reason) });
+      }
+    if (
+      const auto refusal =
+        detail::refusal_of (detail::ClipTicks::from_value (range.end)))
+      {
+        return std::unexpected (
+          Refusal{
+            refusal->kind,
+            fmt::format ("the field 'end_ticks': {}", refusal->reason) });
+      }
+    if (range.end <= range.start)
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            "end_ticks must be greater than start_ticks" });
+      }
+    return ContentTickRangeParam{ range };
+  }
+
+  ContentTickRange value () const { return range_; }
+
+private:
+  explicit ContentTickRangeParam (ContentTickRange range) : range_ (range) { }
+  ContentTickRange range_;
 };
 
 /** The most chord objects one call takes. */

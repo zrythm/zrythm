@@ -299,6 +299,50 @@ interface ZrythmClipSetTimestretchModeArgs {
   mode: "Beats" | "Monophonic" | "Polyphonic" | "Repitch";
 }
 
+/** The arguments of `clip.add_audio_transform`. */
+interface ZrythmClipAddAudioTransformArgs {
+  /** UUID of the audio clip */
+  clip: string;
+  /** Audio transform to append, with its kind and options */
+  transform: { kind: "invert_polarity" } | { kind: "reverse" } | { kind: "normalize_peak" } | { kind: "normalize_rms" } | { curve_algorithm?: "Exponent" | "SuperEllipse" | "Vital" | "Pulse" | "Logarithmic"; curviness?: number; kind: "fade_in" } | { curve_algorithm?: "Exponent" | "SuperEllipse" | "Vital" | "Pulse" | "Logarithmic"; curviness?: number; kind: "fade_out" };
+  /** Affected range in ticks from the start of the clip; covers the clip's full audio source when absent */
+  range?: { end_ticks: number; start_ticks: number };
+}
+
+/** The arguments of `clip.move_audio_transform`. */
+interface ZrythmClipMoveAudioTransformArgs {
+  /** UUID of the audio clip */
+  clip: string;
+  /** Zero-based current index of the transform entry */
+  from_index: number;
+  /** Zero-based target index for the transform entry */
+  to_index: number;
+}
+
+/** The arguments of `clip.remove_audio_transform`. */
+interface ZrythmClipRemoveAudioTransformArgs {
+  /** UUID of the audio clip */
+  clip: string;
+  /** Zero-based index of the transform entry to remove */
+  index: number;
+}
+
+/** The arguments of `clip.set_audio_transform_enabled`. */
+interface ZrythmClipSetAudioTransformEnabledArgs {
+  /** UUID of the audio clip */
+  clip: string;
+  /** Zero-based index of the transform entry */
+  index: number;
+  /** Whether the transform entry is applied when the clip is rendered */
+  enabled: boolean;
+}
+
+/** The arguments of `clip.bake_audio`. */
+interface ZrythmClipBakeAudioArgs {
+  /** UUID of the audio clip */
+  clip: string;
+}
+
 /** The arguments of `clip.split_contents`. */
 interface ZrythmClipSplitContentsArgs {
   /** UUID of the MIDI clip or chord clip */
@@ -758,6 +802,16 @@ declare const zrythm: {
     clear_timebase (args: ZrythmClipClearTimebaseArgs, expectedRevision: number): ZrythmOperationReport;
     /** Set the timestretch mode of one or more audio clips. Kind: edit. */
     set_timestretch_mode (args: ZrythmClipSetTimestretchModeArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Append a non-destructive audio transform to an audio clip. Kind: edit. */
+    add_audio_transform (args: ZrythmClipAddAudioTransformArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Move an audio transform entry within an audio clip's transform stack. Kind: edit. */
+    move_audio_transform (args: ZrythmClipMoveAudioTransformArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Remove an audio transform entry from an audio clip. Kind: edit. */
+    remove_audio_transform (args: ZrythmClipRemoveAudioTransformArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Enable or bypass an audio transform entry on an audio clip. Kind: edit. */
+    set_audio_transform_enabled (args: ZrythmClipSetAudioTransformEnabledArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Bake an audio clip's transform stack into its audio source. Kind: edit. */
+    bake_audio (args: ZrythmClipBakeAudioArgs, expectedRevision: number): ZrythmOperationReport;
     /** Split every MIDI note or chord object inside a clip at a position. Kind: edit. */
     split_contents (args: ZrythmClipSplitContentsArgs, expectedRevision: number): ZrythmOperationReport;
     /** Paste arranger objects from the clipboard into a clip. Kind: edit. */

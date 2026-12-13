@@ -7,6 +7,7 @@
 #include <array>
 #include <concepts>
 #include <expected>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -32,6 +33,7 @@
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_factory.h"
 #include "structure/arrangement/arranger_object_owner.h"
+#include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/automation_function.h"
 #include "structure/arrangement/midi_function.h"
 #include "structure/scenes/clip_slot.h"
@@ -361,6 +363,59 @@ set_audio_clips_timestretch_mode (
   OperationContext                                    &ctx,
   std::span<structure::arrangement::AudioClip * const> clips,
   dsp::StretchOptions::Algorithm                       mode);
+
+/**
+ * Appends an audio transform entry to @p clip under the contract of
+ * clip_add_audio_transform_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+add_audio_transform (
+  OperationContext                           &ctx,
+  structure::arrangement::AudioClip          &clip,
+  structure::arrangement::AudioFunction::Kind transform,
+  std::optional<ContentTickRange>             range);
+
+/**
+ * Moves a transform entry on @p clip from @p from_index to @p to_index under
+ * the contract of clip_move_audio_transform_operation() and returns the
+ * report of the call.
+ */
+[[nodiscard]] OperationReport
+move_audio_transform (
+  OperationContext                  &ctx,
+  structure::arrangement::AudioClip &clip,
+  int                                from_index,
+  int                                to_index);
+
+/**
+ * Removes the transform entry at @p index from @p clip under the contract of
+ * clip_remove_audio_transform_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+remove_audio_transform (
+  OperationContext                  &ctx,
+  structure::arrangement::AudioClip &clip,
+  int                                index);
+
+/**
+ * Enables or bypasses the transform entry at @p index on @p clip under the
+ * contract of clip_set_audio_transform_enabled_operation() and returns the
+ * report of the call.
+ */
+[[nodiscard]] OperationReport
+set_audio_transform_enabled (
+  OperationContext                  &ctx,
+  structure::arrangement::AudioClip &clip,
+  int                                index,
+  bool                               enabled);
+
+/**
+ * Bakes the enabled transform entries of @p clip into a new audio source
+ * under the contract of clip_bake_audio_operation() and returns the report
+ * of the call.
+ */
+[[nodiscard]] OperationReport
+bake_audio_clip (OperationContext &ctx, structure::arrangement::AudioClip &clip);
 
 /**
  * Builds a clip of @p ClipT that starts at @p start and lasts @p
@@ -1285,6 +1340,176 @@ clip_set_timestretch_mode_operation ()
       EnumParam<dsp::StretchOptions::Algorithm> mode) -> OperationReport {
       return detail::set_audio_clips_timestretch_mode (
         ctx, clips.value (), mode.value ());
+    });
+  return operation;
+}
+
+/** Largest transform entry index accepted by audio transform operations. */
+inline constexpr int kMaxAudioTransformIndex =
+  (std::numeric_limits<int>::max) ();
+
+/**
+ * Appends a non-destructive audio transform to an audio clip. Edit; takes the
+ * clip, a transform object with a `kind` field naming the audio function and
+ * any function parameters, and an optional content tick `range`
+ * (`{ start_ticks, end_ticks }` with `end_ticks > start_ticks`). When `range`
+ * is absent, the transform covers the clip's full audio source
+ * (`[0, source_length_ticks)`), independently of the clip's bounds and loop
+ * points. Applies to audio clips on the timeline and in clip slots. One call
+ * is one undo step, "Apply <Function>". Returns `{ index, entry }` in result,
+ * with the appended entry's zero-based index and its resolved fields
+ * (including frozen `gain` for normalization). The report lists the clip as
+ * affected.
+ *
+ * Refuses the call, leaving the project unchanged, when the clip has no live
+ * owner or has no audio (InvalidState), or when the transform or range is
+ * invalid. Returns an error report if reading the clip's audio fails.
+ */
+inline const auto &
+clip_add_audio_transform_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "clip", "add_audio_transform"
+  },
+    "Append a non-destructive audio transform to an audio clip",
+    std::array<ParamSpec, 3>{
+      { { "clip", "UUID of the audio clip" },
+        { "transform", "Audio transform to append, with its kind and options" },
+        { "range",
+          "Affected range in ticks from the start of the clip; covers the "
+          "clip's full audio source when absent" } } },
+    [] (
+      OperationContext &ctx, AudioClipParam clip, AudioFunctionParam transform,
+      OptionalParam<ContentTickRangeParam> range) -> OperationReport {
+      return detail::add_audio_transform (
+        ctx, *clip.value (), transform.value (), range.value ());
+    });
+  return operation;
+}
+
+/**
+ * Moves an audio transform entry to another position in an audio clip's
+ * transform stack. Edit; takes the clip, `from_index` and `to_index` (both
+ * zero-based). Applies to audio clips on the timeline and in clip slots.
+ * One call is one undo step, "Reorder Transform Entries". When `from_index`
+ * equals `to_index` and is in range, returns applied without pushing a
+ * command. The report lists the clip as affected when the order changes.
+ *
+ * Refuses the call, leaving the project unchanged, when the clip has no live
+ * owner (InvalidState), or when either index is out of range (OutOfRange).
+ */
+inline const auto &
+clip_move_audio_transform_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "clip", "move_audio_transform"
+  },
+    "Move an audio transform entry within an audio clip's transform stack",
+    std::array<ParamSpec, 3>{
+      { { "clip", "UUID of the audio clip" },
+        { "from_index", "Zero-based current index of the transform entry" },
+        { "to_index", "Zero-based target index for the transform entry" } } },
+    [] (
+      OperationContext &ctx, AudioClipParam clip,
+      BoundedIntParam<0, kMaxAudioTransformIndex> from_index,
+      BoundedIntParam<0, kMaxAudioTransformIndex> to_index) -> OperationReport {
+      return detail::move_audio_transform (
+        ctx, *clip.value (), from_index.value (), to_index.value ());
+    });
+  return operation;
+}
+
+/**
+ * Removes an audio transform entry from an audio clip. Edit; takes the clip
+ * and the zero-based `index` of the entry. Applies to audio clips on the
+ * timeline and in clip slots. One call is one undo step, "Remove <Function>".
+ * The report lists the clip as affected.
+ *
+ * Refuses the call, leaving the project unchanged, when the clip has no live
+ * owner (InvalidState), or when `index` is out of range (OutOfRange).
+ */
+inline const auto &
+clip_remove_audio_transform_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "clip", "remove_audio_transform"
+  },
+    "Remove an audio transform entry from an audio clip",
+    std::array<ParamSpec, 2>{
+      { { "clip", "UUID of the audio clip" },
+        { "index", "Zero-based index of the transform entry to remove" } } },
+    [] (
+      OperationContext &ctx, AudioClipParam clip,
+      BoundedIntParam<0, kMaxAudioTransformIndex> index) -> OperationReport {
+      return detail::remove_audio_transform (
+        ctx, *clip.value (), index.value ());
+    });
+  return operation;
+}
+
+/**
+ * Enables or bypasses an audio transform entry on an audio clip. Edit; takes
+ * the clip, the zero-based `index` of the entry and `enabled`. Applies to
+ * audio clips on the timeline and in clip slots. One call is one undo step,
+ * "Enable <Function>" or "Bypass <Function>". When the entry already has that
+ * state, returns applied without pushing a command. The report lists the clip
+ * as affected when the state changes.
+ *
+ * Refuses the call, leaving the project unchanged, when the clip has no live
+ * owner (InvalidState), or when `index` is out of range (OutOfRange).
+ */
+inline const auto &
+clip_set_audio_transform_enabled_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "clip", "set_audio_transform_enabled"
+  },
+    "Enable or bypass an audio transform entry on an audio clip",
+    std::array<ParamSpec, 3>{
+      { { "clip", "UUID of the audio clip" },
+        { "index", "Zero-based index of the transform entry" },
+        { "enabled",
+          "Whether the transform entry is applied when the clip is "
+          "rendered" } } },
+    [] (
+      OperationContext &ctx, AudioClipParam clip,
+      BoundedIntParam<0, kMaxAudioTransformIndex> index,
+      BoolParam                                   enabled) -> OperationReport {
+      return detail::set_audio_transform_enabled (
+        ctx, *clip.value (), index.value (), enabled.value ());
+    });
+  return operation;
+}
+
+/**
+ * Bakes an audio clip's enabled transform entries into a new audio source and
+ * clears its transform stack. Edit; takes the audio clip. Applies to audio
+ * clips on the timeline and in clip slots. One call is one undo step, "Bake
+ * Transform Entries"; undo restores both the original source and the
+ * transform entries. The report lists the clip as affected.
+ *
+ * Refuses the call, leaving the project unchanged, when the clip has no live
+ * owner, has no audio, has no transform entries, or has no enabled transform
+ * entries (InvalidState). Returns an error report if rendering or storing the
+ * baked audio fails.
+ */
+inline const auto &
+clip_bake_audio_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, { "clip", "bake_audio" },
+    "Bake an audio clip's transform stack into its audio source",
+    std::array<ParamSpec, 1>{ { { "clip", "UUID of the audio clip" } } },
+    [] (OperationContext &ctx, AudioClipParam clip) -> OperationReport {
+      return detail::bake_audio_clip (ctx, *clip.value ());
     });
   return operation;
 }

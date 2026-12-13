@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <concepts>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <variant>
@@ -168,8 +169,7 @@ FadeIn::params ()
      { .kind = ParamSpec::Kind::Choice,
         .choices = enum_choices<dsp::CurveOptions::Algorithm> (
           CurveOptions_Algorithm_to_qml_list ()),
-        .default_value =
-          ENUM_VALUE_TO_INT (dsp::CurveOptions::Algorithm::SuperEllipse) },
+        .default_value = ENUM_VALUE_TO_INT (kDefaultCurveAlgorithm) },
      [] (FadeIn &f, ParamValue v) {
         f.curve.algo_ =
           static_cast<dsp::CurveOptions::Algorithm> (std::get<int> (v));
@@ -183,7 +183,7 @@ FadeIn::params ()
         .minimum = -1.0,
         .maximum = 1.0,
         .step = 0.01,
-        .default_value = 0.5 },
+        .default_value = kDefaultCurviness },
      [] (FadeIn &f, ParamValue v) { f.curve.curviness_ = std::get<double> (v); },
      [] (const FadeIn &f) { return ParamValue (f.curve.curviness_); } },
   };
@@ -212,8 +212,7 @@ FadeOut::params ()
      { .kind = ParamSpec::Kind::Choice,
         .choices = enum_choices<dsp::CurveOptions::Algorithm> (
           CurveOptions_Algorithm_to_qml_list ()),
-        .default_value =
-          ENUM_VALUE_TO_INT (dsp::CurveOptions::Algorithm::SuperEllipse) },
+        .default_value = ENUM_VALUE_TO_INT (kDefaultCurveAlgorithm) },
      [] (FadeOut &f, ParamValue v) {
         f.curve.algo_ =
           static_cast<dsp::CurveOptions::Algorithm> (std::get<int> (v));
@@ -227,7 +226,7 @@ FadeOut::params ()
         .minimum = -1.0,
         .maximum = 1.0,
         .step = 0.01,
-        .default_value = 0.5 },
+        .default_value = kDefaultCurviness },
      [] (FadeOut &f, ParamValue v) {
         f.curve.curviness_ = std::get<double> (v);
       }, [] (const FadeOut &f) { return ParamValue (f.curve.curviness_); } },
@@ -376,34 +375,30 @@ audio_clip_content_window (const AudioClip &clip)
 {
   z_return_val_if_fail (
     !clip.get_children_view ().empty (), utils::audio::AudioBuffer{});
-  auto       &fs = clip.get_children_view ().front ()->file_audio_source ();
-  const int   channels = fs.get_num_channels ();
-  const auto  clip_frames = fs.get_num_frames ();
-  const auto &mapping = native_mapping_for (clip, fs);
-  const auto  native_offset = [&mapping] (const dsp::Position * pos) {
-    return mapping.ticks_to_native (
-      dsp::ContentTick{ units::ticks (pos->ticks ()) });
+  auto      &fs = clip.get_children_view ().front ()->file_audio_source ();
+  const int  channels = fs.get_num_channels ();
+  const auto clip_frames = fs.get_num_frames ();
+  z_return_val_if_fail (
+    clip_frames <= units::samples ((std::numeric_limits<int32_t>::max) ()),
+    utils::audio::AudioBuffer{});
+  if (clip_frames <= units::samples (0))
+    return utils::audio::AudioBuffer{ channels, 0 };
+
+  utils::audio::AudioBuffer window{
+    channels, clip_frames.in<int> (units::samples)
   };
 
-  const auto clip_start_s = clamp (
-    native_offset (clip.clipStartPosition ()), units::samples (0), clip_frames);
-  const auto loop_end_s = clamp (
-    native_offset (clip.loopEndPosition ()), units::samples (0), clip_frames);
-  const auto length_s = max (units::samples (0), native_offset (clip.length ()));
-  const auto end = max (
-    clip_start_s, min (clip_frames, max (loop_end_s, clip_start_s + length_s)));
+  fs.read_span (units::samples (0), clip_frames, window);
 
-  utils::audio::AudioBuffer window{ channels, end.in<int> (units::samples) };
-  fs.read_span (units::samples (0), end, window);
-
+  const auto mapping = native_mapping_for (clip, fs);
   for (const auto &entry : clip.transform_entries ())
     {
       if (!entry.enabled)
         continue;
-      const auto start =
-        clamp (mapping.ticks_to_native (entry.start), units::samples (0), end);
-      const auto stop =
-        clamp (mapping.ticks_to_native (entry.end), units::samples (0), end);
+      const auto start = clamp (
+        mapping.ticks_to_native (entry.start), units::samples (0), clip_frames);
+      const auto stop = clamp (
+        mapping.ticks_to_native (entry.end), units::samples (0), clip_frames);
       if (stop <= start)
         continue;
       apply_kind_to_buffer (

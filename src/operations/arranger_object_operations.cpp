@@ -5,37 +5,50 @@
 #include <cassert>
 #include <cmath>
 #include <concepts>
+#include <cstddef>
 #include <exception>
+#include <expected>
 #include <filesystem>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "commands/add_arranger_object_command.h"
 #include "commands/arranger_object_owner_ref.h"
+#include "commands/bake_audio_clip_command.h"
 #include "commands/change_arranger_object_color_command.h"
 #include "commands/change_timebase_override_command.h"
 #include "commands/change_uuid_identifiable_object_property_command.h"
 #include "commands/move_arranger_objects_command.h"
 #include "commands/resize_arranger_objects_command.h"
+#include "commands/set_audio_clip_transforms_command.h"
 #include "commands/transform_arranger_objects_command.h"
 #include "dsp/content_time_warp.h"
+#include "dsp/file_audio_source.h"
 #include "dsp/midi_file.h"
 #include "dsp/timebase.h"
 #include "dsp/timestretch_engine.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_factory.h"
+#include "structure/arrangement/audio_function.h"
+#include "structure/arrangement/audio_source_object.h"
 #include "structure/arrangement/automation_function.h"
 #include "structure/arrangement/midi_function.h"
 #include "structure/scenes/scene.h"
 #include "undo/undo_stack.h"
 #include "utils/color.h"
+#include "utils/exceptions.h"
 #include "utils/logger.h"
+#include "utils/refusal.h"
 #include "utils/units.h"
 
 #include <QObject>
@@ -43,6 +56,7 @@
 #include <QVariant>
 
 #include "operations/arranger_object_operations.h"
+#include "operations/arranger_object_queries.h"
 #include "operations/arranger_operations.h"
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -922,6 +936,333 @@ set_audio_clips_timestretch_mode (
   return ctx.applied ();
 }
 
+namespace
+{
+
+std::optional<Refusal>
+audio_clip_owner_refusal (
+  OperationContext                        &ctx,
+  const structure::arrangement::AudioClip &clip)
+{
+  if (!has_project_owner (ctx, clip))
+    {
+      return Refusal{
+        .kind = utils::RefusalKind::InvalidState,
+        .reason = fmt::format ("the {} has no owner", name_of (clip)),
+      };
+    }
+  return std::nullopt;
+}
+
+bool
+audio_clip_has_audio (const structure::arrangement::AudioClip &clip)
+{
+  const auto sources = clip.structure::arrangement::ArrangerObjectOwner<
+    structure::arrangement::AudioSourceObject>::get_children_view ();
+  if (sources.empty ())
+    return false;
+  const auto * file_source =
+    sources.front ()->audio_source_ref ().get_object_as<dsp::FileAudioSource> ();
+  return file_source != nullptr
+         && file_source->get_num_frames () > units::samples (0);
+}
+
+std::optional<Refusal>
+audio_transform_index_refusal (
+  int              index,
+  std::size_t      count,
+  std::string_view label)
+{
+  if (index >= 0 && static_cast<std::size_t> (index) < count)
+    {
+      return std::nullopt;
+    }
+  return Refusal{
+    .kind = utils::RefusalKind::OutOfRange,
+    .reason = fmt::format (
+      "{} {} is out of range (clip has {} transform {})", label, index, count,
+      count == 1 ? "entry" : "entries"),
+  };
+}
+
+void
+push_audio_transform_entries (
+  OperationContext                                         &ctx,
+  structure::arrangement::AudioClip                        &clip,
+  std::vector<structure::arrangement::AudioFunction::Entry> entries,
+  const QString                                            &text)
+{
+  auto &registry = ctx.environment ().project_object_registry ();
+  if (
+    ctx.push_command (
+      std::make_unique<commands::SetAudioClipTransformsCommand> (
+        structure::arrangement::ArrangerObjectUuidReference (
+          clip.get_uuid (), registry),
+        std::move (entries), text)))
+    {
+      ctx.note_affected (uuid_to_string (clip), std::string (kinds::audio_clip));
+    }
+}
+
+} // namespace
+
+OperationReport
+add_audio_transform (
+  OperationContext                           &ctx,
+  structure::arrangement::AudioClip          &clip,
+  structure::arrangement::AudioFunction::Kind transform,
+  std::optional<ContentTickRange>             range)
+{
+  namespace AudioFunction = structure::arrangement::AudioFunction;
+
+  if (const auto refusal = audio_clip_owner_refusal (ctx, clip))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  if (!audio_clip_has_audio (clip))
+    {
+      return ctx.refused (
+        utils::RefusalKind::InvalidState, "the audio clip has no audio");
+    }
+
+  const auto source_length = clip.source_length_ticks ();
+  if (range.has_value () && range->start >= source_length)
+    {
+      return ctx.refused (
+        utils::RefusalKind::OutOfRange,
+        fmt::format (
+          "range start {} is at or past the audio source length {}",
+          range->start.asDouble (), source_length.asDouble ()));
+    }
+  const auto resolved_range =
+    range.has_value ()
+      ? *range
+      : ContentTickRange{
+          .start = dsp::ContentTick{ units::ticks (0.0) },
+          .end = source_length,
+        };
+  const auto range_start = resolved_range.start;
+  const auto range_end = resolved_range.end;
+
+  try
+    {
+      std::visit (
+        [&] (auto &kind) {
+          using K = std::decay_t<decltype (kind)>;
+          if constexpr (
+            std::same_as<K, AudioFunction::NormalizePeak>
+            || std::same_as<K, AudioFunction::NormalizeRms>)
+            {
+              kind.gain = AudioFunction::normalize_gain (
+                clip, range_start, range_end,
+                std::same_as<K, AudioFunction::NormalizeRms>);
+            }
+        },
+        transform);
+    }
+  catch (const std::exception &e)
+    {
+      const auto reason = utils::format_exception (e);
+      z_error ("Analyzing audio clip {} failed: {}", clip.get_uuid (), reason);
+      return ctx.error (
+        fmt::format ("failed to analyze clip audio: {}", reason));
+    }
+
+  AudioFunction::Entry entry{
+    .start = range_start,
+    .end = range_end,
+    .kind = std::move (transform),
+  };
+  auto after_entries =
+    clip.transform_entries () | std::ranges::to<std::vector> ();
+  const auto index = after_entries.size ();
+  after_entries.push_back (entry);
+
+  const QString text =
+    QObject::tr ("Apply %1")
+      .arg (AudioFunction::label (entry, true).to_qstring ());
+  push_audio_transform_entries (ctx, clip, std::move (after_entries), text);
+
+  return ctx.applied (
+    {
+      { "index", index                                  },
+      { "entry", describe_audio_transform_entry (entry) },
+  });
+}
+
+OperationReport
+move_audio_transform (
+  OperationContext                  &ctx,
+  structure::arrangement::AudioClip &clip,
+  int                                from_index,
+  int                                to_index)
+{
+  if (const auto refusal = audio_clip_owner_refusal (ctx, clip))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  const auto current = clip.transform_entries ();
+  if (
+    const auto refusal =
+      audio_transform_index_refusal (from_index, current.size (), "from_index"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  if (
+    const auto refusal =
+      audio_transform_index_refusal (to_index, current.size (), "to_index"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  if (from_index == to_index)
+    {
+      return ctx.applied ();
+    }
+
+  auto entries = current | std::ranges::to<std::vector> ();
+  auto entry = std::move (entries[static_cast<std::size_t> (from_index)]);
+  entries.erase (std::ranges::next (entries.begin (), from_index));
+  entries.insert (
+    std::ranges::next (entries.begin (), to_index), std::move (entry));
+
+  push_audio_transform_entries (
+    ctx, clip, std::move (entries), QObject::tr ("Reorder Transform Entries"));
+  return ctx.applied ();
+}
+
+OperationReport
+remove_audio_transform (
+  OperationContext                  &ctx,
+  structure::arrangement::AudioClip &clip,
+  int                                index)
+{
+  namespace AudioFunction = structure::arrangement::AudioFunction;
+
+  if (const auto refusal = audio_clip_owner_refusal (ctx, clip))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  const auto current = clip.transform_entries ();
+  if (
+    const auto refusal =
+      audio_transform_index_refusal (index, current.size (), "index"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+
+  const auto text =
+    QObject::tr ("Remove %1")
+      .arg (
+        AudioFunction::label (current[static_cast<std::size_t> (index)], true)
+          .to_qstring ());
+  auto entries = current | std::ranges::to<std::vector> ();
+  entries.erase (std::ranges::next (entries.begin (), index));
+
+  push_audio_transform_entries (ctx, clip, std::move (entries), text);
+  return ctx.applied ();
+}
+
+OperationReport
+set_audio_transform_enabled (
+  OperationContext                  &ctx,
+  structure::arrangement::AudioClip &clip,
+  int                                index,
+  bool                               enabled)
+{
+  namespace AudioFunction = structure::arrangement::AudioFunction;
+
+  if (const auto refusal = audio_clip_owner_refusal (ctx, clip))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  const auto current = clip.transform_entries ();
+  if (
+    const auto refusal =
+      audio_transform_index_refusal (index, current.size (), "index"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  const auto idx = static_cast<std::size_t> (index);
+  if (current[idx].enabled == enabled)
+    {
+      return ctx.applied ();
+    }
+
+  const auto text =
+    (enabled ? QObject::tr ("Enable %1") : QObject::tr ("Bypass %1"))
+      .arg (AudioFunction::label (current[idx], true).to_qstring ());
+  auto entries = current | std::ranges::to<std::vector> ();
+  entries[idx].enabled = enabled;
+
+  push_audio_transform_entries (ctx, clip, std::move (entries), text);
+  return ctx.applied ();
+}
+
+OperationReport
+bake_audio_clip (OperationContext &ctx, structure::arrangement::AudioClip &clip)
+{
+  namespace AudioFunction = structure::arrangement::AudioFunction;
+
+  if (const auto refusal = audio_clip_owner_refusal (ctx, clip))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  if (!audio_clip_has_audio (clip))
+    {
+      return ctx.refused (
+        utils::RefusalKind::InvalidState, "the audio clip has no audio");
+    }
+  const auto entries = clip.transform_entries ();
+  if (entries.empty ())
+    {
+      return ctx.refused (
+        utils::RefusalKind::InvalidState,
+        "the audio clip has no transform entries");
+    }
+  const bool has_enabled = std::ranges::any_of (
+    entries, [] (const AudioFunction::Entry &entry) { return entry.enabled; });
+  if (!has_enabled)
+    {
+      return ctx.refused (
+        utils::RefusalKind::InvalidState,
+        "the audio clip has no enabled transform entries");
+    }
+
+  auto &registry = ctx.environment ().project_object_registry ();
+  auto  baked =
+    [&] -> std::expected<dsp::FileAudioSourceUuidReference, std::string> {
+    try
+      {
+        return AudioFunction::bake_audio_clip (clip, registry);
+      }
+    catch (const std::exception &e)
+      {
+        return std::unexpected (utils::format_exception (e));
+      }
+  }();
+  if (!baked.has_value ())
+    {
+      z_error (
+        "Baking audio clip {} failed: {}", clip.get_uuid (), baked.error ());
+      return ctx.error (fmt::format ("baking audio failed: {}", baked.error ()));
+    }
+  if (!baked->has_value ())
+    {
+      return ctx.error ("baking audio failed");
+    }
+
+  if (
+    ctx.push_command (
+      std::make_unique<commands::BakeAudioClipCommand> (
+        structure::arrangement::ArrangerObjectUuidReference (
+          clip.get_uuid (), registry),
+        std::move (*baked), QObject::tr ("Bake Transform Entries"))))
+    {
+      ctx.note_affected (uuid_to_string (clip), std::string (kinds::audio_clip));
+    }
+  return ctx.applied ();
+}
+
 } // namespace zrythm::operations::detail
 
 namespace zrythm::operations
@@ -945,6 +1286,11 @@ make_arranger_object_operations ()
     Operation{ clip_set_timebase_operation () },
     Operation{ clip_clear_timebase_operation () },
     Operation{ clip_set_timestretch_mode_operation () },
+    Operation{ clip_add_audio_transform_operation () },
+    Operation{ clip_move_audio_transform_operation () },
+    Operation{ clip_remove_audio_transform_operation () },
+    Operation{ clip_set_audio_transform_enabled_operation () },
+    Operation{ clip_bake_audio_operation () },
     Operation{ clip_split_contents_operation () },
     Operation{ clip_paste_contents_operation () },
     Operation{ scale_add_operation () },

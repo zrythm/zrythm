@@ -16,6 +16,7 @@
 #include "dsp/tempo_map_qml_adapter.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_owner.h"
+#include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/clip.h"
 #include "structure/arrangement/tempo_object_manager.h"
 #include "structure/tracks/chord_track.h"
@@ -54,10 +55,19 @@ describe_clip (const structure::arrangement::Clip &clip);
  * Describes @p clip in full: all fields of describe_clip() plus its
  * muted state, custom color (hex string or null), timebase override
  * (or null), effective timebase, and for an audio clip its timestretch
- * mode.
+ * mode and ordered transform entries.
  */
 [[nodiscard]] nlohmann::json
 describe_clip_details (const structure::arrangement::Clip &clip);
+
+/**
+ * Describes one non-destructive audio transform entry: its wire kind name,
+ * content tick range (start_ticks and end_ticks), enabled state, declared
+ * parameters, and frozen gain for normalization transforms.
+ */
+[[nodiscard]] nlohmann::json
+describe_audio_transform_entry (
+  const structure::arrangement::AudioFunction::Entry &entry);
 
 /**
  * The clips of @p owner, each described by describe_clip(), ordered
@@ -255,8 +265,9 @@ namespace zrythm::operations
  * response's next_cursor. The result holds the clip under `clip` (its
  * UUID, kind, name, start and length in ticks on the timeline, muted
  * state, custom color or null, timebase override or null, effective
- * timebase, and for an audio clip its timestretch mode) and one page
- * of the objects of the clip under `items`, with the envelope of a
+ * timebase, and for an audio clip its timestretch mode and ordered
+ * `transform_entries` list) and one page of the objects of the clip
+ * under `items`, with the envelope of a
  * list query. The objects are in list order: by position, then by
  * UUID. Each holds its UUID, its kind and its start in ticks from the
  * start of the clip. A note also holds its length in ticks, its pitch,

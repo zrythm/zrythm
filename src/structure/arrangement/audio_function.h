@@ -119,7 +119,9 @@ namespace AudioFunction
 struct Invert
 {
   static constexpr std::string_view kId = "invert-polarity";
-  static constexpr int              kMinimumSelectionCount = 0;
+  static constexpr std::string_view kDescription =
+    "Invert the polarity of the audio";
+  static constexpr int kMinimumSelectionCount = 0;
 
   static utils::Utf8String label (bool translate = false);
   static std::vector<EditorFunctionParam<Invert>> params ();
@@ -133,6 +135,7 @@ struct Invert
 struct Reverse
 {
   static constexpr std::string_view kId = "reverse";
+  static constexpr std::string_view kDescription = "Reverse the audio";
   static constexpr int              kMinimumSelectionCount = 0;
 
   static utils::Utf8String label (bool translate = false);
@@ -148,7 +151,9 @@ struct Reverse
 struct NormalizePeak
 {
   static constexpr std::string_view kId = "normalize-peak";
-  static constexpr int              kMinimumSelectionCount = 0;
+  static constexpr std::string_view kDescription =
+    "Scale the audio so its peak reaches unity";
+  static constexpr int kMinimumSelectionCount = 0;
 
   /// Sample multiplier applied by the entry.
   double gain = 1.0;
@@ -166,7 +171,9 @@ struct NormalizePeak
 struct NormalizeRms
 {
   static constexpr std::string_view kId = "normalize-rms";
-  static constexpr int              kMinimumSelectionCount = 0;
+  static constexpr std::string_view kDescription =
+    "Scale the audio so its RMS reaches unity";
+  static constexpr int kMinimumSelectionCount = 0;
 
   /// Sample multiplier applied by the entry.
   double gain = 1.0;
@@ -182,11 +189,17 @@ struct NormalizeRms
 /// Fades the audio in from silence, following a curve.
 struct FadeIn
 {
+  static constexpr dsp::CurveOptions::Algorithm kDefaultCurveAlgorithm =
+    dsp::CurveOptions::Algorithm::SuperEllipse;
+  static constexpr double kDefaultCurviness = 0.5;
+
   static constexpr std::string_view kId = "fade-in";
-  static constexpr int              kMinimumSelectionCount = 0;
+  static constexpr std::string_view kDescription =
+    "Fade the audio in from silence along a curve";
+  static constexpr int kMinimumSelectionCount = 0;
 
   /// Curve shape of the ramp.
-  dsp::CurveOptions curve{};
+  dsp::CurveOptions curve{ kDefaultCurviness, kDefaultCurveAlgorithm };
 
   static utils::Utf8String label (bool translate = false);
   static std::vector<EditorFunctionParam<FadeIn>> params ();
@@ -199,11 +212,17 @@ struct FadeIn
 /// Fades the audio out to silence, following a curve.
 struct FadeOut
 {
+  static constexpr dsp::CurveOptions::Algorithm kDefaultCurveAlgorithm =
+    dsp::CurveOptions::Algorithm::SuperEllipse;
+  static constexpr double kDefaultCurviness = 0.5;
+
   static constexpr std::string_view kId = "fade-out";
-  static constexpr int              kMinimumSelectionCount = 0;
+  static constexpr std::string_view kDescription =
+    "Fade the audio out to silence along a curve";
+  static constexpr int kMinimumSelectionCount = 0;
 
   /// Curve shape of the ramp.
-  dsp::CurveOptions curve{};
+  dsp::CurveOptions curve{ kDefaultCurviness, kDefaultCurveAlgorithm };
 
   static utils::Utf8String label (bool translate = false);
   static std::vector<EditorFunctionParam<FadeOut>> params ();
@@ -267,12 +286,14 @@ public:
 /**
  * @brief The contract every audio function kind fulfills.
  *
- * A kind declares its identity, dialog parameters, its in-place effect
- * on one channel's sample range, and a short summary of its parameters.
+ * A kind declares its identity, a short description, its parameters, its
+ * in-place effect on one channel's sample range, and a short summary of its
+ * parameters.
  */
 template <typename KindT>
 concept AudioFunctionKind = requires (std::span<float> range, const KindT &kind) {
   { KindT::kId } -> std::convertible_to<std::string_view>;
+  { KindT::kDescription } -> std::convertible_to<std::string_view>;
   { KindT::kMinimumSelectionCount } -> std::convertible_to<int>;
   { KindT::label (false) } -> std::same_as<utils::Utf8String>;
   { KindT::params () };
@@ -302,12 +323,13 @@ void
 entry_from_json (const nlohmann::json &j, Entry &entry);
 
 /**
- * @brief Returns the clip's un-looped content window with each enabled
- * transform entry applied.
+ * @brief Returns the clip's audio source with each enabled transform entry
+ * applied.
  *
- * The window starts at source frame 0 and ends at the clip's audible end,
- * in source sample space. A content tick maps to the same source frame
- * the clip's own loop positions map to.
+ * The buffer covers the full source length `[0, num_frames)` in source
+ * sample space, independently of the clip's bounds and loop points. A
+ * content tick maps to the same source frame the clip's own loop positions
+ * map to.
  */
 utils::audio::AudioBuffer
 audio_clip_content_window (const AudioClip &clip);
@@ -315,11 +337,10 @@ audio_clip_content_window (const AudioClip &clip);
 /**
  * @brief Materializes the clip's transform entries into a new source.
  *
- * The clip's source is flushed, its content window is rendered with
- * each enabled entry applied, and a new source is created in @p registry
- * sharing every block outside the union of the enabled entry ranges;
- * that range is replaced with the rendered audio. The clip itself is
- * not modified.
+ * The clip's source is flushed, its full audio source is rendered with each
+ * enabled entry applied, and a new source is created in @p registry sharing
+ * every block outside the union of the enabled entry ranges; that range is
+ * replaced with the rendered audio. The clip itself is not modified.
  *
  * @return Reference to the new source, registered in @p registry.
  */
@@ -330,8 +351,8 @@ bake_audio_clip (const AudioClip &clip, utils::IObjectRegistry &registry);
  * @brief The sample multiplier that brings the clip's audio over
  * [start, end) to unity peak (rms = false) or unity RMS (rms = true).
  *
- * Computed over the clip's current content window, so entries already on
- * the clip are included.
+ * Computed over the clip's rendered source audio, so entries already on the
+ * clip are included.
  */
 double
 normalize_gain (

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <ranges>
 
 #include "frontends/gui/qquick/audio_clip_waveform_canvas_item.h"
@@ -29,7 +30,7 @@ compute_frame_mapping (
   for (const auto px : std::views::iota (0, canvas_width + 1))
     {
       const double fraction =
-        static_cast<double> (static_cast<double> (px) + reference_x) / eff_width;
+        (static_cast<double> (px) + reference_x) / eff_width;
       frames[static_cast<size_t> (px)] = content_fraction_to_frame (fraction);
     }
   return frames;
@@ -66,6 +67,36 @@ compute_timeline_frame_mapping (
         clip_start_tick.asDouble () + fraction * timeline_tick_duration) };
       const auto abs_sample = tempo_map.tick_to_samples_rounded (tick);
       return (abs_sample - clip_start_sample).in (units::samples);
+    });
+}
+
+std::vector<int64_t>
+compute_source_frame_mapping (
+  int                         canvas_width,
+  double                      reference_width,
+  double                      reference_x,
+  const dsp::ContentTimeWarp &warp,
+  dsp::ContentTick            source_content_ticks,
+  dsp::TimelineTick           source_timeline_ticks,
+  int64_t                     total_frames)
+{
+  if (canvas_width <= 0)
+    return {};
+  if (
+    source_content_ticks <= dsp::ContentTick{}
+    || source_timeline_ticks <= dsp::TimelineTick{} || total_frames <= 0)
+    return std::vector<int64_t> (static_cast<size_t> (canvas_width) + 1, 0);
+
+  const double total_frames_d = static_cast<double> (total_frames);
+
+  return compute_frame_mapping (
+    canvas_width, reference_width, reference_x, [&] (double fraction) {
+      if (fraction < 0.0)
+        return int64_t{ -1 };
+      const auto   rel_tl = fraction * source_timeline_ticks;
+      const auto   ct = warp.timelineTicksRelativeToContent (rel_tl);
+      const double frame = (ct / source_content_ticks) * total_frames_d;
+      return static_cast<int64_t> (std::llround (frame));
     });
 }
 
@@ -162,7 +193,9 @@ compute_waveform_peaks (
 void
 WaveformCanvasRenderer::synchronizeData (QCanvasPainterItem * item)
 {
-  auto * waveform_item = static_cast<WaveformCanvasItem *> (item);
+  auto * waveform_item = qobject_cast<WaveformCanvasItem *> (item);
+  if (waveform_item == nullptr)
+    return;
 
   const float new_width = static_cast<float> (waveform_item->width ());
   const float new_height = static_cast<float> (waveform_item->height ());
@@ -186,7 +219,10 @@ WaveformCanvasRenderer::synchronizeData (QCanvasPainterItem * item)
   // directly to loop_start_samples.
   const bool want_loop_wrap = waveform_item->loopPreview ();
   auto * audio_clip_item = qobject_cast<AudioClipWaveformCanvasItem *> (item);
-  if (audio_clip_item != nullptr)
+  if (
+    audio_clip_item != nullptr
+    && audio_clip_item->displayMode ()
+         == AudioClipWaveformCanvasItem::DisplayMode::RenderedClip)
     {
       const bool valid_loop =
         audio_clip_item->loopEndFrame () > audio_clip_item->loopStartFrame ();
@@ -222,23 +258,6 @@ WaveformCanvasRenderer::synchronizeData (QCanvasPainterItem * item)
   outline_color_ = waveform_item->outlineColor ();
   audio_buffer_ = waveform_item->audioBuffer ();
 
-  // Compute per-pixel frame mapping. For audio clips, use non-linear mapping
-  // that follows the tempo map's tick-to-sample conversion so the waveform
-  // visually aligns with what plays at each timeline position. For other
-  // waveform items (e.g. live viewer), use simple linear mapping.
-  const int canvas_width_int = static_cast<int> (new_width);
-  if (audio_clip_item != nullptr)
-    {
-      pixel_frames_ = audio_clip_item->computeTimelineFrameMapping (
-        canvas_width_int, reference_width_, reference_x_);
-    }
-  else
-    {
-      pixel_frames_ = compute_linear_frame_mapping (
-        canvas_width_int, reference_width_, reference_x_,
-        audio_buffer_ ? audio_buffer_->getNumSamples () : 0);
-    }
-
   prev_generation_ = new_generation;
   prev_width_ = new_width;
   prev_height_ = new_height;
@@ -249,6 +268,22 @@ WaveformCanvasRenderer::synchronizeData (QCanvasPainterItem * item)
 
   if (buffer_changed || size_changed || source_changed)
     {
+      // Compute per-pixel frame mapping only when peaks need recomputation.
+      // Audio clips dispatch between RenderedClip timeline mapping and
+      // UnwoundContent source-warp mapping; other waveform items use linear
+      // mapping.
+      const int canvas_width_int = static_cast<int> (new_width);
+      if (audio_clip_item != nullptr)
+        {
+          pixel_frames_ = audio_clip_item->computeFrameMapping (
+            canvas_width_int, reference_width_, reference_x_);
+        }
+      else
+        {
+          pixel_frames_ = compute_linear_frame_mapping (
+            canvas_width_int, reference_width_, reference_x_,
+            audio_buffer_ != nullptr ? audio_buffer_->getNumSamples () : 0);
+        }
       compute_peaks ();
     }
 }

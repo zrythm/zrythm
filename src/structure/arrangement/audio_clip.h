@@ -5,12 +5,15 @@
 
 #include <span>
 
+#include "dsp/tick_types.h"
 #include "dsp/timestretch_engine.h"
 #include "structure/arrangement/arranger_object_owner.h"
 #include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/audio_source_object.h"
 #include "structure/arrangement/clip.h"
 #include "structure/arrangement/fadeable_object.h"
+
+#include <QMetaObject>
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -27,6 +30,12 @@ class AudioClip final : public Clip, public ArrangerObjectOwner<AudioSourceObjec
 {
   Q_OBJECT
   Q_PROPERTY (double sourceBpm READ sourceBpm CONSTANT)
+  Q_PROPERTY (
+    double sourceLengthTicks READ sourceLengthTicks NOTIFY
+      sourceLengthTicksChanged)
+  Q_PROPERTY (
+    double sourceTimelineLengthTicks READ sourceTimelineLengthTicks NOTIFY
+      sourceTimelineLengthTicksChanged)
   Q_PROPERTY (
     zrythm::dsp::StretchOptions::Algorithm stretchAlgorithm READ
       stretchAlgorithm WRITE setStretchAlgorithm NOTIFY stretchAlgorithmChanged)
@@ -69,6 +78,34 @@ public:
   }
 
   double sourceBpm () const;
+
+  /**
+   * @brief Length of the underlying audio source in content ticks.
+   *
+   * Derived from the source frame count, sample rate, and source BPM
+   * (falling back to the project tempo at the clip's position when the
+   * source has no BPM). Returns 0 when the clip has no audio source or
+   * zero frames.
+   */
+  [[nodiscard]] dsp::ContentTick source_length_ticks () const;
+
+  [[nodiscard]] double sourceLengthTicks () const
+  {
+    return source_length_ticks ().asDouble ();
+  }
+  Q_SIGNAL void sourceLengthTicksChanged ();
+
+  /**
+   * @brief Timeline span of the full underlying audio source in ticks, mapped
+   * through @ref contentWarp().
+   */
+  [[nodiscard]] dsp::TimelineTick source_timeline_length_ticks () const;
+
+  [[nodiscard]] double sourceTimelineLengthTicks () const
+  {
+    return source_timeline_length_ticks ().asDouble ();
+  }
+  Q_SIGNAL void sourceTimelineLengthTicksChanged ();
 
   float gain () const { return gain_.load (); }
   void  setGain (float gain)
@@ -129,6 +166,8 @@ private:
     const AudioClip       &other,
     utils::ObjectCloneType clone_type);
 
+  void connect_source_signals ();
+  void emit_source_length_ticks_if_changed ();
   void init_length_from_clip ();
   void update_warp_configuration ();
 
@@ -146,6 +185,8 @@ private:
   };
   utils::QObjectUniquePtr<ArrangerObjectFadeRange> fade_range_;
   std::vector<AudioFunction::Entry>                transform_entries_;
+  QMetaObject::Connection                          source_samples_connection_;
+  double                                           last_source_length_ticks_{};
 
   BOOST_DESCRIBE_CLASS (AudioClip, (Clip), (), (), (gain_, algorithm_))
 };

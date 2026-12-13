@@ -2,15 +2,20 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <array>
+#include <ranges>
 
 #include "dsp/curve.h"
+#include "dsp/file_audio_source.h"
 #include "dsp/timebase.h"
+#include "structure/arrangement/audio_clip.h"
 #include "structure/arrangement/audio_function.h"
+#include "structure/arrangement/audio_source_object.h"
 #include "utils/audio.h"
 #include "utils/enum_utils.h"
 #include "utils/exceptions.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
+#include "utils/units.h"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -362,6 +367,57 @@ TEST_F (AudioFunctionClipTest, TransformEntriesPropertyExposesEntries)
   EXPECT_TRUE (entries.front ().is_enabled ());
   EXPECT_FALSE (entries.back ().is_enabled ());
   EXPECT_EQ (entries.back ().label (), QStringLiteral ("Invert Polarity"));
+}
+
+TEST_F (
+  AudioFunctionClipTest,
+  ContentWindowAndNormalizeCoverFullSourceBeyondLoopAndBounds)
+{
+  constexpr int             kFrames = 2000;
+  utils::audio::AudioBuffer ramp (2, kFrames);
+  for (const auto ch : std::views::iota (0, 2))
+    {
+      for (const auto i : std::views::iota (0, kFrames))
+        ramp.setSample (ch, i, static_cast<float> (i));
+    }
+  auto source_ref = utils::create_object<dsp::FileAudioSource> (
+    registry, ramp, utils::audio::BitDepth::BIT_DEPTH_32,
+    units::sample_rate (44100), units::bpm (120.0), u8"FullSource");
+  auto source_obj_ref = utils::create_object<AudioSourceObject> (
+    registry, *tempo_map_wrapper, registry, source_ref);
+  clip->set_source (source_obj_ref);
+
+  // Shorten both the clip length and the loop end well before the source end.
+  clip->setTrackBounds (false);
+  clip->length ()->setTicks (
+    tempo_map->samples_to_tick (units::samples (500)).asDouble ());
+  clip->loopEndPosition ()->setTicks (
+    tempo_map->samples_to_tick (units::samples (750)).asDouble ());
+
+  const auto tail_start = dsp::ContentTick{
+    tempo_map->samples_to_tick (units::samples (1000)).asQuantity ()
+  };
+  const auto tail_end = dsp::ContentTick{
+    tempo_map->samples_to_tick (units::samples (1500)).asQuantity ()
+  };
+
+  // Normalization over a range past length and loopEnd analyzes the source.
+  const auto gain =
+    AudioFunction::normalize_gain (*clip, tail_start, tail_end, false);
+  EXPECT_NEAR (gain, 1.0 / 1499.0, 1e-6);
+
+  // Transforms in the tail apply to the full source window.
+  clip->set_transform_entries (
+    {
+      AudioFunction::Entry{
+                           .start = tail_start, .end = tail_end, .kind = AudioFunction::Invert{} }
+  });
+  const auto window = AudioFunction::audio_clip_content_window (*clip);
+  ASSERT_EQ (window.getNumSamples (), kFrames);
+  EXPECT_FLOAT_EQ (window.getSample (0, 999), 999.f);
+  EXPECT_FLOAT_EQ (window.getSample (0, 1000), -1000.f);
+  EXPECT_FLOAT_EQ (window.getSample (0, 1499), -1499.f);
+  EXPECT_FLOAT_EQ (window.getSample (0, 1500), 1500.f);
 }
 
 } // namespace zrythm::structure::arrangement

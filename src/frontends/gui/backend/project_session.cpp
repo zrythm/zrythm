@@ -90,7 +90,6 @@ ProjectSession::ProjectSession (
           [this] (structure::arrangement::ArrangerObject * obj) {
             return project ()->tracklist ()->getTrackForTimelineObject (obj);
           },
-          project ()->projectRegistry (),
           clipboard_,
           this)),
       track_creator_ (

@@ -14,10 +14,8 @@
 #include "services/clipboard.h"
 #include "structure/arrangement/arranger_object.h"
 #include "structure/arrangement/audio_clip.h"
-#include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/clip.h"
 #include "structure/arrangement/midi_clip.h"
-#include "structure/project/project_registry.h"
 #include "structure/tracks/track.h"
 #include "undo/undo_stack.h"
 
@@ -65,12 +63,11 @@ public:
    * callbacks capture (in the application, the owning session).
    */
   explicit ArrangerObjectSelectionOperator (
-    undo::UndoStack                     &undoStack,
-    operations::OperationDispatcher     &operation_dispatcher,
-    TrackForObjectProvider               trackForObjectProvider,
-    structure::project::ProjectRegistry &projectRegistry,
-    services::Clipboard                 &clipboard,
-    QObject *                            parent = nullptr);
+    undo::UndoStack                 &undoStack,
+    operations::OperationDispatcher &operation_dispatcher,
+    TrackForObjectProvider           trackForObjectProvider,
+    services::Clipboard             &clipboard,
+    QObject *                        parent = nullptr);
 
 Q_SIGNALS:
   /**
@@ -203,24 +200,25 @@ public:
 
   /**
    * @brief Applies a transformative function to @p clip's audio by
-   * appending a transform entry to the clip, in a single undo step.
+   * appending a transform entry through clip.add_audio_transform.
    *
    * @p selection_start_tick and @p selection_end_tick give the edited range
-   * in clip content ticks; pass a negative start tick to apply the function
-   * to the clip's audible span. Fade functions require a selected range.
+   * in clip content ticks. Passing a negative start tick or an empty or
+   * reversed range (`selection_end_tick <= selection_start_tick`) applies
+   * the function to the clip's full audio source.
    *
    * @param clip The audio clip being edited.
    * @param selection_start_tick First content tick of the edited range, or a
-   * negative value for the clip's audible span.
+   * negative value for the clip's full audio source.
    * @param selection_end_tick Last content tick of the edited range
    * (exclusive).
    * @param function_id The id of the structure::arrangement::AudioFunction
    * kind to apply.
    * @param options Function options by key ("curve_algorithm",
    * "curviness" for the fades).
-   * @return false if the clip is not an audio clip, has no audio, @p
-   * function_id is not a known function, a fade is requested without a
-   * selected range, or an option is invalid.
+   * @return false if @p clip is not an audio clip, @p function_id is not a
+   * known function, @p options holds an invalid value, or the delegated
+   * operation refuses or fails.
    */
   Q_INVOKABLE bool applyAudioFunction (
     structure::arrangement::Clip * clip,
@@ -230,13 +228,14 @@ public:
     const QVariantMap             &options);
 
   /**
-   * @brief Moves a transform entry within an audio clip's entry list.
+   * @brief Moves a transform entry within an audio clip's entry list
+   * through clip.move_audio_transform.
    *
    * @param clip The audio clip being edited.
    * @param from_index Current index of the entry.
    * @param to_index Index the entry is moved to.
-   * @return false if @p clip is not an audio clip or an index is out of
-   * range.
+   * @return false if @p clip is not an audio clip or the delegated
+   * operation refuses or fails.
    */
   Q_INVOKABLE bool moveAudioTransformEntry (
     structure::arrangement::Clip * clip,
@@ -244,25 +243,27 @@ public:
     int                            to_index);
 
   /**
-   * @brief Removes a transform entry from an audio clip.
+   * @brief Removes a transform entry from an audio clip through
+   * clip.remove_audio_transform.
    *
    * @param clip The audio clip being edited.
    * @param index Index of the entry.
-   * @return false if @p clip is not an audio clip or @p index is out of
-   * range.
+   * @return false if @p clip is not an audio clip or the delegated
+   * operation refuses or fails.
    */
   Q_INVOKABLE bool
   removeAudioTransformEntry (structure::arrangement::Clip * clip, int index);
 
   /**
-   * @brief Enables or disables a transform entry.
+   * @brief Enables or disables a transform entry through
+   * clip.set_audio_transform_enabled.
    *
    * @param clip The audio clip being edited.
    * @param index Index of the entry.
    * @param enabled Whether the entry is applied when the clip is
    * rendered.
-   * @return false if @p clip is not an audio clip or @p index is out of
-   * range.
+   * @return false if @p clip is not an audio clip or the delegated
+   * operation refuses or fails.
    */
   Q_INVOKABLE bool setAudioTransformEntryEnabled (
     structure::arrangement::Clip * clip,
@@ -271,14 +272,14 @@ public:
 
   /**
    * @brief Materializes an audio clip's transform entries into its
-   * audio, in a single undo step.
+   * audio through clip.bake_audio.
    *
    * The clip's entries are replaced with the baked audio; undo restores
    * both the entry list and the clip's original audio.
    *
    * @param clip The audio clip being edited.
-   * @return false if @p clip is not an audio clip, has no audio, has no
-   * entries, or the bake fails.
+   * @return false if @p clip is not an audio clip or the delegated
+   * operation refuses or fails.
    */
   Q_INVOKABLE bool bakeAudioClip (structure::arrangement::Clip * clip);
 
@@ -521,20 +522,11 @@ private:
   void refuse_operation (const QString &reason);
 
   /**
-   * @brief Returns @p clip as an audio clip, or refuses the operation
-   * and returns null when the clip is of another type.
+   * @brief Returns @p clip as an audio clip, or refuses the operation and
+   * returns null when @p clip is null or of another type.
    */
-  structure::arrangement::AudioClip *
-  audio_clip_for_transform_entries (structure::arrangement::Clip * clip);
-
-  /**
-   * @brief Pushes a command replacing the clip's transform entries with
-   * @p entries.
-   */
-  void push_transform_entries (
-    structure::arrangement::AudioClip                        &audio_clip,
-    std::vector<structure::arrangement::AudioFunction::Entry> entries,
-    const QString                                            &text);
+  [[nodiscard]] structure::arrangement::AudioClip *
+  require_audio_clip (structure::arrangement::Clip * clip);
 
   /**
    * @brief Filters @p objects down to the copyable ones, logging a warning
@@ -553,11 +545,10 @@ private:
   handle_paste_report (const operations::OperationReport &report);
 
 private:
-  undo::UndoStack                     &undo_stack_;
-  operations::OperationDispatcher     &operation_dispatcher_;
-  TrackForObjectProvider               track_for_object_provider_;
-  structure::project::ProjectRegistry &project_registry_;
-  services::Clipboard                 &clipboard_;
+  undo::UndoStack                 &undo_stack_;
+  operations::OperationDispatcher &operation_dispatcher_;
+  TrackForObjectProvider           track_for_object_provider_;
+  services::Clipboard             &clipboard_;
 
   /**
    * Whether operationRefused() was emitted for a refusal of

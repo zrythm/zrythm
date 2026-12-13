@@ -15,6 +15,7 @@
 #include "dsp/cv_port.h"
 #include "dsp/midi_port.h"
 #include "dsp/tick_types.h"
+#include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/automation_function.h"
 #include "structure/arrangement/midi_function.h"
 #include "structure/project/port_connections_manager.h"
@@ -1189,6 +1190,274 @@ TEST_F (ParamTypesTest, AutomationFunctionParamParsesAndValidatesEveryKind)
 
   EXPECT_TRUE (
     AutomationFunctionParam::from_value (AutomationFunction::Flatten{})
+      .has_value ());
+}
+
+TEST_F (ParamTypesTest, AudioFunctionParamParsesAndValidatesEveryKind)
+{
+  namespace AudioFunction = structure::arrangement::AudioFunction;
+
+  const auto  schema = AudioFunctionParam::describe ();
+  const auto &branches = schema.at ("anyOf");
+  ASSERT_EQ (branches.size (), 6u);
+  for (const auto &branch : branches)
+    {
+      EXPECT_EQ (branch.at ("type"), "object");
+      EXPECT_EQ (branch.at ("additionalProperties"), false);
+      const auto &properties = branch.at ("properties");
+      ASSERT_TRUE (properties.contains ("kind"));
+      EXPECT_FALSE (properties.contains ("start_ticks"));
+      EXPECT_FALSE (properties.contains ("end_ticks"));
+      EXPECT_EQ (branch.at ("required"), nlohmann::json::array ({ "kind" }));
+      const auto kind_name =
+        properties.at ("kind").at ("enum").at (0).get<std::string> ();
+      if (kind_name == "fade_in" || kind_name == "fade_out")
+        {
+          EXPECT_TRUE (properties.contains ("curve_algorithm"));
+          EXPECT_TRUE (properties.contains ("curviness"));
+        }
+      else
+        {
+          EXPECT_EQ (properties.size (), 1u);
+        }
+    }
+
+  for (
+    const auto name :
+    { "invert_polarity", "reverse", "normalize_peak", "normalize_rms" })
+    {
+      const auto parsed = AudioFunctionParam::parse (
+        nlohmann::json{
+          { "kind", name }
+      },
+        environment_);
+      ASSERT_TRUE (parsed.has_value ()) << name;
+    }
+  EXPECT_TRUE (
+    std::holds_alternative<AudioFunction::Invert> (
+      AudioFunctionParam::parse (
+        nlohmann::json{
+          { "kind", "invert_polarity" }
+  },
+        environment_)
+        ->value ()));
+  EXPECT_TRUE (
+    std::holds_alternative<AudioFunction::Reverse> (
+      AudioFunctionParam::parse (
+        nlohmann::json{
+          { "kind", "reverse" }
+  },
+        environment_)
+        ->value ()));
+  EXPECT_TRUE (
+    std::holds_alternative<AudioFunction::NormalizePeak> (
+      AudioFunctionParam::parse (
+        nlohmann::json{
+          { "kind", "normalize_peak" }
+  },
+        environment_)
+        ->value ()));
+  EXPECT_TRUE (
+    std::holds_alternative<AudioFunction::NormalizeRms> (
+      AudioFunctionParam::parse (
+        nlohmann::json{
+          { "kind", "normalize_rms" }
+  },
+        environment_)
+        ->value ()));
+
+  // Fade kinds parse with defaults and explicit curve options.
+  const auto default_fade = AudioFunctionParam::parse (
+    nlohmann::json{
+      { "kind", "fade_in" },
+  },
+    environment_);
+  ASSERT_TRUE (default_fade.has_value ()) << default_fade.error ().reason;
+  const auto * fade_in =
+    std::get_if<AudioFunction::FadeIn> (&default_fade->value ());
+  ASSERT_NE (fade_in, nullptr);
+  EXPECT_EQ (fade_in->curve.algo_, dsp::CurveOptions::Algorithm::SuperEllipse);
+  EXPECT_DOUBLE_EQ (fade_in->curve.curviness_, 0.5);
+
+  // Explicit null optional fields fall back to their defaults.
+  const auto null_fade = AudioFunctionParam::parse (
+    nlohmann::json{
+      { "kind",            "fade_in" },
+      { "curve_algorithm", nullptr   },
+      { "curviness",       nullptr   },
+  },
+    environment_);
+  ASSERT_TRUE (null_fade.has_value ()) << null_fade.error ().reason;
+  const auto * null_fade_in =
+    std::get_if<AudioFunction::FadeIn> (&null_fade->value ());
+  ASSERT_NE (null_fade_in, nullptr);
+  EXPECT_EQ (
+    null_fade_in->curve.algo_, dsp::CurveOptions::Algorithm::SuperEllipse);
+  EXPECT_DOUBLE_EQ (null_fade_in->curve.curviness_, 0.5);
+  const auto custom_fade = AudioFunctionParam::parse (
+    nlohmann::json{
+      { "kind",            "fade_out"    },
+      { "curve_algorithm", "Logarithmic" },
+      { "curviness",       -0.75         },
+  },
+    environment_);
+  ASSERT_TRUE (custom_fade.has_value ()) << custom_fade.error ().reason;
+  const auto * fade_out =
+    std::get_if<AudioFunction::FadeOut> (&custom_fade->value ());
+  ASSERT_NE (fade_out, nullptr);
+  EXPECT_EQ (fade_out->curve.algo_, dsp::CurveOptions::Algorithm::Logarithmic);
+  EXPECT_DOUBLE_EQ (fade_out->curve.curviness_, -0.75);
+
+  // Missing, non-object, unknown kind, unknown field and out-of-range refusals.
+  expect_refusal_kind (
+    AudioFunctionParam::parse (nlohmann::json{}, environment_),
+    utils::RefusalKind::MissingParameter);
+  expect_refusal_kind (
+    AudioFunctionParam::parse (nlohmann::json ("reverse"), environment_),
+    utils::RefusalKind::InvalidParameter);
+  expect_refusal_kind (
+    AudioFunctionParam::parse (
+      nlohmann::json{
+        { "kind", "invert-polarity" }
+  },
+      environment_),
+    utils::RefusalKind::InvalidParameter);
+  expect_refusal_kind (
+    AudioFunctionParam::parse (
+      nlohmann::json{
+        { "kind",      "reverse" },
+        { "curviness", 0.0       }
+  },
+      environment_),
+    utils::RefusalKind::InvalidParameter);
+  expect_refusal_kind (
+    AudioFunctionParam::parse (
+      nlohmann::json{
+        { "kind",        "fade_in" },
+        { "start_ticks", 0.0       }
+  },
+      environment_),
+    utils::RefusalKind::InvalidParameter);
+  expect_refusal_kind (
+    AudioFunctionParam::parse (
+      nlohmann::json{
+        { "kind",      "fade_in" },
+        { "curviness", 2.0       }
+  },
+      environment_),
+    utils::RefusalKind::OutOfRange);
+
+  // Direct from_value mirrors parse().
+  AudioFunction::FadeIn bad_fade;
+  bad_fade.curve.curviness_ = -2.0;
+  expect_refusal_kind (
+    AudioFunctionParam::from_value (bad_fade), utils::RefusalKind::OutOfRange);
+  EXPECT_TRUE (
+    AudioFunctionParam::from_value (AudioFunction::Invert{}).has_value ());
+  EXPECT_TRUE (
+    AudioFunctionParam::from_value (AudioFunction::FadeIn{}).has_value ());
+}
+
+TEST_F (ParamTypesTest, ContentTickRangeParamParsesAndValidatesBounds)
+{
+  const auto schema = ContentTickRangeParam::describe ();
+  EXPECT_EQ (schema.at ("type"), "object");
+  EXPECT_EQ (schema.at ("additionalProperties"), false);
+  EXPECT_EQ (
+    schema.at ("required"),
+    nlohmann::json::array ({ "start_ticks", "end_ticks" }));
+
+  const auto valid = ContentTickRangeParam::parse (
+    nlohmann::json{
+      { "start_ticks", 100.0 },
+      { "end_ticks",   500.0 },
+  },
+    environment_);
+  ASSERT_TRUE (valid.has_value ()) << valid.error ().reason;
+  EXPECT_DOUBLE_EQ (valid->value ().start.asDouble (), 100.0);
+  EXPECT_DOUBLE_EQ (valid->value ().end.asDouble (), 500.0);
+
+  expect_refusal_kind (
+    ContentTickRangeParam::parse (nlohmann::json{}, environment_),
+    utils::RefusalKind::MissingParameter);
+  expect_refusal_kind (
+    ContentTickRangeParam::parse (nlohmann::json (100.0), environment_),
+    utils::RefusalKind::InvalidParameter);
+  expect_refusal_kind (
+    ContentTickRangeParam::parse (
+      nlohmann::json{
+        { "start_ticks", 0.0   },
+        { "end_ticks",   100.0 },
+        { "extra",       1     }
+  },
+      environment_),
+    utils::RefusalKind::InvalidParameter);
+  expect_refusal_kind (
+    ContentTickRangeParam::parse (
+      nlohmann::json{
+        { "start_ticks", 0.0 }
+  },
+      environment_),
+    utils::RefusalKind::MissingParameter);
+  expect_refusal_kind (
+    ContentTickRangeParam::parse (
+      nlohmann::json{
+        { "end_ticks", 480.0 }
+  },
+      environment_),
+    utils::RefusalKind::MissingParameter);
+  expect_refusal_kind (
+    ContentTickRangeParam::parse (
+      nlohmann::json{
+        { "start_ticks", 100.0 },
+        { "end_ticks",   100.0 }
+  },
+      environment_),
+    utils::RefusalKind::InvalidParameter);
+  expect_refusal_kind (
+    ContentTickRangeParam::parse (
+      nlohmann::json{
+        { "start_ticks", 200.0 },
+        { "end_ticks",   100.0 }
+  },
+      environment_),
+    utils::RefusalKind::InvalidParameter);
+  expect_refusal_kind (
+    ContentTickRangeParam::parse (
+      nlohmann::json{
+        { "start_ticks", -1.0  },
+        { "end_ticks",   100.0 }
+  },
+      environment_),
+    utils::RefusalKind::OutOfRange);
+
+  expect_refusal_kind (
+    ContentTickRangeParam::from_value (
+      ContentTickRange{
+        .start = dsp::ContentTick{ units::ticks (50.0) },
+        .end = dsp::ContentTick{ units::ticks (50.0) },
+      }),
+    utils::RefusalKind::InvalidParameter);
+  expect_refusal_kind (
+    ContentTickRangeParam::from_value (
+      ContentTickRange{
+        .start = dsp::ContentTick{ units::ticks (80.0) },
+        .end = dsp::ContentTick{ units::ticks (50.0) },
+      }),
+    utils::RefusalKind::InvalidParameter);
+  expect_refusal_kind (
+    ContentTickRangeParam::from_value (
+      ContentTickRange{
+        .start = dsp::ContentTick{ units::ticks (-5.0) },
+        .end = dsp::ContentTick{ units::ticks (50.0) },
+      }),
+    utils::RefusalKind::OutOfRange);
+  EXPECT_TRUE (
+    ContentTickRangeParam::from_value (
+      ContentTickRange{
+        .start = dsp::ContentTick{ units::ticks (0.0) },
+        .end = dsp::ContentTick{ units::ticks (100.0) },
+      })
       .has_value ());
 }
 

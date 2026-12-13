@@ -308,4 +308,46 @@ TEST_F (BakeAudioClipCommandTest, SecondBakeAfterUndoAppliesToRestoredClip)
     *source_ref.get_object_as<dsp::FileAudioSource> (), 0);
 }
 
+TEST_F (BakeAudioClipCommandTest, BakeMaterializesEntriesBeyondLoopAndClipBounds)
+{
+  // 8820 frames at 120 BPM / 44.1 kHz equals 384 ticks; shorten the clip and
+  // its loop end to the first half (192 ticks = 4410 frames), then invert the
+  // second half [192, 384).
+  auto  source_ref = make_ramp_source (u8"BakeBeyondBoundsSource", 8820);
+  auto &clip = make_clip (source_ref);
+  clip.setTrackBounds (false);
+  clip.length ()->setTicks (192.0);
+  clip.loopEndPosition ()->setTicks (192.0);
+  clip.set_transform_entries (
+    {
+      structure::arrangement::AudioFunction::Entry{
+                                                   .start = dsp::ContentTick{ units::ticks (192.0) },
+                                                   .end = dsp::ContentTick{ units::ticks (384.0) },
+                                                   .kind = structure::arrangement::AudioFunction::Invert{} }
+  });
+
+  const auto baked_ref =
+    structure::arrangement::AudioFunction::bake_audio_clip (clip, registry);
+  const auto original_spans =
+    source_ref.get_object_as<dsp::FileAudioSource> ()->get_spans ();
+  ASSERT_EQ (original_spans.size (), 1u);
+
+  auto * new_source = baked_ref.get_object_as<dsp::FileAudioSource> ();
+  ASSERT_NE (new_source, nullptr);
+  utils::audio::AudioBuffer rendered (2, 8820);
+  ASSERT_NO_THROW (new_source->read_span (
+    units::samples (0), units::samples (8820), rendered));
+  EXPECT_FLOAT_EQ (rendered.getSample (0, 100), 100.f);
+  EXPECT_FLOAT_EQ (rendered.getSample (0, 4409), 4409.f);
+  EXPECT_FLOAT_EQ (rendered.getSample (0, 4410), -4410.f);
+  EXPECT_FLOAT_EQ (rendered.getSample (0, 8819), -8819.f);
+
+  // The untouched first half shares the original block.
+  const auto new_spans = new_source->get_spans ();
+  ASSERT_EQ (new_spans.size (), 2u);
+  EXPECT_EQ (new_spans[0].block, original_spans[0].block);
+  EXPECT_EQ (new_spans[0].src_start_frame, units::samples (0));
+  EXPECT_EQ (new_spans[0].num_frames, units::samples (4410));
+}
+
 } // namespace zrythm::commands

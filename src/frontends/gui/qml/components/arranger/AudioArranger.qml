@@ -18,6 +18,7 @@ Arranger {
   /** Index of the transform entry selected in the stack panel, or -1 when none. */
   required property int selectedTransformEntryIndex
   readonly property real clipWidth: root.audioClip ? root.audioClip.timelineLengthTicks * root.ruler.pxPerTick : 0
+  readonly property real sourceWidth: root.audioClip ? root.audioClip.sourceTimelineLengthTicks * root.ruler.pxPerTick : 0
   readonly property real clipX: root.audioClip ? root.audioClip.position.ticks * root.ruler.pxPerTick : 0
   readonly property real fadeInPx: root.audioClip && root.audioClip.fadeRange ? root.audioClip.fadeRange.fadeInLength.ticks * root.ruler.pxPerTick : 0
   readonly property real fadeOutPx: root.audioClip && root.audioClip.fadeRange ? root.audioClip.fadeRange.fadeOutLength.ticks * root.ruler.pxPerTick : 0
@@ -41,6 +42,8 @@ Arranger {
       root.audioEditor.selectionStartTick = -1;
       root.audioEditor.selectionEndTick = -1;
     }
+    functionRangeOverlay.updateRelativeTicks();
+    transformEntryOverlay.updateRelativeTicks();
   }
 
   // The audio editor shows no arranger objects that a drag can move.
@@ -73,15 +76,14 @@ Arranger {
       property real pressX: 0
       property bool rangeDragActive: false
 
-      // Selection is bounded to the clip's audible content span: the first
-      // leg plays [clip start, loop end) and loop iterations play
-      // [loop start, loop end), so content outside this span never plays
-      readonly property real firstAudibleContentTick: root.audioClip ? Math.min(root.audioClip.clipStartPosition.ticks, root.audioClip.loopStartPosition.ticks) : 0
-      readonly property real lastAudibleContentTick: root.audioClip ? root.audioClip.loopEndPosition.ticks : 0
+      // Selection spans the clip's full audio source, independently of its
+      // bounds and loop points.
+      readonly property real sourceLengthTicks: root.audioClip ? root.audioClip.sourceLengthTicks : 0
 
       function snappedContentTicks(ticks: real, startTicks: real): real {
-        const bounded = Math.max(rangeSelectionMouseArea.firstAudibleContentTick, Math.min(ticks, rangeSelectionMouseArea.lastAudibleContentTick));
-        return root.shouldSnap ? root.snapGrid.snapWithStartTicks(bounded, startTicks) : bounded;
+        const bounded = Math.max(0, Math.min(ticks, rangeSelectionMouseArea.sourceLengthTicks));
+        const snapped = root.shouldSnap ? root.snapGrid.snapWithStartTicks(bounded, startTicks) : bounded;
+        return Math.max(0, Math.min(snapped, rangeSelectionMouseArea.sourceLengthTicks));
       }
 
       acceptedButtons: Qt.LeftButton
@@ -116,13 +118,23 @@ Arranger {
       id: waveformCanvas
 
       audioClip: root.audioClip
+      displayMode: AudioClipWaveformCanvas.UnwoundContent
       height: contentItem.height
       outlineColor: Qt.rgba (root.waveformInk.r, root.waveformInk.g, root.waveformInk.b, 200 / 255)
       tempoMap: root.tempoMap
       waveformColor: Qt.rgba (root.waveformInk.r, root.waveformInk.g, root.waveformInk.b, 80 / 255)
-      width: root.clipWidth
+      width: root.sourceWidth
       x: root.clipX
       y: 0
+    }
+
+    Connections {
+      function onMapChanged() {
+        functionRangeOverlay.updateRelativeTicks();
+        transformEntryOverlay.updateRelativeTicks();
+      }
+
+      target: root.audioClip?.contentWarp ?? null
     }
 
     // Highlights the time range that audio functions apply to, both while
@@ -132,9 +144,19 @@ Arranger {
 
       readonly property double startTick: rangeSelectionMouseArea.rangeDragActive ? Math.min(rangeSelectionMouseArea.dragStartTick, rangeSelectionMouseArea.dragEndTick) : root.audioEditor.selectionStartTick
       readonly property double endTick: rangeSelectionMouseArea.rangeDragActive ? Math.max(rangeSelectionMouseArea.dragStartTick, rangeSelectionMouseArea.dragEndTick) : root.audioEditor.selectionEndTick
-      readonly property var warp: root.audioClip ? root.audioClip.contentWarp : null
-      readonly property double startRelativeTicks: warp ? warp.contentToTimelineTicksRelative(startTick) : startTick
-      readonly property double endRelativeTicks: warp ? warp.contentToTimelineTicksRelative(endTick) : endTick
+      property double startRelativeTicks: 0
+      property double endRelativeTicks: 0
+
+      function updateRelativeTicks() {
+        if (functionRangeOverlay.startTick < 0 || functionRangeOverlay.endTick <= functionRangeOverlay.startTick) {
+          functionRangeOverlay.startRelativeTicks = 0;
+          functionRangeOverlay.endRelativeTicks = 0;
+          return;
+        }
+        const warp = root.audioClip ? root.audioClip.contentWarp : null;
+        functionRangeOverlay.startRelativeTicks = warp ? warp.contentToTimelineTicksRelative(functionRangeOverlay.startTick) : functionRangeOverlay.startTick;
+        functionRangeOverlay.endRelativeTicks = warp ? warp.contentToTimelineTicksRelative(functionRangeOverlay.endTick) : functionRangeOverlay.endTick;
+      }
 
       border.color: palette.accent
       color: Qt.alpha(palette.accent, 0.12)
@@ -143,6 +165,10 @@ Arranger {
       width: (endRelativeTicks - startRelativeTicks) * root.ruler.pxPerTick
       x: root.clipX + startRelativeTicks * root.ruler.pxPerTick
       y: 0
+
+      Component.onCompleted: functionRangeOverlay.updateRelativeTicks()
+      onEndTickChanged: functionRangeOverlay.updateRelativeTicks()
+      onStartTickChanged: functionRangeOverlay.updateRelativeTicks()
     }
 
     // Highlights the content range of the transform entry selected in the
@@ -154,9 +180,14 @@ Arranger {
       readonly property var selectedEntry: root.selectedTransformEntryIndex >= 0 && root.audioClip && root.selectedTransformEntryIndex < root.audioClip.audioTransformEntries.length ? root.audioClip.audioTransformEntries[root.selectedTransformEntryIndex] : null
       readonly property double startTick: selectedEntry ? selectedEntry.startTicks : 0
       readonly property double endTick: selectedEntry ? selectedEntry.endTicks : 0
-      readonly property var warp: root.audioClip ? root.audioClip.contentWarp : null
-      readonly property double startRelativeTicks: warp ? warp.contentToTimelineTicksRelative(startTick) : startTick
-      readonly property double endRelativeTicks: warp ? warp.contentToTimelineTicksRelative(endTick) : endTick
+      property double startRelativeTicks: 0
+      property double endRelativeTicks: 0
+
+      function updateRelativeTicks() {
+        const warp = root.audioClip ? root.audioClip.contentWarp : null;
+        transformEntryOverlay.startRelativeTicks = warp ? warp.contentToTimelineTicksRelative(transformEntryOverlay.startTick) : transformEntryOverlay.startTick;
+        transformEntryOverlay.endRelativeTicks = warp ? warp.contentToTimelineTicksRelative(transformEntryOverlay.endTick) : transformEntryOverlay.endTick;
+      }
 
       border.color: selectedEntry ? AudioTransformKindColors.kindColor (selectedEntry.kindId) : "transparent"
       color: Qt.alpha (border.color, 0.15)
@@ -166,6 +197,10 @@ Arranger {
       width: (endRelativeTicks - startRelativeTicks) * root.ruler.pxPerTick
       x: root.clipX + startRelativeTicks * root.ruler.pxPerTick
       y: 0
+
+      Component.onCompleted: transformEntryOverlay.updateRelativeTicks()
+      onEndTickChanged: transformEntryOverlay.updateRelativeTicks()
+      onStartTickChanged: transformEntryOverlay.updateRelativeTicks()
     }
 
     FadeOverlayControl {

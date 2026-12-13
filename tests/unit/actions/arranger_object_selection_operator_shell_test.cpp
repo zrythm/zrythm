@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <ranges>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "actions/arranger_object_selection_operator.h"
+#include "dsp/audio_pool.h"
 #include "dsp/chord_descriptor.h"
 #include "dsp/curve.h"
+#include "dsp/file_audio_source.h"
 #include "dsp/tick_types.h"
 #include "dsp/timebase.h"
 #include "dsp/timestretch_engine.h"
@@ -15,6 +18,8 @@
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_list_model.h"
 #include "structure/arrangement/arranger_object_owner.h"
+#include "structure/arrangement/audio_function.h"
+#include "structure/arrangement/audio_source_object.h"
 #include "structure/arrangement/automation_function.h"
 #include "structure/arrangement/midi_function.h"
 #include "structure/project/project.h"
@@ -22,6 +27,7 @@
 #include "undo/undo_stack.h"
 #include "utils/composite_object_registry.h"
 #include "utils/enum_utils.h"
+#include "utils/io_utils.h"
 #include "utils/registry_utils.h"
 #include "utils/units.h"
 #include "utils/utf8_string.h"
@@ -34,6 +40,7 @@
 #include <QVariantMap>
 
 #include "helpers/project_fixture.h"
+#include "helpers/ramp_audio_source.h"
 
 #include "operations/arranger_object_operations.h"
 #include "operations/builtin_operations.h"
@@ -99,8 +106,7 @@ protected:
       operation_registry_, *environment_);
     operator_ = std::make_unique<ArrangerObjectSelectionOperator> (
       *undo_stack_, *dispatcher_,
-      [] (ArrangerObject *) -> Track * { return nullptr; },
-      project_->projectRegistry (), clipboard_);
+      [] (ArrangerObject *) -> Track * { return nullptr; }, clipboard_);
   }
 
   void TearDown () override
@@ -1077,8 +1083,7 @@ TEST_F (
     operation_registry_, other_env);
   ArrangerObjectSelectionOperator other_op (
     other_undo, other_dispatcher,
-    [] (ArrangerObject *) -> Track * { return nullptr; },
-    other_project->projectRegistry (), clipboard_);
+    [] (ArrangerObject *) -> Track * { return nullptr; }, clipboard_);
   QSignalSpy other_modified (
     &other_op, &ArrangerObjectSelectionOperator::pasteContentModified);
   const auto cross_pasted = other_op.pasteObjectsOnTimeline (nullptr, 3840.0);
@@ -1479,6 +1484,124 @@ TEST_F (
   undo_stack_->undo ();
   EXPECT_FLOAT_EQ (point->value (), 0.2f);
   EXPECT_DOUBLE_EQ (point->curveOpts ()->curviness (), 0.4);
+}
+
+// Audio transform methods delegate to clip.add_audio_transform,
+// clip.move_audio_transform, clip.remove_audio_transform,
+// clip.set_audio_transform_enabled and clip.bake_audio.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  AudioTransformMethodsDelegateAndReportRefusals)
+{
+  namespace AudioFunction = structure::arrangement::AudioFunction;
+  using structure::arrangement::AudioSourceObject;
+  const auto fn_id = [] (std::string_view id) {
+    return utils::Utf8String::from_utf8_encoded_string (id).to_qstring ();
+  };
+
+  auto       temp_dir = utils::io::make_tmp_dir ();
+  const auto pool_dir =
+    utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "pool";
+  dsp::AudioPool pool (
+    project_->get_registry (), [pool_dir] () { return pool_dir; },
+    [] () { return units::sample_rate (44100); });
+
+  auto [midi_clip, note] = add_track_with_clip_and_note ();
+  auto *     audio_clip = add_audio_clip ();
+  QSignalSpy refused (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
+
+  // Non-audio clip and audio clip without audio are refused with signal.
+  EXPECT_FALSE (operator_->applyAudioFunction (
+    midi_clip, -1.0, -1.0, fn_id (AudioFunction::Invert::kId), {}));
+  EXPECT_FALSE (operator_->moveAudioTransformEntry (midi_clip, 0, 0));
+  EXPECT_FALSE (operator_->removeAudioTransformEntry (midi_clip, 0));
+  EXPECT_FALSE (operator_->setAudioTransformEntryEnabled (midi_clip, 0, false));
+  EXPECT_FALSE (operator_->bakeAudioClip (midi_clip));
+  EXPECT_FALSE (operator_->applyAudioFunction (
+    audio_clip, -1.0, -1.0, fn_id (AudioFunction::Invert::kId), {}));
+  EXPECT_EQ (refused.size (), 6);
+
+  test_helpers::attach_ramp_source (
+    project_->get_registry (), *project_->getTempoMap (), *audio_clip, 1000);
+  audio_clip->ArrangerObjectOwner<AudioSourceObject>::get_children_view ()
+    .front ()
+    ->file_audio_source ()
+    .set_store (pool.get_block_store ());
+
+  // Unknown id and bad option are refused.
+  EXPECT_FALSE (operator_->applyAudioFunction (
+    audio_clip, -1.0, -1.0, "no-such-function", {}));
+  EXPECT_FALSE (operator_->applyAudioFunction (
+    audio_clip, 0.0, 5.0, fn_id (AudioFunction::FadeIn::kId),
+    QVariantMap{
+      { "curviness", 5.0 }
+  }));
+  EXPECT_EQ (refused.size (), 8);
+
+  // Apply whole-clip invert and ranged fade-in, then reorder, toggle, remove,
+  // and bake.
+  EXPECT_TRUE (operator_->applyAudioFunction (
+    audio_clip, -1.0, -1.0, fn_id (AudioFunction::Invert::kId), {}));
+  EXPECT_TRUE (operator_->applyAudioFunction (
+    audio_clip, 1.0, 5.0, fn_id (AudioFunction::FadeIn::kId),
+    QVariantMap{
+      { "curve_algorithm",
+       static_cast<int> (dsp::CurveOptions::Algorithm::Logarithmic) },
+      { "curviness",       0.25                                     },
+  }));
+  ASSERT_EQ (audio_clip->transform_entries ().size (), 2u);
+  EXPECT_DOUBLE_EQ (
+    audio_clip->transform_entries ().back ().start.asDouble (), 1.0);
+  EXPECT_DOUBLE_EQ (
+    audio_clip->transform_entries ().back ().end.asDouble (), 5.0);
+  const auto * fade_in = std::get_if<AudioFunction::FadeIn> (
+    &audio_clip->transform_entries ().back ().kind);
+  ASSERT_NE (fade_in, nullptr);
+  EXPECT_EQ (fade_in->curve.algo_, dsp::CurveOptions::Algorithm::Logarithmic);
+  EXPECT_DOUBLE_EQ (fade_in->curve.curviness_, 0.25);
+
+  EXPECT_TRUE (operator_->moveAudioTransformEntry (audio_clip, 0, 1));
+  EXPECT_EQ (
+    audio_clip->transform_entries ().front ().kindId (),
+    QStringLiteral ("fade-in"));
+  EXPECT_FALSE (operator_->moveAudioTransformEntry (audio_clip, 0, 5));
+  EXPECT_EQ (refused.size (), 9);
+
+  EXPECT_TRUE (operator_->setAudioTransformEntryEnabled (audio_clip, 0, false));
+  EXPECT_FALSE (audio_clip->transform_entries ().front ().is_enabled ());
+  EXPECT_TRUE (operator_->removeAudioTransformEntry (audio_clip, 0));
+  ASSERT_EQ (audio_clip->transform_entries ().size (), 1u);
+  EXPECT_EQ (
+    audio_clip->transform_entries ().front ().kindId (),
+    QStringLiteral ("invert-polarity"));
+
+  const auto source_before =
+    audio_clip->ArrangerObjectOwner<AudioSourceObject>::get_children_view ()
+      .front ()
+      ->audio_source_ref ()
+      .id ();
+  EXPECT_TRUE (operator_->bakeAudioClip (audio_clip));
+  EXPECT_TRUE (audio_clip->transform_entries ().empty ());
+  EXPECT_NE (
+    audio_clip->ArrangerObjectOwner<AudioSourceObject>::get_children_view ()
+      .front ()
+      ->audio_source_ref ()
+      .id (),
+    source_before);
+
+  // Baking with no entries left is refused.
+  EXPECT_FALSE (operator_->bakeAudioClip (audio_clip));
+  EXPECT_EQ (refused.size (), 10);
+
+  undo_stack_->undo ();
+  EXPECT_EQ (audio_clip->transform_entries ().size (), 1u);
+  EXPECT_EQ (
+    audio_clip->ArrangerObjectOwner<AudioSourceObject>::get_children_view ()
+      .front ()
+      ->audio_source_ref ()
+      .id (),
+    source_before);
 }
 
 } // namespace zrythm::actions

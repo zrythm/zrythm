@@ -6,6 +6,7 @@
 #include <functional>
 #include <vector>
 
+#include "dsp/content_time_warp.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tick_types.h"
 
@@ -75,6 +76,25 @@ compute_timeline_frame_mapping (
   const dsp::TempoMap &tempo_map,
   dsp::TimelineTick    clip_start_tick,
   double               timeline_tick_duration);
+
+/// Maps per-pixel fractions across an unwound audio source to native source
+/// frames through @p warp.
+///
+/// Each pixel X maps to a clip-relative timeline tick via
+/// `fraction * source_timeline_ticks`, converts back to content ticks through
+/// @p warp, and scales from `[0, source_content_ticks]` to `[0, total_frames]`.
+/// Negative fractions map to `-1`.
+///
+/// @return Vector of @p canvas_width + 1 frame indices.
+std::vector<int64_t>
+compute_source_frame_mapping (
+  int                         canvas_width,
+  double                      reference_width,
+  double                      reference_x,
+  const dsp::ContentTimeWarp &warp,
+  dsp::ContentTick            source_content_ticks,
+  dsp::TimelineTick           source_timeline_ticks,
+  int64_t                     total_frames);
 
 /// Computes waveform peaks for an audio buffer using a precomputed
 /// per-pixel frame mapping.

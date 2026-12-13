@@ -1132,6 +1132,309 @@
       "summary": "Set the timestretch mode of one or more audio clips"
     },
     {
+      "id": "clip.add_audio_transform",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clip",
+          "required": true,
+          "schema": {
+            "description": "UUID of the audio clip",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "transform",
+          "required": true,
+          "schema": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "description": "Invert the polarity of the audio",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "invert_polarity"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Reverse the audio",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "reverse"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Scale the audio so its peak reaches unity",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "normalize_peak"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Scale the audio so its RMS reaches unity",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "normalize_rms"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Fade the audio in from silence along a curve",
+                "properties": {
+                  "curve_algorithm": {
+                    "default": "SuperEllipse",
+                    "description": "Curve algorithm",
+                    "enum": [
+                      "Exponent",
+                      "SuperEllipse",
+                      "Vital",
+                      "Pulse",
+                      "Logarithmic"
+                    ],
+                    "type": "string"
+                  },
+                  "curviness": {
+                    "default": 0.5,
+                    "description": "Curve bend",
+                    "maximum": 1.0,
+                    "minimum": -1.0,
+                    "type": "number"
+                  },
+                  "kind": {
+                    "enum": [
+                      "fade_in"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Fade the audio out to silence along a curve",
+                "properties": {
+                  "curve_algorithm": {
+                    "default": "SuperEllipse",
+                    "description": "Curve algorithm",
+                    "enum": [
+                      "Exponent",
+                      "SuperEllipse",
+                      "Vital",
+                      "Pulse",
+                      "Logarithmic"
+                    ],
+                    "type": "string"
+                  },
+                  "curviness": {
+                    "default": 0.5,
+                    "description": "Curve bend",
+                    "maximum": 1.0,
+                    "minimum": -1.0,
+                    "type": "number"
+                  },
+                  "kind": {
+                    "enum": [
+                      "fade_out"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ],
+            "description": "Audio transform to append, with its kind and options"
+          }
+        },
+        {
+          "name": "range",
+          "required": false,
+          "schema": {
+            "additionalProperties": false,
+            "description": "Affected range in ticks from the start of the clip; covers the clip's full audio source when absent",
+            "properties": {
+              "end_ticks": {
+                "description": "End of the range in ticks from the start of the clip (exclusive); must be greater than start_ticks",
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "start_ticks": {
+                "description": "Start of the range in ticks from the start of the clip; 960 ticks per quarter note",
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "start_ticks",
+              "end_ticks"
+            ],
+            "type": "object"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Append a non-destructive audio transform to an audio clip"
+    },
+    {
+      "id": "clip.move_audio_transform",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clip",
+          "required": true,
+          "schema": {
+            "description": "UUID of the audio clip",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "from_index",
+          "required": true,
+          "schema": {
+            "description": "Zero-based current index of the transform entry",
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "to_index",
+          "required": true,
+          "schema": {
+            "description": "Zero-based target index for the transform entry",
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Move an audio transform entry within an audio clip's transform stack"
+    },
+    {
+      "id": "clip.remove_audio_transform",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clip",
+          "required": true,
+          "schema": {
+            "description": "UUID of the audio clip",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "index",
+          "required": true,
+          "schema": {
+            "description": "Zero-based index of the transform entry to remove",
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Remove an audio transform entry from an audio clip"
+    },
+    {
+      "id": "clip.set_audio_transform_enabled",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clip",
+          "required": true,
+          "schema": {
+            "description": "UUID of the audio clip",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "index",
+          "required": true,
+          "schema": {
+            "description": "Zero-based index of the transform entry",
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "enabled",
+          "required": true,
+          "schema": {
+            "description": "Whether the transform entry is applied when the clip is rendered",
+            "type": "boolean"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Enable or bypass an audio transform entry on an audio clip"
+    },
+    {
+      "id": "clip.bake_audio",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clip",
+          "required": true,
+          "schema": {
+            "description": "UUID of the audio clip",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Bake an audio clip's transform stack into its audio source"
+    },
+    {
       "id": "clip.split_contents",
       "kind": "edit",
       "parameters": [

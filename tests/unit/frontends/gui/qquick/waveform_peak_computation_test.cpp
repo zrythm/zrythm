@@ -2,11 +2,30 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <cmath>
+#include <cstdint>
+#include <memory>
+#include <thread>
+#include <vector>
 
+#include "dsp/content_time_warp.h"
+#include "dsp/file_audio_source.h"
+#include "dsp/position.h"
 #include "dsp/tempo_map.h"
+#include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/tick_types.h"
+#include "frontends/gui/qquick/audio_clip_waveform_canvas_item.h"
 #include "frontends/gui/qquick/waveform_canvas_renderer.h"
+#include "structure/arrangement/audio_clip.h"
+#include "structure/arrangement/audio_function.h"
+#include "structure/arrangement/audio_source_object.h"
+#include "utils/object_registry.h"
+#include "utils/registry_utils.h"
 #include "utils/units.h"
+
+#include <QCoreApplication>
+#include <QSignalSpy>
+
+#include "helpers/scoped_qcoreapplication.h"
 
 #include <gtest/gtest.h>
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -439,6 +458,389 @@ TEST (TimelineFrameMappingTest, RespectsReferenceX)
 
   ASSERT_EQ (frames.size (), 51u);
   EXPECT_EQ (frames[0], 44100);
+}
+
+// ===========================================================================
+// compute_source_frame_mapping tests
+// ===========================================================================
+
+TEST (SourceFrameMappingTest, IdentityWarpMatchesLinear)
+{
+  dsp::TempoMap         tempo_map (kTestSampleRate);
+  dsp::TempoMapWrapper  wrapper (tempo_map);
+  dsp::TimelinePosition pos;
+  dsp::ContentPosition  len;
+  len.setTicks (3840.0);
+  dsp::ContentTimeWarp warp (wrapper, &pos, &len);
+  warp.configure_as_project (units::bpm (120.0));
+
+  const auto frames = compute_source_frame_mapping (
+    100, 100, 0, warp, dsp::ContentTick{ units::ticks (3840.0) },
+    dsp::TimelineTick{ units::ticks (3840.0) }, 88200);
+
+  ASSERT_EQ (frames.size (), 101u);
+  EXPECT_EQ (frames[0], 0);
+  EXPECT_EQ (frames[50], 44100);
+  EXPECT_EQ (frames[100], 88200);
+}
+
+TEST (SourceFrameMappingTest, SourceWarpWithTempoChangeAlignsMidpoint)
+{
+  // 120 BPM for 1920 ticks (1.0 s), 60 BPM thereafter.
+  // Source is 2.0 s @ 120 BPM = 3840 content ticks = 88200 frames.
+  // In Source (Absolute) mode: first 1.0 s = 1920 timeline ticks,
+  // second 1.0 s = 960 timeline ticks, total timeline span = 2880 ticks.
+  dsp::TempoMap tempo_map (kTestSampleRate);
+  tempo_map.add_tempo_event (
+    units::ticks (1920), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+  dsp::TempoMapWrapper  wrapper (tempo_map);
+  dsp::TimelinePosition pos;
+  dsp::ContentPosition  len;
+  len.setTicks (3840.0);
+  dsp::ContentTimeWarp warp (wrapper, &pos, &len);
+  warp.configure_as_source (units::bpm (120.0));
+
+  const dsp::ContentTick  source_content{ units::ticks (3840.0) };
+  const dsp::TimelineTick source_timeline =
+    warp.contentToTimelineTicksRelative (source_content);
+  ASSERT_NEAR (source_timeline.asDouble (), 2880.0, 1.0);
+
+  // 300 px wide: pixel 200 sits at 2/3 of 2880 = 1920 timeline ticks = 1.0 s
+  // = exact midpoint frame 44100.
+  const auto frames = compute_source_frame_mapping (
+    300, 300, 0, warp, source_content, source_timeline, 88200);
+
+  ASSERT_EQ (frames.size (), 301u);
+  EXPECT_EQ (frames[0], 0);
+  EXPECT_NEAR (frames[200], 44100, 1);
+  EXPECT_NEAR (frames[300], 88200, 1);
+}
+
+TEST (SourceFrameMappingTest, NonZeroClipStartAcrossTempoChangeAndReferenceX)
+{
+  // 120 BPM up to tick 3840, 60 BPM thereafter.
+  // Clip sits at tick 1920 (1920 ticks = 1.0 s before the tempo drop).
+  // 2.0 s @ 120 BPM = 3840 content ticks = 88200 frames -> 2880 timeline ticks.
+  dsp::TempoMap tempo_map (kTestSampleRate);
+  tempo_map.add_tempo_event (
+    units::ticks (3840), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+  dsp::TempoMapWrapper  wrapper (tempo_map);
+  dsp::TimelinePosition pos;
+  pos.setTicks (1920.0);
+  dsp::ContentPosition len;
+  len.setTicks (3840.0);
+  dsp::ContentTimeWarp warp (wrapper, &pos, &len);
+  warp.configure_as_source (units::bpm (120.0));
+
+  const dsp::ContentTick  source_content{ units::ticks (3840.0) };
+  const dsp::TimelineTick source_timeline =
+    warp.contentToTimelineTicksRelative (source_content);
+  ASSERT_NEAR (source_timeline.asDouble (), 2880.0, 1.0);
+
+  // With reference_x = 200 on reference_width = 300, pixel 0 lands at the
+  // tempo boundary (1920 relative timeline ticks = 1.0 s = frame 44100) and
+  // pixel 100 lands at the end of the source (frame 88200).
+  const auto frames = compute_source_frame_mapping (
+    100, 300, 200, warp, source_content, source_timeline, 88200);
+  ASSERT_EQ (frames.size (), 101u);
+  EXPECT_NEAR (frames[0], 44100, 1);
+  EXPECT_NEAR (frames[100], 88200, 1);
+}
+
+TEST (SourceFrameMappingTest, NegativeFractionReturnsMinusOne)
+{
+  dsp::TempoMap         tempo_map (kTestSampleRate);
+  dsp::TempoMapWrapper  wrapper (tempo_map);
+  dsp::TimelinePosition pos;
+  dsp::ContentPosition  len;
+  len.setTicks (1920.0);
+  dsp::ContentTimeWarp warp (wrapper, &pos, &len);
+  warp.configure_as_source (units::bpm (120.0));
+
+  const auto frames = compute_source_frame_mapping (
+    50, 100, -10, warp, dsp::ContentTick{ units::ticks (1920.0) },
+    dsp::TimelineTick{ units::ticks (1920.0) }, 44100);
+
+  ASSERT_EQ (frames.size (), 51u);
+  EXPECT_EQ (frames[0], -1);
+  EXPECT_EQ (frames[9], -1);
+  EXPECT_EQ (frames[10], 0);
+  EXPECT_GT (frames[50], 0);
+}
+
+TEST (SourceFrameMappingTest, ZeroWidthOrZeroSourceReturnsSafeDefaults)
+{
+  dsp::TempoMap         tempo_map (kTestSampleRate);
+  dsp::TempoMapWrapper  wrapper (tempo_map);
+  dsp::TimelinePosition pos;
+  dsp::ContentPosition  len;
+  dsp::ContentTimeWarp  warp (wrapper, &pos, &len);
+
+  EXPECT_TRUE (
+    compute_source_frame_mapping (
+      0, 100, 0, warp, dsp::ContentTick{ units::ticks (1920.0) },
+      dsp::TimelineTick{ units::ticks (1920.0) }, 44100)
+      .empty ());
+
+  const auto zero_frames = compute_source_frame_mapping (
+    10, 10, 0, warp, dsp::ContentTick{ units::ticks (1920.0) },
+    dsp::TimelineTick{ units::ticks (1920.0) }, 0);
+  ASSERT_EQ (zero_frames.size (), 11u);
+  for (const auto f : zero_frames)
+    EXPECT_EQ (f, 0);
+}
+
+// ===========================================================================
+// AudioClipWaveformCanvasItem UnwoundContent mode tests
+// ===========================================================================
+
+class AudioClipWaveformCanvasItemTest : public ::testing::Test
+{
+protected:
+  void SetUp () override
+  {
+    app_ = std::make_unique<test_helpers::ScopedQCoreApplication> ();
+    tempo_map_ = std::make_unique<dsp::TempoMap> (kTestSampleRate);
+    tempo_map_wrapper_ = std::make_unique<dsp::TempoMapWrapper> (*tempo_map_);
+  }
+
+  /// Creates an AudioClip backed by a linear ramp [0.0, 1.0) of @p num_frames
+  /// samples at @p source_bpm.
+  std::unique_ptr<structure::arrangement::AudioClip> make_ramp_clip (
+    units::bpm_t source_bpm = units::bpm (120.0),
+    int          num_frames = 44100)
+  {
+    utils::audio::AudioBuffer buf (2, num_frames);
+    for (int i = 0; i < num_frames; ++i)
+      {
+        const float sample =
+          static_cast<float> (i) / static_cast<float> (num_frames);
+        buf.setSample (0, i, sample);
+        buf.setSample (1, i, sample);
+      }
+
+    auto source_ref = utils::create_object<dsp::FileAudioSource> (
+      registry_, buf, utils::audio::BitDepth::BIT_DEPTH_32,
+      units::sample_rate (44100), source_bpm, u8"ramp");
+    auto source_obj_ref =
+      utils::create_object<structure::arrangement::AudioSourceObject> (
+        registry_, *tempo_map_wrapper_, registry_, source_ref);
+
+    auto clip = std::make_unique<structure::arrangement::AudioClip> (
+      *tempo_map_wrapper_, registry_);
+    clip->set_source (source_obj_ref);
+    return clip;
+  }
+
+  std::unique_ptr<test_helpers::ScopedQCoreApplication> app_;
+  std::unique_ptr<dsp::TempoMap>                        tempo_map_;
+  std::unique_ptr<dsp::TempoMapWrapper>                 tempo_map_wrapper_;
+  utils::ObjectRegistry                                 registry_;
+};
+
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  UnwoundContentShowsFullUnshiftedUnloopedSource)
+{
+  auto clip = make_ramp_clip ();
+  // Source is 1.0 s @ 120 BPM = 1920 ticks = 44100 frames.
+  // Shift clip start to half a beat (480 ticks), end the loop at one beat
+  // (960 ticks), extend the clip to 4 beats (3840 ticks = looped), and halve
+  // clip gain.
+  clip->setTrackBounds (false);
+  clip->clipStartPosition ()->setTicks (480.0);
+  clip->loopStartPosition ()->setTicks (0.0);
+  clip->loopEndPosition ()->setTicks (960.0);
+  clip->setLengthTicks (3840.0);
+  clip->setGain (0.5f);
+  ASSERT_TRUE (clip->looped ());
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setDisplayMode (
+    AudioClipWaveformCanvasItem::DisplayMode::UnwoundContent);
+  canvas.setAudioClip (clip.get ());
+
+  EXPECT_FALSE (canvas.hasLoop ());
+  ASSERT_NE (canvas.audioBuffer (), nullptr);
+  EXPECT_EQ (canvas.audioBuffer ()->getNumSamples (), 44100);
+
+  // Frame 0 holds unshifted, unscaled source frame 0.
+  EXPECT_FLOAT_EQ (canvas.audioBuffer ()->getSample (0, 0), 0.0f);
+  // Frame 33075 (3/4 of source, past loopEnd at 960 ticks = 22050 frames) is
+  // still the unlooped source ramp value.
+  EXPECT_NEAR (canvas.audioBuffer ()->getSample (0, 33075), 0.75f, 1e-4f);
+
+  // Switching to RenderedClip mode shows the looped, clipStart-shifted buffer.
+  const auto gen_before = canvas.bufferGeneration ();
+  QSignalSpy mode_spy (
+    &canvas, &AudioClipWaveformCanvasItem::displayModeChanged);
+  canvas.setDisplayMode (AudioClipWaveformCanvasItem::DisplayMode::RenderedClip);
+  EXPECT_EQ (mode_spy.size (), 1);
+  EXPECT_GT (canvas.bufferGeneration (), gen_before);
+  EXPECT_TRUE (canvas.hasLoop ());
+  ASSERT_NE (canvas.audioBuffer (), nullptr);
+  EXPECT_EQ (canvas.audioBuffer ()->getNumSamples (), 88200);
+  // At sample 500 (past built-in 10-frame fade), rendered clip reads from
+  // clipStart (11025) + 500 = 11525 scaled by gain 0.5.
+  EXPECT_NEAR (
+    canvas.audioBuffer ()->getSample (0, 500), (11525.0f / 44100.0f) * 0.5f,
+    1e-3f);
+}
+
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  UnwoundContentAppliesTransformEntriesAndIgnoresLoopEdits)
+{
+  auto clip = make_ramp_clip ();
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setDisplayMode (
+    AudioClipWaveformCanvasItem::DisplayMode::UnwoundContent);
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.audioBuffer (), nullptr);
+  EXPECT_FLOAT_EQ (canvas.audioBuffer ()->getSample (0, 0), 0.0f);
+
+  // Reverse the first half of the source [0, 960 ticks = 22050 frames].
+  clip->set_transform_entries (
+    {
+      structure::arrangement::AudioFunction::Entry{
+                                                   .start = dsp::ContentTick{ units::ticks (0.0) },
+                                                   .end = dsp::ContentTick{ units::ticks (960.0) },
+                                                   .enabled = true,
+                                                   .kind = structure::arrangement::AudioFunction::Reverse{},
+                                                   },
+  });
+  QCoreApplication::processEvents ();
+
+  ASSERT_NE (canvas.audioBuffer (), nullptr);
+  // Frame 0 now holds frame 22049 (~0.5), while frame 33075 (~0.75) is untouched.
+  EXPECT_NEAR (
+    canvas.audioBuffer ()->getSample (0, 0), 22049.0f / 44100.0f, 1e-4f);
+  EXPECT_NEAR (canvas.audioBuffer ()->getSample (0, 33075), 0.75f, 1e-4f);
+
+  // Editing clip start or loop points in UnwoundContent mode does not rebuild
+  // the buffer or bump bufferGeneration.
+  const auto gen_before_loop_edit = canvas.bufferGeneration ();
+  clip->setTrackBounds (false);
+  clip->clipStartPosition ()->setTicks (480.0);
+  clip->loopEndPosition ()->setTicks (960.0);
+  QCoreApplication::processEvents ();
+  EXPECT_EQ (canvas.bufferGeneration (), gen_before_loop_edit);
+
+  // Changing timebase alters ContentTimeWarp and triggers a repaint
+  // (bumps bufferGeneration) so frame mapping updates.
+  clip->timebaseProvider ()->setOverride (dsp::Timebase::Absolute);
+  QCoreApplication::processEvents ();
+  EXPECT_GT (canvas.bufferGeneration (), gen_before_loop_edit);
+}
+
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  ComputeFrameMappingRunsOffMainThreadAndFollowsWarpChanges)
+{
+  // 120 BPM for 1920 ticks (1.0 s), then 60 BPM thereafter.
+  // 2.0 s @ 120 BPM = 88200 frames = 3840 content ticks.
+  tempo_map_->add_tempo_event (
+    units::ticks (1920), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+  auto clip = make_ramp_clip (units::bpm (120.0), 88200);
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setDisplayMode (
+    AudioClipWaveformCanvasItem::DisplayMode::UnwoundContent);
+  canvas.setAudioClip (clip.get ());
+
+  // Runs computeFrameMapping() on a worker thread, matching Qt Quick's
+  // synchronizeData() render thread while the main thread is blocked.
+  const auto map_on_render_thread = [&] (int width) {
+    std::vector<int64_t> frames;
+    std::jthread         render_thread ([&] {
+      frames =
+        canvas.computeFrameMapping (width, static_cast<double> (width), 0.0);
+    });
+    render_thread.join ();
+    return frames;
+  };
+
+  // Musical mode (identity warp): pixel 200 of 300 is 2/3 of 88200 = 58800.
+  const auto musical_frames = map_on_render_thread (300);
+  ASSERT_EQ (musical_frames.size (), 301u);
+  EXPECT_EQ (musical_frames.front (), 0);
+  EXPECT_NEAR (musical_frames[200], 58800, 1);
+  EXPECT_EQ (musical_frames.back (), 88200);
+
+  // Switching to Absolute mode reconfigures ContentTimeWarp so 2.0 s spans
+  // 2880 timeline ticks (1920 at 120 BPM + 960 at 60 BPM). Pixel 200 of 300
+  // sits at 1920 timeline ticks = 1.0 s = exact midpoint frame 44100.
+  clip->timebaseProvider ()->setOverride (dsp::Timebase::Absolute);
+  const auto absolute_frames = map_on_render_thread (300);
+  ASSERT_EQ (absolute_frames.size (), 301u);
+  EXPECT_EQ (absolute_frames.front (), 0);
+  EXPECT_NEAR (absolute_frames[200], 44100, 1);
+  EXPECT_NEAR (absolute_frames.back (), 88200, 1);
+
+  canvas.setDisplayMode (AudioClipWaveformCanvasItem::DisplayMode::RenderedClip);
+  const auto rendered_frames = map_on_render_thread (300);
+  ASSERT_EQ (rendered_frames.size (), 301u);
+  EXPECT_EQ (rendered_frames.front (), 0);
+  EXPECT_NEAR (rendered_frames.back (), 88200, 1);
+}
+
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  DeferredQmlCompletionPopulatesOnceAndCancelsStaleQueuedReserialize)
+{
+  struct DeferredCanvas final : AudioClipWaveformCanvasItem
+  {
+    using AudioClipWaveformCanvasItem::classBegin;
+    using AudioClipWaveformCanvasItem::componentComplete;
+  };
+
+  auto           clip = make_ramp_clip ();
+  DeferredCanvas canvas;
+  canvas.classBegin ();
+  canvas.setAudioClip (clip.get ());
+  canvas.setDisplayMode (
+    AudioClipWaveformCanvasItem::DisplayMode::UnwoundContent);
+  // No buffer build runs before QML finishes setting properties.
+  EXPECT_EQ (canvas.bufferGeneration (), 0u);
+  EXPECT_EQ (canvas.audioBuffer (), nullptr);
+
+  canvas.componentComplete ();
+  EXPECT_EQ (canvas.bufferGeneration (), 1u);
+  ASSERT_NE (canvas.audioBuffer (), nullptr);
+  EXPECT_EQ (canvas.audioBuffer ()->getNumSamples (), 44100);
+
+  // Queue a reserialize via renderedAudioChanged, then switch displayMode
+  // synchronously before the event loop drains: the stale queued reserialize
+  // does not rebuild a second time.
+  clip->set_transform_entries (
+    {
+      structure::arrangement::AudioFunction::Entry{
+                                                   .start = dsp::ContentTick{ units::ticks (0.0) },
+                                                   .end = dsp::ContentTick{ units::ticks (960.0) },
+                                                   .enabled = true,
+                                                   .kind = structure::arrangement::AudioFunction::Invert{},
+                                                   },
+  });
+  canvas.setDisplayMode (AudioClipWaveformCanvasItem::DisplayMode::RenderedClip);
+  const auto gen_after_mode_switch = canvas.bufferGeneration ();
+  QCoreApplication::processEvents ();
+  EXPECT_EQ (canvas.bufferGeneration (), gen_after_mode_switch);
+}
+
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  MovingZeroBpmClipInConstantTempoDoesNotReserialize)
+{
+  auto clip = make_ramp_clip (units::bpm (0.0));
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setAudioClip (clip.get ());
+  const auto gen_before = canvas.bufferGeneration ();
+
+  clip->position ()->setTicks (1920.0);
+  QCoreApplication::processEvents ();
+  EXPECT_EQ (canvas.bufferGeneration (), gen_before);
 }
 
 } // namespace zrythm::frontends::gui::qquick

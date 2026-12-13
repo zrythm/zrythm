@@ -6,8 +6,11 @@
 #include "dsp/file_audio_source.h"
 #include "frontends/gui/qquick/audio_clip_waveform_canvas_item.h"
 #include "structure/arrangement/audio_clip.h"
+#include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/audio_source_object.h"
 #include "structure/arrangement/clip_renderer.h"
+
+#include <QMetaObject>
 
 namespace zrythm::frontends::gui::qquick
 {
@@ -77,7 +80,9 @@ AudioClipWaveformCanvasItem::take_snapshot () const -> ClipSnapshot
 void
 AudioClipWaveformCanvasItem::handle_property_change ()
 {
-  if (audio_clip_ == nullptr)
+  if (
+    audio_clip_ == nullptr || display_mode_ == DisplayMode::UnwoundContent
+    || audio_clip_->get_children_view ().empty ())
     return;
 
   const auto current = take_snapshot ();
@@ -147,15 +152,78 @@ AudioClipWaveformCanvasItem::handle_property_change ()
 }
 
 void
+AudioClipWaveformCanvasItem::componentComplete ()
+{
+  WaveformCanvasItem::componentComplete ();
+  cancel_pending_reserialize ();
+  if (audio_clip_ != nullptr)
+    populate_buffer ();
+}
+
+void
+AudioClipWaveformCanvasItem::populate_buffer ()
+{
+  if (audio_clip_ == nullptr || audio_clip_->get_children_view ().empty ())
+    {
+      audio_buffer_ = juce::AudioSampleBuffer ();
+      last_snapshot_ = {};
+      source_content_ticks_ = {};
+      source_timeline_ticks_ = {};
+      notifyBufferChanged ();
+      return;
+    }
+
+  if (display_mode_ == DisplayMode::UnwoundContent)
+    {
+      audio_buffer_ = structure::arrangement::AudioFunction::
+        audio_clip_content_window (*audio_clip_);
+      last_snapshot_ = {};
+      source_content_ticks_ = audio_clip_->source_length_ticks ();
+      source_timeline_ticks_ = audio_clip_->source_timeline_length_ticks ();
+    }
+  else
+    {
+      last_snapshot_ = take_snapshot ();
+      source_content_ticks_ = {};
+      source_timeline_ticks_ = {};
+      structure::arrangement::ClipRenderer::serialize_to_buffer (
+        *audio_clip_, audio_buffer_);
+    }
+  notifyBufferChanged ();
+}
+
+void
+AudioClipWaveformCanvasItem::cancel_pending_reserialize ()
+{
+  ++reserialize_token_;
+  reserialize_pending_ = false;
+}
+
+void
+AudioClipWaveformCanvasItem::schedule_reserialize ()
+{
+  if (!isComponentComplete () || reserialize_pending_)
+    return;
+  reserialize_pending_ = true;
+  const auto token = ++reserialize_token_;
+  QMetaObject::invokeMethod (
+    this,
+    [this, token] {
+      if (token != reserialize_token_)
+        return;
+      reserialize ();
+    },
+    Qt::QueuedConnection);
+}
+
+void
 AudioClipWaveformCanvasItem::reserialize ()
 {
+  reserialize_pending_ = false;
   if (audio_clip_ == nullptr)
     return;
   connect_audio_source_signals ();
-  last_snapshot_ = take_snapshot ();
-  structure::arrangement::ClipRenderer::serialize_to_buffer (
-    *audio_clip_, audio_buffer_);
-  notifyBufferChanged ();
+  populate_buffer ();
 }
 
 void
@@ -178,17 +246,15 @@ AudioClipWaveformCanvasItem::connect_audio_source_signals ()
   source_connections_.push_back (
     QObject::connect (
       source_object, &structure::arrangement::ArrangerObject::propertiesChanged,
-      this, &AudioClipWaveformCanvasItem::reserialize,
-      Qt::ConnectionType::QueuedConnection));
+      this, &AudioClipWaveformCanvasItem::schedule_reserialize));
   source_connections_.push_back (
     QObject::connect (
       &source_object->file_audio_source (), &dsp::FileAudioSource::samplesChanged,
-      this, &AudioClipWaveformCanvasItem::reserialize,
-      Qt::ConnectionType::QueuedConnection));
+      this, &AudioClipWaveformCanvasItem::schedule_reserialize));
 }
 
 std::vector<int64_t>
-AudioClipWaveformCanvasItem::computeTimelineFrameMapping (
+AudioClipWaveformCanvasItem::computeFrameMapping (
   int    canvas_width,
   double reference_width,
   double reference_x) const
@@ -196,10 +262,37 @@ AudioClipWaveformCanvasItem::computeTimelineFrameMapping (
   if (audio_clip_ == nullptr)
     return {};
 
+  if (display_mode_ == DisplayMode::UnwoundContent)
+    {
+      const auto total_frames =
+        static_cast<int64_t> (audio_buffer_.getNumSamples ());
+      const auto * warp = audio_clip_->contentWarp ();
+      if (warp == nullptr)
+        {
+          return compute_linear_frame_mapping (
+            canvas_width, reference_width, reference_x, total_frames);
+        }
+      return compute_source_frame_mapping (
+        canvas_width, reference_width, reference_x, *warp,
+        source_content_ticks_, source_timeline_ticks_, total_frames);
+    }
+
   const auto &tempo_map = audio_clip_->get_tempo_map ();
   return compute_timeline_frame_mapping (
     canvas_width, reference_width, reference_x, tempo_map,
     audio_clip_->position ()->asTick (), audio_clip_->timelineLengthTicks ());
+}
+
+void
+AudioClipWaveformCanvasItem::setDisplayMode (DisplayMode mode)
+{
+  if (display_mode_ == mode)
+    return;
+  display_mode_ = mode;
+  cancel_pending_reserialize ();
+  if (isComponentComplete () && audio_clip_ != nullptr)
+    populate_buffer ();
+  Q_EMIT displayModeChanged ();
 }
 
 void
@@ -209,6 +302,7 @@ AudioClipWaveformCanvasItem::setAudioClip (
   if (audio_clip_ == clip)
     return;
   audio_clip_ = clip;
+  cancel_pending_reserialize ();
 
   // Disconnect old signal connections from previous clip
   for (auto &connection : clip_connections_)
@@ -218,13 +312,11 @@ AudioClipWaveformCanvasItem::setAudioClip (
     QObject::disconnect (connection);
   source_connections_.clear ();
 
-  // Serialize the clip's audio into the base buffer
+  if (isComponentComplete ())
+    populate_buffer ();
+
   if (audio_clip_ != nullptr)
     {
-      last_snapshot_ = take_snapshot ();
-      structure::arrangement::ClipRenderer::serialize_to_buffer (
-        *audio_clip_, audio_buffer_);
-      notifyBufferChanged ();
       connect_audio_source_signals ();
 
       // Re-serialize when loop points or bounds change
@@ -239,12 +331,41 @@ AudioClipWaveformCanvasItem::setAudioClip (
           audio_clip_, &structure::arrangement::Clip::timelineLengthTicksChanged,
           this, &AudioClipWaveformCanvasItem::handle_property_change,
           Qt::ConnectionType::QueuedConnection));
-      // Re-serialize when the clip's transform entries change
+      // Re-serialize when the clip's source or transform entries change
       clip_connections_.push_back (
         QObject::connect (
           audio_clip_, &structure::arrangement::AudioClip::renderedAudioChanged,
-          this, &AudioClipWaveformCanvasItem::reserialize,
-          Qt::ConnectionType::QueuedConnection));
+          this, &AudioClipWaveformCanvasItem::schedule_reserialize));
+      clip_connections_.push_back (
+        QObject::connect (
+          audio_clip_, &structure::arrangement::Clip::contentChanged, this,
+          &AudioClipWaveformCanvasItem::schedule_reserialize));
+      clip_connections_.push_back (
+        QObject::connect (
+          audio_clip_,
+          &structure::arrangement::AudioClip::sourceLengthTicksChanged, this,
+          [this] {
+            if (display_mode_ == DisplayMode::UnwoundContent)
+              schedule_reserialize ();
+          }));
+      // Refresh unwound waveforms on warp changes without rebuilding the
+      // source buffer
+      if (auto * warp = audio_clip_->contentWarp (); warp != nullptr)
+        {
+          clip_connections_.push_back (
+            QObject::connect (
+              warp, &dsp::ContentTimeWarp::mapChanged, this, [this] {
+                if (
+                  audio_clip_ != nullptr
+                  && display_mode_ == DisplayMode::UnwoundContent)
+                  {
+                    source_content_ticks_ = audio_clip_->source_length_ticks ();
+                    source_timeline_ticks_ =
+                      audio_clip_->source_timeline_length_ticks ();
+                    notifyBufferChanged ();
+                  }
+              }));
+        }
       clip_connections_.push_back (
         QObject::connect (
           audio_clip_->length (), &dsp::Position::positionChanged, this,
@@ -261,12 +382,6 @@ AudioClipWaveformCanvasItem::setAudioClip (
               this, &AudioClipWaveformCanvasItem::handle_property_change,
               Qt::ConnectionType::QueuedConnection));
         }
-    }
-  else
-    {
-      audio_buffer_ = juce::AudioSampleBuffer ();
-      last_snapshot_ = {};
-      notifyBufferChanged ();
     }
 
   Q_EMIT audioClipChanged ();

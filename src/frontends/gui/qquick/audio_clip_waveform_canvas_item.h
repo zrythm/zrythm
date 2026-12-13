@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "dsp/tick_types.h"
 #include "frontends/gui/qquick/waveform_canvas_item.h"
 #include "frontends/gui/qquick/waveform_canvas_renderer.h"
 #include "structure/arrangement/audio_clip.h"
@@ -24,11 +25,13 @@ namespace zrythm::frontends::gui::qquick
 /**
  * @brief AudioClip-specific waveform canvas.
  *
- * Handles AudioClip buffer serialization and re-serialization
- * on clip property changes (loop, bounds, fades).
- *
- * Uses a cached snapshot of clip properties to avoid redundant
- * re-serializations when multiple signals fire for the same change.
+ * Supports two display modes:
+ * - RenderedClip: renders the clip's serialized timeline playback audio
+ *   (clip start, loops, bounds, gain, fades, timestretch), using a cached
+ *   property snapshot to avoid redundant re-serializations.
+ * - UnwoundContent: renders the clip's full audio source with enabled
+ *   transform entries applied, mapped through ContentTimeWarp with no loop
+ *   wrapping or clip-start offset.
  */
 class AudioClipWaveformCanvasItem : public WaveformCanvasItem
 {
@@ -40,8 +43,18 @@ class AudioClipWaveformCanvasItem : public WaveformCanvasItem
       setAudioClip NOTIFY audioClipChanged)
   Q_PROPERTY (
     QObject * tempoMap READ tempoMap WRITE setTempoMap NOTIFY tempoMapChanged)
+  Q_PROPERTY (
+    DisplayMode displayMode READ displayMode WRITE setDisplayMode NOTIFY
+      displayModeChanged)
 
 public:
+  enum class DisplayMode
+  {
+    RenderedClip = 0,
+    UnwoundContent = 1,
+  };
+  Q_ENUM (DisplayMode)
+
   explicit AudioClipWaveformCanvasItem (QQuickItem * parent = nullptr);
 
   structure::arrangement::AudioClip * audioClip () const { return audio_clip_; }
@@ -50,11 +63,15 @@ public:
   QObject * tempoMap () const { return tempo_map_; }
   void      setTempoMap (QObject * tempoMap);
 
+  DisplayMode displayMode () const { return display_mode_; }
+  void        setDisplayMode (DisplayMode mode);
+
   /// Only wrap when the clip is actually looped. Non-looped clips may still
   /// have default loop positions, which would cause false wrapping.
   bool hasLoop () const
   {
-    return audio_clip_ != nullptr && audio_clip_->looped ()
+    return display_mode_ == DisplayMode::RenderedClip && audio_clip_ != nullptr
+           && audio_clip_->looped ()
            && last_snapshot_.loop_end_samples > last_snapshot_.loop_start_samples;
   }
 
@@ -72,11 +89,12 @@ public:
     return last_snapshot_.loop_end_samples - last_snapshot_.clip_start_samples;
   }
 
-  /// Computes a per-pixel frame mapping that accounts for the tempo map's
-  /// non-linear tick-to-sample conversion. Called by the renderer during
-  /// synchronizeData() so the waveform visually aligns with what plays at each
-  /// timeline position.
-  std::vector<int64_t> computeTimelineFrameMapping (
+  /// Computes a per-pixel frame mapping for the active display mode.
+  ///
+  /// In RenderedClip mode, maps pixels through the tempo map across the clip's
+  /// timeline length. In UnwoundContent mode, maps pixels through the clip's
+  /// ContentTimeWarp across the full source length.
+  std::vector<int64_t> computeFrameMapping (
     int    canvas_width,
     double reference_width,
     double reference_x) const;
@@ -84,6 +102,10 @@ public:
 Q_SIGNALS:
   void audioClipChanged ();
   void tempoMapChanged ();
+  void displayModeChanged ();
+
+protected:
+  void componentComplete () override;
 
 private:
   /**
@@ -110,12 +132,15 @@ private:
 
 private Q_SLOTS:
   void handle_property_change ();
+  void schedule_reserialize ();
 
   /// Re-serializes the whole buffer unconditionally, bypassing the snapshot
   /// comparison used for property changes.
   void reserialize ();
 
 private:
+  void populate_buffer ();
+  void cancel_pending_reserialize ();
   void connect_audio_source_signals ();
 
   QPointer<structure::arrangement::AudioClip> audio_clip_;
@@ -124,6 +149,13 @@ private:
   QPointer<QObject>                           tempo_map_;
   std::vector<QMetaObject::Connection>        tempo_map_connections_;
   ClipSnapshot                                last_snapshot_;
+  DisplayMode display_mode_{ DisplayMode::RenderedClip };
+  uint64_t    reserialize_token_{};
+  bool        reserialize_pending_{};
+  // Cached on the main thread; computeFrameMapping() runs on Qt Quick's render
+  // thread during synchronizeData().
+  dsp::ContentTick  source_content_ticks_;
+  dsp::TimelineTick source_timeline_ticks_;
 };
 
 } // namespace zrythm::frontends::gui::qquick

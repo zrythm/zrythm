@@ -29,7 +29,34 @@ AudioClip::AudioClip (
 
   QObject::connect (
     ArrangerObjectOwner<AudioSourceObject>::get_model (),
-    &ArrangerObjectListModel::contentChanged, this, &Clip::contentChanged);
+    &ArrangerObjectListModel::contentChanged, this, [this] () {
+      connect_source_signals ();
+      Q_EMIT contentChanged ();
+      emit_source_length_ticks_if_changed ();
+    });
+  QObject::connect (this, &AudioClip::renderedAudioChanged, this, [this] () {
+    connect_source_signals ();
+    emit_source_length_ticks_if_changed ();
+  });
+  QObject::connect (position (), &dsp::Position::positionChanged, this, [this] () {
+    if (sourceBpm () <= 0.0)
+      emit_source_length_ticks_if_changed ();
+  });
+  QObject::connect (
+    &get_tempo_map_wrapper (), &dsp::TempoMapWrapper::tempoEventsChanged, this,
+    [this] () {
+      if (sourceBpm () <= 0.0)
+        emit_source_length_ticks_if_changed ();
+    });
+  QObject::connect (
+    &get_tempo_map_wrapper (), &dsp::TempoMapWrapper::sampleRateChanged, this,
+    &AudioClip::emit_source_length_ticks_if_changed);
+  QObject::connect (
+    this, &AudioClip::sourceLengthTicksChanged, this,
+    &AudioClip::sourceTimelineLengthTicksChanged);
+  QObject::connect (
+    contentWarp (), &dsp::ContentTimeWarp::mapChanged, this,
+    &AudioClip::sourceTimelineLengthTicksChanged);
 
   // Reconfigure warp whenever the effective timebase changes.
   QObject::connect (
@@ -40,6 +67,7 @@ AudioClip::AudioClip (
 void
 AudioClip::set_source (const ArrangerObjectUuidReference &source)
 {
+  clear_objects ();
   add_object (source);
   init_length_from_clip ();
   update_warp_configuration ();
@@ -111,27 +139,77 @@ AudioClip::sourceBpm () const
   const auto &children = get_children_view ();
   if (children.empty ())
     return 0.;
-  return children.front ()->file_audio_source ().source_bpm ().in (units::bpm);
+  const auto * file_source =
+    children.front ()->audio_source_ref ().get_object_as<dsp::FileAudioSource> ();
+  return file_source != nullptr ? file_source->source_bpm ().in (units::bpm) : 0.;
+}
+
+dsp::ContentTick
+AudioClip::source_length_ticks () const
+{
+  const auto &children = get_children_view ();
+  if (children.empty ())
+    return dsp::ContentTick{ units::ticks (0.0) };
+  const auto * file_source =
+    children.front ()->audio_source_ref ().get_object_as<dsp::FileAudioSource> ();
+  if (file_source == nullptr)
+    return dsp::ContentTick{ units::ticks (0.0) };
+  const auto num_frames = file_source->get_num_frames ();
+  if (num_frames <= units::samples (0))
+    return dsp::ContentTick{ units::ticks (0.0) };
+  const auto source_bpm = file_source->source_bpm ();
+  const auto sr = get_tempo_map ().get_sample_rate ();
+  const auto bpm =
+    source_bpm > units::bpm (0.0)
+      ? source_bpm
+      : get_tempo_map ().tempo_at_tick (
+          units::ticks (static_cast<int64_t> (position ()->ticks ())));
+  return dsp::ContentTick{
+    ((units::precise_sample_t{ num_frames } / sr) * bpm).as (units::ticks)
+  };
+}
+
+dsp::TimelineTick
+AudioClip::source_timeline_length_ticks () const
+{
+  const auto content_ticks = source_length_ticks ();
+  if (content_ticks <= dsp::ContentTick{})
+    return dsp::TimelineTick{ units::ticks (0.0) };
+  return contentWarp ()->contentToTimelineTicksRelative (content_ticks);
+}
+
+void
+AudioClip::emit_source_length_ticks_if_changed ()
+{
+  const double current = source_length_ticks ().asDouble ();
+  if (qFuzzyCompare (last_source_length_ticks_, current))
+    return;
+  last_source_length_ticks_ = current;
+  Q_EMIT sourceLengthTicksChanged ();
+}
+
+void
+AudioClip::connect_source_signals ()
+{
+  QObject::disconnect (source_samples_connection_);
+  const auto children = get_children_view ();
+  if (children.empty ())
+    return;
+  if (
+    auto * file_source =
+      children.front ()->audio_source_ref ().get_object_as<dsp::FileAudioSource> ())
+    {
+      source_samples_connection_ = QObject::connect (
+        file_source, &dsp::FileAudioSource::samplesChanged, this,
+        &AudioClip::emit_source_length_ticks_if_changed);
+    }
 }
 
 void
 AudioClip::init_length_from_clip ()
 {
   z_return_if_fail (!get_children_view ().empty ());
-  auto      &file_source = get_children_view ().front ()->file_audio_source ();
-  const auto num_frames = file_source.get_num_frames ();
-  const auto source_bpm = file_source.source_bpm ();
-  const auto sr = get_tempo_map ().get_sample_rate ();
-  auto *     len = length ();
-
-  const auto bpm =
-    source_bpm > units::bpm (0.0)
-      ? source_bpm
-      : get_tempo_map ().tempo_at_tick (
-          units::ticks (static_cast<int64_t> (position ()->ticks ())));
-  const auto musical_ticks =
-    ((units::precise_sample_t{ num_frames } / sr) * bpm).as (units::ticks);
-  len->setTicks (musical_ticks.in (units::ticks));
+  length ()->setTicks (source_length_ticks ().asDouble ());
 }
 
 void

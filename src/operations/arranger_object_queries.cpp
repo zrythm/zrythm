@@ -10,12 +10,14 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "dsp/curve.h"
 #include "dsp/timebase.h"
 #include "dsp/timestretch_engine.h"
 #include "structure/arrangement/audio_clip.h"
+#include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/automation_point.h"
 #include "structure/arrangement/colored_object.h"
 #include "structure/arrangement/muteable_object.h"
@@ -26,6 +28,7 @@
 #include <QColor>
 
 #include "operations/arranger_object_queries.h"
+#include "operations/param_types.h"
 
 namespace zrythm::operations::detail
 {
@@ -68,6 +71,32 @@ describe_clip (const structure::arrangement::Clip &clip)
 }
 
 nlohmann::json
+describe_audio_transform_entry (
+  const structure::arrangement::AudioFunction::Entry &entry)
+{
+  auto described = nlohmann::json::object ();
+  described["start_ticks"] = entry.start.asDouble ();
+  described["end_ticks"] = entry.end.asDouble ();
+  described["enabled"] = entry.enabled;
+  std::visit (
+    [&described] (const auto &kind) {
+      using K = std::decay_t<decltype (kind)>;
+      described["kind"] = function_wire_name (K::kId);
+      for (const auto &param : K::params ())
+        {
+          described[std::string (param.id.view ())] =
+            function_param_value (param.spec, param.get (kind));
+        }
+      if constexpr (requires { kind.gain; })
+        {
+          described["gain"] = kind.gain;
+        }
+    },
+    entry.kind);
+  return described;
+}
+
+nlohmann::json
 describe_clip_details (const structure::arrangement::Clip &clip)
 {
   auto described = describe_clip (clip);
@@ -92,6 +121,12 @@ describe_clip_details (const structure::arrangement::Clip &clip)
       qobject_cast<const structure::arrangement::AudioClip *> (&clip))
     {
       described["timestretch_mode"] = enum_name_of (audio->stretchAlgorithm ());
+      auto entries = nlohmann::json::array ();
+      for (const auto &entry : audio->transform_entries ())
+        {
+          entries.push_back (describe_audio_transform_entry (entry));
+        }
+      described["transform_entries"] = std::move (entries);
     }
   return described;
 }

@@ -17,9 +17,7 @@
 #include "utils/format_qt.h"
 
 #include "actions/arranger_object_selection_operator.h"
-#include "commands/bake_audio_clip_command.h"
 #include "commands/resize_arranger_objects_command.h"
-#include "commands/set_audio_clip_transforms_command.h"
 #include "dsp/content_time_warp.h"
 #include "dsp/tick_types.h"
 #include "dsp/timebase.h"
@@ -27,7 +25,6 @@
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/audio_clip.h"
 #include "structure/arrangement/audio_function.h"
-#include "structure/arrangement/audio_source_object.h"
 #include "structure/arrangement/automation_function.h"
 #include "structure/arrangement/midi_function.h"
 #include "utils/color.h"
@@ -84,16 +81,15 @@ extract_uuid_list (const nlohmann::json &result, std::string_view key)
 }
 
 ArrangerObjectSelectionOperator::ArrangerObjectSelectionOperator (
-  undo::UndoStack                     &undoStack,
-  operations::OperationDispatcher     &operation_dispatcher,
-  TrackForObjectProvider               trackForObjectProvider,
-  structure::project::ProjectRegistry &projectRegistry,
-  services::Clipboard                 &clipboard,
-  QObject *                            parent)
+  undo::UndoStack                 &undoStack,
+  operations::OperationDispatcher &operation_dispatcher,
+  TrackForObjectProvider           trackForObjectProvider,
+  services::Clipboard             &clipboard,
+  QObject *                        parent)
     : QObject (parent), undo_stack_ (undoStack),
       operation_dispatcher_ (operation_dispatcher),
       track_for_object_provider_ (std::move (trackForObjectProvider)),
-      project_registry_ (projectRegistry), clipboard_ (clipboard)
+      clipboard_ (clipboard)
 {
   QObject::connect (
     &clipboard_, &services::Clipboard::payloadChanged, this,
@@ -355,6 +351,18 @@ ArrangerObjectSelectionOperator::applyAutomationFunction (
   return false;
 }
 
+structure::arrangement::AudioClip *
+ArrangerObjectSelectionOperator::require_audio_clip (
+  structure::arrangement::Clip * clip)
+{
+  auto * audio_clip = qobject_cast<structure::arrangement::AudioClip *> (clip);
+  if (audio_clip == nullptr)
+    {
+      refuse_operation (QObject::tr ("The clip is not an audio clip"));
+    }
+  return audio_clip;
+}
+
 bool
 ArrangerObjectSelectionOperator::applyAudioFunction (
   structure::arrangement::Clip * clip,
@@ -363,46 +371,17 @@ ArrangerObjectSelectionOperator::applyAudioFunction (
   const QString                 &function_id,
   const QVariantMap             &options)
 {
-  using structure::arrangement::AudioClip;
-  using structure::arrangement::AudioSourceObject;
   namespace AudioFunction = structure::arrangement::AudioFunction;
 
-  auto * audio_clip = qobject_cast<AudioClip *> (clip);
+  auto * audio_clip = require_audio_clip (clip);
   if (audio_clip == nullptr)
-    {
-      refuse_operation (QObject::tr ("The clip is not an audio clip"));
-      return false;
-    }
-
-  if (
-    audio_clip
-      ->structure::arrangement::ArrangerObjectOwner<
-        AudioSourceObject>::get_children_view ()
-      .empty ())
-    {
-      refuse_operation (QObject::tr ("The clip has no audio"));
-      return false;
-    }
+    return false;
 
   const auto kind = AudioFunction::kind_from_id (
     utils::Utf8String::from_qstring (function_id).view ());
   if (!kind)
     {
       refuse_operation (QObject::tr ("Unknown function %1").arg (function_id));
-      return false;
-    }
-
-  // Fades need a selected range; the other functions default to the
-  // clip's audible span
-  const bool has_selection =
-    selection_start_tick >= 0.0 && selection_end_tick > selection_start_tick;
-  if (
-    !has_selection
-    && (std::holds_alternative<AudioFunction::FadeIn> (*kind) || std::holds_alternative<AudioFunction::FadeOut> (*kind)))
-    {
-      refuse_operation (
-        QObject::tr ("%1 needs a selected range")
-          .arg (AudioFunction::label (*kind, true).to_qstring ()));
       return false;
     }
 
@@ -419,76 +398,21 @@ ArrangerObjectSelectionOperator::applyAudioFunction (
       return false;
     }
 
-  const auto range_start =
-    has_selection
-      ? dsp::ContentTick{ units::ticks (selection_start_tick) }
-      : audio_clip->clipStartPosition ()->asTick ();
-  const auto range_end =
-    has_selection
-      ? dsp::ContentTick{ units::ticks (selection_end_tick) }
-      : (audio_clip->looped ()
-           ? audio_clip->loopEndPosition ()->asTick ()
-           : audio_clip->clipStartPosition ()->asTick ()
-               + audio_clip->length ()->asTick ());
-  std::visit (
-    [&] (auto &k) {
-      using K = std::decay_t<decltype (k)>;
-      if constexpr (
-        std::same_as<K, AudioFunction::NormalizePeak>
-        || std::same_as<K, AudioFunction::NormalizeRms>)
-        {
-          k.gain = AudioFunction::normalize_gain (
-            *audio_clip, range_start, range_end,
-            std::same_as<K, AudioFunction::NormalizeRms>);
-        }
-    },
-    payload);
+  const auto range =
+    (selection_start_tick >= 0.0 && selection_end_tick > selection_start_tick)
+      ? std::optional<operations::ContentTickRange>{ operations::ContentTickRange{
+          .start = dsp::ContentTick{ units::ticks (selection_start_tick) },
+          .end = dsp::ContentTick{ units::ticks (selection_end_tick) },
+        } }
+      : std::nullopt;
 
-  AudioFunction::Entry entry{
-    .start = range_start, .end = range_end, .kind = std::move (payload)
-  };
-
-  auto after_entries =
-    audio_clip->transform_entries () | std::ranges::to<std::vector> ();
-  after_entries.push_back (entry);
-
-  const QString text =
-    QObject::tr ("Apply %1")
-      .arg (AudioFunction::label (entry, true).to_qstring ());
-
-  undo_stack_.push (
-    std::make_unique<commands::SetAudioClipTransformsCommand> (
-      structure::arrangement::ArrangerObjectUuidReference (
-        audio_clip->get_uuid (), project_registry_),
-      std::move (after_entries), text));
-
-  return true;
-}
-
-structure::arrangement::AudioClip *
-ArrangerObjectSelectionOperator::audio_clip_for_transform_entries (
-  structure::arrangement::Clip * clip)
-{
-  auto * audio_clip = qobject_cast<structure::arrangement::AudioClip *> (clip);
-  if (audio_clip == nullptr)
-    {
-      refuse_operation (QObject::tr ("The clip is not an audio clip"));
-      return nullptr;
-    }
-  return audio_clip;
-}
-
-void
-ArrangerObjectSelectionOperator::push_transform_entries (
-  structure::arrangement::AudioClip                        &audio_clip,
-  std::vector<structure::arrangement::AudioFunction::Entry> entries,
-  const QString                                            &text)
-{
-  undo_stack_.push (
-    std::make_unique<commands::SetAudioClipTransformsCommand> (
-      structure::arrangement::ArrangerObjectUuidReference (
-        audio_clip.get_uuid (), project_registry_),
-      std::move (entries), text));
+  const auto report = operation_dispatcher_.invoke (
+    operations::clip_add_audio_transform_operation (), audio_clip,
+    std::move (payload), range);
+  if (report.applied ())
+    return true;
+  report_operation_problem ("Applying audio function", report);
+  return false;
 }
 
 bool
@@ -497,33 +421,17 @@ ArrangerObjectSelectionOperator::moveAudioTransformEntry (
   int                            from_index,
   int                            to_index)
 {
-  auto * audio_clip = audio_clip_for_transform_entries (clip);
+  auto * audio_clip = require_audio_clip (clip);
   if (audio_clip == nullptr)
     return false;
 
-  auto entries =
-    audio_clip->transform_entries () | std::ranges::to<std::vector> ();
-  if (
-    from_index < 0 || from_index >= static_cast<int> (entries.size ())
-    || to_index < 0 || to_index >= static_cast<int> (entries.size ()))
-    {
-      refuse_operation (
-        QObject::tr ("Invalid transform entry index %1 → %2")
-          .arg (from_index)
-          .arg (to_index));
-      return false;
-    }
-  if (from_index == to_index)
+  const auto report = operation_dispatcher_.invoke (
+    operations::clip_move_audio_transform_operation (), audio_clip, from_index,
+    to_index);
+  if (report.applied ())
     return true;
-
-  auto entry = std::move (entries[from_index]);
-  entries.erase (entries.begin () + from_index);
-  entries.insert (entries.begin () + to_index, std::move (entry));
-
-  push_transform_entries (
-    *audio_clip, std::move (entries), QObject::tr ("Reorder Transform Entries"));
-
-  return true;
+  report_operation_problem ("Moving audio transform", report);
+  return false;
 }
 
 bool
@@ -531,27 +439,16 @@ ArrangerObjectSelectionOperator::removeAudioTransformEntry (
   structure::arrangement::Clip * clip,
   int                            index)
 {
-  namespace AudioFunction = structure::arrangement::AudioFunction;
-  auto * audio_clip = audio_clip_for_transform_entries (clip);
+  auto * audio_clip = require_audio_clip (clip);
   if (audio_clip == nullptr)
     return false;
 
-  auto entries =
-    audio_clip->transform_entries () | std::ranges::to<std::vector> ();
-  if (index < 0 || index >= static_cast<int> (entries.size ()))
-    {
-      refuse_operation (
-        QObject::tr ("Invalid transform entry index %1").arg (index));
-      return false;
-    }
-  const auto text =
-    QObject::tr ("Remove %1")
-      .arg (AudioFunction::label (entries[index], true).to_qstring ());
-  entries.erase (entries.begin () + index);
-
-  push_transform_entries (*audio_clip, std::move (entries), text);
-
-  return true;
+  const auto report = operation_dispatcher_.invoke (
+    operations::clip_remove_audio_transform_operation (), audio_clip, index);
+  if (report.applied ())
+    return true;
+  report_operation_problem ("Removing audio transform", report);
+  return false;
 }
 
 bool
@@ -560,80 +457,33 @@ ArrangerObjectSelectionOperator::setAudioTransformEntryEnabled (
   int                            index,
   bool                           enabled)
 {
-  namespace AudioFunction = structure::arrangement::AudioFunction;
-  auto * audio_clip = audio_clip_for_transform_entries (clip);
+  auto * audio_clip = require_audio_clip (clip);
   if (audio_clip == nullptr)
     return false;
 
-  auto entries =
-    audio_clip->transform_entries () | std::ranges::to<std::vector> ();
-  if (index < 0 || index >= static_cast<int> (entries.size ()))
-    {
-      refuse_operation (
-        QObject::tr ("Invalid transform entry index %1").arg (index));
-      return false;
-    }
-  if (entries[index].enabled == enabled)
+  const auto report = operation_dispatcher_.invoke (
+    operations::clip_set_audio_transform_enabled_operation (), audio_clip,
+    index, enabled);
+  if (report.applied ())
     return true;
-
-  const auto text =
-    (enabled ? QObject::tr ("Enable %1") : QObject::tr ("Bypass %1"))
-      .arg (AudioFunction::label (entries[index], true).to_qstring ());
-  entries[index].enabled = enabled;
-
-  push_transform_entries (*audio_clip, std::move (entries), text);
-
-  return true;
+  report_operation_problem ("Setting audio transform enabled state", report);
+  return false;
 }
 
 bool
 ArrangerObjectSelectionOperator::bakeAudioClip (
   structure::arrangement::Clip * clip)
 {
-  namespace AudioFunction = structure::arrangement::AudioFunction;
-  using structure::arrangement::AudioSourceObject;
-  auto * audio_clip = audio_clip_for_transform_entries (clip);
+  auto * audio_clip = require_audio_clip (clip);
   if (audio_clip == nullptr)
     return false;
 
-  if (
-    audio_clip
-      ->structure::arrangement::ArrangerObjectOwner<
-        AudioSourceObject>::get_children_view ()
-      .empty ())
-    {
-      refuse_operation (QObject::tr ("The clip has no audio"));
-      return false;
-    }
-  if (audio_clip->transform_entries ().empty ())
-    {
-      refuse_operation (QObject::tr ("The clip has no transform entries"));
-      return false;
-    }
-  const auto has_enabled_entry = std::ranges::any_of (
-    audio_clip->transform_entries (),
-    [] (const AudioFunction::Entry &entry) { return entry.enabled; });
-  if (!has_enabled_entry)
-    {
-      refuse_operation (
-        QObject::tr ("The clip has no enabled transform entries"));
-      return false;
-    }
-  const auto baked_ref =
-    AudioFunction::bake_audio_clip (*audio_clip, project_registry_);
-  if (!baked_ref.has_value ())
-    {
-      refuse_operation (QObject::tr ("Baking failed"));
-      return false;
-    }
-
-  undo_stack_.push (
-    std::make_unique<commands::BakeAudioClipCommand> (
-      structure::arrangement::ArrangerObjectUuidReference (
-        audio_clip->get_uuid (), project_registry_),
-      baked_ref, QObject::tr ("Bake Transform Entries")));
-
-  return true;
+  const auto report = operation_dispatcher_.invoke (
+    operations::clip_bake_audio_operation (), audio_clip);
+  if (report.applied ())
+    return true;
+  report_operation_problem ("Baking audio clip", report);
+  return false;
 }
 
 bool

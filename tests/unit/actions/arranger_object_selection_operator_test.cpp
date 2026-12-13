@@ -1,19 +1,14 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include <filesystem>
-
 #include "actions/arranger_object_selection_operator.h"
 #include "commands/move_arranger_objects_command.h"
 #include "commands/remove_arranger_object_command.h"
-#include "dsp/audio_pool.h"
 #include "dsp/content_time_warp.h"
-#include "dsp/file_audio_source.h"
 #include "services/clipboard.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_list_model.h"
 #include "structure/arrangement/arranger_object_owner.h"
-#include "structure/arrangement/audio_function.h"
 #include "structure/project/port_connections_manager.h"
 #include "structure/project/project_registry.h"
 #include "structure/tracks/channel_send_routing.h"
@@ -23,18 +18,14 @@
 #include "structure/tracks/track_factory.h"
 #include "structure/tracks/track_routing.h"
 #include "utils/app_settings.h"
-#include "utils/audio.h"
 #include "utils/composite_object_registry.h"
-#include "utils/io_utils.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
-#include "utils/utf8_string.h"
 
 #include <QSignalSpy>
 
 #include "helpers/arranger_object_parts.h"
 #include "helpers/in_memory_settings_backend.h"
-#include "helpers/ramp_audio_source.h"
 #include "helpers/scoped_qcoreapplication.h"
 
 #include "operations/builtin_operations.h"
@@ -47,17 +38,6 @@
 
 namespace zrythm::actions
 {
-
-using test_helpers::attach_ramp_source;
-
-namespace AudioFunction = structure::arrangement::AudioFunction;
-
-/// The function id as the operator receives it from QML.
-QString
-function_id (std::string_view id)
-{
-  return utils::Utf8String::from_utf8_encoded_string (id).to_qstring ();
-}
 
 /**
  * The operations of one registry: what an operator needs to call its
@@ -221,7 +201,7 @@ protected:
       *undo_stack_, *operation_parts_->dispatcher,
       [] (structure::arrangement::ArrangerObject *)
         -> structure::tracks::Track * { return nullptr; },
-      registry_, clipboard_);
+      clipboard_);
   }
 
   // An audio track normalized to a single lane, with the keep-alive
@@ -253,7 +233,7 @@ protected:
       *undo_stack_, *operation_parts_->dispatcher,
       [lane] (structure::arrangement::ArrangerObject *)
         -> structure::tracks::Track * { return lane->owner_list ()->track (); },
-      registry_, clipboard_);
+      clipboard_);
   }
 
   // Selects the row of the given object in the list model.
@@ -478,380 +458,6 @@ TEST_F (ArrangerObjectSelectionOperatorTest, NullSelectionModelIsNoOp)
   EXPECT_FALSE (operator_->selectionHasTimebaseProviders (nullptr));
   EXPECT_EQ (undo_stack_->count (), 0);
   EXPECT_FALSE (clipboard_.payload ().has_value ());
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  ApplyAudioFunctionAppendsWholeClipInvertEntry)
-{
-  attach_ramp_source (
-    registry_, *tempo_map_wrapper,
-    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
-  const auto audio_clip =
-    audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
-  QSignalSpy rendered_spy (
-    audio_clip, &structure::arrangement::AudioClip::renderedAudioChanged);
-
-  const bool result = operator_->applyAudioFunction (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), -1.0,
-    -1.0, function_id (AudioFunction::Invert::kId), {});
-  EXPECT_TRUE (result);
-  EXPECT_EQ (undo_stack_->index (), 1);
-  EXPECT_EQ (rendered_spy.count (), 1);
-
-  // The function appended one entry covering the clip's audible span
-  const auto &entries = audio_clip->transform_entries ();
-  ASSERT_EQ (entries.size (), 1u);
-  const auto &entry = entries.front ();
-  ASSERT_NE (std::get_if<AudioFunction::Invert> (&entry.kind), nullptr);
-  EXPECT_DOUBLE_EQ (
-    entry.start.asDouble (),
-    audio_clip->clipStartPosition ()->asTick ().asDouble ());
-  EXPECT_DOUBLE_EQ (
-    entry.end.asDouble (),
-    (audio_clip->clipStartPosition ()->asTick ()
-     + audio_clip->length ()->asTick ())
-      .asDouble ());
-
-  // The rendered audio is inverted, while the pooled samples stay intact
-  const auto window = AudioFunction::audio_clip_content_window (*audio_clip);
-  EXPECT_FLOAT_EQ (window.getSample (0, 3), -3.f);
-  EXPECT_FLOAT_EQ (window.getSample (1, 7), -7.f);
-  {
-    auto view = audio_clip->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::AudioSourceObject>::get_children_view ();
-    auto                     &source = view.front ()->file_audio_source ();
-    utils::audio::AudioBuffer samples (source.get_num_channels (), 8);
-    source.read_span (units::samples (0), units::samples (8), samples);
-    EXPECT_FLOAT_EQ (samples.getSample (0, 3), 3.f);
-  }
-
-  undo_stack_->undo ();
-  EXPECT_TRUE (audio_clip->transform_entries ().empty ());
-  undo_stack_->redo ();
-  EXPECT_EQ (audio_clip->transform_entries ().size (), 1u);
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  ApplyAudioFunctionFadeUsesSelectedRangeAndOptions)
-{
-  attach_ramp_source (
-    registry_, *tempo_map_wrapper,
-    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 88200);
-  const auto audio_clip =
-    audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
-
-  const bool result = operator_->applyAudioFunction (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), 10.0,
-    20.0, function_id (AudioFunction::FadeIn::kId),
-    {
-      { "curviness", 0.25 }
-  });
-  EXPECT_TRUE (result);
-
-  const auto &entries = audio_clip->transform_entries ();
-  ASSERT_EQ (entries.size (), 1u);
-  const auto  &entry = entries.front ();
-  const auto * fade = std::get_if<AudioFunction::FadeIn> (&entry.kind);
-  ASSERT_NE (fade, nullptr);
-  EXPECT_DOUBLE_EQ (entry.start.asDouble (), 10.0);
-  EXPECT_DOUBLE_EQ (entry.end.asDouble (), 20.0);
-  EXPECT_DOUBLE_EQ (fade->curve.curviness_, 0.25);
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  ApplyAudioFunctionNormalizeFreezesGainOverRange)
-{
-  attach_ramp_source (
-    registry_, *tempo_map_wrapper,
-    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
-  const auto audio_clip =
-    audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
-
-  // The ramp's peak sample is 7, so normalizing to unity peak freezes a
-  // gain of 1/7 into the entry
-  const bool result = operator_->applyAudioFunction (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), -1.0,
-    -1.0, function_id (AudioFunction::NormalizePeak::kId), {});
-  EXPECT_TRUE (result);
-
-  const auto  &entry = audio_clip->transform_entries ().front ();
-  const auto * normalize =
-    std::get_if<AudioFunction::NormalizePeak> (&entry.kind);
-  ASSERT_NE (normalize, nullptr);
-  EXPECT_NEAR (normalize->gain, 1.0 / 7.0, 1e-6);
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  ApplyAudioFunctionNormalizeDefaultRangeClampsToLoopEndOnLoopedClips)
-{
-  attach_ramp_source (
-    registry_, *tempo_map_wrapper,
-    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 2000);
-  const auto audio_clip =
-    audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
-  // Loop positions after the length, or the length change overrides them
-  audio_clip->position ()->setTicks (0.);
-  audio_clip->length ()->setTicks (
-    tempo_map->samples_to_tick (units::samples (2000)).asDouble ());
-  audio_clip->clipStartPosition ()->setTicks (0.);
-  audio_clip->loopStartPosition ()->setTicks (
-    tempo_map->samples_to_tick (units::samples (250)).asDouble ());
-  audio_clip->loopEndPosition ()->setTicks (
-    tempo_map->samples_to_tick (units::samples (750)).asDouble ());
-  ASSERT_TRUE (audio_clip->looped ());
-
-  // Without a selection, the entry covers the audible span up to the loop
-  // end, not the full linear clip length
-  EXPECT_TRUE (operator_->applyAudioFunction (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), -1.0,
-    -1.0, function_id (AudioFunction::NormalizePeak::kId), {}));
-
-  const auto  &entry = audio_clip->transform_entries ().front ();
-  const auto * normalize =
-    std::get_if<AudioFunction::NormalizePeak> (&entry.kind);
-  ASSERT_NE (normalize, nullptr);
-  EXPECT_DOUBLE_EQ (
-    entry.start.asDouble (),
-    audio_clip->clipStartPosition ()->asTick ().asDouble ());
-  EXPECT_DOUBLE_EQ (
-    entry.end.asDouble (),
-    audio_clip->loopEndPosition ()->asTick ().asDouble ());
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  MoveAudioTransformEntryReordersTheList)
-{
-  attach_ramp_source (
-    registry_, *tempo_map_wrapper,
-    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
-  const auto audio_clip =
-    audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
-  EXPECT_TRUE (operator_->applyAudioFunction (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), -1.0,
-    -1.0, function_id (AudioFunction::Invert::kId), {}));
-  EXPECT_TRUE (operator_->applyAudioFunction (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), -1.0,
-    -1.0, function_id (AudioFunction::Reverse::kId), {}));
-  ASSERT_EQ (audio_clip->transform_entries ().size (), 2u);
-  EXPECT_EQ (
-    audio_clip->transform_entries ().front ().kindId (),
-    QStringLiteral ("invert-polarity"));
-
-  EXPECT_TRUE (operator_->moveAudioTransformEntry (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), 0, 1));
-  EXPECT_EQ (
-    audio_clip->transform_entries ().front ().kindId (),
-    QStringLiteral ("reverse"));
-  EXPECT_EQ (undo_stack_->index (), 3);
-
-  undo_stack_->undo ();
-  EXPECT_EQ (
-    audio_clip->transform_entries ().front ().kindId (),
-    QStringLiteral ("invert-polarity"));
-
-  // Out-of-range indices are refused
-  QSignalSpy refused_spy (
-    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
-  EXPECT_FALSE (operator_->moveAudioTransformEntry (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), 0, 2));
-  EXPECT_EQ (refused_spy.count (), 1);
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  RemoveAudioTransformEntryDeletesFromTheList)
-{
-  attach_ramp_source (
-    registry_, *tempo_map_wrapper,
-    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
-  const auto audio_clip =
-    audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
-  EXPECT_TRUE (operator_->applyAudioFunction (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), -1.0,
-    -1.0, function_id (AudioFunction::Invert::kId), {}));
-  EXPECT_TRUE (operator_->applyAudioFunction (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), -1.0,
-    -1.0, function_id (AudioFunction::Reverse::kId), {}));
-
-  EXPECT_TRUE (operator_->removeAudioTransformEntry (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), 0));
-  ASSERT_EQ (audio_clip->transform_entries ().size (), 1u);
-  EXPECT_EQ (
-    audio_clip->transform_entries ().front ().kindId (),
-    QStringLiteral ("reverse"));
-
-  undo_stack_->undo ();
-  EXPECT_EQ (audio_clip->transform_entries ().size (), 2u);
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  SetAudioTransformEntryEnabledTogglesTheEntry)
-{
-  attach_ramp_source (
-    registry_, *tempo_map_wrapper,
-    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
-  const auto audio_clip =
-    audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
-  EXPECT_TRUE (operator_->applyAudioFunction (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), -1.0,
-    -1.0, function_id (AudioFunction::Invert::kId), {}));
-
-  EXPECT_TRUE (operator_->setAudioTransformEntryEnabled (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), 0,
-    false));
-  EXPECT_FALSE (audio_clip->transform_entries ().front ().is_enabled ());
-  EXPECT_EQ (undo_stack_->index (), 2);
-
-  // Setting the state the entry already has pushes nothing
-  EXPECT_TRUE (operator_->setAudioTransformEntryEnabled (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), 0,
-    false));
-  EXPECT_EQ (undo_stack_->index (), 2);
-
-  undo_stack_->undo ();
-  EXPECT_TRUE (audio_clip->transform_entries ().front ().is_enabled ());
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  BakeAudioClipRepointsClipAtBakedSourceAndClearsEntries)
-{
-  auto       temp_dir_obj = zrythm::utils::io::make_tmp_dir ();
-  const auto pool_dir =
-    utils::Utf8String::from_qstring (temp_dir_obj->path ()).to_path () / "pool";
-  dsp::AudioPool pool (
-    registry_, [pool_dir] () { return pool_dir; },
-    [] () { return units::sample_rate (44100); });
-
-  attach_ramp_source (
-    registry_, *tempo_map_wrapper,
-    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
-  auto * audio_clip =
-    audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
-  audio_clip->get_children_view ().front ()->file_audio_source ().set_store (
-    pool.get_block_store ());
-  const auto source_id =
-    audio_clip->get_children_view ().front ()->audio_source_ref ().id ();
-
-  // Baking without entries is refused
-  QSignalSpy refused_spy (
-    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
-  EXPECT_FALSE (operator_->bakeAudioClip (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ())));
-  EXPECT_EQ (refused_spy.count (), 1);
-
-  EXPECT_TRUE (operator_->applyAudioFunction (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), -1.0,
-    -1.0, function_id (AudioFunction::Invert::kId), {}));
-  EXPECT_TRUE (operator_->bakeAudioClip (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ())));
-
-  EXPECT_TRUE (audio_clip->transform_entries ().empty ());
-  EXPECT_NE (
-    audio_clip->get_children_view ().front ()->audio_source_ref ().id (),
-    source_id);
-  auto &new_source =
-    audio_clip->get_children_view ().front ()->file_audio_source ();
-  utils::audio::AudioBuffer baked (2, 8);
-  new_source.read_span (units::samples (0), units::samples (8), baked);
-  EXPECT_FLOAT_EQ (baked.getSample (0, 3), -3.f);
-
-  undo_stack_->undo ();
-  EXPECT_EQ (
-    audio_clip->get_children_view ().front ()->audio_source_ref ().id (),
-    source_id);
-  ASSERT_EQ (audio_clip->transform_entries ().size (), 1u);
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  BakeAudioClipRefusedWhenNoEntriesAreEnabled)
-{
-  auto       temp_dir_obj = zrythm::utils::io::make_tmp_dir ();
-  const auto pool_dir =
-    utils::Utf8String::from_qstring (temp_dir_obj->path ()).to_path () / "pool";
-  dsp::AudioPool pool (
-    registry_, [pool_dir] () { return pool_dir; },
-    [] () { return units::sample_rate (44100); });
-
-  attach_ramp_source (
-    registry_, *tempo_map_wrapper,
-    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
-  auto * audio_clip =
-    audio_clip_ref.get_object_as<structure::arrangement::AudioClip> ();
-  audio_clip->get_children_view ().front ()->file_audio_source ().set_store (
-    pool.get_block_store ());
-
-  EXPECT_TRUE (operator_->applyAudioFunction (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), -1.0,
-    -1.0, function_id (AudioFunction::Invert::kId), {}));
-  EXPECT_TRUE (operator_->setAudioTransformEntryEnabled (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), 0,
-    false));
-
-  QSignalSpy refused_spy (
-    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
-  const auto undo_index = undo_stack_->index ();
-  EXPECT_FALSE (operator_->bakeAudioClip (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ())));
-  EXPECT_EQ (refused_spy.count (), 1);
-  EXPECT_EQ (undo_stack_->index (), undo_index);
-  EXPECT_EQ (audio_clip->transform_entries ().size (), 1u);
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  ApplyAudioFunctionFadeWithoutSelectionIsRefused)
-{
-  attach_ramp_source (
-    registry_, *tempo_map_wrapper,
-    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
-  QSignalSpy refused_spy (
-    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
-
-  EXPECT_FALSE (operator_->applyAudioFunction (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), -1.0,
-    -1.0, function_id (AudioFunction::FadeIn::kId), {}));
-  EXPECT_EQ (refused_spy.count (), 1);
-  EXPECT_EQ (undo_stack_->index (), 0);
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  ApplyAudioFunctionUnknownFunctionIdIsRefused)
-{
-  attach_ramp_source (
-    registry_, *tempo_map_wrapper,
-    *audio_clip_ref.get_object_as<structure::arrangement::AudioClip> (), 8);
-  QSignalSpy refused_spy (
-    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
-
-  EXPECT_FALSE (operator_->applyAudioFunction (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), -1.0,
-    -1.0, "no-such-function", {}));
-  EXPECT_EQ (refused_spy.count (), 1);
-  EXPECT_EQ (undo_stack_->index (), 0);
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  ApplyAudioFunctionWithoutSourceIsRefused)
-{
-  QSignalSpy refused_spy (
-    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
-
-  // The fixture's audio clip carries no audio source
-  EXPECT_FALSE (operator_->applyAudioFunction (
-    qobject_cast<structure::arrangement::Clip *> (audio_clip_ref.get ()), -1.0,
-    -1.0, function_id (AudioFunction::Invert::kId), {}));
-  EXPECT_EQ (refused_spy.count (), 1);
-  EXPECT_EQ (undo_stack_->index (), 0);
 }
 
 // Selecting only objects without a color feature refuses color operations
