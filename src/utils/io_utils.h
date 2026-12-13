@@ -187,13 +187,23 @@ make_tmp_dir_at_path (const std::filesystem::path &absolute_template_path)
 }
 
 /**
- * @brief
- * @see make_tmp_dir
+ * @brief Creates a temporary file and opens it for reading and writing.
  *
- * @param template_path
- * @param in_temp_dir
- * @return std::unique_ptr<QTemporaryFile>
- * @throw ZrythmException If the temporary directory cannot be created.
+ * The file name is unique. The last "XXXXXX" (six or more "X" characters)
+ * in the file name part of @p template_path is replaced with generated
+ * characters. Without it, the generated part is appended to the file name.
+ * The file is created with mode 0600 on POSIX and is removed when the
+ * returned object is destroyed.
+ *
+ * @param template_path An optional template for the file name.
+ * @param in_temp_dir Whether to create the file in the system's default temp
+ * directory. If false, @p template_path must be absolute.
+ * @return The QTemporaryFile object, open for reading and writing.
+ * @throw ZrythmException if the temporary file cannot be created.
+ *
+ * @note QTemporaryFile::rename() moves the file to its final name and leaves
+ * auto-remove on. Call setAutoRemove(false) after it succeeds, otherwise the
+ * renamed file is removed when the object is destroyed.
  */
 std::unique_ptr<QTemporaryFile>
 make_tmp_file (
