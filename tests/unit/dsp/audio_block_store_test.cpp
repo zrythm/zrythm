@@ -5,10 +5,15 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <latch>
+#include <memory>
 #include <numbers>
 #include <random>
+#include <ranges>
+#include <thread>
 #include <vector>
 
 #include "dsp/audio_block_store.h"
@@ -50,6 +55,58 @@ protected:
   {
     return static_cast<size_t> (buf.getNumChannels ())
            * static_cast<size_t> (buf.getNumSamples ()) * sizeof (float);
+  }
+
+  static bool buffers_equal (
+    const utils::audio::AudioBuffer &a,
+    const utils::audio::AudioBuffer &b)
+  {
+    if (
+      a.getNumChannels () != b.getNumChannels ()
+      || a.getNumSamples () != b.getNumSamples ())
+      {
+        return false;
+      }
+    for (const auto channel : std::views::iota (0, a.getNumChannels ()))
+      {
+        for (const auto frame : std::views::iota (0, a.getNumSamples ()))
+          {
+            if (a.getSample (channel, frame) != b.getSample (channel, frame))
+              {
+                return false;
+              }
+          }
+      }
+    return true;
+  }
+
+  static size_t count_temp_files (const std::filesystem::path &dir)
+  {
+    size_t count = 0;
+    for (const auto &entry : std::filesystem::directory_iterator (dir))
+      {
+        const auto name =
+          utils::Utf8String::from_path (entry.path ().filename ());
+        if (name.view ().starts_with ('.') && name.view ().ends_with (".tmp"))
+          {
+            ++count;
+          }
+      }
+    return count;
+  }
+
+  /** Returns the block's frames, or nullptr when reading @p id failed. */
+  static std::shared_ptr<const utils::audio::AudioBuffer>
+  try_read_block (AudioBlockStore &store, const BlockId &id)
+  {
+    try
+      {
+        return store.read_block (id);
+      }
+    catch (const ZrythmException &)
+      {
+        return nullptr;
+      }
   }
 
   static std::array<unsigned char, 24> make_v2_header (
@@ -744,6 +801,191 @@ TEST_F (AudioBlockStoreTest, CacheHitPromotesBlockInLruOrder)
   EXPECT_NO_THROW ((void) store.read_block (id_a));
   EXPECT_NO_THROW ((void) store.read_block (id_c));
   EXPECT_THROW ((void) store.read_block (id_b), ZrythmException);
+}
+
+TEST_F (AudioBlockStoreTest, ConcurrentReadsOfDistinctBlocksReturnCorrectFrames)
+{
+  AudioBlockStore store (blocks_dir);
+
+  constexpr size_t                       kBlocks = 8;
+  constexpr int                          kFrames = 4096;
+  std::vector<utils::audio::AudioBuffer> payloads;
+  std::vector<BlockId>                   ids;
+  for (const auto i : std::views::iota (size_t{ 0 }, kBlocks))
+    {
+      payloads.push_back (make_ramp_buffer (kFrames, static_cast<float> (i)));
+      ids.push_back (store.write_block (
+        payloads.back (), rate_48k, units::samples (0),
+        units::samples (kFrames)));
+    }
+
+  std::latch                      start (kBlocks);
+  std::vector<int>                mismatches (kBlocks);
+  std::vector<std::exception_ptr> errors (kBlocks);
+  std::vector<std::jthread>       readers;
+  for (const auto i : std::views::iota (size_t{ 0 }, kBlocks))
+    {
+      readers.emplace_back ([&, i] {
+        start.arrive_and_wait ();
+        try
+          {
+            mismatches[i] =
+              buffers_equal (*store.read_block (ids[i]), payloads[i]) ? 0 : 1;
+          }
+        catch (...)
+          {
+            errors[i] = std::current_exception ();
+          }
+      });
+    }
+  readers.clear ();
+
+  for (const auto &error : errors)
+    {
+      if (error)
+        {
+          std::rethrow_exception (error);
+        }
+    }
+  for (const auto mismatch : mismatches)
+    {
+      EXPECT_EQ (mismatch, 0);
+    }
+  EXPECT_EQ (store.cached_block_count (), kBlocks);
+}
+
+TEST_F (AudioBlockStoreTest, ConcurrentReadsOfSameBlockShareOneCachedEntry)
+{
+  AudioBlockStore store (blocks_dir);
+
+  constexpr size_t kReaders = 8;
+  constexpr int    kFrames = 4096;
+  const auto       payload = make_ramp_buffer (kFrames, 0.5f);
+  const auto       id = store.write_block (
+    payload, rate_48k, units::samples (0), units::samples (kFrames));
+
+  std::latch                      start (kReaders);
+  std::vector<int>                mismatches (kReaders);
+  std::vector<std::exception_ptr> errors (kReaders);
+  std::vector<std::jthread>       readers;
+  std::vector<std::shared_ptr<const utils::audio::AudioBuffer>> blocks (
+    kReaders);
+  for (const auto i : std::views::iota (size_t{ 0 }, kReaders))
+    {
+      readers.emplace_back ([&, i] {
+        start.arrive_and_wait ();
+        try
+          {
+            blocks[i] = store.read_block (id);
+            mismatches[i] = buffers_equal (*blocks[i], payload) ? 0 : 1;
+          }
+        catch (...)
+          {
+            errors[i] = std::current_exception ();
+          }
+      });
+    }
+  readers.clear ();
+
+  for (const auto &error : errors)
+    {
+      if (error)
+        {
+          std::rethrow_exception (error);
+        }
+    }
+  for (const auto mismatch : mismatches)
+    {
+      EXPECT_EQ (mismatch, 0);
+    }
+  for (const auto &block : blocks)
+    {
+      EXPECT_EQ (block, blocks.front ());
+    }
+  EXPECT_EQ (store.cached_block_count (), 1);
+  EXPECT_EQ (store.cached_bytes (), payload_bytes (payload));
+}
+
+TEST_F (AudioBlockStoreTest, ConcurrentWritesOfSameBlockStoreOneFile)
+{
+  AudioBlockStore store (blocks_dir);
+
+  constexpr size_t                kWriters = 8;
+  constexpr int                   kFrames = 4096;
+  const auto                      payload = make_ramp_buffer (kFrames, 0.5f);
+  std::latch                      start (kWriters);
+  std::vector<BlockId>            ids (kWriters);
+  std::vector<std::exception_ptr> errors (kWriters);
+  std::vector<std::jthread>       writers;
+  for (const auto i : std::views::iota (size_t{ 0 }, kWriters))
+    {
+      writers.emplace_back ([&, i] {
+        start.arrive_and_wait ();
+        try
+          {
+            ids[i] = store.write_block (
+              payload, rate_48k, units::samples (0), units::samples (kFrames));
+          }
+        catch (...)
+          {
+            errors[i] = std::current_exception ();
+          }
+      });
+    }
+  writers.clear ();
+
+  for (const auto &error : errors)
+    {
+      if (error)
+        {
+          std::rethrow_exception (error);
+        }
+    }
+  for (const auto &id : ids)
+    {
+      EXPECT_EQ (id, ids.front ());
+    }
+  EXPECT_EQ (store.get_all_block_ids ().size (), 1);
+  EXPECT_EQ (count_temp_files (store.get_blocks_directory ()), 0);
+  EXPECT_TRUE (buffers_equal (*store.read_block (ids.front ()), payload));
+}
+
+TEST_F (AudioBlockStoreTest, DeleteDuringReadLeavesBlockUncached)
+{
+  AudioBlockStore store (blocks_dir);
+
+  constexpr int kFrames = 16384;
+  const auto    payload = make_ramp_buffer (kFrames, 0.f);
+
+  for (const auto _ : std::views::iota (0, 50))
+    {
+      const auto id = store.write_block (
+        payload, rate_48k, units::samples (0), units::samples (kFrames));
+
+      std::latch   start (2);
+      bool         deleted = false;
+      int          mismatches = 0;
+      std::jthread reader ([&] {
+        start.arrive_and_wait ();
+        // The read fails when the block was deleted before it opened the file.
+        if (const auto block = try_read_block (store, id); block != nullptr)
+          {
+            mismatches = buffers_equal (*block, payload) ? 0 : 1;
+          }
+      });
+      std::jthread deleter ([&] {
+        start.arrive_and_wait ();
+        deleted = store.delete_block (id);
+      });
+      reader.join ();
+      deleter.join ();
+
+      EXPECT_TRUE (deleted);
+      EXPECT_FALSE (store.has_block (id));
+      EXPECT_EQ (store.cached_block_count (), 0);
+      EXPECT_EQ (mismatches, 0);
+      EXPECT_THROW ((void) store.read_block (id), ZrythmException);
+    }
 }
 
 } // namespace zrythm::dsp

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -61,6 +62,10 @@ struct BlockIdHash
  * caching. Reads are served through a bounded least-recently-used cache.
  * Blocks returned to callers are kept alive through shared ownership, so
  * eviction never invalidates data in use.
+ *
+ * Encoding and decoding run without the store lock, so threads can encode
+ * and decode different blocks in parallel. The lock guards the read cache
+ * and the commit of a block file under its final name.
  *
  * Realtime audio threads never access the store; playback reads the rendered
  * playback caches. The filesystem query methods (has_block, get_all_block_ids)
@@ -127,6 +132,8 @@ public:
   /**
    * @brief Deletes the block file and drops it from the cache.
    *
+   * Waits for decodes of @p id that are in flight.
+   *
    * @return Whether the file existed.
    * @throw ZrythmException if @p id is invalid or deletion fails.
    */
@@ -158,13 +165,47 @@ private:
     size_t                                           bytes{};
   };
 
+  /**
+   * @brief Marks a block as being decoded until the scope exits.
+   *
+   * @ref delete_block waits for the marks of the block it deletes to clear.
+   */
+  class PendingRead
+  {
+  public:
+    PendingRead (AudioBlockStore &store, BlockId id);
+    PendingRead (const PendingRead &) = delete;
+    PendingRead &operator= (const PendingRead &) = delete;
+    ~PendingRead ();
+
+  private:
+    AudioBlockStore &store_;
+    BlockId          id_;
+  };
+
   [[nodiscard]] std::filesystem::path block_path (const BlockId &id) const;
   void                                ensure_blocks_directory () const;
   void                                evict_over_budget ();
 
+  /**
+   * @brief Adds a decoded block to the read cache and returns the cached
+   * block.
+   *
+   * Requires @ref mutex_ to be held.
+   */
+  std::shared_ptr<const utils::audio::AudioBuffer> cache_decoded_block (
+    const BlockId                                   &id,
+    std::shared_ptr<const utils::audio::AudioBuffer> data);
+
   std::filesystem::path blocks_directory_;
 
   mutable std::mutex mutex_;
+
+  /** Signalled when a block's pending read count changes. */
+  std::condition_variable pending_reads_cv_;
+
+  /** Number of threads decoding each block. */
+  std::unordered_map<BlockId, size_t, BlockIdHash> pending_reads_;
 
   /** Cached entries in use order; front = most recently used. */
   std::list<CacheEntry> lru_order_;
@@ -174,8 +215,6 @@ private:
 
   size_t cache_bytes_ = 0;
   size_t cache_budget_bytes_ = 256 * 1024 * 1024;
-
-  uint64_t temp_file_counter_ = 0;
 };
 
 } // namespace zrythm::dsp

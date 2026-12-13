@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -14,6 +15,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -24,9 +26,11 @@
 #include "utils/exceptions.h"
 #include "utils/io_utils.h"
 #include "utils/logger.h"
+#include "utils/utf8_string.h"
 
 #include <QByteArrayView>
 #include <QCryptographicHash>
+#include <QTemporaryFile>
 
 #include <fmt/format.h>
 
@@ -281,259 +285,45 @@ validate_existing_block_file (
     }
 }
 
-} // namespace
-
-bool
-BlockId::is_valid () const
+/**
+ * @brief Writes @p bytes to @p file.
+ *
+ * @return Whether all bytes were written.
+ */
+[[nodiscard]] bool
+write_all (QTemporaryFile &file, std::span<const unsigned char> bytes)
 {
-  if (hex.size () != 64)
+  const auto size = static_cast<qint64> (bytes.size ());
+  return file.write (reinterpret_cast<const char *> (bytes.data ()), size) == size;
+}
+
+/**
+ * @brief Returns whether the file at @p path exists and holds the block
+ * described by @p format.
+ *
+ * @throw ZrythmException if the file exists but does not hold the block.
+ */
+[[nodiscard]] bool
+block_file_holds_block (
+  const std::filesystem::path &path,
+  AudioBlockFormat             format,
+  uint64_t                     uncompressed_payload_bytes)
+{
+  std::error_code ec;
+  if (!std::filesystem::exists (path, ec))
     {
       return false;
     }
-  return std::all_of (hex.begin (), hex.end (), [] (char character) {
-    return (character >= '0' && character <= '9')
-           || (character >= 'a' && character <= 'f');
-  });
+  validate_existing_block_file (path, format, uncompressed_payload_bytes);
+  return true;
 }
 
-AudioBlockStore::AudioBlockStore (std::filesystem::path blocks_directory)
-    : blocks_directory_ (std::move (blocks_directory))
+/**
+ * @brief Reads, decodes and verifies the block file at @p path.
+ */
+[[nodiscard]] std::shared_ptr<const utils::audio::AudioBuffer>
+decode_block_file (const BlockId &id, const std::filesystem::path &path)
 {
-  // An interrupted write leaves its temporary file behind; the garbage
-  // collector only sweeps valid block names, so remove the leftovers here.
-  std::error_code ec;
-  for (
-    auto it = std::filesystem::directory_iterator (blocks_directory_, ec);
-    it != std::filesystem::directory_iterator (); ++it)
-    {
-      if (ec)
-        {
-          break;
-        }
-      const auto name = it->path ().filename ().string ();
-      if (name.starts_with ('.') && name.ends_with (".tmp"))
-        {
-          if (
-            const auto removed = utils::io::try_remove (it->path ());
-            !removed.has_value ())
-            {
-              z_warning (
-                "Failed to remove stale temporary block file '{}': {}",
-                it->path (), removed.error ().message ());
-            }
-        }
-    }
-}
-
-std::filesystem::path
-AudioBlockStore::block_path (const BlockId &id) const
-{
-  if (!id.is_valid ())
-    {
-      throw ZrythmException (fmt::format ("Invalid block id '{}'", id.hex));
-    }
-  return blocks_directory_ / id.hex;
-}
-
-void
-AudioBlockStore::ensure_blocks_directory () const
-{
-  std::error_code ec;
-  std::filesystem::create_directories (blocks_directory_, ec);
-  if (ec)
-    {
-      throw ZrythmException (
-        fmt::format (
-          "Failed to create blocks directory '{}': {}", blocks_directory_,
-          ec.message ()));
-    }
-}
-
-BlockId
-AudioBlockStore::write_block (
-  const utils::audio::AudioBuffer &frames,
-  units::sample_rate_t             sample_rate,
-  units::sample_t                  start_frame,
-  units::sample_t                  num_frames)
-{
-  const auto start_frame_raw = start_frame.in (units::samples);
-  const auto num_frames_raw = num_frames.in (units::samples);
-
-  const auto channels = frames.getNumChannels ();
-  if (channels <= 0 || channels > std::numeric_limits<uint16_t>::max ())
-    {
-      throw ZrythmException (
-        fmt::format ("Block channel count {} is out of range", channels));
-    }
-  if (
-    num_frames_raw <= 0
-    || num_frames_raw > std::numeric_limits<uint32_t>::max ())
-    {
-      throw ZrythmException (
-        fmt::format ("Block frame count {} is out of range", num_frames_raw));
-    }
-  if (
-    start_frame_raw < 0
-    || start_frame_raw + num_frames_raw > frames.getNumSamples ())
-    {
-      throw ZrythmException ("Block frame range is outside the buffer");
-    }
-  const auto rate = sample_rate.in (units::sample_rate);
-  if (rate <= 0)
-    {
-      throw ZrythmException (
-        fmt::format ("Block sample rate {} is out of range", rate));
-    }
-  const auto uncompressed_payload_bytes =
-    static_cast<uint64_t> (num_frames_raw) * static_cast<uint64_t> (channels)
-    * sizeof (float);
-  if (uncompressed_payload_bytes > kTargetBlockPayloadBytes)
-    {
-      throw ZrythmException (
-        fmt::format (
-          "Block uncompressed payload size {} exceeds maximum {}",
-          uncompressed_payload_bytes, kTargetBlockPayloadBytes));
-    }
-
-  const AudioBlockFormat format{
-    .channels = static_cast<uint16_t> (channels),
-    .sample_rate = static_cast<uint32_t> (rate),
-    .frame_count = static_cast<uint32_t> (num_frames_raw),
-  };
-
-  // Gather the frame range into the block's planar payload layout.
-  const auto num_samples =
-    static_cast<size_t> (num_frames_raw) * static_cast<size_t> (channels);
-  std::vector<float> payload_samples (num_samples);
-  for (int channel = 0; channel < channels; ++channel)
-    {
-      const float * src = frames.getReadPointer (channel) + start_frame_raw;
-      std::copy (
-        src, src + num_frames_raw,
-        payload_samples.begin ()
-          + static_cast<ptrdiff_t> (channel) * num_frames_raw);
-    }
-
-  const BlockId id = compute_block_id (format, payload_samples);
-
-  const std::lock_guard lock (mutex_);
-
-  const auto      path = block_path (id);
-  std::error_code ec;
-  if (std::filesystem::exists (path, ec))
-    {
-      validate_existing_block_file (path, format, uncompressed_payload_bytes);
-      return id;
-    }
-
-  BlockCodec                 codec = BlockCodec::Uncompressed;
-  std::vector<unsigned char> payload;
-  auto compressed = compress_audio_block_wavpack (payload_samples, format);
-  if (!compressed.has_value ())
-    {
-      z_warning (
-        "WavPack compression failed for block {} ({}); storing uncompressed",
-        id.hex, compressed.error ());
-    }
-  else if (compressed->size () < uncompressed_payload_bytes)
-    {
-      const auto round_tripped =
-        decompress_audio_block_wavpack (*compressed, format);
-      if (
-        round_tripped.has_value ()
-        && round_tripped->size () == payload_samples.size ()
-        && std::memcmp (
-             round_tripped->data (), payload_samples.data (),
-             static_cast<size_t> (uncompressed_payload_bytes))
-             == 0)
-        {
-          codec = BlockCodec::WavPack;
-          payload = std::move (*compressed);
-        }
-      else
-        {
-          z_warning (
-            "WavPack round-trip verification failed for block {}{}; storing "
-            "uncompressed",
-            id.hex,
-            round_tripped.has_value ()
-              ? std::string{}
-              : fmt::format (" ({})", round_tripped.error ()));
-        }
-    }
-
-  if (codec == BlockCodec::Uncompressed)
-    {
-      payload = encode_planar_le (payload_samples);
-    }
-
-  const auto header =
-    make_file_header (format, static_cast<uint32_t> (payload.size ()), codec);
-
-  ensure_blocks_directory ();
-  const auto temp_path =
-    blocks_directory_ / fmt::format (".{}.{}.tmp", id.hex, temp_file_counter_++);
-  {
-    std::ofstream out (temp_path, std::ios::binary | std::ios::trunc);
-    if (!out.is_open ())
-      {
-        throw ZrythmException (
-          fmt::format ("Failed to open '{}' for writing", temp_path));
-      }
-    out.write (
-      reinterpret_cast<const char *> (header.data ()),
-      static_cast<std::streamsize> (header.size ()));
-    out.write (
-      reinterpret_cast<const char *> (payload.data ()),
-      static_cast<std::streamsize> (payload.size ()));
-    out.close ();
-    if (out.fail ())
-      {
-        if (
-          const auto removed = utils::io::try_remove (temp_path);
-          !removed.has_value ())
-          {
-            z_warning (
-              "Failed to remove temporary block file '{}': {}", temp_path,
-              removed.error ().message ());
-          }
-        throw ZrythmException (
-          fmt::format ("Failed to write block '{}'", temp_path));
-      }
-  }
-
-  std::filesystem::rename (temp_path, path, ec);
-  if (ec)
-    {
-      if (
-        const auto removed = utils::io::try_remove (temp_path);
-        !removed.has_value ())
-        {
-          z_warning (
-            "Failed to remove temporary block file '{}': {}", temp_path,
-            removed.error ().message ());
-        }
-      throw ZrythmException (
-        fmt::format (
-          "Failed to move block file '{}' to '{}': {}", temp_path, path,
-          ec.message ()));
-    }
-
-  return id;
-}
-
-std::shared_ptr<const utils::audio::AudioBuffer>
-AudioBlockStore::read_block (const BlockId &id)
-{
-  const std::lock_guard lock (mutex_);
-
-  if (const auto it = cache_.find (id); it != cache_.end ())
-    {
-      lru_order_.splice (lru_order_.begin (), lru_order_, it->second);
-      return it->second->data;
-    }
-
-  const auto    path = block_path (id);
   std::ifstream in (path, std::ios::binary);
   if (!in.is_open ())
     {
@@ -554,7 +344,7 @@ AudioBlockStore::read_block (const BlockId &id)
     static_cast<uint64_t> (header.format.frame_count) * header.format.channels
     * sizeof (float);
   if (
-    decoded_payload_bytes > kTargetBlockPayloadBytes
+    decoded_payload_bytes > AudioBlockStore::kTargetBlockPayloadBytes
     || header.format.frame_count
          > static_cast<uint32_t> (std::numeric_limits<int>::max ()))
     {
@@ -636,9 +426,270 @@ AudioBlockStore::read_block (const BlockId &id)
         static_cast<int> (header.format.frame_count));
     }
 
-  const auto entry_bytes = static_cast<size_t> (decoded_payload_bytes);
+  return data;
+}
+
+} // namespace
+
+bool
+BlockId::is_valid () const
+{
+  if (hex.size () != 64)
+    {
+      return false;
+    }
+  return std::all_of (hex.begin (), hex.end (), [] (char character) {
+    return (character >= '0' && character <= '9')
+           || (character >= 'a' && character <= 'f');
+  });
+}
+
+AudioBlockStore::AudioBlockStore (std::filesystem::path blocks_directory)
+    : blocks_directory_ (std::move (blocks_directory))
+{
+  // An interrupted write can leave its temporary file behind; the garbage
+  // collector only sweeps valid block names, so remove the leftovers here.
+  std::error_code ec;
+  for (
+    auto it = std::filesystem::directory_iterator (blocks_directory_, ec);
+    it != std::filesystem::directory_iterator (); ++it)
+    {
+      if (ec)
+        {
+          break;
+        }
+      const auto name = utils::Utf8String::from_path (it->path ().filename ());
+      if (name.view ().starts_with ('.') && name.view ().ends_with (".tmp"))
+        {
+          if (
+            const auto removed = utils::io::try_remove (it->path ());
+            !removed.has_value ())
+            {
+              z_warning (
+                "Failed to remove stale temporary block file '{}': {}",
+                it->path (), removed.error ().message ());
+            }
+        }
+    }
+}
+
+std::filesystem::path
+AudioBlockStore::block_path (const BlockId &id) const
+{
+  if (!id.is_valid ())
+    {
+      throw ZrythmException (fmt::format ("Invalid block id '{}'", id.hex));
+    }
+  return blocks_directory_ / id.hex;
+}
+
+void
+AudioBlockStore::ensure_blocks_directory () const
+{
+  std::error_code ec;
+  std::filesystem::create_directories (blocks_directory_, ec);
+  if (ec)
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Failed to create blocks directory '{}': {}", blocks_directory_,
+          ec.message ()));
+    }
+}
+
+AudioBlockStore::PendingRead::PendingRead (AudioBlockStore &store, BlockId id)
+    : store_ (store), id_ (std::move (id))
+{
+  const std::lock_guard lock (store_.mutex_);
+  ++store_.pending_reads_[id_];
+}
+
+AudioBlockStore::PendingRead::~PendingRead ()
+{
+  {
+    const std::lock_guard lock (store_.mutex_);
+    const auto            it = store_.pending_reads_.find (id_);
+    assert (it != store_.pending_reads_.end ());
+    if (--it->second == 0)
+      {
+        store_.pending_reads_.erase (it);
+      }
+  }
+  store_.pending_reads_cv_.notify_all ();
+}
+
+BlockId
+AudioBlockStore::write_block (
+  const utils::audio::AudioBuffer &frames,
+  units::sample_rate_t             sample_rate,
+  units::sample_t                  start_frame,
+  units::sample_t                  num_frames)
+{
+  const auto start_frame_raw = start_frame.in (units::samples);
+  const auto num_frames_raw = num_frames.in (units::samples);
+
+  const auto channels = frames.getNumChannels ();
+  if (channels <= 0 || channels > std::numeric_limits<uint16_t>::max ())
+    {
+      throw ZrythmException (
+        fmt::format ("Block channel count {} is out of range", channels));
+    }
+  if (
+    num_frames_raw <= 0
+    || num_frames_raw > std::numeric_limits<uint32_t>::max ())
+    {
+      throw ZrythmException (
+        fmt::format ("Block frame count {} is out of range", num_frames_raw));
+    }
+  if (
+    start_frame_raw < 0
+    || start_frame_raw + num_frames_raw > frames.getNumSamples ())
+    {
+      throw ZrythmException ("Block frame range is outside the buffer");
+    }
+  const auto rate = sample_rate.in (units::sample_rate);
+  if (rate <= 0)
+    {
+      throw ZrythmException (
+        fmt::format ("Block sample rate {} is out of range", rate));
+    }
+  const auto uncompressed_payload_bytes =
+    static_cast<uint64_t> (num_frames_raw) * static_cast<uint64_t> (channels)
+    * sizeof (float);
+  if (uncompressed_payload_bytes > kTargetBlockPayloadBytes)
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Block uncompressed payload size {} exceeds maximum {}",
+          uncompressed_payload_bytes, kTargetBlockPayloadBytes));
+    }
+
+  const AudioBlockFormat format{
+    .channels = static_cast<uint16_t> (channels),
+    .sample_rate = static_cast<uint32_t> (rate),
+    .frame_count = static_cast<uint32_t> (num_frames_raw),
+  };
+
+  // Gather the frame range into the block's planar payload layout.
+  const auto num_samples =
+    static_cast<size_t> (num_frames_raw) * static_cast<size_t> (channels);
+  std::vector<float> payload_samples (num_samples);
+  for (int channel = 0; channel < channels; ++channel)
+    {
+      const float * src = frames.getReadPointer (channel) + start_frame_raw;
+      std::copy (
+        src, src + num_frames_raw,
+        payload_samples.begin ()
+          + static_cast<ptrdiff_t> (channel) * num_frames_raw);
+    }
+
+  const BlockId id = compute_block_id (format, payload_samples);
+  const auto    path = block_path (id);
+
+  // A stored block needs no encoding. This check runs without the lock: it
+  // reports whether the file exists now, and delete_block() may remove the
+  // block at any time.
+  if (block_file_holds_block (path, format, uncompressed_payload_bytes))
+    {
+      return id;
+    }
+
+  // Encoding runs without the lock so that other blocks can be encoded and
+  // decoded in parallel. The block is committed under the lock below.
+  BlockCodec                 codec = BlockCodec::Uncompressed;
+  std::vector<unsigned char> payload;
+  auto compressed = compress_audio_block_wavpack (payload_samples, format);
+  if (!compressed.has_value ())
+    {
+      z_warning (
+        "WavPack compression failed for block {} ({}); storing uncompressed",
+        id.hex, compressed.error ());
+    }
+  else if (compressed->size () < uncompressed_payload_bytes)
+    {
+      const auto round_tripped =
+        decompress_audio_block_wavpack (*compressed, format);
+      if (
+        round_tripped.has_value ()
+        && round_tripped->size () == payload_samples.size ()
+        && std::memcmp (
+             round_tripped->data (), payload_samples.data (),
+             static_cast<size_t> (uncompressed_payload_bytes))
+             == 0)
+        {
+          codec = BlockCodec::WavPack;
+          payload = std::move (*compressed);
+        }
+      else
+        {
+          z_warning (
+            "WavPack round-trip verification failed for block {}{}; storing "
+            "uncompressed",
+            id.hex,
+            round_tripped.has_value ()
+              ? std::string{}
+              : fmt::format (" ({})", round_tripped.error ()));
+        }
+    }
+
+  if (codec == BlockCodec::Uncompressed)
+    {
+      payload = encode_planar_le (payload_samples);
+    }
+
+  const auto header =
+    make_file_header (format, static_cast<uint32_t> (payload.size ()), codec);
+
+  ensure_blocks_directory ();
+  const auto temp_file = utils::io::make_tmp_file (
+    utils::Utf8String::from_path (
+      blocks_directory_ / fmt::format (".{}.XXXXXX.tmp", id.hex)),
+    false);
+  if (!write_all (*temp_file, header) || !write_all (*temp_file, payload))
+    {
+      throw ZrythmException (fmt::format ("Failed to write block '{}'", path));
+    }
+
+  const std::lock_guard lock (mutex_);
+  if (block_file_holds_block (path, format, uncompressed_payload_bytes))
+    {
+      // Another writer stored the block while this one was encoding it.
+      return id;
+    }
+
+  if (!temp_file->rename (path))
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Failed to move block file '{}' to '{}': {}",
+          utils::Utf8String::from_qstring (temp_file->fileName ()), path,
+          utils::Utf8String::from_qstring (temp_file->errorString ())));
+    }
+  // The renamed file is the block. Without this the temporary file object
+  // removes it when it is destroyed.
+  temp_file->setAutoRemove (false);
+
+  return id;
+}
+
+std::shared_ptr<const utils::audio::AudioBuffer>
+AudioBlockStore::cache_decoded_block (
+  const BlockId                                   &id,
+  std::shared_ptr<const utils::audio::AudioBuffer> data)
+{
+  if (const auto it = cache_.find (id); it != cache_.end ())
+    {
+      // Another reader decoded and cached the same block first.
+      lru_order_.splice (lru_order_.begin (), lru_order_, it->second);
+      return it->second->data;
+    }
+
+  const auto entry_bytes =
+    static_cast<size_t> (data->getNumChannels ())
+    * static_cast<size_t> (data->getNumSamples ()) * sizeof (float);
   lru_order_.push_front (
-    CacheEntry{ .id = id, .data = data, .bytes = entry_bytes });
+    CacheEntry{ .id = id, .data = std::move (data), .bytes = entry_bytes });
+  auto cached = lru_order_.front ().data;
   try
     {
       cache_.emplace (id, lru_order_.begin ());
@@ -652,7 +703,31 @@ AudioBlockStore::read_block (const BlockId &id)
 
   evict_over_budget ();
 
-  return data;
+  return cached;
+}
+
+std::shared_ptr<const utils::audio::AudioBuffer>
+AudioBlockStore::read_block (const BlockId &id)
+{
+  const auto path = block_path (id);
+
+  {
+    const std::lock_guard lock (mutex_);
+    if (const auto it = cache_.find (id); it != cache_.end ())
+      {
+        lru_order_.splice (lru_order_.begin (), lru_order_, it->second);
+        return it->second->data;
+      }
+  }
+
+  // Decoding runs without the lock. The pending read keeps delete_block()
+  // from removing the file while the decode runs, so the block is never
+  // cached after its file was removed.
+  const PendingRead pending_read (*this, id);
+  auto              data = decode_block_file (id, path);
+
+  const std::lock_guard lock (mutex_);
+  return cache_decoded_block (id, std::move (data));
 }
 
 bool
@@ -667,7 +742,11 @@ AudioBlockStore::delete_block (const BlockId &id)
 {
   const auto path = block_path (id);
 
-  const std::lock_guard lock (mutex_);
+  std::unique_lock lock (mutex_);
+
+  // A decode in flight holds the block file open and would cache the block
+  // again after it was removed here.
+  pending_reads_cv_.wait (lock, [&] { return !pending_reads_.contains (id); });
 
   if (const auto it = cache_.find (id); it != cache_.end ())
     {
@@ -692,7 +771,9 @@ AudioBlockStore::get_all_block_ids () const
         {
           continue;
         }
-      BlockId id{ it->path ().filename ().string () };
+      BlockId id{
+        utils::Utf8String::from_path (it->path ().filename ()).str (),
+      };
       if (id.is_valid ())
         {
           ids.push_back (std::move (id));
