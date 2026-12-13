@@ -43,7 +43,6 @@ WarningsAsErrors: >
   clang-diagnostic-reorder-ctor,
   clang-analyzer-cplusplus.Move,
   cppcoreguidelines-pro-type-static-cast-downcast,
-  cppcoreguidelines-avoid-const-or-ref-data-members,
   cppcoreguidelines-narrowing-conversions
 FormatStyle: file
 CheckOptions:

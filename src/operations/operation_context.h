@@ -118,7 +118,7 @@ public:
   }
 
   /** Builds an applied report with an optional result payload. */
-  [[nodiscard]] OperationReport applied (nlohmann::json result = nullptr) const
+  [[nodiscard]] static OperationReport applied (nlohmann::json result = nullptr)
   {
     OperationReport report;
     report.status = OperationStatus::Applied;
@@ -127,8 +127,8 @@ public:
   }
 
   /** Builds a refused report from an operation-local reason string. */
-  [[nodiscard]] OperationReport
-  refused (utils::RefusalKind kind, std::string reason) const
+  [[nodiscard]] static OperationReport
+  refused (utils::RefusalKind kind, std::string reason)
   {
     OperationReport report;
     report.status = OperationStatus::Refused;
@@ -138,7 +138,7 @@ public:
   }
 
   /** Builds a refused report from a domain refusal reason. */
-  [[nodiscard]] OperationReport refused (utils::RefusalReason reason) const
+  [[nodiscard]] static OperationReport refused (utils::RefusalReason reason)
   {
     OperationReport report;
     report.status = OperationStatus::Refused;
@@ -148,7 +148,7 @@ public:
   }
 
   /** Builds an error report for an operation that failed or ran only partly. */
-  [[nodiscard]] OperationReport error (std::string message) const
+  [[nodiscard]] static OperationReport error (std::string message)
   {
     OperationReport report;
     report.status = OperationStatus::Error;

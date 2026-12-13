@@ -32,7 +32,7 @@ struct JobEntry
    * The number of the start of the job: the first job of a tracker
    * has the number 1 and each next job counts up.
    */
-  std::uint64_t ordinal;
+  std::uint64_t ordinal{};
   Job           job;
 };
 

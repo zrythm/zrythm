@@ -93,7 +93,7 @@ public:
     return should_be_visible (track->get_uuid ());
   }
 
-  Q_INVOKABLE bool hasChannel (const Track * track) const
+  Q_INVOKABLE static bool hasChannel (const Track * track)
   {
     return track->channel () != nullptr;
   }

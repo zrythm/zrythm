@@ -308,7 +308,7 @@ protected:
     return marker_refs_.back ().get_object_as<structure::arrangement::Marker> ();
   }
 
-  std::string uuid_of (const structure::tracks::Track &track) const
+  static std::string uuid_of (const structure::tracks::Track &track)
   {
     return std::string (
       utils::Utf8String::from_qstring (
@@ -316,7 +316,7 @@ protected:
         .view ());
   }
 
-  std::string uuid_of (const dsp::Port &port) const
+  static std::string uuid_of (const dsp::Port &port)
   {
     return std::string (
       utils::Utf8String::from_qstring (
@@ -324,7 +324,7 @@ protected:
         .view ());
   }
 
-  std::string uuid_of (const dsp::ProcessorParameter &parameter) const
+  static std::string uuid_of (const dsp::ProcessorParameter &parameter)
   {
     return std::string (
       utils::Utf8String::from_qstring (

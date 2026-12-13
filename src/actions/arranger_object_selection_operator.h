@@ -432,11 +432,11 @@ public:
   Q_INVOKABLE bool unsetColor (QItemSelectionModel * selectionModel);
 
   /// True when at least one selected object can have a color.
-  Q_INVOKABLE bool
+  Q_INVOKABLE static bool
   selectionHasColorableObjects (QItemSelectionModel * selectionModel);
 
   /// The first selected object that can have a color, or null.
-  Q_INVOKABLE structure::arrangement::ArrangerObject *
+  Q_INVOKABLE static structure::arrangement::ArrangerObject *
   firstSelectedColorableObject (QItemSelectionModel * selectionModel);
 
   /// The track owning the first selected colorable object, or null.
@@ -459,8 +459,8 @@ public:
 
   /// Returns true if any selected object has a timebase provider (i.e., is a
   /// clip).
-  Q_INVOKABLE bool
-  selectionHasTimebaseProviders (QItemSelectionModel * selectionModel) const;
+  Q_INVOKABLE static bool
+  selectionHasTimebaseProviders (QItemSelectionModel * selectionModel);
 
 private:
   static auto

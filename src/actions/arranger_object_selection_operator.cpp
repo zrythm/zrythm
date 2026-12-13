@@ -1551,7 +1551,7 @@ ArrangerObjectSelectionOperator::clearTimebaseOverride (
 
 bool
 ArrangerObjectSelectionOperator::selectionHasTimebaseProviders (
-  QItemSelectionModel * selectionModel) const
+  QItemSelectionModel * selectionModel)
 {
   auto selected_objects = extractSelectedObjects (selectionModel);
   return std::ranges::any_of (selected_objects, [] (const auto &obj_ref) {

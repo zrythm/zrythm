@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cassert>
 #include <typeinfo>
 #include <utility>
 
@@ -53,7 +54,8 @@ public:
     if (typeid (*this) != typeid (other))
       return false;
     const auto * other_cmd =
-      static_cast<const ChangeQObjectPropertyCommand *> (&other);
+      dynamic_cast<const ChangeQObjectPropertyCommand *> (&other);
+    assert (other_cmd != nullptr);
 
     // Only merge with changes needing the same engine cooperation: a
     // tempo-map-affecting change merged into a plain one would lose its
