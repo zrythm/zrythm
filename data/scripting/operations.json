@@ -45,7 +45,7 @@
           "required": true,
           "schema": {
             "description": "New color as a hex string, e.g. \"#ff5588\"",
-            "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+            "pattern": "^#[0-9a-fA-F]{6}$",
             "type": "string"
           }
         }
@@ -1009,7 +1009,7 @@
           "required": true,
           "schema": {
             "description": "New color as a hex string, e.g. \"#ff5588\"",
-            "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+            "pattern": "^#[0-9a-fA-F]{6}$",
             "type": "string"
           }
         }

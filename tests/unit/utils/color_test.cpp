@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <string_view>
 
 #include "utils/color.h"
 
@@ -11,6 +12,43 @@
 
 namespace zrythm::utils
 {
+
+TEST (ColorTest, FromHexParsesRgbAndRgba)
+{
+  const auto rgb = Color::from_hex ("#ff5588");
+  EXPECT_NEAR (rgb.red_, 0xff / 255.0f, 1e-6f);
+  EXPECT_NEAR (rgb.green_, 0x55 / 255.0f, 1e-6f);
+  EXPECT_NEAR (rgb.blue_, 0x88 / 255.0f, 1e-6f);
+  EXPECT_NEAR (rgb.alpha_, 1.0f, 1e-6f);
+  EXPECT_EQ (rgb.to_hex (), "#ff5588");
+
+  const auto rgba = Color::from_hex ("#ff5588cc");
+  EXPECT_NEAR (rgba.red_, 0xff / 255.0f, 1e-6f);
+  EXPECT_NEAR (rgba.green_, 0x55 / 255.0f, 1e-6f);
+  EXPECT_NEAR (rgba.blue_, 0x88 / 255.0f, 1e-6f);
+  EXPECT_NEAR (rgba.alpha_, 0xcc / 255.0f, 1e-6f);
+
+  const auto short_rgb = Color::from_hex ("#f58");
+  EXPECT_NEAR (short_rgb.red_, 0xff / 255.0f, 1e-6f);
+  EXPECT_NEAR (short_rgb.green_, 0x55 / 255.0f, 1e-6f);
+  EXPECT_NEAR (short_rgb.blue_, 0x88 / 255.0f, 1e-6f);
+  EXPECT_NEAR (short_rgb.alpha_, 1.0f, 1e-6f);
+
+  // Non-null-terminated string_view slice parses only the slice bounds.
+  constexpr std::string_view padded = "#123456zz";
+  const auto                 sliced = Color::from_hex (padded.substr (0, 7));
+  EXPECT_NEAR (sliced.red_, 0x12 / 255.0f, 1e-6f);
+  EXPECT_NEAR (sliced.green_, 0x34 / 255.0f, 1e-6f);
+  EXPECT_NEAR (sliced.blue_, 0x56 / 255.0f, 1e-6f);
+  EXPECT_NEAR (sliced.alpha_, 1.0f, 1e-6f);
+
+  // Invalid strings yield opaque black.
+  for (const char * bad : { "", "ff5588", "#12345", "#gg5588", "#123456789" })
+    {
+      const auto invalid = Color::from_hex (bad);
+      EXPECT_EQ (invalid, Color ()) << bad;
+    }
+}
 
 TEST (ColorTest, ToOklchOfKnownColors)
 {

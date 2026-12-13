@@ -5,7 +5,10 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <optional>
 #include <ranges>
+#include <string>
+#include <string_view>
 
 #include "utils/color.h"
 #include "utils/debug.h"
@@ -34,6 +37,28 @@ srgb_channel (double v)
   return std::clamp (
     v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow (v, 1.0 / 2.4) - 0.055, 0.0,
     1.0);
+}
+
+std::optional<int>
+hex_nibble (char c)
+{
+  if (c >= '0' && c <= '9')
+    return c - '0';
+  if (c >= 'a' && c <= 'f')
+    return 10 + (c - 'a');
+  if (c >= 'A' && c <= 'F')
+    return 10 + (c - 'A');
+  return std::nullopt;
+}
+
+std::optional<int>
+hex_byte (char hi, char lo)
+{
+  const auto h = hex_nibble (hi);
+  const auto l = hex_nibble (lo);
+  if (!h.has_value () || !l.has_value ())
+    return std::nullopt;
+  return (*h << 4) | *l;
 }
 
 } // namespace
@@ -283,18 +308,6 @@ Color::get_mid_color (const Color &c1, const Color &c2, const float transition)
 }
 
 Color
-Color::get_contrast_color () const
-{
-#if 0
-  if (is_bright ())
-    return UI_COLORS->dark_text;
-  else
-    return UI_COLORS->bright_text;
-#endif
-  return {};
-}
-
-Color
 Color::get_arranger_object_color (
   const Color &before_color,
   const bool   is_hovered,
@@ -353,8 +366,44 @@ Color::to_hex () const
 Color
 Color::from_hex (std::string_view hex)
 {
-  QColor qc (hex.data ());
-  return Color (qc.redF (), qc.greenF (), qc.blueF (), 1.0f);
+  constexpr float kChannelScale = 255.0f;
+  if (hex.empty () || hex[0] != '#')
+    return {};
+
+  if (hex.size () == 4)
+    {
+      const auto r = hex_nibble (hex[1]);
+      const auto g = hex_nibble (hex[2]);
+      const auto b = hex_nibble (hex[3]);
+      if (!r.has_value () || !g.has_value () || !b.has_value ())
+        return {};
+      return {
+        static_cast<float> (*r * 17) / kChannelScale,
+        static_cast<float> (*g * 17) / kChannelScale,
+        static_cast<float> (*b * 17) / kChannelScale,
+        1.0f,
+      };
+    }
+
+  if (hex.size () == 7 || hex.size () == 9)
+    {
+      const auto r = hex_byte (hex[1], hex[2]);
+      const auto g = hex_byte (hex[3], hex[4]);
+      const auto b = hex_byte (hex[5], hex[6]);
+      const auto a =
+        hex.size () == 9 ? hex_byte (hex[7], hex[8]) : std::optional<int>{ 255 };
+      if (
+        !r.has_value () || !g.has_value () || !b.has_value () || !a.has_value ())
+        return {};
+      return {
+        static_cast<float> (*r) / kChannelScale,
+        static_cast<float> (*g) / kChannelScale,
+        static_cast<float> (*b) / kChannelScale,
+        static_cast<float> (*a) / kChannelScale,
+      };
+    }
+
+  return {};
 }
 
 void

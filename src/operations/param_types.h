@@ -342,8 +342,7 @@ private:
 };
 
 /**
- * A required color parameter given as a hex string ("#rrggbb" or
- * "#rrggbbaa").
+ * A required color parameter given as a 6-digit hex string ("#rrggbb").
  */
 class HexColorParam
 {
@@ -355,8 +354,8 @@ public:
   static nlohmann::json describe ()
   {
     return {
-      { "type",    "string"                             },
-      { "pattern", "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$" },
+      { "type",    "string"            },
+      { "pattern", "^#[0-9a-fA-F]{6}$" },
     };
   }
 
@@ -382,17 +381,14 @@ public:
              || (c >= 'A' && c <= 'F');
     };
     const bool valid =
-      (str.size () == 7 || str.size () == 9) && str[0] == '#'
+      str.size () == 7 && str[0] == '#'
       && std::ranges::all_of (str.substr (1), digit);
     if (!valid)
       {
         return std::unexpected (
           Refusal{
             utils::RefusalKind::InvalidParameter,
-            fmt::format (
-              "invalid color '{}': expected \"#rrggbb\" or "
-              "\"#rrggbbaa\"",
-              str) });
+            fmt::format ("invalid color '{}': expected \"#rrggbb\"", str) });
       }
     return HexColorParam{ utils::Color (std::string_view{ str }) };
   }

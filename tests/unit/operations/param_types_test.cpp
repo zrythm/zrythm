@@ -343,19 +343,25 @@ TEST_F (ParamTypesTest, TickParamTakesItsSpaceAndRangeAsTemplateArguments)
   EXPECT_DOUBLE_EQ (schema.at ("maximum").get<double> (), 960.0);
 }
 
-TEST_F (ParamTypesTest, HexColorParamAcceptsSixAndEightDigitHex)
+TEST_F (ParamTypesTest, HexColorParamAcceptsSixDigitHex)
 {
-  ASSERT_TRUE ((
-    HexColorParam::parse (nlohmann::json ("#ff5588"), environment_)
-      .has_value ()));
-  ASSERT_TRUE ((
-    HexColorParam::parse (nlohmann::json ("#ff5588cc"), environment_)
-      .has_value ()));
+  const auto parsed =
+    HexColorParam::parse (nlohmann::json ("#ff5588"), environment_);
+  ASSERT_TRUE (parsed.has_value ());
+  EXPECT_NEAR (parsed->value ().red_, 0xff / 255.0f, 1e-6f);
+  EXPECT_NEAR (parsed->value ().green_, 0x55 / 255.0f, 1e-6f);
+  EXPECT_NEAR (parsed->value ().blue_, 0x88 / 255.0f, 1e-6f);
+  EXPECT_NEAR (parsed->value ().alpha_, 1.0f, 1e-6f);
+  EXPECT_EQ (
+    HexColorParam::describe ().at ("pattern").get<std::string> (),
+    "^#[0-9a-fA-F]{6}$");
 }
 
 TEST_F (ParamTypesTest, HexColorParamRefusesNonHexStrings)
 {
-  for (const char * bad : { "red", "#ff", "#gg5588", "ff5588", "#ff558" })
+  for (
+    const char * bad :
+    { "red", "#ff", "#f58", "#gg5588", "ff5588", "#ff558", "#ff5588cc" })
     {
       EXPECT_FALSE ((
         HexColorParam::parse (nlohmann::json (bad), environment_).has_value ()))

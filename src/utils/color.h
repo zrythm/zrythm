@@ -3,6 +3,9 @@
 
 #pragma once
 
+#include <string>
+#include <string_view>
+
 #include <QColor>
 
 #include <boost/describe.hpp>
@@ -121,12 +124,6 @@ public:
   static Color
   get_mid_color (const Color &c1, const Color &c2, const float transition = 0.5f);
 
-  /**
-   * Returns the contrasting color (variation of black or white) based on if the
-   * given color is dark enough or not.
-   */
-  Color get_contrast_color () const;
-
   QColor to_qcolor () const;
 
   /**
@@ -201,12 +198,13 @@ public:
   static std::string rgb_to_hex (float r, float g, float b);
 
   /**
-   * @brief Parses a hex color string using QColor.
+   * @brief Parses a hex color string.
    *
-   * Supports QColor-compatible formats: #RGB, #RRGGBB
-   * Alpha defaults to 1.0.
+   * Supports #RGB, #RRGGBB, and #RRGGBBAA (red, green, blue, optional alpha).
+   * Alpha defaults to 1.0 when omitted. Returns opaque black when @p hex is
+   * not a valid hex color string.
    *
-   * @param hex Hex color string (e.g., "#ff5588")
+   * @param hex Hex color string (e.g., "#ff5588" or "#ff5588cc")
    * @return Color Parsed color
    */
   static Color from_hex (std::string_view hex);
