@@ -96,6 +96,7 @@ Arranger {
         dragStartTick = snappedContentTicks(root.ruler.contentTicksAt(mouse.x), 0);
         dragEndTick = dragStartTick;
         rangeDragActive = true;
+        root.currentAction = Arranger.SelectingRange;
       }
       onPositionChanged: mouse => {
         if (!rangeDragActive)
@@ -104,6 +105,7 @@ Arranger {
       }
       onReleased: mouse => {
         rangeDragActive = false;
+        root.currentAction = Arranger.None;
         if (Math.abs(mouse.x - pressX) < Qt.styleHints.startDragDistance) {
           root.audioEditor.selectionStartTick = -1;
           root.audioEditor.selectionEndTick = -1;
@@ -111,6 +113,10 @@ Arranger {
           root.audioEditor.selectionStartTick = Math.min(dragStartTick, dragEndTick);
           root.audioEditor.selectionEndTick = Math.max(dragStartTick, dragEndTick);
         }
+      }
+      onCanceled: {
+        rangeDragActive = false;
+        root.currentAction = Arranger.None;
       }
     }
 

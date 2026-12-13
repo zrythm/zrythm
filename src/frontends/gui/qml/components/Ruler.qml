@@ -3,7 +3,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Shapes
 import Zrythm
 import ZrythmStyle
@@ -34,7 +33,7 @@ Item {
   // Absolute (content-item) pixel x of the clip's loop markers, kept in sync
   // with clip positions / warp / zoom for both rendering and hit-testing.
   property real clipStartMarkerX: 0
-  readonly property alias contentWidth: scrollView.contentWidth
+  readonly property alias contentWidth: flickable.contentWidth
   property bool ctrlHeld: false
   property int currentAction: Ruler.CurrentAction.None
   readonly property real defaultPxPerTick: 0.034
@@ -67,6 +66,7 @@ Item {
   property Track track: null
   required property Transport transport
   required property TransportController transportController
+  readonly property real unitContentWidth: root.maxBars * root.ticksPerSixteenth * 16 * root.defaultPxPerTick
 
   function calculateSnappedTimelinePosition(currentTicks: real, startTicks: real): real {
     // Clamp: timeline positions must be at or after the timeline origin
@@ -208,20 +208,20 @@ Item {
     target: root.clipObject?.contentWarp ?? null
   }
 
-  ScrollView {
-    id: scrollView
+  Flickable {
+    id: flickable
 
-    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-    ScrollBar.vertical.policy: ScrollBar.AlwaysOff
     anchors.fill: parent
+    boundsBehavior: Flickable.StopAtBounds
     clip: true
-    contentHeight: scrollView.height
+    contentHeight: flickable.height
     contentWidth: root.maxBars * root.pxPerBar
+    interactive: false
 
     Synchronizer {
       sourceObject: root.editorSettings
       sourceProperty: "x"
-      targetObject: scrollView.contentItem
+      targetObject: flickable
       targetProperty: "contentX"
     }
 
@@ -233,15 +233,15 @@ Item {
       beatLineOpacity: root.beatLineOpacity
       detailMeasureLabelPxThreshold: root.detailMeasureLabelPxThreshold
       detailMeasurePxThreshold: root.detailMeasurePxThreshold
-      height: scrollView.height
+      height: flickable.height
       pxPerTick: root.pxPerTick
       scrollX: root.editorSettings?.x ?? 0
-      scrollXPlusWidth: (root.editorSettings?.x ?? 0) + scrollView.width
+      scrollXPlusWidth: (root.editorSettings?.x ?? 0) + flickable.width
       sixteenthLabelFont: ZrythmTheme.xxSmallTextFont
       sixteenthLineOpacity: root.sixteenthLineOpacity
       tempoMap: root.tempoMap
       textColor: root.palette.text
-      width: scrollView.width
+      width: flickable.width
       x: root.editorSettings?.x ?? 0
     }
 
@@ -610,20 +610,16 @@ Item {
         }
         root.currentAction = Ruler.CurrentAction.None;
       }
-      onWheel: wheel => {
-        if (wheel.modifiers & Qt.ControlModifier) {
-          const multiplier = wheel.angleDelta.y > 0 ? 1.3 : 1 / 1.3;
-          const newZoomLevel = Math.min(Math.max(root.editorSettings.horizontalZoomLevel * multiplier, root.minZoomLevel), root.maxZoomLevel);
-
-          // wheel.x is in content coordinates (Flickable space)
-          const tickUnderCursor = wheel.x / root.pxPerTick;
-          const cursorViewportOffset = wheel.x - root.editorSettings.x;
-          const newPxPerTick = root.defaultPxPerTick * newZoomLevel;
-          root.editorSettings.horizontalZoomLevel = newZoomLevel;
-          root.editorSettings.x = tickUnderCursor * newPxPerTick - cursorViewportOffset;
-        }
-      }
     }
+  }
+
+  HorizontalZoomOverlay {
+    anchors.fill: flickable
+    editorSettings: root.editorSettings
+    enabled: root.currentAction === Ruler.CurrentAction.None
+    maxZoomLevel: root.maxZoomLevel
+    minZoomLevel: root.minZoomLevel
+    unitContentWidth: root.unitContentWidth
   }
 
   // Cache activity summary bar (debug only, overlay at bottom of ruler)

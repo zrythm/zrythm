@@ -237,6 +237,7 @@ set(rel_qml_file_paths
   components/arranger/ChordClipContent.qml
   components/arranger/ChordClipView.qml
   components/arranger/FileDropFeedback.qml
+  components/arranger/HorizontalZoomOverlay.qml
   components/arranger/MarkerView.qml
   components/arranger/MidiArranger.qml
   components/arranger/MidiNoteView.qml

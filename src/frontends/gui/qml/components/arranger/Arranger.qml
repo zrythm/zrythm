@@ -42,6 +42,7 @@ Item {
     ChangingCurve,
     StartingSelection,
     Selecting,
+    SelectingRange,
     StartingDeleteSelection,
     DeleteSelecting,
     StartingRamp,
@@ -623,6 +624,7 @@ Item {
       return;
     case Arranger.StartingSelection:
     case Arranger.Selecting:
+    case Arranger.SelectingRange:
       CursorManager.setPointerCursor();
       return;
     case Arranger.Renaming:
@@ -1346,6 +1348,19 @@ Item {
           }
         }
       }
+    }
+  }
+
+  HorizontalZoomOverlay {
+    anchors.fill: scrollView
+    editorSettings: root.editorSettings
+    enabled: root.currentAction === Arranger.CurrentAction.None && !root.objectPainting
+    maxZoomLevel: root.ruler.maxZoomLevel
+    minZoomLevel: root.ruler.minZoomLevel
+    unitContentWidth: root.ruler.unitContentWidth
+
+    onZoomed: (viewportX, viewportY) => {
+      arrangerMouseArea.currentCoordinates = Qt.point(root.scrollX + viewportX, flickable.contentY + viewportY);
     }
   }
 }
