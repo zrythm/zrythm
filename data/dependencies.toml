@@ -128,6 +128,14 @@ copyright = "Meta Platforms, Inc. and affiliates"
 homepage = "https://facebook.github.io/zstd/"
 
 [[component]]
+id = "wavpack"
+name = "WavPack"
+tier = "conan"
+spdx = "BSD-3-Clause"
+copyright = "David Bryant"
+homepage = "https://www.wavpack.com/"
+
+[[component]]
 id = "type_safe"
 name = "type_safe"
 tier = "conan"

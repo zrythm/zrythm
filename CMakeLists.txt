@@ -868,6 +868,7 @@ endif()
 add_library(zrythm::chromaprint_lib ALIAS _zrythm_chromaprint_lib)
 
 find_package(zstd REQUIRED)
+find_package(wavpack REQUIRED)
 
 find_package(xxHash REQUIRED)
 

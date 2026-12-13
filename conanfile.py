@@ -46,6 +46,7 @@ class Zrythm(ConanFile):
         self.requires("json-schema-validator/2.4.1")
         self.requires("libsndfile/1.2.2")
         self.requires("zstd/[~1.5]")
+        self.requires("wavpack/5.9.0")
         self.requires("type_safe/[>=0.2.4]")
         self.requires("gsl-lite/1.1.0")
         self.requires("au/[~0.6]")
@@ -150,6 +151,8 @@ class Zrythm(ConanFile):
             self.options["qt"].qtwayland = False
 
         self.options["boost"].header_only = True
+        self.options["wavpack"].enable_threads = False
+        self.options["wavpack"].enable_dsd = False
 
     @staticmethod
     def _profile_sanitizer_option(profile_san):

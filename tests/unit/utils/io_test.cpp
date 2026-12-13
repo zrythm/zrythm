@@ -449,3 +449,35 @@ TEST (IoTest, ReflinkFileFailurePreservesPreexistingDest)
       EXPECT_EQ (read_data, QByteArray ("pre-existing content"));
     }
 }
+
+TEST (IoTest, TryRemoveAndRemove)
+{
+  auto tmp_dir = zrythm::utils::io::make_tmp_dir ();
+  auto dir_path = utils::Utf8String::from_qstring (tmp_dir->path ()).to_path ();
+
+  const auto missing = dir_path / "does_not_exist.txt";
+  const auto missing_res = utils::io::try_remove (missing);
+  ASSERT_TRUE (missing_res.has_value ());
+  EXPECT_FALSE (*missing_res);
+  EXPECT_FALSE (utils::io::remove (missing));
+
+  const auto file_a = dir_path / "a.txt";
+  utils::io::set_file_contents (file_a, u8"hello");
+  const auto removed_a = utils::io::try_remove (file_a);
+  ASSERT_TRUE (removed_a.has_value ());
+  EXPECT_TRUE (*removed_a);
+  EXPECT_FALSE (std::filesystem::exists (file_a));
+
+  const auto file_b = dir_path / "b.txt";
+  utils::io::set_file_contents (file_b, u8"world");
+  EXPECT_TRUE (utils::io::remove (file_b));
+  EXPECT_FALSE (std::filesystem::exists (file_b));
+
+  const auto subdir = dir_path / "subdir";
+  utils::io::mkdir (subdir);
+  const auto dir_res = utils::io::try_remove (subdir);
+  ASSERT_FALSE (dir_res.has_value ());
+  EXPECT_EQ (dir_res.error (), std::errc::is_a_directory);
+  EXPECT_THROW (utils::io::remove (subdir), ZrythmException);
+  EXPECT_TRUE (std::filesystem::exists (subdir));
+}

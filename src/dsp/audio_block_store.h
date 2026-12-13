@@ -23,9 +23,10 @@ namespace zrythm::dsp
 /**
  * @brief Content hash identifying an audio block file.
  *
- * The hash covers the block's full file contents (header and payload), so
- * identical audio at different sample rates or channel counts gets distinct
- * ids.
+ * The hash covers the block's audio metadata (channel count, sample rate,
+ * frame count) and uncompressed planar float32 samples, so identical audio at
+ * different sample rates or channel counts gets distinct ids, and the id stays
+ * independent of payload compression.
  */
 struct BlockId
 {
@@ -49,27 +50,30 @@ struct BlockIdHash
 /**
  * @brief Storage for immutable, content-addressed audio blocks.
  *
- * A block is a small binary file — a fixed header followed by one
- * little-endian float32 plane per channel — named after the SHA-256 of its
- * full contents, under the blocks directory. Blocks are written once and
- * never modified; identical contents deduplicate to a single file regardless
- * of how many sources reference them.
+ * A block is a binary file holding a fixed header followed by a lossless
+ * WavPack payload (or uncompressed little-endian float32 planes when
+ * compression does not reduce size), named after the SHA-256 of its
+ * uncompressed audio and metadata, under the blocks directory. Blocks are
+ * written once and never modified; identical contents deduplicate to a single
+ * file regardless of how many sources reference them.
  *
- * Reads are served through a bounded least-recently-used cache. Blocks
- * returned to callers are kept alive through shared ownership, so eviction
- * never invalidates data in use.
+ * Cold reads decode the payload and verify the SHA-256 block id before
+ * caching. Reads are served through a bounded least-recently-used cache.
+ * Blocks returned to callers are kept alive through shared ownership, so
+ * eviction never invalidates data in use.
  *
  * Realtime audio threads never access the store; playback reads the rendered
- * playback caches. The directory-enumeration methods (has_block,
- * get_all_block_ids) take no lock and are meant for quiescent points such as
- * the post-save garbage collection.
+ * playback caches. The filesystem query methods (has_block, get_all_block_ids)
+ * take no lock and are meant for quiescent points such as the post-save
+ * garbage collection.
  */
 class AudioBlockStore final
 {
 public:
   /**
-   * Payload size writers aim for when splitting audio into blocks; smaller
-   * final blocks are allowed.
+   * Maximum uncompressed payload size of a block, and the target size writers
+   * use when splitting audio into blocks. Smaller blocks are allowed; larger
+   * blocks are rejected.
    */
   static constexpr size_t kTargetBlockPayloadBytes = 1024 * 1024;
 
@@ -91,7 +95,8 @@ public:
    *
    * @param frames Planar frames to store the range
    * [start_frame, start_frame + num_frames) of, one channel per buffer
-   * channel.
+   * channel. The uncompressed range size must not exceed
+   * @ref kTargetBlockPayloadBytes.
    *
    * @throw ZrythmException on invalid input or I/O failure.
    */
@@ -106,18 +111,24 @@ public:
    *
    * The block file is read and cached if not cached already.
    *
-   * @throw ZrythmException if the block file is missing or corrupt.
+   * @throw ZrythmException if @p id is invalid, or if the block file is
+   * missing or corrupt.
    */
   std::shared_ptr<const utils::audio::AudioBuffer>
   read_block (const BlockId &id);
 
-  /** Returns whether a block file with this id exists on disk. */
+  /**
+   * @brief Returns whether a block file with this id exists on disk.
+   *
+   * @throw ZrythmException if @p id is invalid.
+   */
   [[nodiscard]] bool has_block (const BlockId &id) const;
 
   /**
    * @brief Deletes the block file and drops it from the cache.
    *
    * @return Whether the file existed.
+   * @throw ZrythmException if @p id is invalid or deletion fails.
    */
   bool delete_block (const BlockId &id);
 
@@ -130,20 +141,21 @@ public:
 
   [[nodiscard]] const std::filesystem::path &get_blocks_directory () const;
 
-  /** Sets the maximum number of payload bytes the read cache holds. */
+  /** Sets the maximum number of decoded sample bytes the read cache holds. */
   void set_cache_budget_bytes (size_t bytes);
 
   /** Number of blocks currently held in the read cache. */
   [[nodiscard]] size_t cached_block_count () const;
 
-  /** Sum of payload bytes currently held in the read cache. */
+  /** Sum of decoded sample bytes currently held in the read cache. */
   [[nodiscard]] size_t cached_bytes () const;
 
 private:
   struct CacheEntry
   {
+    BlockId                                          id;
     std::shared_ptr<const utils::audio::AudioBuffer> data;
-    std::list<BlockId>::iterator                     lru_position;
+    size_t                                           bytes{};
   };
 
   [[nodiscard]] std::filesystem::path block_path (const BlockId &id) const;
@@ -154,10 +166,11 @@ private:
 
   mutable std::mutex mutex_;
 
-  std::unordered_map<BlockId, CacheEntry, BlockIdHash> cache_;
+  /** Cached entries in use order; front = most recently used. */
+  std::list<CacheEntry> lru_order_;
 
-  /** Cache ids in use order; front = most recently used. */
-  std::list<BlockId> lru_order_;
+  std::unordered_map<BlockId, std::list<CacheEntry>::iterator, BlockIdHash>
+    cache_;
 
   size_t cache_bytes_ = 0;
   size_t cache_budget_bytes_ = 256 * 1024 * 1024;

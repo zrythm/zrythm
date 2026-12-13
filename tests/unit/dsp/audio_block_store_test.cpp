@@ -2,8 +2,14 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <numbers>
+#include <random>
+#include <vector>
 
 #include "dsp/audio_block_store.h"
 #include "utils/audio.h"
@@ -44,6 +50,71 @@ protected:
   {
     return static_cast<size_t> (buf.getNumChannels ())
            * static_cast<size_t> (buf.getNumSamples ()) * sizeof (float);
+  }
+
+  static std::array<unsigned char, 24> make_v2_header (
+    uint16_t version,
+    uint16_t channels,
+    uint32_t sample_rate,
+    uint32_t frame_count,
+    uint32_t payload_size,
+    uint16_t codec)
+  {
+    std::array<unsigned char, 24> header{};
+    header[0] = 'Z';
+    header[1] = 'B';
+    header[2] = 'L';
+    header[3] = 'O';
+    header[4] = 'C';
+    header[5] = 'K';
+    header[6] = static_cast<unsigned char> (version & 0xffU);
+    header[7] = static_cast<unsigned char> ((version >> 8) & 0xffU);
+    header[8] = static_cast<unsigned char> (channels & 0xffU);
+    header[9] = static_cast<unsigned char> ((channels >> 8) & 0xffU);
+    for (int byte = 0; byte < 4; ++byte)
+      {
+        header[10 + byte] =
+          static_cast<unsigned char> ((sample_rate >> (8 * byte)) & 0xffU);
+        header[14 + byte] =
+          static_cast<unsigned char> ((frame_count >> (8 * byte)) & 0xffU);
+        header[18 + byte] =
+          static_cast<unsigned char> ((payload_size >> (8 * byte)) & 0xffU);
+      }
+    header[22] = static_cast<unsigned char> (codec & 0xffU);
+    header[23] = static_cast<unsigned char> ((codec >> 8) & 0xffU);
+    return header;
+  }
+
+  static uint16_t read_codec_from_file (const std::filesystem::path &path)
+  {
+    std::array<unsigned char, 24> header{};
+    std::ifstream                 in (path, std::ios::binary);
+    in.read (
+      reinterpret_cast<char *> (header.data ()),
+      static_cast<std::streamsize> (header.size ()));
+    return static_cast<uint16_t> (header[22])
+           | static_cast<uint16_t> (static_cast<uint16_t> (header[23]) << 8);
+  }
+
+  static utils::audio::AudioBuffer make_incompressible_buffer (int frames)
+  {
+    std::mt19937              rng (0x12345678U);
+    utils::audio::AudioBuffer buf (2, frames);
+    for (int ch = 0; ch < 2; ++ch)
+      {
+        for (int frame = 0; frame < frames; ++frame)
+          {
+            const uint32_t raw = rng ();
+            // Keep sign and all 23 mantissa bits random, restrict exponent to
+            // [1, 253] so every sample is a finite normal float32.
+            const uint32_t sign = raw & 0x80000000U;
+            const uint32_t mantissa = raw & 0x007fffffU;
+            const uint32_t exp = 1U + (((raw >> 23) & 0xffU) % 253U);
+            const uint32_t bits = sign | (exp << 23) | mantissa;
+            buf.setSample (ch, frame, std::bit_cast<float> (bits));
+          }
+      }
+    return buf;
   }
 
   std::unique_ptr<QTemporaryDir> temp_dir_obj;
@@ -345,35 +416,334 @@ TEST_F (AudioBlockStoreTest, ConstructorRemovesStaleTempFiles)
 TEST_F (AudioBlockStoreTest, OversizedHeaderFrameCountThrows)
 {
   std::filesystem::create_directories (blocks_dir);
-  // A header claiming ~17 GiB of payload with only the header on disk.
-  const auto                    id = BlockId{ std::string (64, '1') };
-  std::array<unsigned char, 18> header{};
-  header[0] = 'Z';
-  header[1] = 'B';
-  header[2] = 'L';
-  header[3] = 'O';
-  header[4] = 'C';
-  header[5] = 'K';
-  header[6] = 1; // version
-  header[7] = 0;
-  header[8] = 2; // channels
-  header[9] = 0;
-  const uint32_t rate = 48000;
-  for (int byte = 0; byte < 4; ++byte)
-    header[10 + byte] = static_cast<unsigned char> ((rate >> (8 * byte)) & 0xff);
-  const uint32_t frame_count = 0xffffffff;
-  for (int byte = 0; byte < 4; ++byte)
-    header[14 + byte] =
-      static_cast<unsigned char> ((frame_count >> (8 * byte)) & 0xff);
+  // A header claiming more decoded bytes than the maximum block payload size.
+  const auto id = BlockId{ std::string (64, '1') };
+  const auto header = make_v2_header (2, 2, 48000, 131073, 4, 1);
   {
     std::ofstream out (blocks_dir / id.hex, std::ios::binary);
     out.write (
       reinterpret_cast<const char *> (header.data ()),
       static_cast<std::streamsize> (header.size ()));
+    const std::array<char, 4> body{};
+    out.write (body.data (), static_cast<std::streamsize> (body.size ()));
   }
 
   AudioBlockStore store (blocks_dir);
   EXPECT_THROW (store.read_block (id), ZrythmException);
+}
+
+TEST_F (AudioBlockStoreTest, CompressesAudioSmallerThanRawAndReadsBitExact)
+{
+  AudioBlockStore           store (blocks_dir);
+  constexpr int             kFrames = 4096;
+  utils::audio::AudioBuffer buf (2, kFrames);
+  for (int frame = 0; frame < kFrames; ++frame)
+    {
+      const auto phase =
+        2.0 * std::numbers::pi * 440.0 * static_cast<double> (frame) / 48000.0;
+      buf.setSample (0, frame, static_cast<float> (std::sin (phase) * 0.5));
+      buf.setSample (1, frame, static_cast<float> (std::cos (phase) * 0.5));
+    }
+
+  const auto id = store.write_block (
+    buf, rate_48k, units::samples (0), units::samples (kFrames));
+  const auto path = store.get_blocks_directory () / id.hex;
+
+  EXPECT_EQ (read_codec_from_file (path), 1);
+  EXPECT_LT (std::filesystem::file_size (path), 24 + payload_bytes (buf));
+
+  const auto decoded = store.read_block (id);
+  ASSERT_EQ (decoded->getNumChannels (), 2);
+  ASSERT_EQ (decoded->getNumSamples (), kFrames);
+  for (int ch = 0; ch < 2; ++ch)
+    {
+      for (int frame = 0; frame < kFrames; ++frame)
+        {
+          EXPECT_EQ (
+            std::bit_cast<uint32_t> (decoded->getSample (ch, frame)),
+            std::bit_cast<uint32_t> (buf.getSample (ch, frame)));
+        }
+    }
+}
+
+TEST_F (AudioBlockStoreTest, StoresIncompressibleBlockUncompressed)
+{
+  AudioBlockStore store (blocks_dir);
+  constexpr int   kFrames = 2048;
+  const auto      buf = make_incompressible_buffer (kFrames);
+
+  const auto id = store.write_block (
+    buf, rate_48k, units::samples (0), units::samples (kFrames));
+  const auto path = store.get_blocks_directory () / id.hex;
+
+  EXPECT_EQ (read_codec_from_file (path), 2);
+  EXPECT_EQ (std::filesystem::file_size (path), 24 + payload_bytes (buf));
+
+  const auto decoded = store.read_block (id);
+  ASSERT_EQ (decoded->getNumChannels (), 2);
+  ASSERT_EQ (decoded->getNumSamples (), kFrames);
+  for (int ch = 0; ch < 2; ++ch)
+    {
+      for (int frame = 0; frame < kFrames; ++frame)
+        {
+          EXPECT_EQ (
+            std::bit_cast<uint32_t> (decoded->getSample (ch, frame)),
+            std::bit_cast<uint32_t> (buf.getSample (ch, frame)));
+        }
+    }
+}
+
+TEST_F (AudioBlockStoreTest, BlockIdIsIndependentOfCodec)
+{
+  AudioBlockStore           store (blocks_dir);
+  constexpr int             kFrames = 1024;
+  utils::audio::AudioBuffer buf (2, kFrames);
+  buf.clear ();
+
+  const auto id = store.write_block (
+    buf, rate_48k, units::samples (0), units::samples (kFrames));
+  const auto path = store.get_blocks_directory () / id.hex;
+  ASSERT_EQ (read_codec_from_file (path), 1);
+
+  // Replace the on-disk file with an uncompressed encoding of the same block.
+  const auto raw_size = static_cast<uint32_t> (payload_bytes (buf));
+  const auto header = make_v2_header (2, 2, 48000, kFrames, raw_size, 2);
+  {
+    std::ofstream out (path, std::ios::binary | std::ios::trunc);
+    out.write (
+      reinterpret_cast<const char *> (header.data ()),
+      static_cast<std::streamsize> (header.size ()));
+    const std::vector<char> zeros (raw_size, 0);
+    out.write (zeros.data (), static_cast<std::streamsize> (zeros.size ()));
+  }
+
+  // A fresh store reads the uncompressed representation under the same id and
+  // deduplicates writes against it.
+  AudioBlockStore reader_store (blocks_dir);
+  const auto      decoded = reader_store.read_block (id);
+  EXPECT_EQ (decoded->getNumChannels (), 2);
+  EXPECT_EQ (decoded->getNumSamples (), kFrames);
+  EXPECT_EQ (
+    reader_store.write_block (
+      buf, rate_48k, units::samples (0), units::samples (kFrames)),
+    id);
+}
+
+TEST_F (AudioBlockStoreTest, RejectsOversizedBlockOnWrite)
+{
+  AudioBlockStore store (blocks_dir);
+  const auto      over_limit_frames = static_cast<int> (
+    AudioBlockStore::kTargetBlockPayloadBytes / (2 * sizeof (float)) + 1);
+  utils::audio::AudioBuffer buf (2, over_limit_frames);
+  buf.clear ();
+
+  EXPECT_THROW (
+    store.write_block (
+      buf, rate_48k, units::samples (0), units::samples (over_limit_frames)),
+    ZrythmException);
+}
+
+TEST_F (AudioBlockStoreTest, RejectsUnsupportedVersionAndCodec)
+{
+  std::filesystem::create_directories (blocks_dir);
+  AudioBlockStore store (blocks_dir);
+
+  for (const uint16_t version : { uint16_t{ 1 }, uint16_t{ 3 } })
+    {
+      const auto    id = BlockId{ std::string (64, version == 1 ? 'a' : 'b') };
+      const auto    header = make_v2_header (version, 2, 48000, 1, 8, 2);
+      std::ofstream out (blocks_dir / id.hex, std::ios::binary);
+      out.write (
+        reinterpret_cast<const char *> (header.data ()),
+        static_cast<std::streamsize> (header.size ()));
+      const std::array<char, 8> body{};
+      out.write (body.data (), static_cast<std::streamsize> (body.size ()));
+      out.close ();
+      EXPECT_THROW (store.read_block (id), ZrythmException);
+    }
+
+  for (const uint16_t codec : { uint16_t{ 0 }, uint16_t{ 99 } })
+    {
+      const auto    id = BlockId{ std::string (64, codec == 0 ? 'c' : 'd') };
+      const auto    header = make_v2_header (2, 2, 48000, 1, 8, codec);
+      std::ofstream out (blocks_dir / id.hex, std::ios::binary);
+      out.write (
+        reinterpret_cast<const char *> (header.data ()),
+        static_cast<std::streamsize> (header.size ()));
+      const std::array<char, 8> body{};
+      out.write (body.data (), static_cast<std::streamsize> (body.size ()));
+      out.close ();
+      EXPECT_THROW (store.read_block (id), ZrythmException);
+    }
+}
+
+TEST_F (AudioBlockStoreTest, RejectsPayloadSizeMismatchAndTrailingBytes)
+{
+  AudioBlockStore store (blocks_dir);
+  const auto      buf = make_ramp_buffer (1000, 0.25f);
+  const auto      id = store.write_block (
+    buf, rate_48k, units::samples (0), units::samples (1000));
+  const auto path = store.get_blocks_directory () / id.hex;
+
+  // Appending a trailing byte breaks the header payload_size match.
+  {
+    std::ofstream out (path, std::ios::binary | std::ios::app);
+    out.put ('Z');
+  }
+  EXPECT_THROW (store.read_block (id), ZrythmException);
+}
+
+TEST_F (AudioBlockStoreTest, RejectsCorruptedCompressedPayload)
+{
+  AudioBlockStore store (blocks_dir);
+  const auto      buf = make_ramp_buffer (1000, 0.25f);
+  const auto      id = store.write_block (
+    buf, rate_48k, units::samples (0), units::samples (1000));
+  const auto path = store.get_blocks_directory () / id.hex;
+  ASSERT_EQ (read_codec_from_file (path), 1);
+
+  std::fstream file (path, std::ios::binary | std::ios::in | std::ios::out);
+  file.seekg (0, std::ios::end);
+  const auto size = file.tellg ();
+  ASSERT_GT (size, 32);
+  const auto pos = size - std::streamoff{ 4 };
+  file.seekg (pos);
+  char byte = 0;
+  file.get (byte);
+  file.seekp (pos);
+  file.put (static_cast<char> (static_cast<unsigned char> (byte) ^ 0x01U));
+  file.close ();
+
+  EXPECT_THROW (store.read_block (id), ZrythmException);
+}
+
+TEST_F (AudioBlockStoreTest, RejectsCorruptedUncompressedPayloadByIdCheck)
+{
+  AudioBlockStore store (blocks_dir);
+  const auto      buf = make_incompressible_buffer (512);
+  const auto      id =
+    store.write_block (buf, rate_48k, units::samples (0), units::samples (512));
+  const auto path = store.get_blocks_directory () / id.hex;
+  ASSERT_EQ (read_codec_from_file (path), 2);
+
+  std::fstream file (path, std::ios::binary | std::ios::in | std::ios::out);
+  file.seekg (24);
+  char byte = 0;
+  file.get (byte);
+  file.seekp (24);
+  file.put (static_cast<char> (static_cast<unsigned char> (byte) ^ 0x01U));
+  file.close ();
+
+  EXPECT_THROW (store.read_block (id), ZrythmException);
+}
+
+TEST_F (AudioBlockStoreTest, RejectsSwappedValidBlockFilesByIdCheck)
+{
+  AudioBlockStore store (blocks_dir);
+  const auto      id_a = store.write_block (
+    make_ramp_buffer (512, 1.0f), rate_48k, units::samples (0),
+    units::samples (512));
+  const auto id_b = store.write_block (
+    make_ramp_buffer (512, 2.0f), rate_48k, units::samples (0),
+    units::samples (512));
+  ASSERT_NE (id_a, id_b);
+
+  std::filesystem::copy_file (
+    store.get_blocks_directory () / id_b.hex,
+    store.get_blocks_directory () / id_a.hex,
+    std::filesystem::copy_options::overwrite_existing);
+
+  EXPECT_THROW (store.read_block (id_a), ZrythmException);
+}
+
+TEST_F (AudioBlockStoreTest, FullSizeMonoBlockCompressesAndRoundTrips)
+{
+  AudioBlockStore           store (blocks_dir);
+  constexpr int             kFrames = 262144;
+  utils::audio::AudioBuffer buf (1, kFrames);
+  for (int frame = 0; frame < kFrames; ++frame)
+    {
+      buf.setSample (
+        0, frame,
+        static_cast<float> (
+          std::sin (2.0 * std::numbers::pi * 110.0 * frame / 48000.0) * 0.5));
+    }
+
+  const auto id = store.write_block (
+    buf, rate_48k, units::samples (0), units::samples (kFrames));
+  const auto path = store.get_blocks_directory () / id.hex;
+  EXPECT_EQ (read_codec_from_file (path), 1);
+  EXPECT_LT (std::filesystem::file_size (path), 24 + payload_bytes (buf));
+
+  const auto decoded = store.read_block (id);
+  ASSERT_EQ (decoded->getNumChannels (), 1);
+  ASSERT_EQ (decoded->getNumSamples (), kFrames);
+  EXPECT_EQ (
+    std::bit_cast<uint32_t> (decoded->getSample (0, 0)),
+    std::bit_cast<uint32_t> (buf.getSample (0, 0)));
+  EXPECT_EQ (
+    std::bit_cast<uint32_t> (decoded->getSample (0, kFrames - 1)),
+    std::bit_cast<uint32_t> (buf.getSample (0, kFrames - 1)));
+}
+
+TEST_F (AudioBlockStoreTest, RejectsInvalidBlockIds)
+{
+  AudioBlockStore store (blocks_dir);
+  const auto      outside_file = temp_dir / "outside.txt";
+  {
+    std::ofstream out (outside_file, std::ios::binary);
+    out << "keep";
+  }
+
+  const std::vector<BlockId> invalid_ids = {
+    BlockId{ "" },
+    BlockId{ std::string (64, 'A') },
+    BlockId{ "../outside.txt" },
+    BlockId{ utils::Utf8String::from_path (outside_file).str () },
+  };
+  for (const auto &bad_id : invalid_ids)
+    {
+      EXPECT_THROW ((void) store.read_block (bad_id), ZrythmException);
+      EXPECT_THROW ((void) store.has_block (bad_id), ZrythmException);
+      EXPECT_THROW ((void) store.delete_block (bad_id), ZrythmException);
+    }
+
+  EXPECT_TRUE (std::filesystem::exists (outside_file));
+}
+
+TEST_F (AudioBlockStoreTest, CacheHitPromotesBlockInLruOrder)
+{
+  AudioBlockStore store (blocks_dir);
+  const auto      buf_a = make_ramp_buffer (1000, 0.0f);
+  const auto      buf_b = make_ramp_buffer (1000, 1.0f);
+  const auto      buf_c = make_ramp_buffer (1000, 2.0f);
+  store.set_cache_budget_bytes (2 * payload_bytes (buf_a));
+
+  const auto id_a = store.write_block (
+    buf_a, rate_48k, units::samples (0), units::samples (1000));
+  const auto id_b = store.write_block (
+    buf_b, rate_48k, units::samples (0), units::samples (1000));
+  const auto id_c = store.write_block (
+    buf_c, rate_48k, units::samples (0), units::samples (1000));
+
+  (void) store.read_block (id_a);
+  (void) store.read_block (id_b);
+  // Touch id_a so id_b becomes the least recently used entry.
+  (void) store.read_block (id_a);
+  (void) store.read_block (id_c);
+
+  EXPECT_EQ (store.cached_block_count (), 2);
+  EXPECT_EQ (store.cached_bytes (), 2 * payload_bytes (buf_a));
+
+  // Remove all files on disk: id_a and id_c must still serve from cache, while
+  // id_b was evicted and must fail to reload.
+  ASSERT_TRUE (utils::io::remove (blocks_dir / id_a.hex));
+  ASSERT_TRUE (utils::io::remove (blocks_dir / id_b.hex));
+  ASSERT_TRUE (utils::io::remove (blocks_dir / id_c.hex));
+
+  EXPECT_NO_THROW ((void) store.read_block (id_a));
+  EXPECT_NO_THROW ((void) store.read_block (id_c));
+  EXPECT_THROW ((void) store.read_block (id_b), ZrythmException);
 }
 
 } // namespace zrythm::dsp

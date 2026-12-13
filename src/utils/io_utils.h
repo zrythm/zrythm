@@ -5,8 +5,10 @@
 
 #include "zrythm-config.h"
 
+#include <expected>
 #include <filesystem>
 #include <optional>
+#include <system_error>
 
 #include "utils/utf8_string.h"
 
@@ -128,9 +130,20 @@ Utf8String
 file_get_last_modified_datetime_as_str (const std::filesystem::path &filename);
 
 /**
- * Removes the given file.
+ * @brief Removes the given file without throwing.
  *
- * @param path The path to the file to remove.
+ * @param path The path to the file to remove. Directories are rejected with
+ * @c std::errc::is_a_directory.
+ * @return True if the file was deleted, false if it did not exist, or the
+ * underlying error code if removal failed.
+ */
+[[nodiscard]] std::expected<bool, std::error_code>
+try_remove (const std::filesystem::path &path) noexcept;
+
+/**
+ * @brief Removes the given file.
+ *
+ * @param path The path to the file to remove. Directories are rejected.
  *
  * @throw ZrythmException If an error occurred while attempting to remove @ref
  * path.

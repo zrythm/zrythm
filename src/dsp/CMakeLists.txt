@@ -5,6 +5,7 @@ qt_add_library(zrythm_dsp_lib STATIC)
 
 target_sources(zrythm_dsp_lib
   PRIVATE
+    audio_block_codec.cpp
     audio_block_store.cpp
     audio_bus_channel_routing.cpp
     audio_bus_configuration.cpp
@@ -80,6 +81,7 @@ target_sources(zrythm_dsp_lib
     FILE_SET HEADERS
     BASE_DIRS ".."
     FILES
+      audio_block_codec.h
       audio_block_store.h
       audio_bus_channel_routing.h
       audio_bus_configuration.h
@@ -181,6 +183,7 @@ target_link_libraries(zrythm_dsp_lib
   PRIVATE
     loop-tempo-estimator
     Qt6::Concurrent
+    WavPack::WavPack
 )
 
 # create a plugin so that types get exposed to QML

@@ -217,23 +217,50 @@ file_get_last_modified_datetime_as_str (const std::filesystem::path &filename)
   return datetime::epoch_to_str (secs, u8"%Y-%m-%d %H:%M:%S");
 }
 
+std::expected<bool, std::error_code>
+try_remove (const std::filesystem::path &path) noexcept
+{
+  std::error_code status_ec;
+  const auto      status = fs::symlink_status (path, status_ec);
+  if (status_ec)
+    {
+      if (status_ec == std::errc::no_such_file_or_directory)
+        {
+          return false;
+        }
+      return std::unexpected (status_ec);
+    }
+  if (status.type () == fs::file_type::not_found)
+    {
+      return false;
+    }
+  if (fs::is_directory (status))
+    {
+      return std::unexpected (std::make_error_code (std::errc::is_a_directory));
+    }
+
+  std::error_code remove_ec;
+  const bool      removed = fs::remove (path, remove_ec);
+  if (remove_ec)
+    {
+      return std::unexpected (remove_ec);
+    }
+  return removed;
+}
+
 bool
 remove (const std::filesystem::path &path)
 {
   z_debug ("Removing {}...", path);
 
-  auto file = utils::Utf8String::from_path (path).to_juce_file ();
-  if (!file.exists ())
-    return false;
-
-  if (file.isDirectory ())
-    throw ZrythmException (fmt::format ("Cannot remove directory {}", path));
-
-  bool success = file.deleteFile ();
-  if (success)
-    return true;
-
-  throw ZrythmException (fmt::format ("Failed to remove {}", path));
+  const auto removed = try_remove (path);
+  if (!removed.has_value ())
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Failed to remove '{}': {}", path, removed.error ().message ()));
+    }
+  return *removed;
 }
 
 bool
@@ -616,12 +643,11 @@ reflink_file (const std::filesystem::path &dest, const std::filesystem::path &sr
       if (!dest_existed)
         {
           // remove the empty file this call created
-          std::error_code ec;
-          std::filesystem::remove (dest, ec);
-          if (ec)
+          if (const auto removed = try_remove (dest); !removed.has_value ())
             {
               z_warning (
-                "Failed to remove partial file {}: {}", dest, ec.message ());
+                "Failed to remove partial file {}: {}", dest,
+                removed.error ().message ());
             }
         }
       return false;

@@ -4,18 +4,31 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <limits>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include <fmt/std.h>
 
+#include "dsp/audio_block_codec.h"
+#include "dsp/audio_block_store.h"
 #include "utils/exceptions.h"
+#include "utils/io_utils.h"
 #include "utils/logger.h"
 
+#include <QByteArrayView>
 #include <QCryptographicHash>
 
-#include "audio_block_store.h"
+#include <fmt/format.h>
 
 using zrythm::utils::ZrythmException;
 
@@ -26,8 +39,22 @@ namespace
 {
 
 constexpr std::array<unsigned char, 6> kMagic = { 'Z', 'B', 'L', 'O', 'C', 'K' };
-constexpr uint16_t kFormatVersion = 1;
-constexpr size_t   kHeaderSize = 18;
+constexpr uint16_t kFormatVersion = 2;
+constexpr size_t   kIdentityHeaderSize = 18;
+constexpr size_t   kHeaderSize = 24;
+
+enum class BlockCodec : uint16_t
+{
+  WavPack = 1,
+  Uncompressed = 2,
+};
+
+struct ParsedHeader
+{
+  AudioBlockFormat format;
+  uint32_t         payload_size{};
+  BlockCodec       codec{ BlockCodec::Uncompressed };
+};
 
 void
 put_u16 (unsigned char * dest, uint16_t value)
@@ -62,38 +89,195 @@ get_u32 (const unsigned char * src)
   return value;
 }
 
-std::array<unsigned char, kHeaderSize>
-make_header (int channels, uint32_t sample_rate, uint32_t frame_count)
+std::array<unsigned char, kIdentityHeaderSize>
+make_identity_header (AudioBlockFormat format)
 {
-  std::array<unsigned char, kHeaderSize> header{};
-  std::copy (kMagic.begin (), kMagic.end (), header.begin ());
+  std::array<unsigned char, kIdentityHeaderSize> header{};
+  std::ranges::copy (kMagic, header.begin ());
   put_u16 (header.data () + 6, kFormatVersion);
-  put_u16 (header.data () + 8, static_cast<uint16_t> (channels));
-  put_u32 (header.data () + 10, sample_rate);
-  put_u32 (header.data () + 14, frame_count);
+  put_u16 (header.data () + 8, format.channels);
+  put_u32 (header.data () + 10, format.sample_rate);
+  put_u32 (header.data () + 14, format.frame_count);
   return header;
 }
 
+std::array<unsigned char, kHeaderSize>
+make_file_header (AudioBlockFormat format, uint32_t payload_size, BlockCodec codec)
+{
+  std::array<unsigned char, kHeaderSize> header{};
+  const auto identity = make_identity_header (format);
+  std::ranges::copy (identity, header.begin ());
+  put_u32 (header.data () + 18, payload_size);
+  put_u16 (header.data () + 22, static_cast<uint16_t> (codec));
+  return header;
+}
+
+ParsedHeader
+parse_file_header (
+  std::span<const unsigned char, kHeaderSize> header,
+  const std::filesystem::path                &path)
+{
+  if (!std::equal (kMagic.begin (), kMagic.end (), header.begin ()))
+    {
+      throw ZrythmException (
+        fmt::format ("Block '{}' has an invalid magic value", path));
+    }
+  if (get_u16 (header.data () + 6) != kFormatVersion)
+    {
+      throw ZrythmException (
+        fmt::format ("Block '{}' has an unsupported version", path));
+    }
+  const auto channels = get_u16 (header.data () + 8);
+  const auto rate = get_u32 (header.data () + 10);
+  const auto frame_count = get_u32 (header.data () + 14);
+  const auto payload_size = get_u32 (header.data () + 18);
+  const auto codec_raw = get_u16 (header.data () + 22);
+  if (channels == 0 || rate == 0 || frame_count == 0 || payload_size == 0)
+    {
+      throw ZrythmException (
+        fmt::format ("Block '{}' has an invalid header", path));
+    }
+  if (
+    codec_raw != static_cast<uint16_t> (BlockCodec::WavPack)
+    && codec_raw != static_cast<uint16_t> (BlockCodec::Uncompressed))
+    {
+      throw ZrythmException (
+        fmt::format ("Block '{}' has an unsupported codec {}", path, codec_raw));
+    }
+
+  return ParsedHeader{
+    .format =
+      AudioBlockFormat{
+                       .channels = channels,
+                       .sample_rate = rate,
+                       .frame_count = frame_count,
+                       },
+    .payload_size = payload_size,
+    .codec = static_cast<BlockCodec> (codec_raw),
+  };
+}
+
 std::vector<unsigned char>
-encode_payload (std::span<const float> samples)
+encode_planar_le (std::span<const float> samples)
 {
   std::vector<unsigned char> bytes (samples.size () * sizeof (float));
-  for (size_t i = 0; i < samples.size (); ++i)
+  if constexpr (std::endian::native == std::endian::little)
     {
-      const auto bits = std::bit_cast<uint32_t> (samples[i]);
-      put_u32 (bytes.data () + i * sizeof (float), bits);
+      std::memcpy (bytes.data (), samples.data (), bytes.size ());
+    }
+  else
+    {
+      for (size_t i = 0; i < samples.size (); ++i)
+        {
+          const auto bits = std::bit_cast<uint32_t> (samples[i]);
+          put_u32 (bytes.data () + i * sizeof (float), bits);
+        }
     }
   return bytes;
 }
 
-void
-decode_payload (std::span<const unsigned char> bytes, std::vector<float> &dest)
+std::vector<float>
+decode_planar_le (std::span<const unsigned char> bytes)
 {
-  dest.resize (bytes.size () / sizeof (float));
-  for (size_t i = 0; i < dest.size (); ++i)
+  std::vector<float> dest (bytes.size () / sizeof (float));
+  if constexpr (std::endian::native == std::endian::little)
     {
-      const auto bits = get_u32 (bytes.data () + i * sizeof (float));
-      dest[i] = std::bit_cast<float> (bits);
+      std::memcpy (dest.data (), bytes.data (), dest.size () * sizeof (float));
+    }
+  else
+    {
+      for (size_t i = 0; i < dest.size (); ++i)
+        {
+          const auto bits = get_u32 (bytes.data () + i * sizeof (float));
+          dest[i] = std::bit_cast<float> (bits);
+        }
+    }
+  return dest;
+}
+
+BlockId
+compute_block_id (AudioBlockFormat format, std::span<const float> planar_samples)
+{
+  const auto         identity = make_identity_header (format);
+  QCryptographicHash hash (QCryptographicHash::Sha256);
+  hash.addData (QByteArrayView (
+    reinterpret_cast<const char *> (identity.data ()),
+    static_cast<qsizetype> (identity.size ())));
+  if constexpr (std::endian::native == std::endian::little)
+    {
+      hash.addData (QByteArrayView (
+        reinterpret_cast<const char *> (planar_samples.data ()),
+        static_cast<qsizetype> (planar_samples.size () * sizeof (float))));
+    }
+  else
+    {
+      const auto le_bytes = encode_planar_le (planar_samples);
+      hash.addData (QByteArrayView (
+        reinterpret_cast<const char *> (le_bytes.data ()),
+        static_cast<qsizetype> (le_bytes.size ())));
+    }
+  return BlockId{ hash.result ().toHex ().toStdString () };
+}
+
+void
+validate_existing_block_file (
+  const std::filesystem::path &path,
+  AudioBlockFormat             expected_format,
+  uint64_t                     uncompressed_payload_bytes)
+{
+  std::ifstream in (path, std::ios::binary);
+  if (!in.is_open ())
+    {
+      throw ZrythmException (
+        fmt::format ("Failed to open existing block file '{}'", path));
+    }
+  std::array<unsigned char, kHeaderSize> header_bytes{};
+  in.read (
+    reinterpret_cast<char *> (header_bytes.data ()),
+    static_cast<std::streamsize> (header_bytes.size ()));
+  if (in.gcount () != static_cast<std::streamsize> (header_bytes.size ()))
+    {
+      throw ZrythmException (
+        fmt::format ("Existing block file '{}' is truncated", path));
+    }
+  const auto header = parse_file_header (header_bytes, path);
+  if (
+    header.format.channels != expected_format.channels
+    || header.format.sample_rate != expected_format.sample_rate
+    || header.format.frame_count != expected_format.frame_count)
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Existing block file '{}' has a header that does not match the block",
+          path));
+    }
+
+  in.seekg (0, std::ios::end);
+  const auto end_pos = in.tellg ();
+  if (end_pos < static_cast<std::streamoff> (kHeaderSize))
+    {
+      throw ZrythmException (
+        fmt::format ("Existing block file '{}' is truncated", path));
+    }
+  const auto actual_payload_size = static_cast<uint64_t> (end_pos) - kHeaderSize;
+  if (actual_payload_size != header.payload_size)
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Existing block file '{}' has an unexpected size (expected {}, "
+          "found {})",
+          path, kHeaderSize + header.payload_size,
+          static_cast<uint64_t> (end_pos)));
+    }
+  if (
+    header.codec == BlockCodec::Uncompressed
+    && header.payload_size != uncompressed_payload_bytes)
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Existing uncompressed block file '{}' has unexpected payload size "
+          "(expected {}, found {})",
+          path, uncompressed_payload_bytes, header.payload_size));
     }
 }
 
@@ -129,7 +313,14 @@ AudioBlockStore::AudioBlockStore (std::filesystem::path blocks_directory)
       const auto name = it->path ().filename ().string ();
       if (name.starts_with ('.') && name.ends_with (".tmp"))
         {
-          std::filesystem::remove (it->path (), ec);
+          if (
+            const auto removed = utils::io::try_remove (it->path ());
+            !removed.has_value ())
+            {
+              z_warning (
+                "Failed to remove stale temporary block file '{}': {}",
+                it->path (), removed.error ().message ());
+            }
         }
     }
 }
@@ -137,6 +328,10 @@ AudioBlockStore::AudioBlockStore (std::filesystem::path blocks_directory)
 std::filesystem::path
 AudioBlockStore::block_path (const BlockId &id) const
 {
+  if (!id.is_valid ())
+    {
+      throw ZrythmException (fmt::format ("Invalid block id '{}'", id.hex));
+    }
   return blocks_directory_ / id.hex;
 }
 
@@ -165,13 +360,17 @@ AudioBlockStore::write_block (
   const auto num_frames_raw = num_frames.in (units::samples);
 
   const auto channels = frames.getNumChannels ();
-  if (channels <= 0)
+  if (channels <= 0 || channels > std::numeric_limits<uint16_t>::max ())
     {
-      throw ZrythmException ("Block channel count must be positive");
+      throw ZrythmException (
+        fmt::format ("Block channel count {} is out of range", channels));
     }
-  if (num_frames_raw <= 0)
+  if (
+    num_frames_raw <= 0
+    || num_frames_raw > std::numeric_limits<uint32_t>::max ())
     {
-      throw ZrythmException ("Block must contain at least one frame");
+      throw ZrythmException (
+        fmt::format ("Block frame count {} is out of range", num_frames_raw));
     }
   if (
     start_frame_raw < 0
@@ -185,6 +384,22 @@ AudioBlockStore::write_block (
       throw ZrythmException (
         fmt::format ("Block sample rate {} is out of range", rate));
     }
+  const auto uncompressed_payload_bytes =
+    static_cast<uint64_t> (num_frames_raw) * static_cast<uint64_t> (channels)
+    * sizeof (float);
+  if (uncompressed_payload_bytes > kTargetBlockPayloadBytes)
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Block uncompressed payload size {} exceeds maximum {}",
+          uncompressed_payload_bytes, kTargetBlockPayloadBytes));
+    }
+
+  const AudioBlockFormat format{
+    .channels = static_cast<uint16_t> (channels),
+    .sample_rate = static_cast<uint32_t> (rate),
+    .frame_count = static_cast<uint32_t> (num_frames_raw),
+  };
 
   // Gather the frame range into the block's planar payload layout.
   const auto num_samples =
@@ -199,19 +414,7 @@ AudioBlockStore::write_block (
           + static_cast<ptrdiff_t> (channel) * num_frames_raw);
     }
 
-  const auto header = make_header (
-    channels, static_cast<uint32_t> (rate),
-    static_cast<uint32_t> (num_frames_raw));
-  const auto payload = encode_payload (payload_samples);
-
-  QCryptographicHash hash (QCryptographicHash::Sha256);
-  hash.addData (
-    reinterpret_cast<const char *> (header.data ()),
-    static_cast<qsizetype> (header.size ()));
-  hash.addData (
-    reinterpret_cast<const char *> (payload.data ()),
-    static_cast<qsizetype> (payload.size ()));
-  const BlockId id{ hash.result ().toHex ().toStdString () };
+  const BlockId id = compute_block_id (format, payload_samples);
 
   const std::lock_guard lock (mutex_);
 
@@ -219,22 +422,53 @@ AudioBlockStore::write_block (
   std::error_code ec;
   if (std::filesystem::exists (path, ec))
     {
-      // A file with this name holds this block's bytes: a different size
-      // means the file was truncated or corrupted.
-      const auto expected_size =
-        static_cast<std::uintmax_t> (header.size () + payload.size ());
-      std::error_code size_ec;
-      const auto      actual_size = std::filesystem::file_size (path, size_ec);
-      if (size_ec || actual_size != expected_size)
-        {
-          throw ZrythmException (
-            fmt::format (
-              "Existing block file '{}' has an unexpected size (expected {}, "
-              "found {})",
-              path, expected_size, size_ec ? 0 : actual_size));
-        }
+      validate_existing_block_file (path, format, uncompressed_payload_bytes);
       return id;
     }
+
+  BlockCodec                 codec = BlockCodec::Uncompressed;
+  std::vector<unsigned char> payload;
+  auto compressed = compress_audio_block_wavpack (payload_samples, format);
+  if (!compressed.has_value ())
+    {
+      z_warning (
+        "WavPack compression failed for block {} ({}); storing uncompressed",
+        id.hex, compressed.error ());
+    }
+  else if (compressed->size () < uncompressed_payload_bytes)
+    {
+      const auto round_tripped =
+        decompress_audio_block_wavpack (*compressed, format);
+      if (
+        round_tripped.has_value ()
+        && round_tripped->size () == payload_samples.size ()
+        && std::memcmp (
+             round_tripped->data (), payload_samples.data (),
+             static_cast<size_t> (uncompressed_payload_bytes))
+             == 0)
+        {
+          codec = BlockCodec::WavPack;
+          payload = std::move (*compressed);
+        }
+      else
+        {
+          z_warning (
+            "WavPack round-trip verification failed for block {}{}; storing "
+            "uncompressed",
+            id.hex,
+            round_tripped.has_value ()
+              ? std::string{}
+              : fmt::format (" ({})", round_tripped.error ()));
+        }
+    }
+
+  if (codec == BlockCodec::Uncompressed)
+    {
+      payload = encode_planar_le (payload_samples);
+    }
+
+  const auto header =
+    make_file_header (format, static_cast<uint32_t> (payload.size ()), codec);
 
   ensure_blocks_directory ();
   const auto temp_path =
@@ -255,7 +489,14 @@ AudioBlockStore::write_block (
     out.close ();
     if (out.fail ())
       {
-        std::filesystem::remove (temp_path, ec);
+        if (
+          const auto removed = utils::io::try_remove (temp_path);
+          !removed.has_value ())
+          {
+            z_warning (
+              "Failed to remove temporary block file '{}': {}", temp_path,
+              removed.error ().message ());
+          }
         throw ZrythmException (
           fmt::format ("Failed to write block '{}'", temp_path));
       }
@@ -264,7 +505,14 @@ AudioBlockStore::write_block (
   std::filesystem::rename (temp_path, path, ec);
   if (ec)
     {
-      std::filesystem::remove (temp_path, ec);
+      if (
+        const auto removed = utils::io::try_remove (temp_path);
+        !removed.has_value ())
+        {
+          z_warning (
+            "Failed to remove temporary block file '{}': {}", temp_path,
+            removed.error ().message ());
+        }
       throw ZrythmException (
         fmt::format (
           "Failed to move block file '{}' to '{}': {}", temp_path, path,
@@ -281,10 +529,8 @@ AudioBlockStore::read_block (const BlockId &id)
 
   if (const auto it = cache_.find (id); it != cache_.end ())
     {
-      lru_order_.erase (it->second.lru_position);
-      lru_order_.push_front (id);
-      it->second.lru_position = lru_order_.begin ();
-      return it->second.data;
+      lru_order_.splice (lru_order_.begin (), lru_order_, it->second);
+      return it->second->data;
     }
 
   const auto    path = block_path (id);
@@ -294,55 +540,56 @@ AudioBlockStore::read_block (const BlockId &id)
       throw ZrythmException (fmt::format ("Block '{}' not found", path));
     }
 
-  std::array<unsigned char, kHeaderSize> header{};
+  std::array<unsigned char, kHeaderSize> header_bytes{};
   in.read (
-    reinterpret_cast<char *> (header.data ()),
-    static_cast<std::streamsize> (header.size ()));
-  if (in.gcount () != static_cast<std::streamsize> (header.size ()))
+    reinterpret_cast<char *> (header_bytes.data ()),
+    static_cast<std::streamsize> (header_bytes.size ()));
+  if (in.gcount () != static_cast<std::streamsize> (header_bytes.size ()))
     {
       throw ZrythmException (fmt::format ("Block '{}' is truncated", path));
     }
 
-  if (!std::equal (kMagic.begin (), kMagic.end (), header.begin ()))
+  const auto header = parse_file_header (header_bytes, path);
+  const auto decoded_payload_bytes =
+    static_cast<uint64_t> (header.format.frame_count) * header.format.channels
+    * sizeof (float);
+  if (
+    decoded_payload_bytes > kTargetBlockPayloadBytes
+    || header.format.frame_count
+         > static_cast<uint32_t> (std::numeric_limits<int>::max ()))
     {
       throw ZrythmException (
-        fmt::format ("Block '{}' has an invalid magic value", path));
-    }
-  if (get_u16 (header.data () + 6) != kFormatVersion)
-    {
-      throw ZrythmException (
-        fmt::format ("Block '{}' has an unsupported version", path));
-    }
-  const auto channels = get_u16 (header.data () + 8);
-  const auto rate = get_u32 (header.data () + 10);
-  const auto frame_count = get_u32 (header.data () + 14);
-  if (channels == 0 || rate == 0 || frame_count == 0)
-    {
-      throw ZrythmException (
-        fmt::format ("Block '{}' has an invalid header", path));
+        fmt::format ("Block '{}' exceeds maximum decoded block size", path));
     }
 
-  // The header comes from the file and its frame count is untrusted: cap
-  // the payload by the bytes actually left in the file so a corrupt header
-  // is rejected here instead of failing the allocation below.
+  // The header comes from the file and its payload size is untrusted: verify
+  // it matches the bytes left in the file before allocating the read buffer.
   in.seekg (0, std::ios::end);
   const auto end_pos = in.tellg ();
   in.seekg (kHeaderSize, std::ios::beg);
-  if (end_pos < 0)
+  if (end_pos < static_cast<std::streamoff> (kHeaderSize))
     {
       throw ZrythmException (fmt::format ("Block '{}' is truncated", path));
     }
   const auto file_size = static_cast<std::uint64_t> (end_pos);
-  const auto payload_size =
-    static_cast<std::uint64_t> (frame_count) * channels * sizeof (float);
-  if (
-    file_size < kHeaderSize || payload_size > file_size - kHeaderSize
-    || frame_count > static_cast<uint32_t> (std::numeric_limits<int>::max ()))
+  if (header.payload_size != file_size - kHeaderSize)
     {
-      throw ZrythmException (fmt::format ("Block '{}' is truncated", path));
+      throw ZrythmException (
+        fmt::format (
+          "Block '{}' payload size {} does not match file size {}", path,
+          header.payload_size, file_size - kHeaderSize));
+    }
+  if (
+    header.codec == BlockCodec::Uncompressed
+    && header.payload_size != decoded_payload_bytes)
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Block '{}' uncompressed payload size {} does not match header {}",
+          path, header.payload_size, decoded_payload_bytes));
     }
 
-  std::vector<unsigned char> payload (static_cast<size_t> (payload_size));
+  std::vector<unsigned char> payload (header.payload_size);
   in.read (
     reinterpret_cast<char *> (payload.data ()),
     static_cast<std::streamsize> (payload.size ()));
@@ -352,20 +599,56 @@ AudioBlockStore::read_block (const BlockId &id)
     }
 
   std::vector<float> decoded;
-  decode_payload (payload, decoded);
+  if (header.codec == BlockCodec::WavPack)
+    {
+      auto decompressed =
+        decompress_audio_block_wavpack (payload, header.format);
+      if (!decompressed.has_value ())
+        {
+          throw ZrythmException (
+            fmt::format (
+              "Block '{}' is corrupt: {}", path, decompressed.error ()));
+        }
+      decoded = std::move (*decompressed);
+    }
+  else
+    {
+      decoded = decode_planar_le (payload);
+    }
+
+  const auto computed_id = compute_block_id (header.format, decoded);
+  if (computed_id != id)
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Block '{}' failed integrity check (expected {}, computed {})", path,
+          id.hex, computed_id.hex));
+    }
+
   auto data = std::make_shared<utils::audio::AudioBuffer> (
-    channels, static_cast<int> (frame_count));
-  for (int channel = 0; channel < channels; ++channel)
+    header.format.channels, static_cast<int> (header.format.frame_count));
+  for (int channel = 0; channel < header.format.channels; ++channel)
     {
       data->copyFrom (
         channel, 0,
-        decoded.data () + static_cast<size_t> (channel) * frame_count,
-        static_cast<int> (frame_count));
+        decoded.data ()
+          + static_cast<size_t> (channel) * header.format.frame_count,
+        static_cast<int> (header.format.frame_count));
     }
 
-  cache_bytes_ += static_cast<size_t> (payload_size);
-  lru_order_.push_front (id);
-  cache_[id] = CacheEntry{ data, lru_order_.begin () };
+  const auto entry_bytes = static_cast<size_t> (decoded_payload_bytes);
+  lru_order_.push_front (
+    CacheEntry{ .id = id, .data = data, .bytes = entry_bytes });
+  try
+    {
+      cache_.emplace (id, lru_order_.begin ());
+    }
+  catch (...)
+    {
+      lru_order_.pop_front ();
+      throw;
+    }
+  cache_bytes_ += entry_bytes;
 
   evict_over_budget ();
 
@@ -382,27 +665,18 @@ AudioBlockStore::has_block (const BlockId &id) const
 bool
 AudioBlockStore::delete_block (const BlockId &id)
 {
+  const auto path = block_path (id);
+
   const std::lock_guard lock (mutex_);
 
   if (const auto it = cache_.find (id); it != cache_.end ())
     {
-      const auto &buffer = *it->second.data;
-      cache_bytes_ -=
-        static_cast<size_t> (buffer.getNumChannels ())
-        * static_cast<size_t> (buffer.getNumSamples ()) * sizeof (float);
-      lru_order_.erase (it->second.lru_position);
+      cache_bytes_ -= it->second->bytes;
+      lru_order_.erase (it->second);
       cache_.erase (it);
     }
 
-  std::error_code ec;
-  const bool      removed = std::filesystem::remove (block_path (id), ec);
-  if (ec)
-    {
-      throw ZrythmException (
-        fmt::format (
-          "Failed to delete block '{}': {}", block_path (id), ec.message ()));
-    }
-  return removed;
+  return utils::io::remove (path);
 }
 
 std::vector<BlockId>
@@ -460,14 +734,9 @@ AudioBlockStore::evict_over_budget ()
 {
   while (cache_bytes_ > cache_budget_bytes_ && !lru_order_.empty ())
     {
-      const auto &oldest_id = lru_order_.back ();
-      const auto  it = cache_.find (oldest_id);
-      assert (it != cache_.end ());
-      const auto &buffer = *it->second.data;
-      cache_bytes_ -=
-        static_cast<size_t> (buffer.getNumChannels ())
-        * static_cast<size_t> (buffer.getNumSamples ()) * sizeof (float);
-      cache_.erase (it);
+      const auto &oldest = lru_order_.back ();
+      cache_bytes_ -= oldest.bytes;
+      cache_.erase (oldest.id);
       lru_order_.pop_back ();
     }
 }
