@@ -5,6 +5,9 @@
 
 #include "zrythm-config.h"
 
+#include <memory>
+#include <string_view>
+
 #include "utils/audio.h"
 #include "utils/types.h"
 
@@ -32,42 +35,51 @@ public:
   };
 
   /**
-   * Creates a new instance of a Resampler with the given
-   * settings.
+   * Creates a resampler for @p num_channels channels.
    *
-   * Resampler.num_out_frames will be set to the number of output
-   * frames required for resampling with the given settings.
-   *
-   * @throw ZrythmException on error.
+   * @throw ZrythmException if a sample rate is not above zero, if
+   * @p num_channels is less than 1, or if the resampler could not be
+   * created.
    */
   Resampler (
-    const zrythm::utils::audio::AudioBuffer &in_frames,
-    const double                             input_rate,
-    const double                             output_rate,
-    const Quality                            quality,
-    size_t                                   block_size = 1024);
+    double  input_rate,
+    double  output_rate,
+    int     num_channels,
+    Quality quality);
 
   ~Resampler ();
 
-  /**
-   * To be called periodically until @ref is_done() returns
-   * true.
-   *
-   * @throw ZrythmException on error.
-   */
-  void process ();
+  Resampler (const Resampler &) = delete;
+  Resampler &operator= (const Resampler &) = delete;
 
   /**
-   * Indicates whether resampling is finished.
+   * Resamples @p in_frames.
+   *
+   * All input frames are consumed. @p out_frames is resized to the number
+   * of frames produced and its previous content is discarded. @p out_frames
+   * must be a different buffer than @p in_frames.
+   *
+   * @throw ZrythmException if @p out_frames is @p in_frames, if the
+   * channel count of @p in_frames differs from the resampler's, if the
+   * resampler was already flushed, or on a resampling error.
    */
-  bool is_done () const;
+  void process (
+    const zrythm::utils::audio::AudioBuffer &in_frames,
+    zrythm::utils::audio::AudioBuffer       &out_frames);
 
   /**
-   * @brief Gets the planar output frames.
+   * Signals the end of the input and returns the frames the resampler
+   * still holds.
    *
-   * @ref is_done() must be true before calling this.
+   * @p out_frames follows the same contract as in process().
+   *
+   * @throw ZrythmException if the resampler was already flushed, or on a
+   * resampling error.
    */
-  zrythm::utils::audio::AudioBuffer get_out_frames () const;
+  void flush (zrythm::utils::audio::AudioBuffer &out_frames);
+
+  /** Returns the name soxr reports for the resampling engine in use. */
+  [[nodiscard]] std::string_view get_engine_name () const;
 
 private:
   class Impl;

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <ranges>
 
 #include "dsp/audio_block_store.h"
@@ -527,6 +528,289 @@ TEST_F (FileAudioSourceTest, SetContentWithEmptyFramesClearsSource)
   EXPECT_TRUE (src.get_spans ().empty ());
   EXPECT_FALSE (src.has_pending_tail ());
   EXPECT_EQ (src.get_samplerate (), units::sample_rate (48000));
+}
+
+// Returns the frames [start, start + count) of @p buf as a copy.
+utils::audio::AudioBuffer
+piece_of (const utils::audio::AudioBuffer &buf, int start, int count)
+{
+  utils::audio::AudioBuffer piece (buf.getNumChannels (), count);
+  for (const auto ch : std::views::iota (0, buf.getNumChannels ()))
+    {
+      piece.copyFrom (ch, 0, buf, ch, start, count);
+    }
+  return piece;
+}
+
+/**
+ * Replaces the content of a fresh source with @p new_content at
+ * @p new_rate, appended in pieces of @p append_size frames, and returns
+ * the source.
+ */
+std::unique_ptr<FileAudioSource>
+write_in_pieces (
+  const utils::audio::AudioBuffer        &new_content,
+  int                                     append_size,
+  units::sample_rate_t                    new_rate,
+  const std::shared_ptr<AudioBlockStore> &store)
+{
+  auto src = std::make_unique<FileAudioSource> (
+    utils::audio::AudioBuffer (2, 1000),
+    FileAudioSource::BitDepth::BIT_DEPTH_32, units::sample_rate (44100),
+    units::bpm (120.0), u8"write_content_test", nullptr);
+  src->set_store (store);
+  src->flush_tail ();
+
+  const auto num_frames = new_content.getNumSamples ();
+  auto       writer = src->write_content (new_rate);
+  for (
+    const auto start :
+    std::views::iota (0, num_frames) | std::views::stride (append_size))
+    {
+      writer.append (piece_of (
+        new_content, start, std::min (append_size, num_frames - start)));
+    }
+  writer.finish ();
+  return src;
+}
+
+TEST_F (FileAudioSourceTest, WriteContentNeedsAStoreAndChannels)
+{
+  FileAudioSource with_channels (
+    make_ramp_buffer (100, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project_sample_rate, current_bpm, u8"no_store_test", nullptr);
+  EXPECT_THROW (
+    (void) with_channels.write_content (units::sample_rate (48000)),
+    ZrythmException);
+
+  FileAudioSource without_channels (nullptr);
+  without_channels.set_store (store);
+  EXPECT_THROW (
+    (void) without_channels.write_content (units::sample_rate (48000)),
+    ZrythmException);
+}
+
+TEST_F (FileAudioSourceTest, WriteContentNeedsAPositiveSampleRate)
+{
+  FileAudioSource src (
+    make_ramp_buffer (100, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project_sample_rate, current_bpm, u8"zero_rate_test", nullptr);
+  src.set_store (store);
+  src.flush_tail ();
+  const auto spans_before = src.get_spans ();
+
+  EXPECT_THROW (
+    (void) src.write_content (units::sample_rate (0)), ZrythmException);
+
+  EXPECT_EQ (src.get_samplerate (), project_sample_rate);
+  EXPECT_EQ (src.get_spans ().size (), spans_before.size ());
+}
+
+// The blocks do not depend on how the frames are split into appends.
+TEST_F (FileAudioSourceTest, WriteContentInPiecesOfAnySizeGivesTheSameBlocks)
+{
+  const auto block_frames = static_cast<int> (
+    AudioBlockStore::kTargetBlockPayloadBytes / (2 * sizeof (float)));
+  const auto num_frames = block_frames * 2 + 500;
+  const auto new_content = make_ramp_buffer (num_frames, 5000.f);
+  const auto new_rate = units::sample_rate (48000);
+
+  const auto whole =
+    write_in_pieces (new_content, num_frames, new_rate, store)->get_spans ();
+  ASSERT_EQ (whole.size (), 3);
+
+  for (
+    const auto append_size :
+    { 1, 7, 1000, block_frames - 1, block_frames, block_frames + 1, 70000 })
+    {
+      const auto spans =
+        write_in_pieces (new_content, append_size, new_rate, store)->get_spans ();
+      ASSERT_EQ (spans.size (), whole.size ()) << "append size " << append_size;
+      for (const auto i : std::views::iota (size_t{ 0 }, whole.size ()))
+        {
+          EXPECT_EQ (spans[i].block, whole[i].block)
+            << "append size " << append_size << ", block " << i;
+          EXPECT_EQ (spans[i].num_frames, whole[i].num_frames)
+            << "append size " << append_size << ", block " << i;
+          EXPECT_EQ (spans[i].dest_start_frame, whole[i].dest_start_frame)
+            << "append size " << append_size << ", block " << i;
+        }
+    }
+}
+
+// A content writer writes full blocks as the frames arrive and the last
+// partial block at finish(), which replaces the source's content.
+TEST_F (FileAudioSourceTest, WriteContentReplacesContentAcrossBlocks)
+{
+  const auto block_frames = static_cast<int64_t> (
+    AudioBlockStore::kTargetBlockPayloadBytes / (2 * sizeof (float)));
+  const auto    num_frames = static_cast<int> (block_frames * 2 + 500);
+  const auto    new_content = make_ramp_buffer (num_frames, 5000.f);
+  const auto    new_rate = units::sample_rate (48000);
+  constexpr int append_size = 70000;
+
+  FileAudioSource src (
+    make_ramp_buffer (1000, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project_sample_rate, current_bpm, u8"write_content_test", nullptr);
+  src.set_store (store);
+  src.flush_tail ();
+  const auto old_block = src.get_spans ().front ().block;
+
+  {
+    auto writer = src.write_content (new_rate);
+    for (
+      const auto start :
+      std::views::iota (0, num_frames) | std::views::stride (append_size))
+      {
+        writer.append (piece_of (
+          new_content, start, std::min (append_size, num_frames - start)));
+      }
+
+    // The source keeps its previous content until finish().
+    EXPECT_EQ (src.get_samplerate (), project_sample_rate);
+    EXPECT_EQ (src.get_num_frames (), units::samples (1000));
+    writer.finish ();
+  }
+
+  EXPECT_EQ (src.get_samplerate (), new_rate);
+  EXPECT_EQ (src.get_num_frames (), units::samples (num_frames));
+  EXPECT_FALSE (src.has_pending_tail ());
+  const auto spans = src.get_spans ();
+  ASSERT_EQ (spans.size (), 3);
+  EXPECT_EQ (spans[0].num_frames, units::samples (block_frames));
+  EXPECT_EQ (spans[1].num_frames, units::samples (block_frames));
+  EXPECT_EQ (spans[2].num_frames, units::samples (500));
+  EXPECT_FALSE (std::ranges::any_of (spans, [&] (const auto &span) {
+    return span.block == old_block;
+  }));
+
+  utils::audio::AudioBuffer result (2, num_frames);
+  src.read_span (units::samples (0), units::samples (num_frames), result);
+  for (const auto ch : std::views::iota (0, 2))
+    {
+      for (const auto i : std::views::iota (0, num_frames))
+        {
+          EXPECT_EQ (result.getSample (ch, i), new_content.getSample (ch, i))
+            << "Mismatch at ch=" << ch << " sample=" << i;
+        }
+    }
+}
+
+// A content writer that is destroyed without finish() leaves the source
+// as it was.
+TEST_F (FileAudioSourceTest, WriteContentWithoutFinishKeepsPreviousContent)
+{
+  FileAudioSource src (
+    make_ramp_buffer (1000, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project_sample_rate, current_bpm, u8"abandoned_writer_test", nullptr);
+  src.set_store (store);
+  src.flush_tail ();
+  const auto spans_before = src.get_spans ();
+  ASSERT_EQ (spans_before.size (), 1);
+
+  {
+    auto writer = src.write_content (units::sample_rate (48000));
+    writer.append (make_ramp_buffer (5000, 100.f));
+  }
+
+  EXPECT_EQ (src.get_samplerate (), project_sample_rate);
+  EXPECT_EQ (src.get_num_frames (), units::samples (1000));
+  const auto spans_after = src.get_spans ();
+  ASSERT_EQ (spans_after.size (), 1);
+  EXPECT_EQ (spans_after.front ().block, spans_before.front ().block);
+}
+
+// finish() emits samplesChanged once; frames appended before it do not.
+TEST_F (FileAudioSourceTest, FinishEmitsSamplesChangedOnce)
+{
+  test_helpers::ScopedQCoreApplication app;
+
+  FileAudioSource src (
+    make_ramp_buffer (1000, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project_sample_rate, current_bpm, u8"writer_signal_test", nullptr);
+  src.set_store (store);
+  src.flush_tail ();
+
+  QSignalSpy spy (&src, &FileAudioSource::samplesChanged);
+  ASSERT_TRUE (spy.isValid ());
+
+  auto writer = src.write_content (units::sample_rate (48000));
+  writer.append (make_ramp_buffer (5000, 100.f));
+  EXPECT_EQ (spy.size (), 0);
+  writer.finish ();
+
+  EXPECT_EQ (spy.size (), 1);
+}
+
+// A writer whose source was moved to another block store in the
+// meantime cannot finish.
+TEST_F (FileAudioSourceTest, FinishRefusesASourceWithAnotherStore)
+{
+  auto other_store =
+    std::make_shared<AudioBlockStore> (temp_dir / "other-blocks");
+  FileAudioSource src (
+    make_ramp_buffer (1000, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project_sample_rate, current_bpm, u8"moved_store_test", nullptr);
+  src.set_store (store);
+  src.flush_tail ();
+  const auto spans_before = src.get_spans ();
+  ASSERT_EQ (spans_before.size (), 1);
+
+  auto writer = src.write_content (units::sample_rate (48000));
+  writer.append (make_ramp_buffer (5000, 100.f));
+  src.set_store (other_store);
+  EXPECT_THROW (writer.finish (), ZrythmException);
+  EXPECT_THROW (writer.finish (), ZrythmException);
+
+  EXPECT_EQ (src.get_samplerate (), project_sample_rate);
+  EXPECT_EQ (src.get_num_frames (), units::samples (1000));
+  const auto spans_after = src.get_spans ();
+  ASSERT_EQ (spans_after.size (), 1);
+  EXPECT_EQ (spans_after.front ().block, spans_before.front ().block);
+}
+
+// A failed write closes the writer, so the source keeps its content
+// even when finish() is called afterwards.
+TEST_F (FileAudioSourceTest, FailedWriteClosesTheWriter)
+{
+  const auto block_frames = static_cast<int64_t> (
+    AudioBlockStore::kTargetBlockPayloadBytes / (2 * sizeof (float)));
+  const auto new_content =
+    make_ramp_buffer (static_cast<int> (block_frames + 100), 5000.f);
+  const auto new_rate = units::sample_rate (48000);
+
+  // Discover the first new block's id so a corrupt file can occupy its
+  // name.
+  AudioBlockStore scratch (temp_dir / "scratch-blocks");
+  const auto      first_id = scratch.write_block (
+    new_content, new_rate, units::samples (0), units::samples (block_frames));
+  std::filesystem::create_directories (store->get_blocks_directory ());
+  const auto corrupt_path = store->get_blocks_directory () / first_id.hex;
+  {
+    std::ofstream corrupt (corrupt_path, std::ios::binary);
+    corrupt << "corrupt";
+  }
+
+  FileAudioSource src (
+    make_ramp_buffer (1000, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project_sample_rate, current_bpm, u8"failed_write_test", nullptr);
+  src.set_store (store);
+  src.flush_tail ();
+  const auto old_block = src.get_spans ().front ().block;
+
+  auto writer = src.write_content (new_rate);
+  EXPECT_THROW (writer.append (new_content), ZrythmException);
+
+  // The write would succeed now, but the writer stays closed.
+  std::filesystem::remove (corrupt_path);
+  EXPECT_THROW (writer.append (new_content), ZrythmException);
+  EXPECT_THROW (writer.finish (), ZrythmException);
+
+  EXPECT_EQ (src.get_samplerate (), project_sample_rate);
+  EXPECT_EQ (src.get_num_frames (), units::samples (1000));
+  const auto spans = src.get_spans ();
+  ASSERT_EQ (spans.size (), 1);
+  EXPECT_EQ (spans.front ().block, old_block);
 }
 
 // A write failure part-way through a flush leaves the manifest and the

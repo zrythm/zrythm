@@ -1,7 +1,8 @@
-# SPDX-FileCopyrightText: © 2024 Alexandros Theodotou <alex@zrythm.org>
+# SPDX-FileCopyrightText: © 2024, 2026 Alexandros Theodotou <alex@zrythm.org>
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 add_executable(zrythm_dsp_benchmarks
+  audio_pool_bench.cpp
   fork_join_executor_bench.cpp
   graph_scheduler_bench.cpp
   poly_voice_manager_bench.cpp

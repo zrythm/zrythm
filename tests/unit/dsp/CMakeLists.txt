@@ -82,6 +82,7 @@ target_link_libraries(zrythm_dsp_unit_tests PRIVATE
   zrythm_dsp_lib
   zrythm_test_helpers_lib
   zrythm_test_warning_suppressions_link_last
+  Qt6::Concurrent
 )
 
 zrythm_discover_tests(zrythm_dsp_unit_tests)

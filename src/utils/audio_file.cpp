@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2023-2024, 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <ranges>
+
 #include <fmt/std.h>
 
 #include "utils/audio_file.h"
@@ -194,13 +196,24 @@ AudioFile::read_full (
     {
       /* resample to project's sample rate */
       Resampler r (
-        interleaved_buffer, impl_->metadata_.samplerate,
-        static_cast<double> (*samplerate), Resampler::Quality::VeryHigh);
-      while (!r.is_done ())
+        static_cast<double> (impl_->metadata_.samplerate),
+        static_cast<double> (*samplerate), interleaved_buffer.getNumChannels (),
+        Resampler::Quality::VeryHigh);
+      utils::audio::AudioBuffer held;
+      r.process (interleaved_buffer, buffer);
+      r.flush (held);
+
+      // flush() returns only the frames the resampler held back: they
+      // follow the frames process() produced.
+      const auto num_processed = buffer.getNumSamples ();
+      buffer.setSize (
+        buffer.getNumChannels (), num_processed + held.getNumSamples (), true,
+        false, true);
+      for (const auto channel : std::views::iota (0, buffer.getNumChannels ()))
         {
-          r.process ();
+          buffer.copyFrom (
+            channel, num_processed, held, channel, 0, held.getNumSamples ());
         }
-      buffer = r.get_out_frames ();
     }
   else
     {

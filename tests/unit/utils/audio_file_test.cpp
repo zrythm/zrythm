@@ -70,4 +70,5 @@ TEST (AudioFileTest, ReadFullWithResampling)
   size_t target_samplerate = metadata.samplerate * 2;
   file.read_full (buffer, target_samplerate);
   EXPECT_EQ (buffer.getNumChannels (), metadata.channels);
+  EXPECT_NEAR (buffer.getNumSamples (), metadata.num_frames * 2, 2);
 }

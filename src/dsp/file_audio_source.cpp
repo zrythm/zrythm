@@ -6,6 +6,7 @@
 #include <exception>
 #include <limits>
 #include <mutex>
+#include <ranges>
 #include <utility>
 
 #include <fmt/std.h>
@@ -420,6 +421,184 @@ FileAudioSource::set_content (
   }
 
   Q_EMIT samplesChanged ();
+}
+
+FileAudioSource::ContentWriter
+FileAudioSource::write_content (units::sample_rate_t sample_rate)
+{
+  return ContentWriter (*this, sample_rate);
+}
+
+FileAudioSource::ContentWriter::ContentWriter (
+  FileAudioSource     &source,
+  units::sample_rate_t sample_rate)
+    : source_ (source), sample_rate_ (sample_rate)
+{
+  if (sample_rate <= units::sample_rate (0))
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Cannot write the content of a source at a sample rate of {}",
+          sample_rate.in (units::sample_rate)));
+    }
+
+  const std::shared_lock lock (source_.mutex_);
+  if (source_.store_ == nullptr)
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Source '{}' has no block store to write its content to",
+          source_.name_.str ()));
+    }
+  if (source_.channels_ < 1)
+    {
+      throw ZrythmException (
+        fmt::format ("Source '{}' has no channels", source_.name_.str ()));
+    }
+
+  store_ = source_.store_;
+  channels_ = source_.channels_;
+  block_frames_ = source_.block_frames ();
+  pending_.setSize (
+    channels_, static_cast<int> (block_frames_.in (units::samples)));
+}
+
+void
+FileAudioSource::ContentWriter::append (const utils::audio::AudioBuffer &frames)
+{
+  ensure_open ();
+  try
+    {
+      write_appended_frames (frames);
+    }
+  catch (...)
+    {
+      // A failed write closes the writer so that finish() cannot commit
+      // part of the content.
+      closed_ = true;
+      throw;
+    }
+}
+
+void
+FileAudioSource::ContentWriter::write_appended_frames (
+  const utils::audio::AudioBuffer &frames)
+{
+  if (frames.getNumChannels () != channels_)
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Expected {} channels to write, got {}", channels_,
+          frames.getNumChannels ()));
+    }
+
+  const auto num_frames = units::samples (frames.getNumSamples ());
+  if (num_frames <= units::samples (0))
+    {
+      return;
+    }
+
+  auto start_frame = units::samples (0);
+
+  // The pending frames and the first frames of the input complete a block.
+  if (pending_frames_ > units::samples (0))
+    {
+      const auto count = min (block_frames_ - pending_frames_, num_frames);
+      append_to_pending (frames, start_frame, count);
+      start_frame += count;
+      if (pending_frames_ == block_frames_)
+        {
+          write_block_span (pending_, units::samples (0), block_frames_);
+          pending_frames_ = units::samples (0);
+        }
+    }
+
+  // Blocks that start inside the input are written from it directly.
+  const auto num_blocks =
+    static_cast<int64_t> ((num_frames - start_frame) / block_frames_);
+  for (const auto i : std::views::iota (int64_t{ 0 }, num_blocks))
+    {
+      write_block_span (frames, start_frame + i * block_frames_, block_frames_);
+    }
+  start_frame += num_blocks * block_frames_;
+
+  if (start_frame < num_frames)
+    {
+      append_to_pending (frames, start_frame, num_frames - start_frame);
+    }
+}
+
+void
+FileAudioSource::ContentWriter::append_to_pending (
+  const utils::audio::AudioBuffer &frames,
+  units::sample_t                  start_frame,
+  units::sample_t                  num_frames)
+{
+  const auto dest_start = static_cast<int> (pending_frames_.in (units::samples));
+  const auto src_start = static_cast<int> (start_frame.in (units::samples));
+  const auto count = static_cast<int> (num_frames.in (units::samples));
+  for (const auto channel : std::views::iota (0, channels_))
+    {
+      pending_.copyFrom (channel, dest_start, frames, channel, src_start, count);
+    }
+  pending_frames_ += num_frames;
+}
+
+void
+FileAudioSource::ContentWriter::write_block_span (
+  const utils::audio::AudioBuffer &frames,
+  units::sample_t                  start_frame,
+  units::sample_t                  num_frames)
+{
+  const auto id =
+    store_->write_block (frames, sample_rate_, start_frame, num_frames);
+  spans_.push_back (
+    BlockSpan{
+      .block = id,
+      .src_start_frame = units::samples (0),
+      .num_frames = num_frames,
+      .dest_start_frame = next_dest_frame_ });
+  next_dest_frame_ += num_frames;
+}
+
+void
+FileAudioSource::ContentWriter::ensure_open () const
+{
+  if (closed_)
+    {
+      throw ZrythmException ("The content writer is closed");
+    }
+}
+
+void
+FileAudioSource::ContentWriter::finish ()
+{
+  ensure_open ();
+  closed_ = true;
+
+  if (pending_frames_ > units::samples (0))
+    {
+      write_block_span (pending_, units::samples (0), pending_frames_);
+      pending_frames_ = units::samples (0);
+    }
+
+  {
+    const std::unique_lock lock (source_.mutex_);
+    if (source_.store_ != store_)
+      {
+        throw ZrythmException (
+          fmt::format (
+            "The block store of source '{}' changed while its content was "
+            "being written",
+            source_.name_.str ()));
+      }
+
+    source_.samplerate_ = sample_rate_;
+    source_.spans_ = std::move (spans_);
+    source_.tail_.setSize (channels_, 0, true, true, true);
+  }
+
+  Q_EMIT source_.samplesChanged ();
 }
 
 void

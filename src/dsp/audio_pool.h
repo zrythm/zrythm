@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <mutex>
+#include <thread>
 #include <unordered_set>
 
 #include "dsp/audio_block_store.h"
@@ -55,9 +56,22 @@ public:
    * @brief Wires the block store to every source and rematerializes sources
    * whose sample rate differs from the current one.
    *
+   * Each source is rematerialized on its own: its frames are read back in
+   * windows, resampled and written to new blocks as they are produced.
+   *
+   * The sources are processed by the calling thread and by workers on the
+   * global thread pool, at most @p max_workers at a time. A worker the
+   * pool cannot start, because it has no free thread or does not exist,
+   * is not queued: the calling thread does its share.
+   *
+   * @param max_workers Maximum number of sources processed at a time,
+   *   including the calling thread. 1 processes the sources one after
+   *   another on the calling thread, and values below 1 count as 1.
+   *
    * @throw ZrythmException if a source could not be read or rewritten.
    */
-  void init_loaded ();
+  void
+  init_loaded (unsigned max_workers = std::thread::hardware_concurrency ());
 
   /**
    * @brief Writes the pending tail data of every source as blocks.

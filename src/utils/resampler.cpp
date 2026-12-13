@@ -1,168 +1,317 @@
-// SPDX-FileCopyrightText: © 2023-2024 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2023-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <mutex>
+#include <ranges>
+#include <string_view>
+#include <vector>
+
 #include "utils/audio.h"
-#include "utils/debug.h"
 #include "utils/exceptions.h"
-#include "utils/math_utils.h"
+#include "utils/logger.h"
 #include "utils/resampler.h"
 
+#include <fmt/format.h>
 #include <soxr.h>
 
 using zrythm::utils::ZrythmException;
-using namespace zrythm;
+
+namespace
+{
+
+/**
+ * Serializes the soxr calls that touch state shared between resampler
+ * instances.
+ *
+ * soxr_create() writes a global trace level. The cr32 and cr64 engines
+ * read and resize a global FFT table during resampling; the cr32s and
+ * cr64s engines keep all of their state per instance.
+ */
+std::mutex &
+soxr_shared_state_mutex ()
+{
+  static std::mutex mutex;
+  return mutex;
+}
+
+/** Returns whether @p engine keeps all of its state per instance. */
+bool
+engine_has_instance_local_state (std::string_view engine)
+{
+  return engine == "cr32s" || engine == "cr64s";
+}
+
+unsigned long
+quality_recipe (Resampler::Quality quality)
+{
+  switch (quality)
+    {
+    case Resampler::Quality::Quick:
+      return SOXR_QQ;
+    case Resampler::Quality::Low:
+      return SOXR_LQ;
+    case Resampler::Quality::Medium:
+      return SOXR_MQ;
+    case Resampler::Quality::High:
+      return SOXR_HQ;
+    case Resampler::Quality::VeryHigh:
+      return SOXR_VHQ;
+    }
+  z_return_val_if_reached (SOXR_VHQ);
+}
+
+} // namespace
 
 class Resampler::Impl
 {
+  using AudioBuffer = zrythm::utils::audio::AudioBuffer;
+
 public:
   Impl (
-    const zrythm::utils::audio::AudioBuffer &in_frames,
-    const double                             input_rate,
-    const double                             output_rate,
-    const Quality                            quality,
-    size_t                                   block_size)
-      : input_rate_ (input_rate), output_rate_ (output_rate),
-        block_size_ (block_size), in_frames_ (in_frames), quality_ (quality)
+    const double  input_rate,
+    const double  output_rate,
+    const int     num_channels,
+    const Quality quality)
+      : channels_ (num_channels)
   {
+    if (input_rate <= 0.0 || output_rate <= 0.0)
+      {
+        throw ZrythmException (
+          fmt::format (
+            "Cannot resample from {} Hz to {} Hz", input_rate, output_rate));
+      }
+    if (num_channels < 1)
+      {
+        throw ZrythmException (
+          fmt::format ("Cannot resample {} channels", num_channels));
+      }
+
+    const auto io_spec = soxr_io_spec (SOXR_FLOAT32_S, SOXR_FLOAT32_S);
+    const auto quality_spec = soxr_quality_spec (quality_recipe (quality), 0);
+
+    soxr_error_t error = nullptr;
+    {
+      const std::scoped_lock lock (soxr_shared_state_mutex ());
+      priv_ = soxr_create (
+        input_rate, output_rate, static_cast<unsigned int> (num_channels),
+        &error, &io_spec, &quality_spec, nullptr);
+    }
+    if (error != nullptr)
+      {
+        throw ZrythmException (
+          fmt::format ("Failed to create soxr instance: {}", error));
+      }
+
+    input_rate_ = input_rate;
+    output_rate_ = output_rate;
+    engine_ = soxr_engine (priv_);
+    needs_lock_ = !engine_has_instance_local_state (engine_);
+    in_ptrs_.resize (static_cast<size_t> (num_channels));
+    out_ptrs_.resize (static_cast<size_t> (num_channels));
+
     z_debug (
-      "creating new resampler for {} frames (per channel) in {} channels at {:.2f} Hz to {:.2f} Hz",
-      in_frames.getNumSamples (), in_frames.getNumChannels (), input_rate,
-      output_rate);
-
-    unsigned long quality_recipe, quality_flags = 0;
-    switch (quality)
-      {
-      case Quality::Quick:
-        quality_recipe = SOXR_QQ;
-        break;
-      case Quality::Low:
-        quality_recipe = SOXR_LQ;
-        break;
-      case Quality::Medium:
-        quality_recipe = SOXR_MQ;
-        break;
-      case Quality::High:
-        quality_recipe = SOXR_HQ;
-        break;
-      case Quality::VeryHigh:
-      default:
-        quality_recipe = SOXR_VHQ;
-        break;
-      }
-    soxr_quality_spec_t quality_spec =
-      soxr_quality_spec (quality_recipe, quality_flags);
-
-    auto io_spec = soxr_io_spec (SOXR_FLOAT32_I, SOXR_FLOAT32_I);
-
-    soxr_error_t serror;
-    priv_ = soxr_create (
-      input_rate, output_rate,
-      static_cast<unsigned int> (in_frames_.getNumChannels ()), &serror,
-      &io_spec, &quality_spec, nullptr);
-
-    if (serror)
-      {
-        throw ZrythmException (
-          fmt::format (
-            "Failed to create soxr instance: {}", std::string{ serror }));
-      }
-
-    serror = soxr_set_input_fn (priv_, input_func, this, block_size_);
-    if (serror)
-      {
-        throw ZrythmException (
-          fmt::format (
-            "Failed to set soxr input function: {}", std::string{ serror }));
-      }
+      "created a resampler for {} channels at {:.2f} Hz to {:.2f} Hz using "
+      "the {} engine",
+      num_channels, input_rate, output_rate, engine_);
   }
 
   ~Impl () { soxr_delete (priv_); }
 
-  static size_t input_func (
-    void *                          input_func_state,
-    soxr_in_t /* sorxr_cbufs_t */ * data,
-    size_t                          requested_len)
+  void process (const AudioBuffer &in, AudioBuffer &out)
   {
-    auto * self = static_cast<Resampler::Impl *> (input_func_state);
-
-    const auto num_channels = self->in_frames_.getNumChannels ();
-    z_return_val_if_fail_cmp (
-      self->in_frames_.getNumSamples (), >=, (int) self->frames_read_, 0);
-    size_t len_to_provide = std::min (
-      static_cast<size_t> (self->in_frames_.getNumSamples ())
-        - self->frames_read_,
-      requested_len);
-
-    if (len_to_provide == 0)
+    if (&in == &out)
       {
-        return 0;
+        throw ZrythmException (
+          "The input and the output of the resampler must be different "
+          "buffers");
+      }
+    if (in.getNumChannels () != channels_)
+      {
+        throw ZrythmException (
+          fmt::format (
+            "Expected {} channels to resample, got {}", channels_,
+            in.getNumChannels ()));
+      }
+    if (flushed_)
+      {
+        throw ZrythmException (
+          "Cannot resample more frames after the resampler was flushed");
       }
 
-    self->interleaved_in_.resize (
-      len_to_provide * static_cast<size_t> (num_channels));
-    for (size_t i = 0; i < len_to_provide; ++i)
-      {
-        for (const auto channel : std::views::iota (0, num_channels))
-          {
-            self->interleaved_in_
-              [i * static_cast<size_t> (num_channels)
-               + static_cast<size_t> (channel)] =
-              self->in_frames_.getSample (
-                channel, static_cast<int> (self->frames_read_ + i));
-          }
-      }
-    *data = self->interleaved_in_.data ();
-
-    self->frames_read_ += len_to_provide;
-
-    z_trace (
-      "providing {} frames ({} requested). total frames read {}",
-      len_to_provide, requested_len, self->frames_read_);
-
-    return len_to_provide;
+    run (&in, out);
   }
 
-  void                              process ();
-  bool                              is_done () const;
-  zrythm::utils::audio::AudioBuffer get_out_frames () const;
+  void flush (AudioBuffer &out)
+  {
+    if (flushed_)
+      {
+        throw ZrythmException ("Cannot flush the resampler twice");
+      }
+    flushed_ = true;
+
+    run (nullptr, out);
+  }
+
+private:
+  /**
+   * Runs soxr until the input is consumed and the output is drained.
+   *
+   * Holds the shared state lock for the duration when the engine needs
+   * it.
+   *
+   * @param in Input frames, or nullptr to signal the end of the input.
+   * @param out Replaced by the frames produced.
+   *
+   * @throw ZrythmException on a soxr error, or if the output exceeds the
+   * maximum buffer size.
+   */
+  void run (const AudioBuffer * in, AudioBuffer &out)
+  {
+    std::unique_lock lock (soxr_shared_state_mutex (), std::defer_lock);
+    if (needs_lock_)
+      {
+        lock.lock ();
+      }
+
+    const auto in_frames =
+      in != nullptr ? static_cast<size_t> (in->getNumSamples ()) : 0;
+    const auto channel_count = static_cast<size_t> (channels_);
+    const auto channels = std::views::iota (size_t{ 0 }, channel_count);
+
+    size_t capacity = estimate_output_frames (in_frames);
+    out.setSize (channels_, to_num_samples (capacity), false, false, true);
+    for (const auto channel : channels)
+      {
+        if (in != nullptr)
+          {
+            in_ptrs_[channel] = in->getReadPointer (static_cast<int> (channel));
+          }
+        out_ptrs_[channel] = out.getWritePointer (static_cast<int> (channel));
+      }
+
+    size_t consumed = 0;
+    size_t produced = 0;
+    for (;;)
+      {
+        size_t             idone = 0;
+        size_t             odone = 0;
+        const soxr_error_t error = soxr_process (
+          priv_,
+          in != nullptr ? static_cast<soxr_in_t> (in_ptrs_.data ()) : nullptr,
+          in_frames - consumed, &idone,
+          static_cast<soxr_out_t> (out_ptrs_.data ()), capacity - produced,
+          &odone);
+        if (error != nullptr)
+          {
+            throw ZrythmException (
+              fmt::format ("soxr_process() error: {}", error));
+          }
+
+        consumed += idone;
+        produced += odone;
+        for (const auto channel : channels)
+          {
+            if (in != nullptr)
+              {
+                in_ptrs_[channel] += idone;
+              }
+            out_ptrs_[channel] += odone;
+          }
+
+        // soxr leaves output space unused only when it has no more frames
+        // to give.
+        if (produced < capacity && consumed >= in_frames)
+          {
+            break;
+          }
+
+        // The output buffer is full: make room and keep draining.
+        capacity *= 2;
+        out.setSize (channels_, to_num_samples (capacity), true, false, true);
+        for (const auto channel : channels)
+          {
+            out_ptrs_[channel] =
+              out.getWritePointer (static_cast<int> (channel)) + produced;
+          }
+      }
+
+    out.setSize (channels_, to_num_samples (produced), true, false, true);
+    std::ranges::fill (in_ptrs_, nullptr);
+  }
+
+  /**
+   * Returns a frame count that holds the output for @p in_frames input
+   * frames, or 1 when that is empty.
+   *
+   * @throw ZrythmException if the output exceeds the maximum buffer
+   * size.
+   */
+  [[nodiscard]] size_t estimate_output_frames (size_t in_frames) const
+  {
+    // Frames the resampler still owes for the input it already holds.
+    const double pending = std::max (0.0, soxr_delay (priv_));
+    const double frames =
+      std::ceil (
+        (static_cast<double> (in_frames) * output_rate_ / input_rate_) + pending)
+      + 1.0;
+    check_buffer_size (frames);
+    return std::max (size_t{ 1 }, static_cast<size_t> (frames));
+  }
+
+  /**
+   * @throw ZrythmException if @p frames exceed the buffer size limit.
+   */
+  static void check_buffer_size (double frames)
+  {
+    if (frames > static_cast<double> (std::numeric_limits<int>::max ()))
+      {
+        throw ZrythmException (
+          fmt::format (
+            "Resampled output of {} frames exceeds the maximum buffer size",
+            frames));
+      }
+  }
+
+  [[nodiscard]] static int to_num_samples (size_t frames)
+  {
+    check_buffer_size (static_cast<double> (frames));
+    return static_cast<int> (frames);
+  }
 
 public:
   /** Private data. */
   soxr_t priv_ = nullptr;
 
+  int    channels_ = 0;
   double input_rate_ = 0;
   double output_rate_ = 0;
-  size_t block_size_ = 0;
 
-  /** Given input (interleaved) frames .*/
-  const zrythm::utils::audio::AudioBuffer &in_frames_;
+  /** Name reported by soxr for the engine in use. */
+  std::string_view engine_;
 
-  /** Number of frames read so far. */
-  size_t frames_read_ = 0;
+  /** Whether soxr calls on this instance touch state shared with others. */
+  bool needs_lock_ = false;
 
-  /** Resulting frames. */
-  zrythm::utils::audio::AudioBuffer out_frames_;
+  /** Whether the end of the input was signaled. */
+  bool flushed_ = false;
 
-  /** Number of frames written so far. */
-  size_t frames_written_ = 0;
+  /** Per-channel input position while frames are consumed. */
+  std::vector<const float *> in_ptrs_;
 
-  Quality quality_;
-
-  std::vector<float> interleaved_in_;
-  std::vector<float> interleaved_out_;
-
-  std::atomic_bool done_{ false };
+  /** Per-channel output position, advanced as frames are produced. */
+  std::vector<float *> out_ptrs_;
 };
 
 Resampler::Resampler (
-  const zrythm::utils::audio::AudioBuffer &in_frames,
-  const double                             input_rate,
-  const double                             output_rate,
-  const Quality                            quality,
-  size_t                                   block_size)
+  const double  input_rate,
+  const double  output_rate,
+  const int     num_channels,
+  const Quality quality)
     : pimpl_ (
-        std::make_unique<
-          Impl> (in_frames, input_rate, output_rate, quality, block_size))
+        std::make_unique<Impl> (input_rate, output_rate, num_channels, quality))
 {
 }
 
@@ -170,97 +319,21 @@ Resampler::Resampler (
 Resampler::~Resampler () = default;
 
 void
-Resampler::Impl::process ()
+Resampler::process (
+  const zrythm::utils::audio::AudioBuffer &in_frames,
+  zrythm::utils::audio::AudioBuffer       &out_frames)
 {
-  size_t frames_to_write_this_time = block_size_;
-
-  // prepare interlaved buffer
-  const int num_channels = in_frames_.getNumChannels ();
-  interleaved_out_.resize (
-    frames_to_write_this_time * static_cast<size_t> (num_channels));
-
-  size_t frames_written_now =
-    soxr_output (priv_, interleaved_out_.data (), frames_to_write_this_time);
-
-  soxr_error_t serror = soxr_error (priv_);
-  if (serror)
-    {
-      throw ZrythmException (fmt::format ("soxr_process() error: {}", serror));
-    }
-
-  // De-interleave the output data into out_frames_
-  out_frames_.setSize (
-    num_channels, static_cast<int> (frames_written_ + frames_written_now), true,
-    false, true);
-  for (size_t i = 0; i < frames_written_now; ++i)
-    {
-      for (const auto channel : std::views::iota (0, num_channels))
-        {
-          out_frames_.setSample (
-            channel, static_cast<int> (frames_written_ + i),
-            interleaved_out_
-              [i * static_cast<size_t> (num_channels)
-               + static_cast<size_t> (channel)]);
-        }
-    }
-
-  if (utils::math::floats_equal (input_rate_, output_rate_))
-    {
-      for (const auto i : std::views::iota (0, num_channels))
-        {
-          zrythm::utils::audio::frames_equal (
-            { in_frames_.getReadPointer (i, static_cast<int> (frames_written_)),
-              frames_written_now },
-            { out_frames_.getReadPointer (i, static_cast<int> (frames_written_)),
-              frames_written_now },
-            0.00000001f);
-        }
-    }
-
-  frames_written_ += frames_written_now;
-
-  z_trace (
-    "resampler processed: frames written now {}, total frames written {}, expected total frames {}",
-    frames_written_now, frames_written_, in_frames_.getNumSamples ());
-
-  if (frames_written_now == 0)
-    {
-      done_.store (true);
-    }
-}
-
-bool
-Resampler::Impl::is_done () const
-{
-  return done_.load ();
-}
-
-zrythm::utils::audio::AudioBuffer
-Resampler::Impl::get_out_frames () const
-{
-  return out_frames_;
+  pimpl_->process (in_frames, out_frames);
 }
 
 void
-Resampler::process ()
+Resampler::flush (zrythm::utils::audio::AudioBuffer &out_frames)
 {
-  pimpl_->process ();
+  pimpl_->flush (out_frames);
 }
 
-bool
-Resampler::is_done () const
+std::string_view
+Resampler::get_engine_name () const
 {
-  return pimpl_->is_done ();
-}
-
-zrythm::utils::audio::AudioBuffer
-Resampler::get_out_frames () const
-{
-  if (!is_done ())
-    {
-      throw ZrythmException ("Cannot get out frames before resampler is done");
-    }
-
-  // resize because we might have allocated more frames than needed
-  return pimpl_->get_out_frames ();
+  return pimpl_->engine_;
 }
