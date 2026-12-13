@@ -5,11 +5,15 @@
 
 #include <cassert>
 #include <optional>
-#include <utility>
 
 #include "commands/command.h"
 #include "structure/arrangement/arranger_object.h"
+#include "structure/arrangement/colored_object.h"
+#include "utils/color.h"
+#include "utils/object_registry.h"
 #include "utils/uuid_reference.h"
+
+#include <QObject>
 
 namespace zrythm::commands
 {
@@ -30,12 +34,12 @@ public:
   ChangeArrangerObjectColorCommand (
     structure::arrangement::ArrangerObject &owner,
     utils::IObjectRegistry                 &registry,
-    std::optional<QColor>                   color_after)
+    std::optional<utils::Color>             color_after)
       : Command (
           color_after ? QObject::tr ("Change Object Color")
                       : QObject::tr ("Reset Object Color"),
           EngineRequirement::None),
-        owner_ (owner), color_after_ (std::move (color_after)),
+        owner_ (owner), color_after_ (color_after),
         uuid_ref_ (owner.raw_uuid (), registry)
   {
     assert (owner.color () != nullptr);
@@ -50,15 +54,12 @@ public:
         return;
       }
 
-    color_before_ =
-      color_obj->useColor ()
-        ? std::optional<QColor> (color_obj->color ())
-        : std::nullopt;
+    color_before_ = color_obj->stored_color ();
     apply (color_after_);
   }
 
 private:
-  void apply (const std::optional<QColor> &color)
+  void apply (const std::optional<utils::Color> &color)
   {
     auto * color_obj = owner_.color ();
     if (color_obj == nullptr)
@@ -66,19 +67,12 @@ private:
         return;
       }
 
-    if (color)
-      {
-        color_obj->setColor (*color);
-      }
-    else
-      {
-        color_obj->unsetColor ();
-      }
+    color_obj->set_stored_color (color);
   }
 
   structure::arrangement::ArrangerObject &owner_;
-  std::optional<QColor>                   color_before_;
-  std::optional<QColor>                   color_after_;
+  std::optional<utils::Color>             color_before_;
+  std::optional<utils::Color>             color_after_;
   utils::UuidReference                    uuid_ref_;
 };
 

@@ -27,6 +27,8 @@
 #include "dsp/musical_scale.h"
 #include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/tick_types.h"
+#include "dsp/timebase.h"
+#include "dsp/timestretch_engine.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_factory.h"
 #include "structure/arrangement/arranger_object_owner.h"
@@ -37,6 +39,7 @@
 #include "structure/tracks/track.h"
 #include "structure/tracks/track_lane.h"
 #include "undo/undo_stack.h"
+#include "utils/color.h"
 #include "utils/exceptions.h"
 #include "utils/refusal.h"
 #include "utils/units.h"
@@ -278,6 +281,39 @@ resize_fades (
   std::span<structure::arrangement::AudioClip * const> clips,
   ResizeEdge                                           edge,
   units::precise_tick_t                                ticks);
+
+/**
+ * Sets or clears the custom color of @p clips under the contract of
+ * clip_set_color_operation() and clip_unset_color_operation() and
+ * returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+set_clips_color (
+  OperationContext                               &ctx,
+  std::span<structure::arrangement::Clip * const> clips,
+  std::optional<utils::Color>                     color);
+
+/**
+ * Sets or clears the timebase override of @p clips under the contract
+ * of clip_set_timebase_operation() and clip_clear_timebase_operation()
+ * and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+set_clips_timebase (
+  OperationContext                               &ctx,
+  std::span<structure::arrangement::Clip * const> clips,
+  std::optional<dsp::Timebase>                    timebase);
+
+/**
+ * Sets the timestretch mode of @p clips under the contract of
+ * clip_set_timestretch_mode_operation() and returns the report of the
+ * call.
+ */
+[[nodiscard]] OperationReport
+set_audio_clips_timestretch_mode (
+  OperationContext                                    &ctx,
+  std::span<structure::arrangement::AudioClip * const> clips,
+  dsp::StretchOptions::Algorithm                       mode);
 
 /**
  * Builds a clip of @p ClipT that starts at @p start and lasts @p
@@ -1055,6 +1091,153 @@ clip_resize_fade_operation ()
       TickDeltaParam ticks) -> OperationReport {
       return detail::resize_fades (
         ctx, clips.value (), edge.value (), ticks.value ());
+    });
+  return operation;
+}
+
+/**
+ * Sets a custom color on clips. Edit; takes the clips (at least one,
+ * each named once) and the color as a hex string. Applies to clips on
+ * the timeline and in clip slots. One call is one undo step, "Set Color
+ * of N Clip(s)". When every clip already carries that color, returns
+ * applied without pushing a command. The report lists each clip whose
+ * color changed.
+ *
+ * Refuses the whole call, and changes nothing, when the list names a
+ * clip twice (InvalidParameter), or names a clip that no lane, no
+ * automation track, no track and no clip slot holds (InvalidState).
+ */
+inline const auto &
+clip_set_color_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "clip", "set_color"
+  },
+    "Set the color of one or more clips",
+    std::array<ParamSpec, 2>{
+      { { "clips", "UUIDs of the clips (1 to 100000)" },
+        { "color", "New color as a hex string, e.g. \"#ff5588\"" } } },
+    [] (OperationContext &ctx, ClipsParam clips, HexColorParam color)
+      -> OperationReport {
+      return detail::set_clips_color (ctx, clips.value (), color.value ());
+    });
+  return operation;
+}
+
+/**
+ * Resets clips to inherit their owner's color. Edit; takes the clips
+ * (at least one, each named once). Applies to clips on the timeline
+ * and in clip slots. One call is one undo step, "Reset Color of N
+ * Clip(s)". When no clip has a custom color, returns applied without
+ * pushing a command. The report lists each clip whose color changed.
+ *
+ * Refuses the whole call, and changes nothing, when the list names a
+ * clip twice (InvalidParameter), or names a clip that no lane, no
+ * automation track, no track and no clip slot holds (InvalidState).
+ */
+inline const auto &
+clip_unset_color_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, { "clip", "unset_color" },
+    "Reset the color of one or more clips to their owner's color",
+    std::array<ParamSpec, 1>{
+      { { "clips", "UUIDs of the clips (1 to 100000)" } } },
+    [] (OperationContext &ctx, ClipsParam clips) -> OperationReport {
+      return detail::set_clips_color (ctx, clips.value (), std::nullopt);
+    });
+  return operation;
+}
+
+/**
+ * Sets a per-clip timebase override on clips. Edit; takes the clips (at
+ * least one, each named once) and the timebase. Applies to clips on the
+ * timeline and in clip slots. One call is one undo step, "Set Timebase
+ * Override on N Clip(s)". When every clip already carries that
+ * override, returns applied without pushing a command. The report lists
+ * each clip whose timebase override changed.
+ *
+ * Refuses the whole call, and changes nothing, when the list names a
+ * clip twice (InvalidParameter), or names a clip that no lane, no
+ * automation track, no track and no clip slot holds (InvalidState).
+ */
+inline const auto &
+clip_set_timebase_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "clip", "set_timebase"
+  },
+    "Set a timebase override on one or more clips",
+    std::array<ParamSpec, 2>{
+      { { "clips", "UUIDs of the clips (1 to 100000)" },
+        { "timebase", "New timebase override" } } },
+    [] (
+      OperationContext &ctx, ClipsParam clips,
+      EnumParam<dsp::Timebase> timebase) -> OperationReport {
+      return detail::set_clips_timebase (ctx, clips.value (), timebase.value ());
+    });
+  return operation;
+}
+
+/**
+ * Clears the per-clip timebase override on clips so they inherit from
+ * their parent. Edit; takes the clips (at least one, each named once).
+ * Applies to clips on the timeline and in clip slots. One call is one
+ * undo step, "Clear Timebase Override on N Clip(s)". When no clip has a
+ * timebase override, returns applied without pushing a command. The
+ * report lists each clip whose timebase override changed.
+ *
+ * Refuses the whole call, and changes nothing, when the list names a
+ * clip twice (InvalidParameter), or names a clip that no lane, no
+ * automation track, no track and no clip slot holds (InvalidState).
+ */
+inline const auto &
+clip_clear_timebase_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, { "clip", "clear_timebase" },
+    "Clear the timebase override on one or more clips",
+    std::array<ParamSpec, 1>{
+      { { "clips", "UUIDs of the clips (1 to 100000)" } } },
+    [] (OperationContext &ctx, ClipsParam clips) -> OperationReport {
+      return detail::set_clips_timebase (ctx, clips.value (), std::nullopt);
+    });
+  return operation;
+}
+
+/**
+ * Sets the timestretch mode of audio clips. Edit; takes the audio clips
+ * (at least one, each named once) and the mode. Applies to audio clips
+ * on the timeline and in clip slots. One call is one undo step, "Set
+ * Timestretch Mode on N Clip(s)". When every clip already uses that
+ * mode, returns applied without pushing a command. The report lists
+ * each clip whose mode changed.
+ *
+ * Refuses the whole call, and changes nothing, when it requests
+ * Repitch (Unsupported), names a clip twice (InvalidParameter), or
+ * names a clip that no lane and no clip slot holds (InvalidState).
+ */
+inline const auto &
+clip_set_timestretch_mode_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "clip", "set_timestretch_mode"
+  },
+    "Set the timestretch mode of one or more audio clips",
+    std::array<ParamSpec, 2>{
+      { { "clips", "UUIDs of the audio clips (1 to 100000)" },
+        { "mode", "New timestretch mode (Repitch is not supported yet)" } } },
+    [] (
+      OperationContext &ctx, AudioClipsParam clips,
+      EnumParam<dsp::StretchOptions::Algorithm> mode) -> OperationReport {
+      return detail::set_audio_clips_timestretch_mode (
+        ctx, clips.value (), mode.value ());
     });
   return operation;
 }

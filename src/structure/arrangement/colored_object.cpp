@@ -10,17 +10,25 @@ namespace zrythm::structure::arrangement
 void
 ArrangerObjectColor::setColor (QColor color)
 {
-  if (useColor () && color_.value ().to_qcolor () == color)
-    return;
-
   if (!color.isValid ())
     return;
 
-  const bool emit_use_color_changed = !useColor ();
+  set_stored_color (Color (color));
+}
+
+void
+ArrangerObjectColor::set_stored_color (std::optional<Color> color)
+{
+  if (color_ == color)
+    return;
+
+  const bool use_color_changed = color_.has_value () != color.has_value ();
   color_ = color;
-  Q_EMIT colorChanged (color);
-  if (emit_use_color_changed)
-    Q_EMIT useColorChanged (true);
+  Q_EMIT colorChanged (this->color ());
+  if (use_color_changed)
+    {
+      Q_EMIT useColorChanged (color_.has_value ());
+    }
 }
 
 void

@@ -5,18 +5,32 @@
 #include <cassert>
 #include <concepts>
 #include <filesystem>
+#include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
+#include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
 
+#include "commands/change_arranger_object_color_command.h"
+#include "commands/change_timebase_override_command.h"
+#include "commands/change_uuid_identifiable_object_property_command.h"
 #include "commands/move_arranger_objects_command.h"
 #include "commands/resize_arranger_objects_command.h"
 #include "dsp/midi_file.h"
+#include "dsp/timebase.h"
+#include "dsp/timestretch_engine.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/scenes/scene.h"
+#include "undo/undo_stack.h"
+#include "utils/color.h"
 #include "utils/units.h"
+
+#include <QObject>
+#include <QString>
+#include <QVariant>
 
 #include "operations/arranger_object_operations.h"
 #include "operations/arranger_operations.h"
@@ -347,6 +361,187 @@ resize_fades (
   return apply_resize (ctx, objects, commands::ResizeType::Fades, edge, ticks);
 }
 
+OperationReport
+set_clips_color (
+  OperationContext                               &ctx,
+  std::span<structure::arrangement::Clip * const> clips,
+  std::optional<utils::Color>                     color)
+{
+  const auto objects = arranger_objects_of (clips);
+  if (const auto refusal = project_object_list_refusal (ctx, objects, "clips"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+
+  std::vector<structure::arrangement::Clip *> changed;
+  changed.reserve (clips.size ());
+  for (auto * clip : clips)
+    {
+      auto * color_obj = clip->color ();
+      assert (color_obj != nullptr);
+      const auto stored = color_obj->stored_color ();
+      const bool differs =
+        color.has_value ()
+          ? (!stored.has_value () || !stored->is_same (*color))
+          : stored.has_value ();
+      if (differs)
+        {
+          changed.push_back (clip);
+        }
+    }
+  if (changed.empty ())
+    {
+      return ctx.applied ();
+    }
+
+  auto &env = ctx.environment ();
+  auto &registry = env.project_object_registry ();
+  auto  edits =
+    changed | std::views::transform ([&] (structure::arrangement::Clip * clip) {
+      return std::make_unique<commands::ChangeArrangerObjectColorCommand> (
+        *clip, registry, color);
+    })
+    | std::ranges::to<std::vector> ();
+
+  undo::UndoStack::ScopedMacro macro (
+    env.undo_stack (),
+    color.has_value ()
+      ? QObject::tr (
+          "Set Color of %n Clip(s)", "", static_cast<int> (changed.size ()))
+      : QObject::tr (
+          "Reset Color of %n Clip(s)", "", static_cast<int> (changed.size ())));
+  for (auto &&[edit, clip] : std::views::zip (edits, changed))
+    {
+      if (!ctx.push_command (std::move (edit)))
+        {
+          break;
+        }
+      ctx.note_affected (
+        uuid_to_string (*clip), std::string (kind_of (clip->type ())));
+    }
+  return ctx.applied ();
+}
+
+OperationReport
+set_clips_timebase (
+  OperationContext                               &ctx,
+  std::span<structure::arrangement::Clip * const> clips,
+  std::optional<dsp::Timebase>                    timebase)
+{
+  const auto objects = arranger_objects_of (clips);
+  if (const auto refusal = project_object_list_refusal (ctx, objects, "clips"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+
+  std::vector<structure::arrangement::Clip *> changed;
+  changed.reserve (clips.size ());
+  for (auto * clip : clips)
+    {
+      auto * provider = clip->timebaseProvider ();
+      assert (provider != nullptr);
+      if (provider->overrideValue () != timebase)
+        {
+          changed.push_back (clip);
+        }
+    }
+  if (changed.empty ())
+    {
+      return ctx.applied ();
+    }
+
+  auto &env = ctx.environment ();
+  auto &registry = env.project_object_registry ();
+  auto  edits =
+    changed | std::views::transform ([&] (structure::arrangement::Clip * clip) {
+      return std::make_unique<commands::ChangeTimebaseOverrideCommand> (
+        *clip, *clip->timebaseProvider (), registry, timebase);
+    })
+    | std::ranges::to<std::vector> ();
+
+  undo::UndoStack::ScopedMacro macro (
+    env.undo_stack (),
+    timebase.has_value ()
+      ? QObject::tr (
+          "Set Timebase Override on %n Clip(s)", "",
+          static_cast<int> (changed.size ()))
+      : QObject::tr (
+          "Clear Timebase Override on %n Clip(s)", "",
+          static_cast<int> (changed.size ())));
+  for (auto &&[edit, clip] : std::views::zip (edits, changed))
+    {
+      if (!ctx.push_command (std::move (edit)))
+        {
+          break;
+        }
+      ctx.note_affected (
+        uuid_to_string (*clip), std::string (kind_of (clip->type ())));
+    }
+  return ctx.applied ();
+}
+
+OperationReport
+set_audio_clips_timestretch_mode (
+  OperationContext                                    &ctx,
+  std::span<structure::arrangement::AudioClip * const> clips,
+  dsp::StretchOptions::Algorithm                       mode)
+{
+  if (mode == dsp::StretchOptions::Algorithm::Repitch)
+    {
+      return ctx.refused (
+        utils::RefusalKind::Unsupported,
+        "Repitch timestretch mode is not supported yet");
+    }
+  const auto objects = arranger_objects_of (clips);
+  if (const auto refusal = project_object_list_refusal (ctx, objects, "clips"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+
+  std::vector<structure::arrangement::AudioClip *> changed;
+  changed.reserve (clips.size ());
+  for (auto * clip : clips)
+    {
+      if (clip->stretchAlgorithm () != mode)
+        {
+          changed.push_back (clip);
+        }
+    }
+  if (changed.empty ())
+    {
+      return ctx.applied ();
+    }
+
+  auto &env = ctx.environment ();
+  auto &registry = env.project_object_registry ();
+  auto  edits =
+    changed
+    | std::views::transform ([&] (structure::arrangement::AudioClip * clip) {
+        return std::make_unique<
+          commands::ChangeUuidIdentifiableObjectPropertyCommand> (
+          *clip, registry, QStringLiteral ("stretchAlgorithm"),
+          QVariant::fromValue (mode),
+          commands::Command::EngineRequirement::None);
+      })
+    | std::ranges::to<std::vector> ();
+
+  undo::UndoStack::ScopedMacro macro (
+    env.undo_stack (),
+    QObject::tr (
+      "Set Timestretch Mode on %n Clip(s)", "",
+      static_cast<int> (changed.size ())));
+  for (auto &&[edit, clip] : std::views::zip (edits, changed))
+    {
+      if (!ctx.push_command (std::move (edit)))
+        {
+          break;
+        }
+      ctx.note_affected (
+        uuid_to_string (*clip), std::string (kind_of (clip->type ())));
+    }
+  return ctx.applied ();
+}
+
 } // namespace zrythm::operations::detail
 
 namespace zrythm::operations
@@ -365,6 +560,11 @@ make_arranger_object_operations ()
     Operation{ clip_add_automation_operation () },
     Operation{ clip_resize_loop_operation () },
     Operation{ clip_resize_fade_operation () },
+    Operation{ clip_set_color_operation () },
+    Operation{ clip_unset_color_operation () },
+    Operation{ clip_set_timebase_operation () },
+    Operation{ clip_clear_timebase_operation () },
+    Operation{ clip_set_timestretch_mode_operation () },
     Operation{ clip_split_contents_operation () },
     Operation{ clip_paste_contents_operation () },
     Operation{ scale_add_operation () },

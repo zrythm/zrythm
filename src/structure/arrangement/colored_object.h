@@ -3,9 +3,14 @@
 
 #pragma once
 
+#include <optional>
+#include <string_view>
+
 #include "utils/color.h"
 #include "utils/icloneable.h"
 
+#include <QColor>
+#include <QObject>
 #include <QtQmlIntegration/qqmlintegration.h>
 
 namespace zrythm::structure::arrangement
@@ -44,19 +49,13 @@ public:
   }
   void setColor (QColor color);
 
-  Q_INVOKABLE void unsetColor ()
-  {
-    if (!color_.has_value ())
-      {
-        return;
-      }
-    color_.reset ();
-    Q_EMIT colorChanged ({});
-    Q_EMIT useColorChanged (false);
-  }
+  Q_INVOKABLE void unsetColor () { set_stored_color (std::nullopt); }
 
   Q_SIGNAL void colorChanged (QColor color);
   Q_SIGNAL void useColorChanged (bool use_color);
+
+  std::optional<Color> stored_color () const { return color_; }
+  void                 set_stored_color (std::optional<Color> color);
 
   // ========================================================================
 

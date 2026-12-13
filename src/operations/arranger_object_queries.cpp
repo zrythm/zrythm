@@ -12,9 +12,18 @@
 #include <utility>
 #include <vector>
 
+#include "dsp/curve.h"
+#include "dsp/timebase.h"
+#include "dsp/timestretch_engine.h"
+#include "structure/arrangement/audio_clip.h"
+#include "structure/arrangement/automation_point.h"
+#include "structure/arrangement/colored_object.h"
+#include "structure/arrangement/muteable_object.h"
 #include "structure/tracks/chord_track.h"
 #include "structure/tracks/marker_track.h"
 #include "utils/enum_utils.h"
+
+#include <QColor>
 
 #include "operations/arranger_object_queries.h"
 
@@ -56,6 +65,35 @@ describe_clip (const structure::arrangement::Clip &clip)
     { "ticks",        structure::arrangement::timeline_ticks (clip).asDouble () },
     { "length_ticks", clip.timelineLengthTicks ()                               },
   };
+}
+
+nlohmann::json
+describe_clip_details (const structure::arrangement::Clip &clip)
+{
+  auto described = describe_clip (clip);
+  described["muted"] = clip.mute () != nullptr && clip.mute ()->muted ();
+  const auto * color_obj = clip.color ();
+  described["color"] =
+    (color_obj != nullptr && color_obj->useColor ())
+      ? nlohmann::json (utf8_of (color_obj->color ().name (QColor::HexRgb)))
+      : nlohmann::json (nullptr);
+  const auto * timebase_provider = clip.timebaseProvider ();
+  described["timebase_override"] =
+    (timebase_provider != nullptr
+     && timebase_provider->overrideValue ().has_value ())
+      ? nlohmann::json (enum_name_of (*timebase_provider->overrideValue ()))
+      : nlohmann::json (nullptr);
+  described["effective_timebase"] =
+    timebase_provider != nullptr
+      ? nlohmann::json (enum_name_of (timebase_provider->effectiveTimebase ()))
+      : nlohmann::json (nullptr);
+  if (
+    const auto * audio =
+      qobject_cast<const structure::arrangement::AudioClip *> (&clip))
+    {
+      described["timestretch_mode"] = enum_name_of (audio->stretchAlgorithm ());
+    }
+  return described;
 }
 
 ListEntry::ListEntry (
@@ -228,6 +266,8 @@ describe_scale (const structure::arrangement::ScaleObject &scale_object)
      structure::arrangement::timeline_ticks (scale_object).asDouble () },
     { "root_note",  enum_name_of (scale->rootKey ())                   },
     { "scale_type", enum_name_of (scale->scaleType ())                 },
+    { "muted",
+     scale_object.mute () != nullptr && scale_object.mute ()->muted () },
   };
 }
 
@@ -261,13 +301,14 @@ nlohmann::json
 describe_midi_note (const structure::arrangement::MidiNote &note)
 {
   return {
-    { "uuid",         uuid_to_string (note)          },
-    { "kind",         std::string (kinds::midi_note) },
-    { "ticks",        note.position ()->ticks ()     },
-    { "length_ticks", note.length ()->ticks ()       },
-    { "pitch",        note.pitch ()                  },
-    { "velocity",     note.velocity ()               },
-    { "midi_channel", note.midiChannel ()            },
+    { "uuid",         uuid_to_string (note)                             },
+    { "kind",         std::string (kinds::midi_note)                    },
+    { "ticks",        note.position ()->ticks ()                        },
+    { "length_ticks", note.length ()->ticks ()                          },
+    { "pitch",        note.pitch ()                                     },
+    { "velocity",     note.velocity ()                                  },
+    { "midi_channel", note.midiChannel ()                               },
+    { "muted",        note.mute () != nullptr && note.mute ()->muted () },
   };
 }
 
@@ -303,6 +344,8 @@ describe_chord_object (const structure::arrangement::ChordObject &chord_object)
     chord->hasBass ()
       ? nlohmann::json (enum_name_of (chord->bassNote ()))
       : nlohmann::json (nullptr);
+  described["muted"] =
+    chord_object.mute () != nullptr && chord_object.mute ()->muted ();
   return described;
 }
 
@@ -310,10 +353,12 @@ nlohmann::json
 describe_automation_point (const structure::arrangement::AutomationPoint &point)
 {
   return {
-    { "uuid",  uuid_to_string (point)                },
-    { "kind",  std::string (kinds::automation_point) },
-    { "ticks", point.position ()->ticks ()           },
-    { "value", point.value ()                        },
+    { "uuid",            uuid_to_string (point)                          },
+    { "kind",            std::string (kinds::automation_point)           },
+    { "ticks",           point.position ()->ticks ()                     },
+    { "value",           point.value ()                                  },
+    { "curve_algorithm", enum_name_of (point.curveOpts ()->algorithm ()) },
+    { "curve_curviness", point.curveOpts ()->curviness ()                },
   };
 }
 

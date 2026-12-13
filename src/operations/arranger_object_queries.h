@@ -51,6 +51,15 @@ utf8_of (const QString &text)
 describe_clip (const structure::arrangement::Clip &clip);
 
 /**
+ * Describes @p clip in full: all fields of describe_clip() plus its
+ * muted state, custom color (hex string or null), timebase override
+ * (or null), effective timebase, and for an audio clip its timestretch
+ * mode.
+ */
+[[nodiscard]] nlohmann::json
+describe_clip_details (const structure::arrangement::Clip &clip);
+
+/**
  * The clips of @p owner, each described by describe_clip(), ordered
  * by position.
  */
@@ -83,7 +92,8 @@ describe_marker (const structure::arrangement::Marker &marker);
 
 /**
  * Describes @p scale_object: its UUID, its kind, its start in ticks
- * on the timeline, its root note and its scale type.
+ * on the timeline, its root note, its scale type and whether it is
+ * muted.
  */
 [[nodiscard]] nlohmann::json
 describe_scale (const structure::arrangement::ScaleObject &scale_object);
@@ -105,8 +115,8 @@ describe_time_signature (
 
 /**
  * Describes @p note: its UUID, its kind, its start and its length in
- * ticks from the start of its clip, its pitch, its velocity and its
- * MIDI channel.
+ * ticks from the start of its clip, its pitch, its velocity, its MIDI
+ * channel and whether it is muted.
  */
 [[nodiscard]] nlohmann::json
 describe_midi_note (const structure::arrangement::MidiNote &note);
@@ -124,14 +134,15 @@ describe_midi_control_event (
  * Describes @p chord_object: its UUID, its kind, its start in ticks
  * from the start of its clip, and its chord: the root note, the chord
  * type, the chord accent, the bass note (null when the chord has
- * none) and the inversion.
+ * none), the inversion and whether it is muted.
  */
 [[nodiscard]] nlohmann::json
 describe_chord_object (const structure::arrangement::ChordObject &chord_object);
 
 /**
  * Describes @p point: its UUID, its kind, its start in ticks from the
- * start of its clip and its value.
+ * start of its clip, its value, its curve algorithm and its curve
+ * curviness.
  */
 [[nodiscard]] nlohmann::json
 describe_automation_point (const structure::arrangement::AutomationPoint &point);
@@ -242,17 +253,20 @@ namespace zrythm::operations
  * Describes a clip and lists its objects. Query; takes the clip, an
  * optional page limit and an optional cursor from a previous
  * response's next_cursor. The result holds the clip under `clip` (its
- * UUID, kind, name, and its start and its length in ticks on the
- * timeline) and one page of the objects of the clip under `items`,
- * with the envelope of a list query. The objects are in list order:
- * by position, then by UUID. Each holds its UUID, its kind and its
- * start in ticks from the start of the clip. A note also holds its
- * length in ticks, its pitch, its velocity and its MIDI channel; a
- * control event its type, its MIDI channel, its controller and its
- * value; a chord object its root note, its chord type, its chord
- * accent, its bass note (null when the chord has none) and its
- * inversion; an automation point its value. The audio source objects
- * of an audio clip are not listed.
+ * UUID, kind, name, start and length in ticks on the timeline, muted
+ * state, custom color or null, timebase override or null, effective
+ * timebase, and for an audio clip its timestretch mode) and one page
+ * of the objects of the clip under `items`, with the envelope of a
+ * list query. The objects are in list order: by position, then by
+ * UUID. Each holds its UUID, its kind and its start in ticks from the
+ * start of the clip. A note also holds its length in ticks, its pitch,
+ * its velocity, its MIDI channel and its muted state; a control event
+ * its type, its MIDI channel, its controller and its value; a chord
+ * object its root note, its chord type, its chord accent, its bass
+ * note (null when the chord has none), its inversion and its muted
+ * state; an automation point its value, its curve algorithm and its
+ * curve curviness. The audio source objects of an audio clip are not
+ * listed.
  */
 inline const auto &
 clip_get_operation ()
@@ -275,7 +289,7 @@ clip_get_operation ()
       auto        result = detail::page_of (
         detail::entries_of_clip (detail::clip_of (object)), limit, cursor,
         ctx.environment ().undo_stack ().revision ());
-      result["clip"] = detail::describe_clip (detail::clip_of (object));
+      result["clip"] = detail::describe_clip_details (detail::clip_of (object));
       return ctx.applied (std::move (result));
     });
   return operation;
@@ -325,7 +339,7 @@ marker_list_operation ()
  * next_cursor. Returns one page of the scale objects of the chord
  * track in list order, with the envelope of a list query. Each scale
  * object holds its UUID, its kind, its start in ticks on the timeline,
- * its root note and its scale type.
+ * its root note, its scale type and its muted state.
  */
 inline const auto &
 scale_list_operation ()

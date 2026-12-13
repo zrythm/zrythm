@@ -14,8 +14,6 @@
 #include "commands/add_arranger_object_command.h"
 #include "commands/arranger_object_owner_ref.h"
 #include "commands/bake_audio_clip_command.h"
-#include "commands/change_arranger_object_color_command.h"
-#include "commands/change_timebase_override_command.h"
 #include "commands/change_uuid_identifiable_object_property_command.h"
 #include "commands/move_arranger_objects_command.h"
 #include "commands/resize_arranger_objects_command.h"
@@ -31,6 +29,7 @@
 #include "structure/arrangement/audio_source_object.h"
 #include "structure/arrangement/automation_function.h"
 #include "structure/arrangement/midi_function.h"
+#include "utils/color.h"
 #include "utils/exceptions.h"
 #include "utils/logger.h"
 #include "utils/math_utils.h"
@@ -1255,46 +1254,28 @@ ArrangerObjectSelectionOperator::toggleMute (
       return false;
     }
 
-  struct MuteTarget
-  {
-    structure::arrangement::ArrangerObject * owner_obj;
-    QObject *                                mute_obj;
-    bool                                     current_muted;
-  };
-
-  std::vector<MuteTarget> targets;
-  for (const auto &obj_ref : selected_objects)
-    {
-      auto * mute = obj_ref.get ()->mute ();
-      if (mute != nullptr)
-        {
-          targets.push_back ({ obj_ref.get (), mute, mute->muted () });
-        }
-    }
-
+  auto targets =
+    live_objects (selected_objects) | std::views::filter ([] (const auto * obj) {
+      return obj->mute () != nullptr;
+    })
+    | std::ranges::to<std::vector> ();
   if (targets.empty ())
     {
       z_debug ("No muteable objects selected");
       return false;
     }
 
-  const bool new_muted = !targets.front ().current_muted;
-
-  undo::UndoStack::ScopedMacro macro (
-    undo_stack_,
+  const bool new_muted = !targets.front ()->mute ()->muted ();
+  const auto report =
     new_muted
-      ? QObject::tr ("Mute %1 Objects").arg (targets.size ())
-      : QObject::tr ("Unmute %1 Objects").arg (targets.size ()));
-  for (const auto &target : targets)
-    {
-      undo_stack_.push (
-        std::make_unique<commands::ChangeUuidIdentifiableObjectPropertyCommand> (
-          *target.owner_obj, *target.mute_obj, object_factory_.registry (),
-          QStringLiteral ("muted"), new_muted,
-          commands::Command::EngineRequirement::None));
-    }
-
-  return true;
+      ? operation_dispatcher_.invoke (
+          operations::arranger_mute_operation (), std::move (targets))
+      : operation_dispatcher_.invoke (
+          operations::arranger_unmute_operation (), std::move (targets));
+  if (report.applied ())
+    return true;
+  log_edit_problem (new_muted ? "Muting objects" : "Unmuting objects", report);
+  return false;
 }
 
 namespace
@@ -1348,74 +1329,47 @@ ArrangerObjectSelectionOperator::setColor (
       return false;
     }
 
-  auto       selected_objects = extractSelectedObjects (selectionModel);
-  const auto colorable = colorable_objects_of (selected_objects);
-  if (colorable.empty ())
+  auto selected_objects = extractSelectedObjects (selectionModel);
+  auto clips =
+    live_objects (selected_objects)
+    | utils::views::qobject_cast_and_filter<structure::arrangement::Clip>
+    | std::ranges::to<std::vector> ();
+  if (clips.empty ())
     {
       z_debug ("No colorable objects selected for color change");
       return false;
     }
 
-  // Skip the push when no selected object would actually change, to
-  // avoid no-op undo entries
-  const bool any_change =
-    std::ranges::any_of (colorable, [&color] (const auto &obj) {
-      auto * color_obj = obj->color ();
-      return color_obj != nullptr
-             && (!color_obj->useColor () || color_obj->color () != color);
-    });
-  if (!any_change)
-    {
-      return true;
-    }
-
-  undo::UndoStack::ScopedMacro macro (
-    undo_stack_,
-    QObject::tr ("Set Color of %1 Objects").arg (colorable.size ()));
-  for (auto * obj : colorable)
-    {
-      undo_stack_.push (
-        std::make_unique<commands::ChangeArrangerObjectColorCommand> (
-          *obj, object_factory_.registry (), color));
-    }
-
-  return true;
+  const auto report = operation_dispatcher_.invoke (
+    operations::clip_set_color_operation (), std::move (clips),
+    utils::Color (color));
+  if (report.applied ())
+    return true;
+  log_edit_problem ("Setting clip color", report);
+  return false;
 }
 
 bool
 ArrangerObjectSelectionOperator::unsetColor (
   QItemSelectionModel * selectionModel)
 {
-  auto       selected_objects = extractSelectedObjects (selectionModel);
-  const auto colorable = colorable_objects_of (selected_objects);
-  if (colorable.empty ())
+  auto selected_objects = extractSelectedObjects (selectionModel);
+  auto clips =
+    live_objects (selected_objects)
+    | utils::views::qobject_cast_and_filter<structure::arrangement::Clip>
+    | std::ranges::to<std::vector> ();
+  if (clips.empty ())
     {
       z_debug ("No colorable objects selected for color reset");
       return false;
     }
 
-  // Skip the push when no selected object would actually change, to
-  // avoid no-op undo entries
-  const bool any_change = std::ranges::any_of (colorable, [] (const auto &obj) {
-    auto * color_obj = obj->color ();
-    return color_obj != nullptr && color_obj->useColor ();
-  });
-  if (!any_change)
-    {
-      return true;
-    }
-
-  undo::UndoStack::ScopedMacro macro (
-    undo_stack_,
-    QObject::tr ("Reset Color of %1 Objects").arg (colorable.size ()));
-  for (auto * obj : colorable)
-    {
-      undo_stack_.push (
-        std::make_unique<commands::ChangeArrangerObjectColorCommand> (
-          *obj, object_factory_.registry (), std::nullopt));
-    }
-
-  return true;
+  const auto report = operation_dispatcher_.invoke (
+    operations::clip_unset_color_operation (), std::move (clips));
+  if (report.applied ())
+    return true;
+  log_edit_problem ("Resetting clip color", report);
+  return false;
 }
 
 bool
@@ -1454,34 +1408,23 @@ ArrangerObjectSelectionOperator::setStretchAlgorithm (
       return false;
     }
 
-  std::vector<structure::arrangement::AudioClip *> targets;
-  for (const auto &obj_ref : selected_objects)
-    {
-      auto * clip = obj_ref.get_object_as<structure::arrangement::AudioClip> ();
-      if (clip != nullptr)
-        targets.push_back (clip);
-    }
-
+  auto targets =
+    live_objects (selected_objects)
+    | utils::views::qobject_cast_and_filter<structure::arrangement::AudioClip>
+    | std::ranges::to<std::vector> ();
   if (targets.empty ())
     {
       z_debug ("No audio clips selected");
       return false;
     }
 
-  undo::UndoStack::ScopedMacro macro (
-    undo_stack_,
-    QObject::tr ("Change Timestretch Algorithm on %1 Clip(s)")
-      .arg (targets.size ()));
-  for (auto * clip : targets)
-    {
-      undo_stack_.push (
-        std::make_unique<commands::ChangeUuidIdentifiableObjectPropertyCommand> (
-          *clip, object_factory_.registry (),
-          QStringLiteral ("stretchAlgorithm"), QVariant::fromValue (algorithm),
-          commands::Command::EngineRequirement::None));
-    }
-
-  return true;
+  const auto report = operation_dispatcher_.invoke (
+    operations::clip_set_timestretch_mode_operation (), std::move (targets),
+    algorithm);
+  if (report.applied ())
+    return true;
+  log_edit_problem ("Setting timestretch mode", report);
+  return false;
 }
 
 bool
@@ -1490,31 +1433,22 @@ ArrangerObjectSelectionOperator::setTimebaseOverride (
   dsp::Timebase         timebase)
 {
   auto selected_objects = extractSelectedObjects (selectionModel);
-  if (selected_objects.empty ())
+  auto clips =
+    live_objects (selected_objects)
+    | utils::views::qobject_cast_and_filter<structure::arrangement::Clip>
+    | std::ranges::to<std::vector> ();
+  if (clips.empty ())
     {
-      z_debug ("No objects selected for timebase override");
+      z_debug ("No clips selected for timebase override");
       return false;
     }
 
-  undo::UndoStack::ScopedMacro macro (
-    undo_stack_, QObject::tr ("Set Timebase Override"));
-  for (const auto &obj_ref : selected_objects)
-    {
-      auto obj_var = utils::convert_to_variant_qobj<
-        structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-      std::visit (
-        [&] (const auto &obj) {
-          using ObjectT = utils::base_type<decltype (obj)>;
-          if constexpr (structure::arrangement::ClipObject<ObjectT>)
-            {
-              undo_stack_.push (
-                std::make_unique<commands::ChangeTimebaseOverrideCommand> (
-                  *obj->timebaseProvider (), timebase));
-            }
-        },
-        obj_var);
-    }
-  return true;
+  const auto report = operation_dispatcher_.invoke (
+    operations::clip_set_timebase_operation (), std::move (clips), timebase);
+  if (report.applied ())
+    return true;
+  log_edit_problem ("Setting clip timebase", report);
+  return false;
 }
 
 bool
@@ -1522,31 +1456,22 @@ ArrangerObjectSelectionOperator::clearTimebaseOverride (
   QItemSelectionModel * selectionModel)
 {
   auto selected_objects = extractSelectedObjects (selectionModel);
-  if (selected_objects.empty ())
+  auto clips =
+    live_objects (selected_objects)
+    | utils::views::qobject_cast_and_filter<structure::arrangement::Clip>
+    | std::ranges::to<std::vector> ();
+  if (clips.empty ())
     {
-      z_debug ("No objects selected for timebase clear");
+      z_debug ("No clips selected for timebase clear");
       return false;
     }
 
-  undo::UndoStack::ScopedMacro macro (
-    undo_stack_, QObject::tr ("Clear Timebase Override"));
-  for (const auto &obj_ref : selected_objects)
-    {
-      auto obj_var = utils::convert_to_variant_qobj<
-        structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ());
-      std::visit (
-        [&] (const auto &obj) {
-          using ObjectT = utils::base_type<decltype (obj)>;
-          if constexpr (structure::arrangement::ClipObject<ObjectT>)
-            {
-              undo_stack_.push (
-                std::make_unique<commands::ChangeTimebaseOverrideCommand> (
-                  *obj->timebaseProvider (), std::nullopt));
-            }
-        },
-        obj_var);
-    }
-  return true;
+  const auto report = operation_dispatcher_.invoke (
+    operations::clip_clear_timebase_operation (), std::move (clips));
+  if (report.applied ())
+    return true;
+  log_edit_problem ("Clearing clip timebase", report);
+  return false;
 }
 
 bool

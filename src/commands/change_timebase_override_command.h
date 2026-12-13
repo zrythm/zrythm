@@ -7,6 +7,11 @@
 
 #include "commands/command.h"
 #include "dsp/timebase.h"
+#include "utils/object_registry.h"
+#include "utils/uuid_identifiable_object.h"
+#include "utils/uuid_reference.h"
+
+#include <QObject>
 
 namespace zrythm::commands
 {
@@ -18,19 +23,20 @@ namespace zrythm::commands
  * concrete Timebase to set an override, or std::nullopt to clear it (inherit
  * from the parent provider).
  *
- * @warning Stores a raw reference to @p provider. The caller must ensure the
- * provider outlives this command on the undo stack (guaranteed by the
- * reference-counted UUID system — deleting a track keeps it alive in the
- * registry until the delete command itself is destroyed).
+ * The owning UUID-identifiable object is pinned with a UUID reference so its
+ * TimebaseProvider stays alive while the command is on the undo stack.
  */
 class ChangeTimebaseOverrideCommand : public Command
 {
 public:
   ChangeTimebaseOverrideCommand (
-    dsp::TimebaseProvider       &provider,
-    std::optional<dsp::Timebase> timebase)
+    utils::UuidIdentifiableObject &owner,
+    dsp::TimebaseProvider         &provider,
+    utils::IObjectRegistry        &registry,
+    std::optional<dsp::Timebase>   timebase)
       : Command (QObject::tr ("Change Timebase"), EngineRequirement::None),
-        provider_ (provider), new_override_ (timebase)
+        provider_ (provider), new_override_ (timebase),
+        uuid_ref_ (owner.raw_uuid (), registry)
   {
   }
 
@@ -55,6 +61,7 @@ private:
   dsp::TimebaseProvider       &provider_;
   std::optional<dsp::Timebase> old_override_;
   std::optional<dsp::Timebase> new_override_;
+  utils::UuidReference         uuid_ref_;
 };
 
 } // namespace zrythm::commands

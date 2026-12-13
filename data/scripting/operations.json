@@ -987,6 +987,151 @@
       "summary": "Make the fade-in or the fade-out of audio clips longer or shorter"
     },
     {
+      "id": "clip.set_color",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clips",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the clips (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "color",
+          "required": true,
+          "schema": {
+            "description": "New color as a hex string, e.g. \"#ff5588\"",
+            "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set the color of one or more clips"
+    },
+    {
+      "id": "clip.unset_color",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clips",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the clips (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Reset the color of one or more clips to their owner's color"
+    },
+    {
+      "id": "clip.set_timebase",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clips",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the clips (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "timebase",
+          "required": true,
+          "schema": {
+            "description": "New timebase override",
+            "enum": [
+              "Musical",
+              "Absolute"
+            ],
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set a timebase override on one or more clips"
+    },
+    {
+      "id": "clip.clear_timebase",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clips",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the clips (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Clear the timebase override on one or more clips"
+    },
+    {
+      "id": "clip.set_timestretch_mode",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clips",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the audio clips (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "mode",
+          "required": true,
+          "schema": {
+            "description": "New timestretch mode (Repitch is not supported yet)",
+            "enum": [
+              "Beats",
+              "Monophonic",
+              "Polyphonic",
+              "Repitch"
+            ],
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set the timestretch mode of one or more audio clips"
+    },
+    {
       "id": "clip.split_contents",
       "kind": "edit",
       "parameters": [
@@ -2071,6 +2216,50 @@
       ],
       "requires_expected_revision": true,
       "summary": "Paste arranger objects from the clipboard onto the timeline"
+    },
+    {
+      "id": "arranger.mute",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "objects",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the arranger objects to mute (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Mute one or more arranger objects"
+    },
+    {
+      "id": "arranger.unmute",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "objects",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the arranger objects to unmute (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Unmute one or more arranger objects"
     },
     {
       "id": "clipboard.get",

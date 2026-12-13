@@ -42,6 +42,8 @@
 #include "structure/arrangement/marker.h"
 #include "structure/project/clipboard_payload.h"
 #include "structure/project/project_registry.h"
+#include "structure/scenes/clip_slot.h"
+#include "structure/scenes/scene.h"
 #include "structure/tracks/arranger_object_owner_lookup.h"
 #include "structure/tracks/audio_track.h"
 #include "structure/tracks/automation_track.h"
@@ -438,6 +440,25 @@ owned_by (
           fmt::format ("the {} has no owner", name_of (object)) });
     }
   return owner;
+}
+
+/** Returns whether @p clip is held by a clip slot of @p scenes. */
+bool
+clip_in_scene (
+  const structure::arrangement::Clip &clip,
+  const structure::scenes::SceneList &scenes)
+{
+  for (const auto &scene : scenes.scenes ())
+    {
+      for (const auto &slot_ref : scene->clipSlots ()->clip_slots ())
+        {
+          if (slot_ref->clip () == &clip)
+            {
+              return true;
+            }
+        }
+    }
+  return false;
 }
 
 /**
@@ -1465,6 +1486,117 @@ object_list_refusal (
         }
     }
   return std::nullopt;
+}
+
+bool
+has_project_owner (
+  OperationContext                             &ctx,
+  const structure::arrangement::ArrangerObject &object)
+{
+  if (
+    const auto * parent_clip = qobject_cast<
+      const structure::arrangement::Clip *> (object.parentObject ()))
+    {
+      return owned_by (ctx, object).has_value ()
+             && has_project_owner (ctx, *parent_clip);
+    }
+  if (owned_by (ctx, object).has_value ())
+    {
+      return true;
+    }
+  if (
+    const auto * clip =
+      qobject_cast<const structure::arrangement::Clip *> (&object))
+    {
+      return clip_in_scene (*clip, ctx.environment ().scenes ());
+    }
+  return false;
+}
+
+std::optional<Refusal>
+project_object_list_refusal (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects,
+  std::string_view                                          parameter)
+{
+  if (auto refusal = named_twice_refusal (objects, parameter))
+    {
+      return refusal;
+    }
+  for (const auto * object : objects)
+    {
+      if (!has_project_owner (ctx, *object))
+        {
+          return Refusal{
+            .kind = utils::RefusalKind::InvalidState,
+            .reason = fmt::format ("the {} has no owner", name_of (*object)),
+          };
+        }
+    }
+  return std::nullopt;
+}
+
+OperationReport
+set_objects_muted (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects,
+  bool                                                      muted)
+{
+  if (const auto refusal = project_object_list_refusal (ctx, objects, "objects"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+
+  std::vector<structure::arrangement::ArrangerObject *> changed;
+  changed.reserve (objects.size ());
+  for (auto * object : objects)
+    {
+      auto * mute = object->mute ();
+      if (mute == nullptr)
+        {
+          return ctx.refused (
+            utils::RefusalKind::InvalidParameter,
+            fmt::format ("the {} cannot be muted", name_of (*object)));
+        }
+      if (mute->muted () != muted)
+        {
+          changed.push_back (object);
+        }
+    }
+  if (changed.empty ())
+    {
+      return ctx.applied ();
+    }
+
+  auto &env = ctx.environment ();
+  auto &registry = env.project_object_registry ();
+  auto  edits =
+    changed
+    | std::views::transform (
+      [&] (structure::arrangement::ArrangerObject * object) {
+        return std::make_unique<
+          commands::ChangeUuidIdentifiableObjectPropertyCommand> (
+          *object, *object->mute (), registry, QStringLiteral ("muted"), muted,
+          commands::Command::EngineRequirement::None);
+      })
+    | std::ranges::to<std::vector> ();
+
+  undo::UndoStack::ScopedMacro macro (
+    env.undo_stack (),
+    muted
+      ? QObject::tr ("Mute %n Object(s)", "", static_cast<int> (changed.size ()))
+      : QObject::tr (
+          "Unmute %n Object(s)", "", static_cast<int> (changed.size ())));
+  for (auto &&[edit, object] : std::views::zip (edits, changed))
+    {
+      if (!ctx.push_command (std::move (edit)))
+        {
+          break;
+        }
+      ctx.note_affected (
+        uuid_to_string (*object), std::string (kind_of (object->type ())));
+    }
+  return ctx.applied ();
 }
 
 OperationReport
@@ -2644,6 +2776,8 @@ make_arranger_operations ()
     Operation{ arranger_copy_operation () },
     Operation{ arranger_cut_operation () },
     Operation{ arranger_paste_operation () },
+    Operation{ arranger_mute_operation () },
+    Operation{ arranger_unmute_operation () },
   };
 }
 

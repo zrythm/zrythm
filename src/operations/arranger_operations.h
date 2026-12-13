@@ -210,6 +210,38 @@ object_list_refusal (
   std::span<structure::arrangement::ArrangerObject * const> objects,
   std::string_view                                          parameter);
 
+/**
+ * Returns whether @p object has an owner in the project: a track, a
+ * tempo object manager, a clip, or (for a clip) a clip slot in a scene.
+ */
+[[nodiscard]] bool
+has_project_owner (
+  OperationContext                             &ctx,
+  const structure::arrangement::ArrangerObject &object);
+
+/**
+ * Returns why @p objects cannot be edited in place in one call, or no
+ * value: the list @p parameter names an object twice
+ * (InvalidParameter), or holds an object that no track, no tempo
+ * object manager, no clip and no clip slot holds (InvalidState).
+ */
+[[nodiscard]] std::optional<Refusal>
+project_object_list_refusal (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects,
+  std::string_view                                          parameter);
+
+/**
+ * Sets the muted state of @p objects under the contract of
+ * arranger_mute_operation() and arranger_unmute_operation() and
+ * returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+set_objects_muted (
+  OperationContext                                         &ctx,
+  std::span<structure::arrangement::ArrangerObject * const> objects,
+  bool                                                      muted);
+
 /** The amount a call moves arranger objects by. */
 struct MoveAmount
 {
@@ -605,6 +637,61 @@ arranger_paste_operation ()
       return detail::paste_on_timeline (
         ctx, ticks.value (), track.value ().value_or (nullptr),
         automation_track.value ().value_or (nullptr));
+    });
+  return operation;
+}
+
+/**
+ * Mutes arranger objects. Edit; takes the objects (at least one, each
+ * named once) and mutes every object that is not already muted. Applies
+ * to clips, MIDI notes, chord objects and scale objects, including
+ * clips held by clip slots. One call is one undo step, "Mute N
+ * Object(s)". When every object is already muted, returns applied
+ * without pushing a command. The report lists each object whose muted
+ * state changed.
+ *
+ * Refuses the whole call, and changes nothing, when the list names an
+ * object twice or names an object of a kind that cannot be muted
+ * (InvalidParameter), or names an object that no track, no tempo
+ * object manager, no clip and no clip slot holds (InvalidState).
+ */
+inline const auto &
+arranger_mute_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, { "arranger", "mute" },
+    "Mute one or more arranger objects",
+    std::array<ParamSpec, 1>{
+      { { "objects", "UUIDs of the arranger objects to mute (1 to 100000)" } } },
+    [] (OperationContext &ctx, ArrangerObjectsParam objects) -> OperationReport {
+      return detail::set_objects_muted (ctx, objects.value (), true);
+    });
+  return operation;
+}
+
+/**
+ * Unmutes arranger objects. Edit; takes the objects (at least one, each
+ * named once) and unmutes every object that is muted. Applies to clips,
+ * MIDI notes, chord objects and scale objects, including clips held by
+ * clip slots. One call is one undo step, "Unmute N Object(s)". When
+ * every object is already unmuted, returns applied without pushing a
+ * command. The report lists each object whose muted state changed.
+ *
+ * Refuses the whole call, and changes nothing, when the list names an
+ * object twice or names an object of a kind that cannot be muted
+ * (InvalidParameter), or names an object that no track, no tempo
+ * object manager, no clip and no clip slot holds (InvalidState).
+ */
+inline const auto &
+arranger_unmute_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, { "arranger", "unmute" },
+    "Unmute one or more arranger objects",
+    std::array<ParamSpec, 1>{
+      { { "objects", "UUIDs of the arranger objects to unmute (1 to 100000)" } } },
+    [] (OperationContext &ctx, ArrangerObjectsParam objects) -> OperationReport {
+      return detail::set_objects_muted (ctx, objects.value (), false);
     });
   return operation;
 }

@@ -23,6 +23,9 @@ AudioClip::AudioClip (
   QObject::connect (
     fadeRange (), &ArrangerObjectFadeRange::fadePropertiesChanged, this,
     &ArrangerObject::propertiesChanged);
+  QObject::connect (
+    this, &AudioClip::stretchAlgorithmChanged, this,
+    &ArrangerObject::propertiesChanged);
 
   QObject::connect (
     ArrangerObjectOwner<AudioSourceObject>::get_model (),

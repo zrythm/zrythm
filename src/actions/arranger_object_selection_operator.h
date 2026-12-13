@@ -421,14 +421,23 @@ public:
     structure::arrangement::Clip * clip,
     double                         positionTicks);
 
+  /**
+   * @brief Toggles the muted state of all selected muteable objects through
+   * arranger.mute or arranger.unmute, using the opposite of the first
+   * selected muteable object's state.
+   */
   Q_INVOKABLE bool toggleMute (QItemSelectionModel * selectionModel);
 
-  /// Sets the color of all selected objects that can have a color.
+  /**
+   * @brief Sets the custom color of all selected clips through clip.set_color.
+   */
   Q_INVOKABLE bool
   setColor (QItemSelectionModel * selectionModel, const QColor &color);
 
-  /// Resets the color of all selected objects that can have a color to
-  /// their owner's color.
+  /**
+   * @brief Resets the color of all selected clips to their owner's color
+   * through clip.unset_color.
+   */
   Q_INVOKABLE bool unsetColor (QItemSelectionModel * selectionModel);
 
   /// True when at least one selected object can have a color.
@@ -443,18 +452,26 @@ public:
   Q_INVOKABLE structure::tracks::Track *
   firstSelectedColorableObjectTrack (QItemSelectionModel * selectionModel);
 
-  /// Sets the timestretch algorithm on all selected AudioClips.
+  /**
+   * @brief Sets the timestretch mode of all selected audio clips through
+   * clip.set_timestretch_mode.
+   */
   Q_INVOKABLE bool setStretchAlgorithm (
     QItemSelectionModel *          selectionModel,
     dsp::StretchOptions::Algorithm algorithm);
 
-  /// Sets a per-clip timebase override on all selected clips.
+  /**
+   * @brief Sets a per-clip timebase override on all selected clips through
+   * clip.set_timebase.
+   */
   Q_INVOKABLE bool setTimebaseOverride (
     QItemSelectionModel * selectionModel,
     dsp::Timebase         timebase);
 
-  /// Clears the per-clip timebase override on all selected clips
-  /// (inherit from parent provider).
+  /**
+   * @brief Clears the per-clip timebase override on all selected clips through
+   * clip.clear_timebase.
+   */
   Q_INVOKABLE bool clearTimebaseOverride (QItemSelectionModel * selectionModel);
 
   /// Returns true if any selected object has a timebase provider (i.e., is a

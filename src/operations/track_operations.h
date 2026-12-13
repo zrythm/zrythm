@@ -207,7 +207,8 @@ track_set_timebase_operation ()
       if (
         ctx.push_command (
           std::make_unique<commands::ChangeTimebaseOverrideCommand> (
-            *provider, timebase.value ())))
+            *track.value (), *provider,
+            ctx.environment ().project_object_registry (), timebase.value ())))
         {
           ctx.note_affected (track.uuid_string (), "track");
         }

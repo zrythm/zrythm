@@ -8,6 +8,8 @@
 #include "actions/arranger_object_selection_operator.h"
 #include "dsp/chord_descriptor.h"
 #include "dsp/tick_types.h"
+#include "dsp/timebase.h"
+#include "dsp/timestretch_engine.h"
 #include "services/clipboard.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_list_model.h"
@@ -19,6 +21,7 @@
 #include "utils/registry_utils.h"
 #include "utils/units.h"
 
+#include <QColor>
 #include <QItemSelectionModel>
 #include <QSignalSpy>
 #include <QString>
@@ -1087,6 +1090,166 @@ TEST_F (
   ASSERT_EQ (other_modified.size (), 1);
   EXPECT_TRUE (other_modified.takeFirst ().at (0).toString ().contains (
     QStringLiteral ("1 audio clip was skipped")));
+}
+
+// toggleMute delegates to arranger.mute / arranger.unmute, filters to
+// muteable objects, and toggles to the opposite of the first muteable object.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  ToggleMuteTogglesMuteableSelectionAndSkipsNonMuteable)
+{
+  auto [clip, note] = add_track_with_clip_and_note ();
+  auto *    marker = add_custom_marker ();
+  const int undo_before = undo_stack_->count ();
+
+  // Empty and marker-only selections are no-ops returning false.
+  ObjectSelection marker_only{ reference_of (*marker) };
+  EXPECT_FALSE (operator_->toggleMute (&marker_only.selection));
+  marker_only.select (*marker);
+  EXPECT_FALSE (operator_->toggleMute (&marker_only.selection));
+  EXPECT_EQ (undo_stack_->count (), undo_before);
+
+  // Mixed selection skips the marker and mutes the clip and note together.
+  ObjectSelection mixed{
+    reference_of (*marker), reference_of (*clip), reference_of (*note)
+  };
+  mixed.select (*marker);
+  mixed.select (*clip);
+  mixed.select (*note);
+  EXPECT_TRUE (operator_->toggleMute (&mixed.selection));
+  EXPECT_TRUE (clip->mute ()->muted ());
+  EXPECT_TRUE (note->mute ()->muted ());
+  EXPECT_EQ (undo_stack_->count (), undo_before + 1);
+
+  undo_stack_->undo ();
+  EXPECT_FALSE (clip->mute ()->muted ());
+  EXPECT_FALSE (note->mute ()->muted ());
+  undo_stack_->redo ();
+  EXPECT_TRUE (clip->mute ()->muted ());
+  EXPECT_TRUE (note->mute ()->muted ());
+
+  // Toggling again unmutes both.
+  EXPECT_TRUE (operator_->toggleMute (&mixed.selection));
+  EXPECT_FALSE (clip->mute ()->muted ());
+  EXPECT_FALSE (note->mute ()->muted ());
+}
+
+// setColor and unsetColor delegate to clip.set_color / clip.unset_color,
+// skip non-clips, reject invalid colors, and skip no-ops.
+TEST_F (ArrangerObjectSelectionOperatorShellTest, SetAndUnsetColorOnSelectedClips)
+{
+  auto *    audio_clip = add_audio_clip ();
+  auto *    marker = add_custom_marker ();
+  const int undo_before = undo_stack_->count ();
+
+  ObjectSelection marker_only{ reference_of (*marker) };
+  marker_only.select (*marker);
+  EXPECT_FALSE (
+    operator_->setColor (&marker_only.selection, QColor ("#00FF00")));
+  EXPECT_FALSE (operator_->unsetColor (&marker_only.selection));
+
+  ObjectSelection mixed{ reference_of (*marker), reference_of (*audio_clip) };
+  mixed.select (*marker);
+  mixed.select (*audio_clip);
+  EXPECT_FALSE (operator_->setColor (&mixed.selection, QColor ()));
+  EXPECT_EQ (undo_stack_->count (), undo_before);
+
+  EXPECT_TRUE (operator_->setColor (&mixed.selection, QColor ("#00FF00")));
+  EXPECT_TRUE (audio_clip->color ()->useColor ());
+  EXPECT_EQ (audio_clip->color ()->color (), QColor ("#00FF00"));
+  EXPECT_EQ (undo_stack_->count (), undo_before + 1);
+
+  // Repeating the same color pushes no extra undo command.
+  EXPECT_TRUE (operator_->setColor (&mixed.selection, QColor ("#00FF00")));
+  EXPECT_EQ (undo_stack_->count (), undo_before + 1);
+
+  EXPECT_TRUE (operator_->unsetColor (&mixed.selection));
+  EXPECT_FALSE (audio_clip->color ()->useColor ());
+  EXPECT_EQ (undo_stack_->count (), undo_before + 2);
+
+  // Unsetting when already unset pushes no extra undo command.
+  EXPECT_TRUE (operator_->unsetColor (&mixed.selection));
+  EXPECT_EQ (undo_stack_->count (), undo_before + 2);
+
+  undo_stack_->undo ();
+  EXPECT_TRUE (audio_clip->color ()->useColor ());
+  EXPECT_EQ (audio_clip->color ()->color (), QColor ("#00FF00"));
+}
+
+// setTimebaseOverride and clearTimebaseOverride delegate to clip.set_timebase
+// and clip.clear_timebase, skipping non-clips.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  SetAndClearTimebaseOverrideOnSelectedClips)
+{
+  auto *    audio_clip = add_audio_clip ();
+  auto *    marker = add_custom_marker ();
+  const int undo_before = undo_stack_->count ();
+
+  ObjectSelection marker_only{ reference_of (*marker) };
+  marker_only.select (*marker);
+  EXPECT_FALSE (operator_->setTimebaseOverride (
+    &marker_only.selection, dsp::Timebase::Absolute));
+  EXPECT_FALSE (operator_->clearTimebaseOverride (&marker_only.selection));
+  EXPECT_EQ (undo_stack_->count (), undo_before);
+
+  ObjectSelection mixed{ reference_of (*marker), reference_of (*audio_clip) };
+  mixed.select (*marker);
+  mixed.select (*audio_clip);
+  EXPECT_TRUE (
+    operator_->setTimebaseOverride (&mixed.selection, dsp::Timebase::Absolute));
+  EXPECT_EQ (
+    audio_clip->timebaseProvider ()->overrideValue (), dsp::Timebase::Absolute);
+  EXPECT_EQ (undo_stack_->count (), undo_before + 1);
+
+  EXPECT_TRUE (operator_->clearTimebaseOverride (&mixed.selection));
+  EXPECT_FALSE (audio_clip->timebaseProvider ()->hasOverride ());
+  EXPECT_EQ (undo_stack_->count (), undo_before + 2);
+
+  undo_stack_->undo ();
+  EXPECT_EQ (
+    audio_clip->timebaseProvider ()->overrideValue (), dsp::Timebase::Absolute);
+  undo_stack_->redo ();
+  EXPECT_FALSE (audio_clip->timebaseProvider ()->hasOverride ());
+}
+
+// setStretchAlgorithm delegates to clip.set_timestretch_mode, skips non-audio
+// clips, and refuses Repitch.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  SetStretchAlgorithmOnSelectedAudioClips)
+{
+  auto *    audio_clip = add_audio_clip ();
+  auto *    marker = add_custom_marker ();
+  const int undo_before = undo_stack_->count ();
+
+  ObjectSelection marker_only{ reference_of (*marker) };
+  marker_only.select (*marker);
+  EXPECT_FALSE (operator_->setStretchAlgorithm (
+    &marker_only.selection, dsp::StretchOptions::Algorithm::Beats));
+  EXPECT_EQ (undo_stack_->count (), undo_before);
+
+  ObjectSelection mixed{ reference_of (*marker), reference_of (*audio_clip) };
+  mixed.select (*marker);
+  mixed.select (*audio_clip);
+  EXPECT_TRUE (operator_->setStretchAlgorithm (
+    &mixed.selection, dsp::StretchOptions::Algorithm::Beats));
+  EXPECT_EQ (
+    audio_clip->stretchAlgorithm (), dsp::StretchOptions::Algorithm::Beats);
+  EXPECT_EQ (undo_stack_->count (), undo_before + 1);
+
+  EXPECT_FALSE (operator_->setStretchAlgorithm (
+    &mixed.selection, dsp::StretchOptions::Algorithm::Repitch));
+  EXPECT_EQ (
+    audio_clip->stretchAlgorithm (), dsp::StretchOptions::Algorithm::Beats);
+  EXPECT_EQ (undo_stack_->count (), undo_before + 1);
+
+  undo_stack_->undo ();
+  EXPECT_EQ (
+    audio_clip->stretchAlgorithm (), dsp::StretchOptions::Algorithm::Polyphonic);
+  undo_stack_->redo ();
+  EXPECT_EQ (
+    audio_clip->stretchAlgorithm (), dsp::StretchOptions::Algorithm::Beats);
 }
 
 } // namespace zrythm::actions

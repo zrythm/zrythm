@@ -1,10 +1,19 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <memory>
+#include <optional>
+
 #include "commands/change_arranger_object_color_command.h"
 #include "dsp/tempo_map.h"
+#include "structure/arrangement/audio_clip.h"
+#include "structure/arrangement/colored_object.h"
 #include "structure/project/project_registry.h"
+#include "utils/color.h"
 #include "utils/registry_utils.h"
+
+#include <QColor>
+#include <QString>
 
 #include <gtest/gtest.h>
 
@@ -29,13 +38,13 @@ protected:
   std::unique_ptr<dsp::TempoMapWrapper>               tempo_map_wrapper_;
   structure::project::ProjectRegistry                 registry_;
   structure::arrangement::ArrangerObjectUuidReference clip_ref_{ registry_ };
-  structure::arrangement::ArrangerObjectColor *       color_obj_;
+  structure::arrangement::ArrangerObjectColor *       color_obj_{};
 };
 
 TEST_F (ChangeArrangerObjectColorCommandTest, SetAndUndo)
 {
   ChangeArrangerObjectColorCommand command (
-    *clip_ref_.get (), registry_, QColor ("#00FF00"));
+    *clip_ref_.get (), registry_, utils::Color::from_hex ("#00FF00"));
 
   command.redo ();
   EXPECT_TRUE (color_obj_->useColor ());
@@ -68,7 +77,7 @@ TEST_F (ChangeArrangerObjectColorCommandTest, UndoAfterResetRestoresUnsetState)
   reset_command.redo ();
 
   ChangeArrangerObjectColorCommand set_command (
-    *clip_ref_.get (), registry_, QColor ("#00FF00"));
+    *clip_ref_.get (), registry_, utils::Color::from_hex ("#00FF00"));
   set_command.redo ();
   set_command.undo ();
   EXPECT_FALSE (color_obj_->useColor ());
@@ -78,7 +87,7 @@ TEST_F (ChangeArrangerObjectColorCommandTest, UndoAfterResetRestoresUnsetState)
 TEST_F (ChangeArrangerObjectColorCommandTest, CommandTexts)
 {
   const ChangeArrangerObjectColorCommand set_command (
-    *clip_ref_.get (), registry_, QColor ("#00FF00"));
+    *clip_ref_.get (), registry_, utils::Color::from_hex ("#00FF00"));
   EXPECT_EQ (set_command.text (), QString ("Change Object Color"));
 
   const ChangeArrangerObjectColorCommand reset_command (

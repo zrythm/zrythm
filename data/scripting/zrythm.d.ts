@@ -263,6 +263,42 @@ interface ZrythmClipResizeFadeArgs {
   ticks: number;
 }
 
+/** The arguments of `clip.set_color`. */
+interface ZrythmClipSetColorArgs {
+  /** UUIDs of the clips (1 to 100000) */
+  clips: string[];
+  /** New color as a hex string, e.g. "#ff5588" */
+  color: string;
+}
+
+/** The arguments of `clip.unset_color`. */
+interface ZrythmClipUnsetColorArgs {
+  /** UUIDs of the clips (1 to 100000) */
+  clips: string[];
+}
+
+/** The arguments of `clip.set_timebase`. */
+interface ZrythmClipSetTimebaseArgs {
+  /** UUIDs of the clips (1 to 100000) */
+  clips: string[];
+  /** New timebase override */
+  timebase: "Musical" | "Absolute";
+}
+
+/** The arguments of `clip.clear_timebase`. */
+interface ZrythmClipClearTimebaseArgs {
+  /** UUIDs of the clips (1 to 100000) */
+  clips: string[];
+}
+
+/** The arguments of `clip.set_timestretch_mode`. */
+interface ZrythmClipSetTimestretchModeArgs {
+  /** UUIDs of the audio clips (1 to 100000) */
+  clips: string[];
+  /** New timestretch mode (Repitch is not supported yet) */
+  mode: "Beats" | "Monophonic" | "Polyphonic" | "Repitch";
+}
+
 /** The arguments of `clip.split_contents`. */
 interface ZrythmClipSplitContentsArgs {
   /** UUID of the MIDI clip or chord clip */
@@ -485,6 +521,18 @@ interface ZrythmArrangerPasteArgs {
   automation_track?: string;
 }
 
+/** The arguments of `arranger.mute`. */
+interface ZrythmArrangerMuteArgs {
+  /** UUIDs of the arranger objects to mute (1 to 100000) */
+  objects: string[];
+}
+
+/** The arguments of `arranger.unmute`. */
+interface ZrythmArrangerUnmuteArgs {
+  /** UUIDs of the arranger objects to unmute (1 to 100000) */
+  objects: string[];
+}
+
 /** The arguments of `transport.set_playhead_position`. */
 interface ZrythmTransportSetPlayheadPositionArgs {
   /** Target position in ticks; 960 ticks per quarter note */
@@ -627,6 +675,10 @@ declare const zrythm: {
     cut (args: ZrythmArrangerCutArgs, expectedRevision: number): ZrythmOperationReport;
     /** Paste arranger objects from the clipboard onto the timeline. Kind: edit. */
     paste (args: ZrythmArrangerPasteArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Mute one or more arranger objects. Kind: edit. */
+    mute (args: ZrythmArrangerMuteArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Unmute one or more arranger objects. Kind: edit. */
+    unmute (args: ZrythmArrangerUnmuteArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   automation: {
@@ -656,6 +708,16 @@ declare const zrythm: {
     resize_loop (args: ZrythmClipResizeLoopArgs, expectedRevision: number): ZrythmOperationReport;
     /** Make the fade-in or the fade-out of audio clips longer or shorter. Kind: edit. */
     resize_fade (args: ZrythmClipResizeFadeArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Set the color of one or more clips. Kind: edit. */
+    set_color (args: ZrythmClipSetColorArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Reset the color of one or more clips to their owner's color. Kind: edit. */
+    unset_color (args: ZrythmClipUnsetColorArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Set a timebase override on one or more clips. Kind: edit. */
+    set_timebase (args: ZrythmClipSetTimebaseArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Clear the timebase override on one or more clips. Kind: edit. */
+    clear_timebase (args: ZrythmClipClearTimebaseArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Set the timestretch mode of one or more audio clips. Kind: edit. */
+    set_timestretch_mode (args: ZrythmClipSetTimestretchModeArgs, expectedRevision: number): ZrythmOperationReport;
     /** Split every MIDI note or chord object inside a clip at a position. Kind: edit. */
     split_contents (args: ZrythmClipSplitContentsArgs, expectedRevision: number): ZrythmOperationReport;
     /** Paste arranger objects from the clipboard into a clip. Kind: edit. */
