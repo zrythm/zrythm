@@ -10,6 +10,8 @@
 #include "utils/enum_utils.h"
 #include "utils/logger.h"
 
+#include <fmt/format.h>
+
 namespace zrythm::structure::arrangement
 {
 
@@ -131,11 +133,12 @@ extend_to_next_onset (
     }
 }
 
-/// The {display, value} entries of the curve algorithm choice.
-QVariantList
+/// The choices of the curve algorithm parameter.
+std::vector<ParamSpec::Choice>
 curve_algorithm_choices ()
 {
-  return CurveOptions_Algorithm_to_qml_list ();
+  return enum_choices<dsp::CurveOptions::Algorithm> (
+    CurveOptions_Algorithm_to_qml_list ());
 }
 
 } // namespace
@@ -156,38 +159,55 @@ std::vector<EditorFunctionParam<MidiFunction::Crescendo>>
 MidiFunction::Crescendo::params ()
 {
   return {
-    { utils::Utf8String (u8"startVelocity"),
+    { utils::Utf8String (u8"start_velocity"),
      utils::Utf8String::from_qstring (QObject::tr ("Start Velocity")),
+     utils::Utf8String::from_utf8_encoded_string (
+        fmt::format (
+          "Velocity of the first note ({} to {})", kMinVelocity, kMaxVelocity)),
      { .kind = ParamSpec::Kind::Integer,
-        .minimum = 1,
-        .maximum = 127,
-        .default_value = 1 },
-     [] (Crescendo &c, ParamValue v) { c.start_vel = std::get<int> (v); }    },
-    { utils::Utf8String (u8"endVelocity"),
+        .minimum = kMinVelocity,
+        .maximum = kMaxVelocity,
+        .default_value = kDefaultStartVelocity },
+     [] (Crescendo &c, ParamValue v) { c.start_vel = std::get<int> (v); },
+     [] (const Crescendo &c) {
+        return ParamValue (static_cast<int> (c.start_vel));
+      } },
+    { utils::Utf8String (u8"end_velocity"),
      utils::Utf8String::from_qstring (QObject::tr ("End Velocity")),
+     utils::Utf8String::from_utf8_encoded_string (
+        fmt::format (
+          "Velocity of the last note ({} to {})", kMinVelocity, kMaxVelocity)),
      { .kind = ParamSpec::Kind::Integer,
-        .minimum = 1,
-        .maximum = 127,
-        .default_value = 127 },
-     [] (Crescendo &c, ParamValue v) { c.end_vel = std::get<int> (v); }      },
-    { utils::Utf8String (u8"curveAlgorithm"),
+        .minimum = kMinVelocity,
+        .maximum = kMaxVelocity,
+        .default_value = kDefaultEndVelocity },
+     [] (Crescendo &c, ParamValue v) { c.end_vel = std::get<int> (v); },
+     [] (const Crescendo &c) {
+        return ParamValue (static_cast<int> (c.end_vel));
+      } },
+    { utils::Utf8String (u8"curve_algorithm"),
      utils::Utf8String::from_qstring (QObject::tr ("Curve")),
+     utils::Utf8String (u8"Curve algorithm"),
      { .kind = ParamSpec::Kind::Choice,
         .choices = curve_algorithm_choices (),
-        .default_value =
-          ENUM_VALUE_TO_INT (dsp::CurveOptions::Algorithm::SuperEllipse) },
+        .default_value = ENUM_VALUE_TO_INT (kDefaultCurveAlgorithm) },
      [] (Crescendo &c, ParamValue v) {
         c.curve_algo =
           static_cast<dsp::CurveOptions::Algorithm> (std::get<int> (v));
-      }                                                },
+      }, [] (const Crescendo &c) {
+        return ParamValue (ENUM_VALUE_TO_INT (c.curve_algo));
+      } },
     { utils::Utf8String (u8"curviness"),
      utils::Utf8String::from_qstring (QObject::tr ("Curviness")),
+     utils::Utf8String::from_utf8_encoded_string (
+        fmt::format ("Curve bend ({} to {})", kMinCurviness, kMaxCurviness)),
      { .kind = ParamSpec::Kind::Double,
-        .minimum = -1.0,
-        .maximum = 1.0,
+        .minimum = kMinCurviness,
+        .maximum = kMaxCurviness,
         .step = 0.01,
-        .default_value = 0.5 },
-     [] (Crescendo &c, ParamValue v) { c.curviness = std::get<double> (v); } },
+        .default_value = kDefaultCurviness },
+     [] (Crescendo &c, ParamValue v) { c.curviness = std::get<double> (v); },
+     [] (const Crescendo &c) { return ParamValue (c.curviness); } },
   };
 }
 
@@ -227,9 +247,9 @@ MidiFunction::Crescendo::compute (
           const double vel_multiplier = curve_opts.get_normalized_y (
             (state.position_ticks_ - first_pos) / total_ticks,
             params.start_vel > params.end_vel);
-          state.velocity_ = std::lround (
+          state.velocity_ = static_cast<int> (std::lround (
             (double) std::min (params.start_vel, params.end_vel)
-            + (vel_interval * vel_multiplier));
+            + (vel_interval * vel_multiplier)));
         }
     }
 
@@ -250,23 +270,32 @@ std::vector<EditorFunctionParam<MidiFunction::Flam>>
 MidiFunction::Flam::params ()
 {
   return {
-    { utils::Utf8String (u8"time"),
+    { utils::Utf8String (u8"time_ms"),
      utils::Utf8String::from_qstring (QObject::tr ("Time (ms)")),
+     utils::Utf8String::from_utf8_encoded_string (
+        fmt::format (
+          "Grace note offset in milliseconds ({} to {})", kMinTimeMs,   kMaxTimeMs)),
      { .kind = ParamSpec::Kind::Double,
-        .minimum = -100.0,
-        .maximum = 100.0,
+        .minimum = kMinTimeMs,
+        .maximum = kMaxTimeMs,
         .step = 1.0,
-        .default_value = 10.0 },
+        .default_value = kDefaultTimeMs },
      [] (Flam &f, ParamValue v) {
         f.time = units::seconds (std::get<double> (v) / 1000.0);
-      }                                       },
+      },                                       [] (const Flam &f) {
+        return ParamValue (f.time.in (units::seconds) * 1000.0);
+      }                                          },
     { utils::Utf8String (u8"velocity"),
      utils::Utf8String::from_qstring (QObject::tr ("Velocity")),
+     utils::Utf8String::from_utf8_encoded_string (
+        fmt::format (
+          "Velocity of the grace notes ({} to {})",       kMinVelocity, kMaxVelocity)),
      { .kind = ParamSpec::Kind::Integer,
-        .minimum = 1,
-        .maximum = 127,
-        .default_value = 127 },
-     [] (Flam &f, ParamValue v) { f.vel = std::get<int> (v); } },
+        .minimum = kMinVelocity,
+        .maximum = kMaxVelocity,
+        .default_value = kDefaultVelocity },
+     [] (Flam &f, ParamValue v) { f.vel = std::get<int> (v); },
+     [] (const Flam &f) { return ParamValue (static_cast<int> (f.vel)); } },
   };
 }
 
@@ -510,36 +539,49 @@ MidiFunction::Strum::params ()
   return {
     { utils::Utf8String (u8"ascending"),
      utils::Utf8String::from_qstring (QObject::tr ("Ascending")),
-     { .kind = ParamSpec::Kind::Boolean, .default_value = true },
-     [] (Strum &s, ParamValue v) { s.ascending = std::get<bool> (v); }   },
-    { utils::Utf8String (u8"curveAlgorithm"),
+     utils::Utf8String (u8"Whether to spread from lowest to highest pitch"),
+     { .kind = ParamSpec::Kind::Boolean, .default_value = kDefaultAscending },
+     [] (Strum &s, ParamValue v) { s.ascending = std::get<bool> (v); },
+     [] (const Strum &s) { return ParamValue (s.ascending); } },
+    { utils::Utf8String (u8"curve_algorithm"),
      utils::Utf8String::from_qstring (QObject::tr ("Curve")),
+     utils::Utf8String (u8"Curve algorithm"),
      { .kind = ParamSpec::Kind::Choice,
         .choices = curve_algorithm_choices (),
-        .default_value =
-          ENUM_VALUE_TO_INT (dsp::CurveOptions::Algorithm::SuperEllipse) },
+        .default_value = ENUM_VALUE_TO_INT (kDefaultCurveAlgorithm) },
      [] (Strum &s, ParamValue v) {
         s.curve_algo =
           static_cast<dsp::CurveOptions::Algorithm> (std::get<int> (v));
-      }                                                },
+      }, [] (const Strum &s) {
+        return ParamValue (ENUM_VALUE_TO_INT (s.curve_algo));
+      } },
     { utils::Utf8String (u8"curviness"),
      utils::Utf8String::from_qstring (QObject::tr ("Curviness")),
+     utils::Utf8String::from_utf8_encoded_string (
+        fmt::format ("Curve bend ({} to {})", kMinCurviness, kMaxCurviness)),
      { .kind = ParamSpec::Kind::Double,
-        .minimum = -1.0,
-        .maximum = 1.0,
+        .minimum = kMinCurviness,
+        .maximum = kMaxCurviness,
         .step = 0.01,
-        .default_value = 0.5 },
-     [] (Strum &s, ParamValue v) { s.curviness = std::get<double> (v); } },
-    { utils::Utf8String (u8"time"),
+        .default_value = kDefaultCurviness },
+     [] (Strum &s, ParamValue v) { s.curviness = std::get<double> (v); },
+     [] (const Strum &s) { return ParamValue (s.curviness); } },
+    { utils::Utf8String (u8"time_ms"),
      utils::Utf8String::from_qstring (QObject::tr ("Total Time (ms)")),
+     utils::Utf8String::from_utf8_encoded_string (
+        fmt::format (
+          "Total strum duration in milliseconds ({} to {})", kMinTimeMs,
+     kMaxTimeMs)),
      { .kind = ParamSpec::Kind::Double,
-        .minimum = 1.0,
-        .maximum = 200.0,
+        .minimum = kMinTimeMs,
+        .maximum = kMaxTimeMs,
         .step = 1.0,
-        .default_value = 50.0 },
+        .default_value = kDefaultTimeMs },
      [] (Strum &s, ParamValue v) {
         s.time = units::seconds (std::get<double> (v) / 1000.0);
-      }                                                },
+      }, [] (const Strum &s) {
+        return ParamValue (s.time.in (units::seconds) * 1000.0);
+      } },
   };
 }
 

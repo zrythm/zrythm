@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
+#include <ranges>
 #include <variant>
 
 #include "commands/move_arranger_objects_command.h"
 #include "structure/arrangement/arranger_object_all.h"
+#include "structure/arrangement/midi_note.h"
 #include "utils/traits.h"
 #include "utils/variant_helpers.h"
 
@@ -121,6 +123,26 @@ MoveArrangerObjectsCommand::merge_with (const Command &other)
       &structure::arrangement::ArrangerObjectUuidReference::id))
     {
       return false;
+    }
+
+  // Velocity shifts clamp each note independently to [0, 127]. Once a note
+  // hits a bound, summing raw deltas does not reproduce the post-clamp state
+  // on redo.
+  if (vertical_change_type_ == VerticalChangeType::Velocity)
+    {
+      const bool clamped = std::ranges::any_of (
+        std::views::zip (objects_, original_vertical_positions_),
+        [this] (const auto &entry) {
+          const auto &[obj_ref, orig] = entry;
+          if (
+            obj_ref.template get_object_as<structure::arrangement::MidiNote> ()
+            == nullptr)
+            return false;
+          const double after = orig + vertical_delta_;
+          return after < 0.0 || after > 127.0;
+        });
+      if (clamped)
+        return false;
     }
 
   last_redo_timestamp_ = cur_time;

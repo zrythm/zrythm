@@ -1,24 +1,25 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
+#include <cmath>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include "utils/format_qt.h"
 
 #include "actions/arranger_object_selection_operator.h"
-#include "commands/add_arranger_object_command.h"
-#include "commands/arranger_object_owner_ref.h"
 #include "commands/bake_audio_clip_command.h"
-#include "commands/change_uuid_identifiable_object_property_command.h"
-#include "commands/move_arranger_objects_command.h"
 #include "commands/resize_arranger_objects_command.h"
 #include "commands/set_audio_clip_transforms_command.h"
-#include "commands/transform_arranger_objects_command.h"
 #include "dsp/content_time_warp.h"
 #include "dsp/tick_types.h"
 #include "dsp/timebase.h"
@@ -30,7 +31,6 @@
 #include "structure/arrangement/automation_function.h"
 #include "structure/arrangement/midi_function.h"
 #include "utils/color.h"
-#include "utils/exceptions.h"
 #include "utils/logger.h"
 #include "utils/math_utils.h"
 #include "utils/units.h"
@@ -84,20 +84,16 @@ extract_uuid_list (const nlohmann::json &result, std::string_view key)
 }
 
 ArrangerObjectSelectionOperator::ArrangerObjectSelectionOperator (
-  undo::UndoStack                               &undoStack,
-  operations::OperationDispatcher               &operation_dispatcher,
-  ObjectOwnerProvider                            objectOwnerProvider,
-  TrackForObjectProvider                         trackForObjectProvider,
-  structure::arrangement::ArrangerObjectFactory &objectFactory,
-  structure::project::ProjectRegistry           &projectRegistry,
-  services::Clipboard                           &clipboard,
-  QObject *                                      parent)
+  undo::UndoStack                     &undoStack,
+  operations::OperationDispatcher     &operation_dispatcher,
+  TrackForObjectProvider               trackForObjectProvider,
+  structure::project::ProjectRegistry &projectRegistry,
+  services::Clipboard                 &clipboard,
+  QObject *                            parent)
     : QObject (parent), undo_stack_ (undoStack),
       operation_dispatcher_ (operation_dispatcher),
-      object_owner_provider_ (std::move (objectOwnerProvider)),
       track_for_object_provider_ (std::move (trackForObjectProvider)),
-      object_factory_ (objectFactory), project_registry_ (projectRegistry),
-      clipboard_ (clipboard)
+      project_registry_ (projectRegistry), clipboard_ (clipboard)
 {
   QObject::connect (
     &clipboard_, &services::Clipboard::payloadChanged, this,
@@ -188,39 +184,25 @@ ArrangerObjectSelectionOperator::changeVelocities (
       return true;
     }
 
-  // Extract selected objects from selection model
   auto selected_objects = extractSelectedObjects (selectionModel);
-  if (selected_objects.empty ())
+  auto notes =
+    live_objects (selected_objects)
+    | utils::views::qobject_cast_and_filter<structure::arrangement::MidiNote>
+    | std::ranges::to<std::vector> ();
+  if (notes.empty ())
     {
-      z_debug ("No objects selected for velocity change");
+      z_debug ("No MIDI notes selected for velocity change");
       return false;
     }
 
-  // Per-note clamping is applied in MoveArrangerObjectsCommand::redo, so push
-  // the raw delta. Skip only when no selected note would actually change, to
-  // avoid pushing no-op undo entries (e.g. all notes already pinned at a bound
-  // and the delta pushes further into it).
-  const bool any_change = std::ranges::any_of (
-    selected_objects, [velocity_delta] (const auto &obj_ref) {
-      auto * note =
-        obj_ref.template get_object_as<structure::arrangement::MidiNote> ();
-      return note
-             && std::clamp (note->velocity () + velocity_delta, 0, 127)
-                  != note->velocity ();
-    });
-  if (!any_change)
-    {
-      return true;
-    }
-
-  // Create and push command
-  auto command = std::make_unique<commands::MoveArrangerObjectsCommand> (
-    std::move (selected_objects), units::ticks (0),
-    static_cast<double> (velocity_delta),
-    commands::MoveArrangerObjectsCommand::VerticalChangeType::Velocity);
-  undo_stack_.push (std::move (command));
-
-  return true;
+  const int  clamped_delta = std::clamp (velocity_delta, -127, 127);
+  const auto report = operation_dispatcher_.invoke (
+    operations::note_shift_velocities_operation (), std::move (notes),
+    clamped_delta);
+  if (report.applied ())
+    return true;
+  log_edit_problem ("Shifting note velocities", report);
+  return false;
 }
 
 bool
@@ -240,17 +222,10 @@ ArrangerObjectSelectionOperator::rampVelocities (
       return false;
     }
 
-  std::vector<structure::arrangement::MidiNote *> target_notes;
-  for (const auto &obj_ref : extractSelectedObjects (selectionModel))
-    {
-      if (
-        auto * note =
-          obj_ref.template get_object_as<structure::arrangement::MidiNote> ();
-        note != nullptr)
-        {
-          target_notes.push_back (note);
-        }
-    }
+  auto target_notes =
+    live_objects (extractSelectedObjects (selectionModel))
+    | utils::views::qobject_cast_and_filter<structure::arrangement::MidiNote>
+    | std::ranges::to<std::vector> ();
   if (target_notes.empty ())
     {
       if (clip == nullptr)
@@ -279,34 +254,18 @@ ArrangerObjectSelectionOperator::rampVelocities (
         }
     }
 
-  // Velocity of the ramp line at the given timeline position, clamped to
-  // the nearest endpoint outside the line's span
-  const auto velocity_at = [=] (double ticks) {
-    const double t =
-      (end_ticks == start_ticks)
-        ? 1.0
-        : std::clamp ((ticks - start_ticks) / (end_ticks - start_ticks), 0.0, 1.0);
-    return std::clamp (
-      static_cast<int> (
-        std::lround (start_value + t * (end_value - start_value))),
-      0, 127);
+  const auto clamp_velocity = [] (double value) {
+    return std::clamp (static_cast<int> (std::lround (value)), 0, 127);
   };
-
-  undo::UndoStack::ScopedMacro macro (
-    undo_stack_, QObject::tr ("Ramp Velocities"));
-  for (auto * note : target_notes)
-    {
-      const int new_velocity = velocity_at (
-        structure::arrangement::timeline_ticks (*note).asDouble ());
-      if (new_velocity == note->velocity ())
-        continue;
-      undo_stack_.push (
-        std::make_unique<commands::ChangeUuidIdentifiableObjectPropertyCommand> (
-          *note, object_factory_.registry (), QStringLiteral ("velocity"),
-          new_velocity, commands::Command::EngineRequirement::None));
-    }
-
-  return true;
+  const auto report = operation_dispatcher_.invoke (
+    operations::note_ramp_velocities_operation (), std::move (target_notes),
+    dsp::TimelineTick{ units::ticks (start_ticks) },
+    clamp_velocity (start_value), dsp::TimelineTick{ units::ticks (end_ticks) },
+    clamp_velocity (end_value));
+  if (report.applied ())
+    return true;
+  log_edit_problem ("Ramping velocities", report);
+  return false;
 }
 
 bool
@@ -326,18 +285,10 @@ ArrangerObjectSelectionOperator::applyMidiFunction (
       return false;
     }
 
-  std::vector<structure::arrangement::ArrangerObjectUuidReference> objects;
-  std::vector<MidiNote *>                                          notes;
-  for (const auto &obj_ref : extractSelectedObjects (selectionModel))
-    {
-      if (
-        auto * note = obj_ref.template get_object_as<MidiNote> ();
-        note != nullptr)
-        {
-          objects.push_back (obj_ref);
-          notes.push_back (note);
-        }
-    }
+  auto notes =
+    live_objects (extractSelectedObjects (selectionModel))
+    | utils::views::qobject_cast_and_filter<MidiNote>
+    | std::ranges::to<std::vector> ();
   if (notes.empty ())
     {
       refuse_operation (QObject::tr ("No MIDI notes selected"));
@@ -346,103 +297,27 @@ ArrangerObjectSelectionOperator::applyMidiFunction (
 
   // Fill the kind's parameters from the options, refusing unknown keys
   // and values outside the declared ranges
-  const auto result = std::visit (
-    [&] (const auto &kind_instance) -> std::optional<MidiFunction::Result> {
-      using K = std::decay_t<decltype (kind_instance)>;
-      auto       params = kind_instance;
-      const auto applied =
-        structure::arrangement::apply_options (options, params, K::params ());
-      if (!applied)
-        {
-          refuse_operation (applied.error ().to_qstring ());
-          return std::nullopt;
-        }
-      return K::compute (notes, params);
+  MidiFunction::Kind configured = *kind;
+  const auto         applied = std::visit (
+    [&options] (auto &params) {
+      using K = std::decay_t<decltype (params)>;
+      return structure::arrangement::apply_options (
+        options, params, K::params ());
     },
-    *kind);
-  if (!result)
-    return false;
-
-  const auto to_command_state = [] (const MidiFunction::NoteState &state) {
-    commands::TransformableObjectState command_state;
-    command_state.position_ticks_ = state.position_ticks_;
-    command_state.length_ticks_ = state.length_ticks_;
-    command_state.pitch_ = state.pitch_;
-    command_state.velocity_ = state.velocity_;
-    return command_state;
-  };
-  const auto current_state = [] (const MidiNote &note) {
-    commands::TransformableObjectState state;
-    state.position_ticks_ = note.position ()->asTick ();
-    state.length_ticks_ = note.length ()->asTick ();
-    state.pitch_ = note.pitch ();
-    state.velocity_ = note.velocity ();
-    return state;
-  };
-
-  // Skip notes the function leaves unchanged, so that no-op functions push
-  // nothing
-  std::vector<structure::arrangement::ArrangerObjectUuidReference>
-                                                  changed_objects;
-  std::vector<commands::TransformableObjectState> changed_states;
-  for (
-    const auto &[obj_ref, note, state] :
-    std::views::zip (objects, notes, result->new_states_))
+    configured);
+  if (!applied)
     {
-      const auto after = to_command_state (state);
-      if (after == current_state (*note))
-        continue;
-      changed_objects.push_back (obj_ref);
-      changed_states.push_back (after);
-    }
-  if (changed_objects.empty () && result->added_notes_.empty ())
-    {
-      return true;
+      refuse_operation (applied.error ().to_qstring ());
+      return false;
     }
 
-  const QString text =
-    QObject::tr ("Apply %1")
-      .arg (MidiFunction::label (*kind, true).to_qstring ());
-
-  // Construct all commands before pushing any: a failing clone refuses the
-  // whole operation instead of leaving a half-applied macro
-  std::vector<std::unique_ptr<commands::Command>> add_commands;
-  for (const auto &added : result->added_notes_)
-    {
-      auto clone = clone_and_attach (
-        utils::convert_to_variant_qobj<
-          structure::arrangement::ArrangerObjectPtrVariant> (
-          objects[added.source_index_].get ()),
-        [&state = added.state_] (structure::arrangement::ArrangerObject &object) {
-          auto * note =
-            qobject_cast<structure::arrangement::MidiNote *> (&object);
-          note->setPitch (state.pitch_);
-          note->setVelocity (state.velocity_);
-          note->position ()->set_ticks (state.position_ticks_);
-          note->length ()->set_ticks (state.length_ticks_);
-        });
-      if (!clone)
-        {
-          refuse_operation (
-            QObject::tr ("Cannot add the notes the function requires"));
-          return false;
-        }
-      add_commands.push_back (std::move (clone->command));
-    }
-
-  undo::UndoStack::ScopedMacro macro (undo_stack_, text);
-  if (!changed_objects.empty ())
-    {
-      undo_stack_.push (
-        std::make_unique<commands::TransformArrangerObjectsCommand> (
-          std::move (changed_objects), std::move (changed_states), text));
-    }
-  for (auto &command : add_commands)
-    {
-      undo_stack_.push (std::move (command));
-    }
-
-  return true;
+  const auto report = operation_dispatcher_.invoke (
+    operations::midi_apply_function_operation (), std::move (notes),
+    std::move (configured));
+  if (report.applied ())
+    return true;
+  report_operation_problem ("Applying MIDI function", report);
+  return false;
 }
 
 bool
@@ -461,72 +336,23 @@ ArrangerObjectSelectionOperator::applyAutomationFunction (
       return false;
     }
 
-  std::vector<structure::arrangement::ArrangerObjectUuidReference> objects;
-  std::vector<AutomationPoint *>                                   points;
-  for (const auto &obj_ref : extractSelectedObjects (selectionModel))
-    {
-      if (
-        auto * point = obj_ref.template get_object_as<AutomationPoint> ();
-        point != nullptr)
-        {
-          objects.push_back (obj_ref);
-          points.push_back (point);
-        }
-    }
+  auto points =
+    live_objects (extractSelectedObjects (selectionModel))
+    | utils::views::qobject_cast_and_filter<AutomationPoint>
+    | std::ranges::to<std::vector> ();
   if (points.empty ())
     {
       refuse_operation (QObject::tr ("No automation points selected"));
       return false;
     }
 
-  const auto result = AutomationFunction::compute (points, *kind);
-
-  const auto to_command_state = [] (const AutomationFunction::PointState &st) {
-    commands::TransformableObjectState command_state;
-    command_state.position_ticks_ = st.position_ticks_;
-    command_state.automation_value_ = st.value_;
-    command_state.curve_algorithm_ = st.curve_algorithm_;
-    command_state.curve_curviness_ = st.curve_curviness_;
-    return command_state;
-  };
-  const auto current_state = [] (const AutomationPoint &point) {
-    commands::TransformableObjectState state;
-    state.position_ticks_ = point.position ()->asTick ();
-    state.automation_value_ = point.value ();
-    state.curve_algorithm_ = point.curveOpts ()->algorithm ();
-    state.curve_curviness_ = point.curveOpts ()->curviness ();
-    return state;
-  };
-
-  // Skip points the function leaves unchanged, so that no-op functions push
-  // nothing
-  std::vector<structure::arrangement::ArrangerObjectUuidReference>
-                                                  changed_objects;
-  std::vector<commands::TransformableObjectState> changed_states;
-  for (
-    const auto &[obj_ref, point, state] :
-    std::views::zip (objects, points, result.new_states_))
-    {
-      const auto after = to_command_state (state);
-      if (after == current_state (*point))
-        continue;
-      changed_objects.push_back (obj_ref);
-      changed_states.push_back (after);
-    }
-  if (changed_objects.empty ())
-    {
-      return true;
-    }
-
-  const QString text =
-    QObject::tr ("Apply %1")
-      .arg (AutomationFunction::label (*kind, true).to_qstring ());
-
-  undo_stack_.push (
-    std::make_unique<commands::TransformArrangerObjectsCommand> (
-      std::move (changed_objects), std::move (changed_states), text));
-
-  return true;
+  const auto report = operation_dispatcher_.invoke (
+    operations::automation_apply_function_operation (), std::move (points),
+    *kind);
+  if (report.applied ())
+    return true;
+  report_operation_problem ("Applying automation function", report);
+  return false;
 }
 
 bool
@@ -998,47 +824,6 @@ ArrangerObjectSelectionOperator::cloneObjects (
     return true;
   report_operation_problem ("Cloning objects", report);
   return false;
-}
-
-std::optional<ArrangerObjectSelectionOperator::CloneAndAttachResult>
-ArrangerObjectSelectionOperator::clone_and_attach (
-  structure::arrangement::ArrangerObjectPtrVariant                      obj_var,
-  const std::function<void (structure::arrangement::ArrangerObject &)> &mutate)
-{
-  auto new_obj_ref = std::visit (
-    [&] (const auto * obj) -> structure::arrangement::ArrangerObjectUuidReference {
-      return object_factory_.clone_new_object_identity (*obj);
-    },
-    obj_var);
-
-  if (mutate)
-    mutate (*new_obj_ref.get ());
-
-  auto owner_var = object_owner_provider_ (obj_var);
-  return std::visit (
-    [&] (auto &owner) -> std::optional<CloneAndAttachResult> {
-      if (owner == nullptr)
-        {
-          z_warning (
-            "No owner found for object {}",
-            std::visit (
-              [] (const auto * obj) { return obj->get_uuid (); }, obj_var));
-          // The clone stays unowned: it is destroyed automatically once
-          // its last reference (new_obj_ref here) goes away
-          return std::nullopt;
-        }
-      return std::visit (
-        [&] (auto * obj) -> CloneAndAttachResult {
-          using ObjectT = utils::base_type<decltype (obj)>;
-          return CloneAndAttachResult{
-            std::make_unique<commands::AddArrangerObjectCommand<ObjectT>> (
-              commands::to_owner_ref (owner_var, project_registry_), new_obj_ref),
-            type_safe::get (new_obj_ref.id ())
-          };
-        },
-        obj_var);
-    },
-    owner_var);
 }
 
 bool

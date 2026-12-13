@@ -9,13 +9,18 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <ranges>
+#include <string_view>
 #include <variant>
 #include <vector>
 
+#include "utils/enum_utils.h"
 #include "utils/utf8_string.h"
 
 #include <QObject>
+#include <QString>
 #include <QVariant>
+#include <QVariantList>
 #include <QVariantMap>
 
 namespace zrythm::structure::arrangement
@@ -35,6 +40,17 @@ struct ParamSpec
     Choice,
   };
 
+  /// One option of a Choice parameter.
+  struct Choice
+  {
+    /// Name of the option in API schemas.
+    std::string_view name;
+    /// Value the option assigns.
+    int value = 0;
+    /// Text the dialog shows for the option.
+    QString display;
+  };
+
   /// Which control the dialog renders and how values are validated.
   Kind kind = Kind::Integer;
 
@@ -46,9 +62,8 @@ struct ParamSpec
   /// the range.
   double step = 0;
 
-  /// For Choice parameters: {display, value} maps, matching the combo box
-  /// contract of the generic function dialog.
-  QVariantList choices;
+  /// The options of a Choice parameter.
+  std::vector<Choice> choices;
 
   ParamValue default_value{};
 };
@@ -116,11 +131,10 @@ validate_param_value (
           && number <= static_cast<double> (std::numeric_limits<int>::max ()))
           {
             const int integer = static_cast<int> (number);
-            for (const auto &choice : spec.choices)
-              {
-                if (choice.toMap ().value (QStringLiteral ("value")) == integer)
-                  return integer;
-              }
+            if (
+              std::ranges::contains (
+                spec.choices, integer, &ParamSpec::Choice::value))
+              return integer;
           }
         return std::unexpected (
           utils::Utf8String::from_qstring (
@@ -133,24 +147,57 @@ validate_param_value (
 }
 
 /**
+ * @brief The choices of the enumeration @p Enum for a Choice parameter.
+ *
+ * Each choice carries the name of the enumerator, its value and the
+ * display text that @p qml_list gives for the value.
+ *
+ * @param qml_list The {display, value} list of the enumeration.
+ */
+template <typename Enum>
+std::vector<ParamSpec::Choice>
+enum_choices (const QVariantList &qml_list)
+{
+  return qml_list | std::views::transform ([] (const QVariant &entry) {
+           const auto map = entry.toMap ();
+           const int  value = map.value (QStringLiteral ("value")).toInt ();
+           return ParamSpec::Choice{
+             .name = magic_enum::enum_name (ENUM_INT_TO_VALUE (Enum, value)),
+             .value = value,
+             .display = map.value (QStringLiteral ("display")).toString ()
+           };
+         })
+         | std::ranges::to<std::vector> ();
+}
+
+/**
  * @brief The declaration of one parameter of an editor function kind.
  *
- * A parameter's declaration drives everything that needs to know about
- * it: the generic function dialog renders a control from the spec, and
- * option parsing validates and assigns through @ref set, so the
- * parameter is declared exactly once.
+ * The generic function dialog renders a control from @ref spec, option
+ * parsing validates and assigns through @ref set, an API schema
+ * describes the parameter from @ref id, @ref description and @ref spec,
+ * and a kind instance given directly is validated through @ref get.
  *
  * @tparam FunctionT The function kind the parameter belongs to; its
  * instance is the parameter set.
  */
 template <typename FunctionT> struct EditorFunctionParam
 {
+  /// Identifier of the parameter: the key of its option and the name
+  /// of its field in API schemas.
   utils::Utf8String id;
+  /// Text the dialog shows for the parameter.
   utils::Utf8String label;
+  /// Untranslated description of the parameter for API schemas.
+  utils::Utf8String description;
   ParamSpec         spec;
 
   /// Assigns a validated value to the matching field of @p function.
   std::function<void (FunctionT &, ParamValue)> set;
+
+  /// The value of the matching field of @p function, in the form @ref
+  /// set takes.
+  std::function<ParamValue (const FunctionT &)> get;
 };
 
 /**

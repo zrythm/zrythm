@@ -351,6 +351,28 @@ interface ZrythmNoteTransposeArgs {
   semitones: number;
 }
 
+/** The arguments of `note.shift_velocities`. */
+interface ZrythmNoteShiftVelocitiesArgs {
+  /** UUIDs of the MIDI notes to shift (1 to 100000) */
+  notes: string[];
+  /** Number to add to each note's velocity (-127 to 127); each velocity is clamped to 0 to 127 */
+  delta: number;
+}
+
+/** The arguments of `note.ramp_velocities`. */
+interface ZrythmNoteRampVelocitiesArgs {
+  /** UUIDs of the MIDI notes to ramp (1 to 100000) */
+  notes: string[];
+  /** Timeline position of the start of the ramp, in ticks; 960 ticks per quarter note */
+  start_ticks: number;
+  /** Velocity at the start of the ramp (0 to 127) */
+  start_velocity: number;
+  /** Timeline position of the end of the ramp, in ticks; 960 ticks per quarter note */
+  end_ticks: number;
+  /** Velocity at the end of the ramp (0 to 127) */
+  end_velocity: number;
+}
+
 /** The arguments of `automation.add_point`. */
 interface ZrythmAutomationAddPointArgs {
   /** UUID of the automation clip */
@@ -367,6 +389,14 @@ interface ZrythmAutomationShiftValuesArgs {
   automation_points: string[];
   /** Number to add to the value of each point, from -1 to 1 */
   value: number;
+}
+
+/** The arguments of `automation.apply_function`. */
+interface ZrythmAutomationApplyFunctionArgs {
+  /** UUIDs of the automation points (1 to 100000); all points must belong to the same clip */
+  automation_points: string[];
+  /** Function to apply */
+  function: "flip_horizontal" | "flip_vertical" | "flatten";
 }
 
 /** The arguments of `chord.add`. */
@@ -417,6 +447,14 @@ interface ZrythmMidiAddControlEventArgs {
   controller: number;
   /** Value of the event (0 to 127; 0 to 16383 for a pitch bend) */
   value: number;
+}
+
+/** The arguments of `midi.apply_function`. */
+interface ZrythmMidiApplyFunctionArgs {
+  /** UUIDs of the MIDI notes (1 to 100000); all notes must belong to the same clip */
+  notes: string[];
+  /** Function to apply and its parameters */
+  function: { curve_algorithm?: "Exponent" | "SuperEllipse" | "Vital" | "Pulse" | "Logarithmic"; curviness?: number; end_velocity?: number; kind: "crescendo"; start_velocity?: number } | { kind: "flam"; time_ms?: number; velocity?: number } | { kind: "flip_horizontal" } | { kind: "flip_vertical" } | { kind: "legato" } | { kind: "portato" } | { kind: "staccato" } | { ascending?: boolean; curve_algorithm?: "Exponent" | "SuperEllipse" | "Vital" | "Pulse" | "Logarithmic"; curviness?: number; kind: "strum"; time_ms?: number };
 }
 
 /** The arguments of `clip.get`. */
@@ -686,6 +724,8 @@ declare const zrythm: {
     add_point (args: ZrythmAutomationAddPointArgs, expectedRevision: number): ZrythmOperationReport;
     /** Shift the values of automation points. Kind: edit. */
     shift_values (args: ZrythmAutomationShiftValuesArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Apply an editor function to automation points. Kind: edit. */
+    apply_function (args: ZrythmAutomationApplyFunctionArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   chord: {
@@ -755,6 +795,8 @@ declare const zrythm: {
   midi: {
     /** Add a MIDI control event to a MIDI clip. Kind: edit. */
     add_control_event (args: ZrythmMidiAddControlEventArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Apply an editor function to MIDI notes. Kind: edit. */
+    apply_function (args: ZrythmMidiApplyFunctionArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   note: {
@@ -762,6 +804,10 @@ declare const zrythm: {
     add (args: ZrythmNoteAddArgs, expectedRevision: number): ZrythmOperationReport;
     /** Transpose MIDI notes. Kind: edit. */
     transpose (args: ZrythmNoteTransposeArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Shift the velocities of MIDI notes. Kind: edit. */
+    shift_velocities (args: ZrythmNoteShiftVelocitiesArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Ramp the velocities of MIDI notes linearly. Kind: edit. */
+    ramp_velocities (args: ZrythmNoteRampVelocitiesArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   parameter: {

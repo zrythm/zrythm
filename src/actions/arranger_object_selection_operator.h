@@ -4,22 +4,15 @@
 #pragma once
 
 #include <functional>
-#include <memory>
-#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
 
-#include "commands/change_qobject_property_command.h"
-#include "commands/command.h"
 #include "commands/resize_arranger_objects_command.h"
 #include "dsp/timebase.h"
 #include "dsp/timestretch_engine.h"
 #include "services/clipboard.h"
 #include "structure/arrangement/arranger_object.h"
-#include "structure/arrangement/arranger_object_factory.h"
-#include "structure/arrangement/arranger_object_fwd.h"
-#include "structure/arrangement/arranger_object_owner_variant.h"
 #include "structure/arrangement/audio_clip.h"
 #include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/clip.h"
@@ -27,10 +20,13 @@
 #include "structure/project/project_registry.h"
 #include "structure/tracks/track.h"
 #include "undo/undo_stack.h"
-#include "utils/units.h"
 
 #include <QColor>
 #include <QItemSelectionModel>
+#include <QObject>
+#include <QString>
+#include <QVariantList>
+#include <QVariantMap>
 #include <QtQmlIntegration/qqmlintegration.h>
 
 namespace zrythm::operations
@@ -53,10 +49,6 @@ class ArrangerObjectSelectionOperator : public QObject
 public:
   using SelectedObjectsVector =
     std::vector<structure::arrangement::ArrangerObjectUuidReference>;
-  using ArrangerObjectOwnerPtrVariant =
-    structure::arrangement::ArrangerObjectOwnerPtrVariant;
-  using ObjectOwnerProvider = std::function<ArrangerObjectOwnerPtrVariant (
-    structure::arrangement::ArrangerObjectPtrVariant)>;
 
   /** Returns the track that owns a timeline object, or null. */
   using TrackForObjectProvider = std::function<structure::tracks::Track *(
@@ -73,14 +65,12 @@ public:
    * callbacks capture (in the application, the owning session).
    */
   explicit ArrangerObjectSelectionOperator (
-    undo::UndoStack                               &undoStack,
-    operations::OperationDispatcher               &operation_dispatcher,
-    ObjectOwnerProvider                            objectOwnerProvider,
-    TrackForObjectProvider                         trackForObjectProvider,
-    structure::arrangement::ArrangerObjectFactory &objectFactory,
-    structure::project::ProjectRegistry           &projectRegistry,
-    services::Clipboard                           &clipboard,
-    QObject *                                      parent = nullptr);
+    undo::UndoStack                     &undoStack,
+    operations::OperationDispatcher     &operation_dispatcher,
+    TrackForObjectProvider               trackForObjectProvider,
+    structure::project::ProjectRegistry &projectRegistry,
+    services::Clipboard                 &clipboard,
+    QObject *                            parent = nullptr);
 
 Q_SIGNALS:
   /**
@@ -126,23 +116,32 @@ public:
   Q_INVOKABLE bool
   moveNotesByPitch (QItemSelectionModel * selectionModel, int pitch_delta);
 
+  /**
+   * @brief Shifts the velocities of the selected MIDI notes by
+   * @p velocity_delta through note.shift_velocities, clamping the delta to
+   * [-127, 127] and each note's velocity to [0, 127].
+   *
+   * @return false when no MIDI notes are selected or the shift did not apply;
+   * a refusal or a failure is logged.
+   */
   Q_INVOKABLE bool
   changeVelocities (QItemSelectionModel * selectionModel, int velocity_delta);
 
   /**
-   * @brief Ramps the velocities of MIDI notes linearly.
+   * @brief Ramps the velocities of MIDI notes linearly through
+   * note.ramp_velocities.
    *
    * Each affected note is set to the velocity of the line from
    * (@p start_ticks, @p start_value) to (@p end_ticks, @p end_value),
-   * evaluated at the note's timeline position and clamped to [0, 127].
+   * with endpoint values rounded and clamped to [0, 127].
    *
    * When at least one MIDI note is selected, only the selected notes are
    * affected; selected notes outside the line's tick span get the nearest
    * endpoint's value. Otherwise, all notes of @p clip whose position is
-   * inside the line's tick span are affected. All inside a single undo
-   * macro.
+   * inside the line's tick span are affected.
    *
-   * @return false if no notes are affected.
+   * @return false when no notes are targeted or the ramp did not apply; a
+   * refusal or a failure is logged.
    */
   Q_INVOKABLE bool rampVelocities (
     QItemSelectionModel *              selectionModel,
@@ -166,13 +165,10 @@ public:
 
   /**
    * @brief Applies a transformative function to the selected MIDI notes,
-   * in a single undo step.
+   * through midi.apply_function.
    *
-   * Non-note objects in the selection are skipped. Functions that add
-   * notes (Flam) push one add command per new note inside the same undo
-   * macro, with each new note cloned from its source note and given the
-   * computed grace-note state. When the function would change nothing, no
-   * command is pushed.
+   * Non-note objects in the selection are skipped. When the function would
+   * change nothing and add no notes, no command is pushed.
    *
    * @param selectionModel The editor's selection.
    * @param function_id The id of the structure::arrangement::MidiFunction
@@ -180,7 +176,8 @@ public:
    * @param options Parameter values by key, as declared by the kind;
    * values outside the declared ranges are refused.
    * @return false if no MIDI notes are selected, @p function_id is not a
-   * known function or @p options holds an invalid value.
+   * known function, @p options holds an invalid value, or the operation did
+   * not apply.
    */
   Q_INVOKABLE bool applyMidiFunction (
     QItemSelectionModel * selectionModel,
@@ -189,7 +186,7 @@ public:
 
   /**
    * @brief Applies a transformative function to the selected automation
-   * points, in a single undo step.
+   * points, through automation.apply_function.
    *
    * Non-point objects in the selection are skipped. When the function would
    * change nothing, no command is pushed.
@@ -198,7 +195,7 @@ public:
    * @param function_id The id of the structure::arrangement::AutomationFunction
    * kind to apply.
    * @return false if no automation points are selected or @p function_id is
-   * not a known function.
+   * not a known function or the operation did not apply.
    */
   Q_INVOKABLE bool applyAutomationFunction (
     QItemSelectionModel * selectionModel,
@@ -219,7 +216,7 @@ public:
    * (exclusive).
    * @param function_id The id of the structure::arrangement::AudioFunction
    * kind to apply.
-   * @param options Function options by key ("curveAlgorithm",
+   * @param options Function options by key ("curve_algorithm",
    * "curviness" for the fades).
    * @return false if the clip is not an audio clip, has no audio, @p
    * function_id is not a known function, a fade is requested without a
@@ -555,40 +552,12 @@ private:
   [[nodiscard]] QVariantList
   handle_paste_report (const operations::OperationReport &report);
 
-  /**
-   * @brief Result of cloning an arranger object for attachment: the
-   * constructed add command (not yet pushed) and the clone's UUID.
-   */
-  struct CloneAndAttachResult
-  {
-    std::unique_ptr<commands::Command> command;
-    QUuid                              new_id;
-  };
-
-  /**
-   * @brief Clones @p obj_var with a fresh identity, applies @p mutate and
-   * constructs an add command attaching the clone to its owner.
-   *
-   * If the object has no owner, the warning is logged, no command is
-   * constructed and the clone is destroyed automatically once its last
-   * reference goes away.
-   *
-   * @return The command and the clone's UUID, or std::nullopt if it could
-   * not be attached.
-   */
-  std::optional<CloneAndAttachResult> clone_and_attach (
-    structure::arrangement::ArrangerObjectPtrVariant obj_var,
-    const std::function<void (structure::arrangement::ArrangerObject &)>
-      &mutate = {});
-
 private:
-  undo::UndoStack                               &undo_stack_;
-  operations::OperationDispatcher               &operation_dispatcher_;
-  ObjectOwnerProvider                            object_owner_provider_;
-  TrackForObjectProvider                         track_for_object_provider_;
-  structure::arrangement::ArrangerObjectFactory &object_factory_;
-  structure::project::ProjectRegistry           &project_registry_;
-  services::Clipboard                           &clipboard_;
+  undo::UndoStack                     &undo_stack_;
+  operations::OperationDispatcher     &operation_dispatcher_;
+  TrackForObjectProvider               track_for_object_provider_;
+  structure::project::ProjectRegistry &project_registry_;
+  services::Clipboard                 &clipboard_;
 
   /**
    * Whether operationRefused() was emitted for a refusal of

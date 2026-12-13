@@ -4,12 +4,19 @@
 #include <algorithm>
 #include <concepts>
 #include <cstdint>
+#include <expected>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <variant>
 
 #include "dsp/chord_descriptor.h"
+#include "dsp/curve.h"
 #include "dsp/cv_port.h"
 #include "dsp/midi_port.h"
 #include "dsp/tick_types.h"
+#include "structure/arrangement/automation_function.h"
+#include "structure/arrangement/midi_function.h"
 #include "structure/project/port_connections_manager.h"
 #include "structure/tracks/channel_send.h"
 #include "structure/tracks/channel_send_routing.h"
@@ -88,6 +95,19 @@ protected:
     arranger_parts_.scenes ()
   };
 };
+
+/**
+ * Asserts that @p result is a refusal of @p kind.
+ */
+template <typename T>
+void
+expect_refusal_kind (
+  const std::expected<T, Refusal> &result,
+  utils::RefusalKind               kind)
+{
+  ASSERT_FALSE (result.has_value ());
+  EXPECT_EQ (result.error ().kind, kind);
+}
 
 TEST_F (ParamTypesTest, StringParamAcceptsStringWithinBounds)
 {
@@ -918,6 +938,258 @@ TEST_F (ParamTypesTest, VariantParamTakesAnObjectOfEachKindAndRefusesAnother)
     Owner::ValueType (static_cast<structure::tracks::TrackLane *> (nullptr)));
   ASSERT_FALSE (null.has_value ());
   EXPECT_EQ (null.error ().kind, utils::RefusalKind::MissingParameter);
+}
+
+TEST_F (ParamTypesTest, MidiFunctionParamParsesAndValidatesEveryKind)
+{
+  using structure::arrangement::MidiFunction;
+
+  const auto  schema = MidiFunctionParam::describe ();
+  const auto &branches = schema.at ("anyOf");
+  ASSERT_EQ (branches.size (), 8u);
+  for (const auto &branch : branches)
+    {
+      EXPECT_EQ (branch.at ("type"), "object");
+      EXPECT_EQ (branch.at ("additionalProperties"), false);
+      EXPECT_EQ (branch.at ("required"), nlohmann::json::array ({ "kind" }));
+      EXPECT_EQ (branch.at ("properties").at ("kind").at ("enum").size (), 1u);
+    }
+
+  // Defaults for parameterized kinds
+  const auto default_cresc = MidiFunctionParam::parse (
+    nlohmann::json{
+      { "kind", "crescendo" }
+  },
+    environment_);
+  ASSERT_TRUE (default_cresc.has_value ()) << default_cresc.error ().reason;
+  const auto * cresc =
+    std::get_if<MidiFunction::Crescendo> (&default_cresc->value ());
+  ASSERT_NE (cresc, nullptr);
+  EXPECT_EQ (cresc->start_vel, 1);
+  EXPECT_EQ (cresc->end_vel, 127);
+  EXPECT_EQ (cresc->curve_algo, dsp::CurveOptions::Algorithm::SuperEllipse);
+  EXPECT_DOUBLE_EQ (cresc->curviness, 0.5);
+
+  // Explicit options for crescendo, flam, and strum
+  const auto custom_cresc = MidiFunctionParam::parse (
+    nlohmann::json{
+      { "kind",            "crescendo" },
+      { "start_velocity",  20          },
+      { "end_velocity",    100         },
+      { "curve_algorithm", "Exponent"  },
+      { "curviness",       -0.25       },
+  },
+    environment_);
+  ASSERT_TRUE (custom_cresc.has_value ()) << custom_cresc.error ().reason;
+  const auto * custom_c =
+    std::get_if<MidiFunction::Crescendo> (&custom_cresc->value ());
+  ASSERT_NE (custom_c, nullptr);
+  EXPECT_EQ (custom_c->start_vel, 20);
+  EXPECT_EQ (custom_c->end_vel, 100);
+  EXPECT_EQ (custom_c->curve_algo, dsp::CurveOptions::Algorithm::Exponent);
+  EXPECT_DOUBLE_EQ (custom_c->curviness, -0.25);
+
+  const auto flam = MidiFunctionParam::parse (
+    nlohmann::json{
+      { "kind",     "flam" },
+      { "time_ms",  -25.0  },
+      { "velocity", 80     }
+  },
+    environment_);
+  ASSERT_TRUE (flam.has_value ()) << flam.error ().reason;
+  const auto * flam_v = std::get_if<MidiFunction::Flam> (&flam->value ());
+  ASSERT_NE (flam_v, nullptr);
+  EXPECT_DOUBLE_EQ (flam_v->time.in (units::seconds), -0.025);
+  EXPECT_EQ (flam_v->vel, 80);
+
+  const auto strum = MidiFunctionParam::parse (
+    nlohmann::json{
+      { "kind",            "strum" },
+      { "ascending",       false   },
+      { "curve_algorithm", "Vital" },
+      { "curviness",       0.0     },
+      { "time_ms",         120.0   },
+  },
+    environment_);
+  ASSERT_TRUE (strum.has_value ()) << strum.error ().reason;
+  const auto * strum_v = std::get_if<MidiFunction::Strum> (&strum->value ());
+  ASSERT_NE (strum_v, nullptr);
+  EXPECT_FALSE (strum_v->ascending);
+  EXPECT_EQ (strum_v->curve_algo, dsp::CurveOptions::Algorithm::Vital);
+  EXPECT_DOUBLE_EQ (strum_v->curviness, 0.0);
+  EXPECT_DOUBLE_EQ (strum_v->time.in (units::seconds), 0.120);
+
+  // All parameterless kinds parse cleanly
+  for (
+    const auto name :
+    { "flip_horizontal", "flip_vertical", "legato", "portato", "staccato" })
+    {
+      const auto parsed = MidiFunctionParam::parse (
+        nlohmann::json{
+          { "kind", name }
+      },
+        environment_);
+      EXPECT_TRUE (parsed.has_value ()) << name;
+    }
+
+  // Missing, non-object, unknown kind, unknown field, out-of-range refusals
+  expect_refusal_kind (
+    MidiFunctionParam::parse (nlohmann::json{}, environment_),
+    utils::RefusalKind::MissingParameter);
+  expect_refusal_kind (
+    MidiFunctionParam::parse (nlohmann::json ("staccato"), environment_),
+    utils::RefusalKind::InvalidParameter);
+  expect_refusal_kind (
+    MidiFunctionParam::parse (nlohmann::json::object (), environment_),
+    utils::RefusalKind::MissingParameter);
+
+  const nlohmann::json unknown_kind{
+    { "kind", "flip-horizontal" }
+  };
+  expect_refusal_kind (
+    MidiFunctionParam::parse (unknown_kind, environment_),
+    utils::RefusalKind::InvalidParameter);
+
+  const nlohmann::json unknown_field{
+    { "kind",          "crescendo" },
+    { "startVelocity", 50          }
+  };
+  expect_refusal_kind (
+    MidiFunctionParam::parse (unknown_field, environment_),
+    utils::RefusalKind::InvalidParameter);
+
+  const nlohmann::json field_of_another_kind{
+    { "kind",    "staccato" },
+    { "time_ms", 10.0       }
+  };
+  expect_refusal_kind (
+    MidiFunctionParam::parse (field_of_another_kind, environment_),
+    utils::RefusalKind::InvalidParameter);
+
+  const nlohmann::json velocity_below_range{
+    { "kind",           "crescendo" },
+    { "start_velocity", 0           }
+  };
+  expect_refusal_kind (
+    MidiFunctionParam::parse (velocity_below_range, environment_),
+    utils::RefusalKind::OutOfRange);
+
+  const nlohmann::json flam_time_above_range{
+    { "kind",    "flam" },
+    { "time_ms", 101.0  }
+  };
+  expect_refusal_kind (
+    MidiFunctionParam::parse (flam_time_above_range, environment_),
+    utils::RefusalKind::OutOfRange);
+
+  const nlohmann::json strum_time_below_range{
+    { "kind",    "strum" },
+    { "time_ms", 0.5     }
+  };
+  expect_refusal_kind (
+    MidiFunctionParam::parse (strum_time_below_range, environment_),
+    utils::RefusalKind::OutOfRange);
+
+  // Direct C++ from_value validates bounds identically
+  MidiFunction::Crescendo bad_cresc;
+  bad_cresc.start_vel = 0;
+  expect_refusal_kind (
+    MidiFunctionParam::from_value (bad_cresc), utils::RefusalKind::OutOfRange);
+  MidiFunction::Flam bad_flam;
+  bad_flam.time = units::seconds (0.5);
+  expect_refusal_kind (
+    MidiFunctionParam::from_value (bad_flam), utils::RefusalKind::OutOfRange);
+  MidiFunction::Strum bad_strum;
+  bad_strum.curviness = 2.0;
+  expect_refusal_kind (
+    MidiFunctionParam::from_value (bad_strum), utils::RefusalKind::OutOfRange);
+}
+
+TEST_F (ParamTypesTest, MidiFunctionParamSchemaFollowsDeclaredParameters)
+{
+  using structure::arrangement::MidiFunction;
+  using Kind = MidiFunction::Kind;
+
+  const auto  schema = MidiFunctionParam::describe ();
+  const auto &branches = schema.at ("anyOf");
+  [&]<std::size_t... Is> (std::index_sequence<Is...>) {
+    ((
+      [&] {
+        using K = std::variant_alternative_t<Is, Kind>;
+
+        // The branch of the kind is keyed by its id with '-' replaced
+        // by '_'
+        auto wire_name = std::string (K::kId);
+        std::ranges::replace (wire_name, '-', '_');
+        const auto branch = std::ranges::find_if (
+          branches, [&] (const nlohmann::json &candidate) {
+            return candidate.at ("properties").at ("kind").at ("enum").at (0)
+                   == wire_name;
+          });
+        ASSERT_NE (branch, branches.end ()) << wire_name;
+
+        // Its fields are "kind" and the declared parameters, each with
+        // the declared description
+        const auto &properties = branch->at ("properties");
+        EXPECT_EQ (properties.size (), K::params ().size () + 1);
+        for (const auto &param : K::params ())
+          {
+            const auto id = std::string (param.id.view ());
+            ASSERT_TRUE (properties.contains (id)) << id;
+            EXPECT_EQ (
+              properties.at (id).at ("description"),
+              std::string (param.description.view ()));
+          }
+
+        // A kind built with its defaults is valid
+        EXPECT_TRUE (MidiFunctionParam::from_value (K{}).has_value ());
+      }(),
+      ...));
+  }(std::make_index_sequence<std::variant_size_v<Kind>>{});
+}
+
+TEST_F (ParamTypesTest, AutomationFunctionParamParsesAndValidatesEveryKind)
+{
+  using structure::arrangement::AutomationFunction;
+
+  const auto schema = AutomationFunctionParam::describe ();
+  EXPECT_EQ (schema.at ("type"), "string");
+  EXPECT_EQ (
+    schema.at ("enum"),
+    nlohmann::json::array ({ "flip_horizontal", "flip_vertical", "flatten" }));
+
+  const auto fh = AutomationFunctionParam::parse (
+    nlohmann::json ("flip_horizontal"), environment_);
+  ASSERT_TRUE (fh.has_value ());
+  EXPECT_NE (
+    std::get_if<AutomationFunction::FlipHorizontal> (&fh->value ()), nullptr);
+
+  const auto fv = AutomationFunctionParam::parse (
+    nlohmann::json ("flip_vertical"), environment_);
+  ASSERT_TRUE (fv.has_value ());
+  EXPECT_NE (
+    std::get_if<AutomationFunction::FlipVertical> (&fv->value ()), nullptr);
+
+  const auto fl =
+    AutomationFunctionParam::parse (nlohmann::json ("flatten"), environment_);
+  ASSERT_TRUE (fl.has_value ());
+  EXPECT_NE (std::get_if<AutomationFunction::Flatten> (&fl->value ()), nullptr);
+
+  expect_refusal_kind (
+    AutomationFunctionParam::parse (nlohmann::json{}, environment_),
+    utils::RefusalKind::MissingParameter);
+  expect_refusal_kind (
+    AutomationFunctionParam::parse (nlohmann::json (42), environment_),
+    utils::RefusalKind::InvalidParameter);
+
+  const nlohmann::json unknown_name ("flip-vertical");
+  expect_refusal_kind (
+    AutomationFunctionParam::parse (unknown_name, environment_),
+    utils::RefusalKind::InvalidParameter);
+
+  EXPECT_TRUE (
+    AutomationFunctionParam::from_value (AutomationFunction::Flatten{})
+      .has_value ());
 }
 
 } // namespace zrythm::operations

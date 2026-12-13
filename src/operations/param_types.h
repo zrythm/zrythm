@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <concepts>
 #include <cstdint>
 #include <expected>
@@ -21,11 +22,15 @@
 #include "utils/format_qt.h"
 
 #include "dsp/chord_descriptor.h"
+#include "dsp/curve.h"
 #include "dsp/midi_file.h"
 #include "dsp/parameter.h"
 #include "dsp/port.h"
 #include "dsp/tick_types.h"
 #include "structure/arrangement/arranger_object_all.h"
+#include "structure/arrangement/automation_function.h"
+#include "structure/arrangement/editor_function_param.h"
+#include "structure/arrangement/midi_function.h"
 #include "structure/scenes/clip_slot.h"
 #include "structure/tracks/automation_track.h"
 #include "structure/tracks/channel_send.h"
@@ -1772,6 +1777,56 @@ object_schema (std::span<const ObjectField> fields)
 }
 
 /**
+ * The schema of an object with a required "kind" field equal to @p kind,
+ * optional @p extra_fields, @p description, and no unknown fields.
+ */
+inline nlohmann::json
+object_schema_with_kind (
+  std::string_view             kind,
+  std::string_view             description,
+  std::span<const ObjectField> extra_fields = {})
+{
+  std::vector<ObjectField> fields;
+  fields.reserve (extra_fields.size () + 1);
+  fields.push_back (
+    ObjectField{
+      .name = "kind",
+      .schema = nlohmann::json::object (
+        { { "type", "string" },
+                                          { "enum", nlohmann::json::array ({ std::string (kind) }) } }
+           ),
+      .required = true
+  });
+  fields.append_range (extra_fields);
+  auto schema = object_schema (fields);
+  schema["description"] = std::string (description);
+  schema["additionalProperties"] = false;
+  return schema;
+}
+
+/**
+ * Returns an InvalidParameter refusal when @p object carries a key not in
+ * @p allowed, or std::nullopt when every key is allowed.
+ */
+inline std::optional<Refusal>
+reject_unknown_fields (
+  const nlohmann::json             &object,
+  std::span<const std::string_view> allowed)
+{
+  for (const auto &[key, _] : object.items ())
+    {
+      if (!std::ranges::contains (allowed, std::string_view{ key }))
+        {
+          return Refusal{
+            utils::RefusalKind::InvalidParameter,
+            fmt::format ("unknown field '{}'", key)
+          };
+        }
+    }
+  return std::nullopt;
+}
+
+/**
  * Reads the fields of an object a parameter takes, in the order the
  * parameter asks for them, and keeps the first refusal.
  */
@@ -1827,6 +1882,464 @@ private:
   const OperationEnvironment &env_;
   std::optional<Refusal>      failure_;
 };
+
+using structure::arrangement::ParamSpec;
+using structure::arrangement::ParamValue;
+
+/**
+ * The name of a function kind on the wire: its id with each '-'
+ * replaced by '_'.
+ */
+inline std::string
+function_wire_name (std::string_view id)
+{
+  std::string name (id);
+  std::ranges::replace (name, '-', '_');
+  return name;
+}
+
+/// The names of the choices of @p spec, joined with ", ".
+inline std::string
+choice_names_of (const ParamSpec &spec)
+{
+  return fmt::format (
+    "{}",
+    fmt::join (
+      spec.choices | std::views::transform (&ParamSpec::Choice::name), ", "));
+}
+
+/// The value domain of @p spec as a JSON Schema fragment.
+inline nlohmann::json
+function_param_schema (const ParamSpec &spec)
+{
+  switch (spec.kind)
+    {
+    case ParamSpec::Kind::Integer:
+      return {
+        { "type",    "integer"                                },
+        { "minimum", static_cast<std::int64_t> (spec.minimum) },
+        { "maximum", static_cast<std::int64_t> (spec.maximum) },
+      };
+    case ParamSpec::Kind::Double:
+      return {
+        { "type",    "number"     },
+        { "minimum", spec.minimum },
+        { "maximum", spec.maximum },
+      };
+    case ParamSpec::Kind::Boolean:
+      return {
+        { "type", "boolean" }
+      };
+    case ParamSpec::Kind::Choice:
+      {
+        auto names = nlohmann::json::array ();
+        for (const auto &choice : spec.choices)
+          {
+            names.push_back (std::string (choice.name));
+          }
+        return {
+          { "type", "string"          },
+          { "enum", std::move (names) },
+        };
+      }
+    }
+  std::unreachable ();
+}
+
+/// The default value of @p spec as JSON: the default of a Choice
+/// parameter is the name of its choice.
+inline nlohmann::json
+function_param_default (const ParamSpec &spec)
+{
+  if (spec.kind == ParamSpec::Kind::Choice)
+    {
+      const auto choice = std::ranges::find (
+        spec.choices, std::get<int> (spec.default_value),
+        &ParamSpec::Choice::value);
+      assert (choice != spec.choices.end ());
+      return std::string (
+        choice != spec.choices.end () ? choice->name : std::string_view{});
+    }
+  return std::visit (
+    [] (const auto &value) { return nlohmann::json (value); },
+    spec.default_value);
+}
+
+/// The refusal of @p number lying outside the bounds of @p spec, or no
+/// value when it lies within them.
+inline std::optional<Refusal>
+range_refusal (const ParamSpec &spec, double number)
+{
+  if (number >= spec.minimum && number <= spec.maximum)
+    {
+      return std::nullopt;
+    }
+  return Refusal{
+    utils::RefusalKind::OutOfRange,
+    fmt::format ("must be between {} and {}", spec.minimum, spec.maximum)
+  };
+}
+
+/**
+ * Validates @p value against the value domain of @p spec.
+ *
+ * A value outside the bounds is refused with OutOfRange, a value that
+ * is not one of the choices with InvalidParameter.
+ */
+inline std::expected<ParamValue, Refusal>
+validate_function_param_value (const ParamSpec &spec, const ParamValue &value)
+{
+  switch (spec.kind)
+    {
+    case ParamSpec::Kind::Integer:
+      {
+        const int number = std::get<int> (value);
+        if (const auto refusal = range_refusal (spec, number))
+          {
+            return std::unexpected (*refusal);
+          }
+        return value;
+      }
+    case ParamSpec::Kind::Double:
+      {
+        const double number = std::get<double> (value);
+        if (const auto refusal = range_refusal (spec, number))
+          {
+            return std::unexpected (*refusal);
+          }
+        return value;
+      }
+    case ParamSpec::Kind::Boolean:
+      return value;
+    case ParamSpec::Kind::Choice:
+      {
+        const int number = std::get<int> (value);
+        if (!std::ranges::contains (
+              spec.choices, number, &ParamSpec::Choice::value))
+          {
+            return std::unexpected (
+              Refusal{
+                utils::RefusalKind::InvalidParameter,
+                fmt::format (
+                  "{} is not one of: {}", number, choice_names_of (spec)) });
+          }
+        return value;
+      }
+    }
+  std::unreachable ();
+}
+
+/**
+ * Reads the JSON @p value as a value of the domain of @p spec.
+ *
+ * A value of another JSON type is refused with InvalidParameter, a
+ * value outside the domain as validate_function_param_value() refuses
+ * it.
+ */
+inline std::expected<ParamValue, Refusal>
+parse_function_param_value (const ParamSpec &spec, const nlohmann::json &value)
+{
+  switch (spec.kind)
+    {
+    case ParamSpec::Kind::Integer:
+      {
+        const auto number = parse_bounded_integer (
+          value, "an integer", static_cast<std::int64_t> (spec.minimum),
+          static_cast<std::int64_t> (spec.maximum));
+        if (!number.has_value ())
+          {
+            return std::unexpected (number.error ());
+          }
+        return ParamValue{ *number };
+      }
+    case ParamSpec::Kind::Double:
+      {
+        if (!value.is_number ())
+          {
+            return std::unexpected (
+              Refusal{
+                utils::RefusalKind::InvalidParameter, "expected a number" });
+          }
+        return validate_function_param_value (
+          spec, ParamValue{ value.get<double> () });
+      }
+    case ParamSpec::Kind::Boolean:
+      {
+        if (!value.is_boolean ())
+          {
+            return std::unexpected (
+              Refusal{
+                utils::RefusalKind::InvalidParameter, "expected true or false" });
+          }
+        return ParamValue{ value.get<bool> () };
+      }
+    case ParamSpec::Kind::Choice:
+      {
+        if (!value.is_string ())
+          {
+            return std::unexpected (
+              Refusal{
+                utils::RefusalKind::InvalidParameter,
+                fmt::format (
+                  "expected a name (one of: {}), got {}",
+                  choice_names_of (spec), value.dump ()) });
+          }
+        const auto name = value.get<std::string> ();
+        const auto choice = std::ranges::find (
+          spec.choices, std::string_view{ name }, &ParamSpec::Choice::name);
+        if (choice == spec.choices.end ())
+          {
+            return std::unexpected (
+              Refusal{
+                utils::RefusalKind::InvalidParameter,
+                fmt::format (
+                  "'{}' is not one of: {}", name, choice_names_of (spec)) });
+          }
+        return ParamValue{ choice->value };
+      }
+    }
+  std::unreachable ();
+}
+
+/// The schema of the function kind @p KindT as an object with a fixed "kind"
+/// field.
+template <typename KindT>
+nlohmann::json
+function_kind_schema ()
+{
+  auto schema = object_schema_with_kind (
+    function_wire_name (KindT::kId), KindT::kDescription);
+  for (const auto &param : KindT::params ())
+    {
+      auto field = function_param_schema (param.spec);
+      field["description"] = std::string (param.description.view ());
+      field["default"] = function_param_default (param.spec);
+      schema["properties"][std::string (param.id.view ())] = std::move (field);
+    }
+  return schema;
+}
+
+/// The schema of the union of every function kind of @p KindVariant,
+/// keyed by "kind".
+template <typename KindVariant>
+nlohmann::json
+function_union_schema ()
+{
+  auto branches = nlohmann::json::array ();
+  [&]<std::size_t... Is> (std::index_sequence<Is...>) {
+    ((branches.push_back (
+        function_kind_schema<std::variant_alternative_t<Is, KindVariant>> ()),
+      ...));
+  }(std::make_index_sequence<std::variant_size_v<KindVariant>>{});
+  return {
+    { "anyOf", std::move (branches) }
+  };
+}
+
+/// The wire names of every function kind of @p KindVariant, in variant
+/// order.
+template <typename KindVariant>
+std::vector<std::string>
+function_wire_name_list ()
+{
+  auto names = std::vector<std::string>{};
+  [&]<std::size_t... Is> (std::index_sequence<Is...>) {
+    ((names.push_back (
+        function_wire_name (std::variant_alternative_t<Is, KindVariant>::kId)),
+      ...));
+  }(std::make_index_sequence<std::variant_size_v<KindVariant>>{});
+  return names;
+}
+
+/// The wire names of every function kind of @p KindVariant, joined
+/// with ", ".
+template <typename KindVariant>
+std::string
+function_wire_names ()
+{
+  return fmt::format (
+    "{}", fmt::join (function_wire_name_list<KindVariant> (), ", "));
+}
+
+/// The schema of a name that selects one of the function kinds of @p
+/// KindVariant.
+template <typename KindVariant>
+nlohmann::json
+function_names_schema ()
+{
+  return {
+    { "type", "string"                                                 },
+    { "enum", nlohmann::json (function_wire_name_list<KindVariant> ()) },
+  };
+}
+
+/// The function kind of @p KindVariant with the wire name @p name, if
+/// any.
+template <typename KindVariant>
+std::optional<KindVariant>
+function_named (std::string_view name)
+{
+  std::optional<KindVariant> found;
+  [&]<std::size_t... Is> (std::index_sequence<Is...>) {
+    ((
+      [&] {
+        using K = std::variant_alternative_t<Is, KindVariant>;
+        if (!found.has_value () && name == function_wire_name (K::kId))
+          {
+            found.emplace (std::in_place_index<Is>);
+          }
+      }(),
+      ...));
+  }(std::make_index_sequence<std::variant_size_v<KindVariant>>{});
+  return found;
+}
+
+/**
+ * Reads the object @p value as the function kind @p KindT.
+ *
+ * The fields of the object are "kind" and the id of each declared
+ * parameter; a parameter whose field is absent or null keeps its
+ * default.
+ */
+template <typename KindT>
+std::expected<KindT, Refusal>
+parse_function_kind (const nlohmann::json &value)
+{
+  const auto params = KindT::params ();
+
+  auto allowed = std::vector<std::string_view>{ "kind" };
+  allowed.append_range (
+    params | std::views::transform ([] (const auto &param) {
+      return param.id.view ();
+    }));
+  if (const auto refusal = reject_unknown_fields (value, allowed))
+    {
+      return std::unexpected (*refusal);
+    }
+
+  KindT fn;
+  for (const auto &param : params)
+    {
+      const auto key = std::string (param.id.view ());
+      if (!value.contains (key) || value.at (key).is_null ())
+        {
+          continue;
+        }
+      const auto parsed =
+        parse_function_param_value (param.spec, value.at (key));
+      if (!parsed.has_value ())
+        {
+          return std::unexpected (
+            Refusal{
+              parsed.error ().kind,
+              fmt::format ("the field '{}': {}", key, parsed.error ().reason) });
+        }
+      param.set (fn, *parsed);
+    }
+  return fn;
+}
+
+/// Reads the "kind" field of @p value, which names a function kind.
+inline std::expected<std::string, Refusal>
+read_function_kind_name (const nlohmann::json &value)
+{
+  if (value.is_null ())
+    {
+      return std::unexpected (
+        Refusal{
+          utils::RefusalKind::MissingParameter, "this parameter is required" });
+    }
+  if (!value.is_object ())
+    {
+      return std::unexpected (
+        Refusal{
+          utils::RefusalKind::InvalidParameter,
+          "expected an object with a 'kind' field" });
+    }
+  if (!value.contains ("kind") || value.at ("kind").is_null ())
+    {
+      return std::unexpected (
+        Refusal{
+          utils::RefusalKind::MissingParameter, "the field 'kind' is required" });
+    }
+  if (!value.at ("kind").is_string ())
+    {
+      return std::unexpected (
+        Refusal{
+          utils::RefusalKind::InvalidParameter,
+          "the field 'kind' must be a string" });
+    }
+  return value.at ("kind").get<std::string> ();
+}
+
+/**
+ * Reads the object @p value as the function kind of @p KindVariant
+ * that its "kind" field names.
+ */
+template <typename KindVariant>
+std::expected<KindVariant, Refusal>
+parse_function_variant (const nlohmann::json &value)
+{
+  const auto name = read_function_kind_name (value);
+  if (!name.has_value ())
+    {
+      return std::unexpected (name.error ());
+    }
+
+  std::expected<KindVariant, Refusal> result = std::unexpected (
+    Refusal{
+      utils::RefusalKind::InvalidParameter,
+      fmt::format (
+        "'{}' is not one of: {}", *name, function_wire_names<KindVariant> ()) });
+  bool matched = false;
+  [&]<std::size_t... Is> (std::index_sequence<Is...>) {
+    ((
+      [&] {
+        using K = std::variant_alternative_t<Is, KindVariant>;
+        if (matched || *name != function_wire_name (K::kId))
+          {
+            return;
+          }
+        matched = true;
+        auto kind = parse_function_kind<K> (value);
+        if (kind.has_value ())
+          {
+            result = KindVariant (std::in_place_index<Is>, std::move (*kind));
+          }
+        else
+          {
+            result = std::unexpected (kind.error ());
+          }
+      }(),
+      ...));
+  }(std::make_index_sequence<std::variant_size_v<KindVariant>>{});
+  return result;
+}
+
+/**
+ * The refusal of the first parameter of @p fn whose value lies outside
+ * its declared domain, or no value when every parameter is valid.
+ */
+template <typename KindT>
+std::optional<Refusal>
+function_kind_refusal (const KindT &fn)
+{
+  for (const auto &param : KindT::params ())
+    {
+      assert (param.get);
+      const auto validated =
+        validate_function_param_value (param.spec, param.get (fn));
+      if (!validated.has_value ())
+        {
+          return Refusal{
+            validated.error ().kind,
+            fmt::format (
+              "the field '{}': {}", param.id.view (), validated.error ().reason)
+          };
+        }
+    }
+  return std::nullopt;
+}
 
 } // namespace detail
 
@@ -2161,6 +2674,131 @@ private:
   {
   }
   AutomationPointSpec point_;
+};
+
+/**
+ * A required parameter selecting a MIDI editor function and its options,
+ * as an object with a @c kind field.
+ */
+class MidiFunctionParam
+{
+public:
+  using ValueType = structure::arrangement::MidiFunction::Kind;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    return detail::function_union_schema<ValueType> ();
+  }
+
+  static std::expected<MidiFunctionParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &)
+  {
+    auto kind = detail::parse_function_variant<ValueType> (value);
+    if (!kind.has_value ())
+      {
+        return std::unexpected (kind.error ());
+      }
+    return from_value (std::move (*kind));
+  }
+
+  /** Validates a function kind directly, with the same bounds as parse(). */
+  static std::expected<MidiFunctionParam, Refusal> from_value (ValueType value)
+  {
+    if (value.valueless_by_exception ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter, "MIDI function is empty" });
+      }
+    const auto refusal = std::visit (
+      [] (const auto &fn) { return detail::function_kind_refusal (fn); }, value);
+    if (refusal.has_value ())
+      {
+        return std::unexpected (*refusal);
+      }
+    return MidiFunctionParam{ std::move (value) };
+  }
+
+  const ValueType &value () const { return function_; }
+
+private:
+  explicit MidiFunctionParam (ValueType function)
+      : function_ (std::move (function))
+  {
+  }
+  ValueType function_;
+};
+
+/**
+ * A required parameter selecting an automation editor function by its wire
+ * name, which is the id of one of its kinds with each '-' replaced by '_'.
+ */
+class AutomationFunctionParam
+{
+public:
+  using ValueType = structure::arrangement::AutomationFunction::Kind;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    return detail::function_names_schema<ValueType> ();
+  }
+
+  static std::expected<AutomationFunctionParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    const auto names = detail::function_wire_names<ValueType> ();
+    if (!value.is_string ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            fmt::format (
+              "expected a name (one of: {}), got {}", names, value.dump ()) });
+      }
+    const auto str = value.get<std::string> ();
+    auto       function = detail::function_named<ValueType> (str);
+    if (!function.has_value ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            fmt::format ("'{}' is not one of: {}", str, names) });
+      }
+    return from_value (std::move (*function));
+  }
+
+  /** Accepts any AutomationFunction::Kind alternative. */
+  static std::expected<AutomationFunctionParam, Refusal>
+  from_value (ValueType value)
+  {
+    if (value.valueless_by_exception ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            "automation function is empty" });
+      }
+    return AutomationFunctionParam{ std::move (value) };
+  }
+
+  const ValueType &value () const { return function_; }
+
+private:
+  explicit AutomationFunctionParam (ValueType function)
+      : function_ (std::move (function))
+  {
+  }
+  ValueType function_;
 };
 
 /** The most chord objects one call takes. */

@@ -75,9 +75,9 @@ TEST (AudioFunctionKindTest, FadeParamsRoundTripThroughOptions)
   AudioFunction::FadeIn fade;
   const auto            applied = apply_options (
     {
-      { "curveAlgorithm",
+      { "curve_algorithm",
        ENUM_VALUE_TO_INT (dsp::CurveOptions::Algorithm::Exponent) },
-      { "curviness",      0.25                                    }
+      { "curviness",       0.25                                   }
   },
     fade, AudioFunction::FadeIn::params ());
   EXPECT_TRUE (applied.has_value ());
@@ -104,8 +104,8 @@ TEST (AudioFunctionKindTest, FadeParamsAcceptEveryCurveAlgorithm)
       AudioFunction::FadeIn fade;
       const auto            applied = apply_options (
         {
-          { "curveAlgorithm", ENUM_VALUE_TO_INT (algo) },
-          { "curviness",      0.25                     }
+          { "curve_algorithm", ENUM_VALUE_TO_INT (algo) },
+          { "curviness",       0.25                     }
       },
         fade, AudioFunction::FadeIn::params ());
       EXPECT_TRUE (applied.has_value ())
@@ -120,7 +120,7 @@ TEST (AudioFunctionKindTest, FadeParamsRejectCurveAlgorithmNotInChoices)
   AudioFunction::FadeIn fade;
   const auto            applied = apply_options (
     {
-      { "curveAlgorithm", 99 }
+      { "curve_algorithm", 99 }
   },
     fade, AudioFunction::FadeIn::params ());
   EXPECT_FALSE (applied.has_value ());
@@ -131,7 +131,7 @@ TEST (AudioFunctionKindTest, FadeParamsRejectHugeCurveAlgorithm)
   AudioFunction::FadeIn fade;
   const auto            applied = apply_options (
     {
-      { "curveAlgorithm", 1e300 }
+      { "curve_algorithm", 1e300 }
   },
     fade, AudioFunction::FadeIn::params ());
   EXPECT_FALSE (applied.has_value ());

@@ -10,7 +10,6 @@
 #include "frontends/gui/dsp/quantize_options.h"
 #include "frontends/gui/qquick/qfuture_qml_wrapper.h"
 #include "plugins/modulators/modulator.h"
-#include "structure/tracks/arranger_object_owner_lookup.h"
 #include "structure/tracks/track_processor.h"
 #include "utils/app_settings.h"
 #include "utils/units.h"
@@ -88,17 +87,9 @@ ProjectSession::ProjectSession (
         utils::make_qobject_unique<actions::ArrangerObjectSelectionOperator> (
           *undo_stack (),
           *operation_dispatcher (),
-          [this] (structure::arrangement::ArrangerObjectPtrVariant obj_var)
-            -> actions::ArrangerObjectSelectionOperator::ArrangerObjectOwnerPtrVariant {
-            return structure::tracks::find_arranger_object_owner (
-              *project ()->tracklist ()->collection (),
-              *project ()->tracklist ()->singletonTracks (),
-              *project ()->tempoObjectManager (), obj_var);
-          },
           [this] (structure::arrangement::ArrangerObject * obj) {
             return project ()->tracklist ()->getTrackForTimelineObject (obj);
           },
-          *project ()->arrangerObjectFactory (),
           project ()->projectRegistry (),
           clipboard_,
           this)),

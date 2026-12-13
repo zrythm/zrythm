@@ -162,26 +162,30 @@ std::vector<EditorFunctionParam<FadeIn>>
 FadeIn::params ()
 {
   return {
-    { utils::Utf8String (u8"curveAlgorithm"),
+    { utils::Utf8String (u8"curve_algorithm"),
      utils::Utf8String::from_qstring (QObject::tr ("Curve")),
+     utils::Utf8String (u8"Curve algorithm"),
      { .kind = ParamSpec::Kind::Choice,
-        .choices = CurveOptions_Algorithm_to_qml_list (),
+        .choices = enum_choices<dsp::CurveOptions::Algorithm> (
+          CurveOptions_Algorithm_to_qml_list ()),
         .default_value =
           ENUM_VALUE_TO_INT (dsp::CurveOptions::Algorithm::SuperEllipse) },
      [] (FadeIn &f, ParamValue v) {
         f.curve.algo_ =
           static_cast<dsp::CurveOptions::Algorithm> (std::get<int> (v));
-      } },
+      },                                                       [] (const FadeIn &f) {
+        return ParamValue (ENUM_VALUE_TO_INT (f.curve.algo_));
+      }                                    },
     { utils::Utf8String (u8"curviness"),
      utils::Utf8String::from_qstring (QObject::tr ("Curviness")),
+     utils::Utf8String (u8"Curve bend"),
      { .kind = ParamSpec::Kind::Double,
         .minimum = -1.0,
         .maximum = 1.0,
         .step = 0.01,
         .default_value = 0.5 },
-     [] (FadeIn &f, ParamValue v) {
-        f.curve.curviness_ = std::get<double> (v);
-      } },
+     [] (FadeIn &f, ParamValue v) { f.curve.curviness_ = std::get<double> (v); },
+     [] (const FadeIn &f) { return ParamValue (f.curve.curviness_); } },
   };
 }
 
@@ -202,18 +206,23 @@ std::vector<EditorFunctionParam<FadeOut>>
 FadeOut::params ()
 {
   return {
-    { utils::Utf8String (u8"curveAlgorithm"),
+    { utils::Utf8String (u8"curve_algorithm"),
      utils::Utf8String::from_qstring (QObject::tr ("Curve")),
+     utils::Utf8String (u8"Curve algorithm"),
      { .kind = ParamSpec::Kind::Choice,
-        .choices = CurveOptions_Algorithm_to_qml_list (),
+        .choices = enum_choices<dsp::CurveOptions::Algorithm> (
+          CurveOptions_Algorithm_to_qml_list ()),
         .default_value =
           ENUM_VALUE_TO_INT (dsp::CurveOptions::Algorithm::SuperEllipse) },
      [] (FadeOut &f, ParamValue v) {
         f.curve.algo_ =
           static_cast<dsp::CurveOptions::Algorithm> (std::get<int> (v));
-      } },
+      }, [] (const FadeOut &f) {
+        return ParamValue (ENUM_VALUE_TO_INT (f.curve.algo_));
+      }                                                            },
     { utils::Utf8String (u8"curviness"),
      utils::Utf8String::from_qstring (QObject::tr ("Curviness")),
+     utils::Utf8String (u8"Curve bend"),
      { .kind = ParamSpec::Kind::Double,
         .minimum = -1.0,
         .maximum = 1.0,
@@ -221,7 +230,7 @@ FadeOut::params ()
         .default_value = 0.5 },
      [] (FadeOut &f, ParamValue v) {
         f.curve.curviness_ = std::get<double> (v);
-      } },
+      }, [] (const FadeOut &f) { return ParamValue (f.curve.curviness_); } },
   };
 }
 

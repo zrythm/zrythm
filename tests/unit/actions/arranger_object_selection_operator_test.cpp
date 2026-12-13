@@ -14,8 +14,6 @@
 #include "structure/arrangement/arranger_object_list_model.h"
 #include "structure/arrangement/arranger_object_owner.h"
 #include "structure/arrangement/audio_function.h"
-#include "structure/arrangement/automation_function.h"
-#include "structure/arrangement/midi_function.h"
 #include "structure/project/port_connections_manager.h"
 #include "structure/project/project_registry.h"
 #include "structure/tracks/channel_send_routing.h"
@@ -31,7 +29,6 @@
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 #include "utils/utf8_string.h"
-#include "utils/variant_helpers.h"
 
 #include <QSignalSpy>
 
@@ -54,8 +51,6 @@ namespace zrythm::actions
 using test_helpers::attach_ramp_source;
 
 namespace AudioFunction = structure::arrangement::AudioFunction;
-using structure::arrangement::AutomationFunction;
-using structure::arrangement::MidiFunction;
 
 /// The function id as the operator receives it from QML.
 QString
@@ -112,22 +107,9 @@ protected:
     tempo_map = std::make_unique<dsp::TempoMap> (units::sample_rate (44100.0));
     tempo_map_wrapper = std::make_unique<dsp::TempoMapWrapper> (*tempo_map);
 
-    sample_rate_provider = [] () { return units::sample_rate (44100); };
-    bpm_provider = [] () { return units::bpm (120.0); };
-
     app_settings = std::make_unique<utils::AppSettings> (
       std::make_unique<test_helpers::InMemorySettingsBackend> (),
       utils::UserDirectories{});
-
-    factory = std::make_unique<structure::arrangement::ArrangerObjectFactory> (
-      structure::arrangement::ArrangerObjectFactory::Dependencies{
-        .tempo_map_ = *tempo_map_wrapper,
-        .registry_ = registry_,
-        .last_timeline_obj_len_provider_ = [] () { return 100.0; },
-        .last_editor_obj_len_provider_ = [] () { return 50.0; },
-        .automation_curve_algorithm_provider_ =
-          [] () { return dsp::CurveOptions::Algorithm::Exponent; } },
-      sample_rate_provider, bpm_provider);
 
     // Factory needed for OperationParts and audio track helpers
     const structure::tracks::FinalTrackDependencies track_deps{
@@ -232,93 +214,14 @@ protected:
       structure::arrangement::TimeSignatureObject>::
       add_object (time_signature_ref);
 
-    // Create mock object owner provider that returns our mock owner
-    auto mock_owner_provider =
-      [this] (structure::arrangement::ArrangerObjectPtrVariant obj_var)
-      -> ArrangerObjectSelectionOperator::ArrangerObjectOwnerPtrVariant {
-      return std::visit (
-        [&] (auto &&obj)
-          -> ArrangerObjectSelectionOperator::ArrangerObjectOwnerPtrVariant {
-          using ObjectT = utils::base_type<decltype (obj)>;
-          if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::MidiNote>)
-            {
-              // Prefer the parent object (e.g. a clip) as owner, like in the
-              // project
-              if (
-                auto * parent_owner =
-                  dynamic_cast<structure::arrangement::ArrangerObjectOwner<
-                    structure::arrangement::MidiNote> *> (obj->parentObject ()))
-                {
-                  return parent_owner;
-                }
-              return static_cast<structure::arrangement::ArrangerObjectOwner<
-                structure::arrangement::MidiNote> *> (mock_owner_.get ());
-            }
-          else if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::ChordObject>)
-            {
-              // Prefer the parent clip as owner, like in the project
-              return dynamic_cast<structure::arrangement::ArrangerObjectOwner<
-                structure::arrangement::ChordObject> *> (obj->parentObject ());
-            }
-          else if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::Marker>)
-            {
-              return static_cast<structure::arrangement::ArrangerObjectOwner<
-                structure::arrangement::Marker> *> (mock_owner_.get ());
-            }
-          else if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::MidiClip>)
-            {
-              return static_cast<structure::arrangement::ArrangerObjectOwner<
-                structure::arrangement::MidiClip> *> (mock_owner_.get ());
-            }
-          else if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::AudioClip>)
-            {
-              return static_cast<structure::arrangement::ArrangerObjectOwner<
-                structure::arrangement::AudioClip> *> (mock_owner_.get ());
-            }
-          else if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::AutomationClip>)
-            {
-              return static_cast<structure::arrangement::ArrangerObjectOwner<
-                structure::arrangement::AutomationClip> *> (mock_owner_.get ());
-            }
-          else if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::AutomationPoint>)
-            {
-              return static_cast<structure::arrangement::ArrangerObjectOwner<
-                structure::arrangement::AutomationPoint> *> (mock_owner_.get ());
-            }
-          else if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::TempoObject>)
-            {
-              return static_cast<structure::arrangement::ArrangerObjectOwner<
-                structure::arrangement::TempoObject> *> (mock_owner_.get ());
-            }
-          else if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::TimeSignatureObject>)
-            {
-              return static_cast<structure::arrangement::ArrangerObjectOwner<
-                structure::arrangement::TimeSignatureObject> *> (
-                mock_owner_.get ());
-            }
-          return static_cast<
-            structure::arrangement::ArrangerObjectOwner<ObjectT> *> (nullptr);
-        },
-        obj_var);
-    };
-
     // Create operator
     operation_parts_ = std::make_unique<OperationParts> (
       registry_, *tempo_map_wrapper, *track_factory_, *undo_stack_);
     operator_ = std::make_unique<ArrangerObjectSelectionOperator> (
-      *undo_stack_, *operation_parts_->dispatcher, mock_owner_provider,
+      *undo_stack_, *operation_parts_->dispatcher,
       [] (structure::arrangement::ArrangerObject *)
         -> structure::tracks::Track * { return nullptr; },
-      *factory, registry_, clipboard_);
+      registry_, clipboard_);
   }
 
   // An audio track normalized to a single lane, with the keep-alive
@@ -342,33 +245,15 @@ protected:
     return { std::move (track_ref), track, lanes };
   }
 
-  // An operator whose owner provider reports @p lane for audio clips
+  // An operator whose track provider reports the track owning @p lane
   std::unique_ptr<ArrangerObjectSelectionOperator>
   make_lane_operator (structure::tracks::TrackLane * lane)
   {
-    auto lane_owner_provider =
-      [lane] (structure::arrangement::ArrangerObjectPtrVariant obj_var)
-      -> ArrangerObjectSelectionOperator::ArrangerObjectOwnerPtrVariant {
-      return std::visit (
-        [&] (auto &&obj)
-          -> ArrangerObjectSelectionOperator::ArrangerObjectOwnerPtrVariant {
-          using ObjectT = utils::base_type<decltype (obj)>;
-          if constexpr (
-            std::is_same_v<ObjectT, structure::arrangement::AudioClip>)
-            {
-              return static_cast<structure::arrangement::ArrangerObjectOwner<
-                structure::arrangement::AudioClip> *> (lane);
-            }
-          return static_cast<
-            structure::arrangement::ArrangerObjectOwner<ObjectT> *> (nullptr);
-        },
-        obj_var);
-    };
     return std::make_unique<ArrangerObjectSelectionOperator> (
-      *undo_stack_, *operation_parts_->dispatcher, lane_owner_provider,
+      *undo_stack_, *operation_parts_->dispatcher,
       [lane] (structure::arrangement::ArrangerObject *)
         -> structure::tracks::Track * { return lane->owner_list ()->track (); },
-      *factory, registry_, clipboard_);
+      registry_, clipboard_);
   }
 
   // Selects the row of the given object in the list model.
@@ -396,22 +281,6 @@ protected:
     FAIL () << "Object not found in list model";
   }
 
-  // Adds a MIDI note with the given content span to the clip and returns its
-  // reference.
-  structure::arrangement::ArrangerObjectUuidReference add_note_to_clip (
-    structure::arrangement::MidiClip &clip,
-    double                            content_pos,
-    double                            content_len)
-  {
-    auto note_ref_local = utils::create_object<structure::arrangement::MidiNote> (
-      registry_, *tempo_map_wrapper);
-    note_ref_local.get ()->position ()->setTicks (content_pos);
-    note_ref_local.get ()->length ()->setTicks (content_len);
-    clip.structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::MidiNote>::add_object (note_ref_local);
-    return note_ref_local;
-  }
-
   std::unique_ptr<dsp::TempoMap>        tempo_map;
   std::unique_ptr<dsp::TempoMapWrapper> tempo_map_wrapper;
   structure::project::ProjectRegistry   registry_;
@@ -426,12 +295,8 @@ protected:
   structure::arrangement::ArrangerObjectListModel  list_model_{ test_objects_ };
   std::unique_ptr<QItemSelectionModel>             selection_model_;
   std::unique_ptr<MockArrangerObjectOwner>         mock_owner_;
-  structure::arrangement::ArrangerObjectFactory::SampleRateProvider
-    sample_rate_provider;
-  structure::arrangement::ArrangerObjectFactory::BpmProvider     bpm_provider;
-  std::unique_ptr<test_helpers::ScopedQCoreApplication>          app_;
-  std::unique_ptr<structure::arrangement::ArrangerObjectFactory> factory;
-  std::unique_ptr<utils::AppSettings>                            app_settings;
+  std::unique_ptr<test_helpers::ScopedQCoreApplication> app_;
+  std::unique_ptr<utils::AppSettings>                   app_settings;
 
   // For OperationParts and audio track helpers
   std::unique_ptr<structure::tracks::TrackFactory>    track_factory_;
@@ -582,284 +447,6 @@ TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsUndeletableObject)
   EXPECT_EQ (refused_spy.count (), 1);
 }
 
-// Test changeVelocities functionality
-TEST_F (ArrangerObjectSelectionOperatorTest, ChangeVelocities)
-{
-  // Select note for testing
-  select_object (note_ref);
-
-  const int velocity_delta = 15;
-
-  // Store original velocity for MIDI note
-  auto * note_obj = note_ref.get_object_as<structure::arrangement::MidiNote> ();
-  ASSERT_NE (note_obj, nullptr);
-  int original_velocity = note_obj->velocity ();
-
-  bool result =
-    operator_->changeVelocities (selection_model_.get (), velocity_delta);
-  EXPECT_TRUE (result);
-
-  // MIDI notes should have velocity changed
-  EXPECT_EQ (note_obj->velocity (), original_velocity + velocity_delta);
-
-  // Undo should restore original velocity
-  undo_stack_->undo ();
-  EXPECT_EQ (note_obj->velocity (), original_velocity);
-
-  // Redo should apply velocity change again
-  undo_stack_->redo ();
-  EXPECT_EQ (note_obj->velocity (), original_velocity + velocity_delta);
-}
-
-// Test changeVelocities with no selection (no-op)
-TEST_F (ArrangerObjectSelectionOperatorTest, ChangeVelocitiesNoSelection)
-{
-  // Clear selection
-  selection_model_->clear ();
-
-  bool result = operator_->changeVelocities (selection_model_.get (), 10);
-  EXPECT_FALSE (result);
-
-  // No command should be pushed for no selection
-  EXPECT_EQ (undo_stack_->index (), 0);
-}
-
-// Test changeVelocities with zero delta (no-op)
-TEST_F (ArrangerObjectSelectionOperatorTest, ChangeVelocitiesZeroDelta)
-{
-  // Select note for testing
-  select_object (note_ref);
-
-  bool result = operator_->changeVelocities (selection_model_.get (), 0);
-  EXPECT_TRUE (result);
-
-  // No command should be pushed for zero delta
-  EXPECT_EQ (undo_stack_->index (), 0);
-}
-
-// Test rampVelocities linear interpolation across selected notes
-TEST_F (ArrangerObjectSelectionOperatorTest, RampVelocitiesLinearInterpolation)
-{
-  auto ramp_note_ref1 = utils::create_object<structure::arrangement::MidiNote> (
-    registry_, *tempo_map_wrapper);
-  auto ramp_note_ref2 = utils::create_object<structure::arrangement::MidiNote> (
-    registry_, *tempo_map_wrapper);
-  auto ramp_note_ref3 = utils::create_object<structure::arrangement::MidiNote> (
-    registry_, *tempo_map_wrapper);
-  for (
-    const auto &ramp_note_ref :
-    { ramp_note_ref1, ramp_note_ref2, ramp_note_ref3 })
-    {
-      ramp_note_ref.get_object_as<structure::arrangement::MidiNote> ()
-        ->setVelocity (64);
-      test_objects_.get<structure::arrangement::random_access_index> ()
-        .push_back (ramp_note_ref);
-    }
-  ramp_note_ref1.get ()->position ()->setTicks (1000.0);
-  ramp_note_ref2.get ()->position ()->setTicks (2000.0);
-  ramp_note_ref3.get ()->position ()->setTicks (3000.0);
-
-  select_object (ramp_note_ref1);
-  select_object (ramp_note_ref2);
-  select_object (ramp_note_ref3);
-
-  bool result = operator_->rampVelocities (
-    selection_model_.get (), nullptr, 1000.0, 10.0, 3000.0, 110.0);
-  EXPECT_TRUE (result);
-
-  EXPECT_EQ (
-    ramp_note_ref1.get_object_as<structure::arrangement::MidiNote> ()
-      ->velocity (),
-    10);
-  EXPECT_EQ (
-    ramp_note_ref2.get_object_as<structure::arrangement::MidiNote> ()
-      ->velocity (),
-    60);
-  EXPECT_EQ (
-    ramp_note_ref3.get_object_as<structure::arrangement::MidiNote> ()
-      ->velocity (),
-    110);
-
-  // One macro for the whole ramp
-  EXPECT_EQ (undo_stack_->index (), 1);
-
-  // Undo restores all original velocities, redo re-applies the ramp
-  undo_stack_->undo ();
-  EXPECT_EQ (
-    ramp_note_ref1.get_object_as<structure::arrangement::MidiNote> ()
-      ->velocity (),
-    64);
-  EXPECT_EQ (
-    ramp_note_ref2.get_object_as<structure::arrangement::MidiNote> ()
-      ->velocity (),
-    64);
-  EXPECT_EQ (
-    ramp_note_ref3.get_object_as<structure::arrangement::MidiNote> ()
-      ->velocity (),
-    64);
-  undo_stack_->redo ();
-  EXPECT_EQ (
-    ramp_note_ref2.get_object_as<structure::arrangement::MidiNote> ()
-      ->velocity (),
-    60);
-}
-
-// Test rampVelocities clamps notes outside the line's span to the nearest
-// endpoint value, including when the line is dragged right-to-left
-TEST_F (ArrangerObjectSelectionOperatorTest, RampVelocitiesClampsOutsideSpan)
-{
-  auto ramp_note_ref1 = utils::create_object<structure::arrangement::MidiNote> (
-    registry_, *tempo_map_wrapper);
-  auto ramp_note_ref2 = utils::create_object<structure::arrangement::MidiNote> (
-    registry_, *tempo_map_wrapper);
-  for (const auto &ramp_note_ref : { ramp_note_ref1, ramp_note_ref2 })
-    {
-      ramp_note_ref.get_object_as<structure::arrangement::MidiNote> ()
-        ->setVelocity (64);
-      test_objects_.get<structure::arrangement::random_access_index> ()
-        .push_back (ramp_note_ref);
-    }
-  ramp_note_ref1.get ()->position ()->setTicks (0.0);
-  ramp_note_ref2.get ()->position ()->setTicks (5000.0);
-
-  select_object (ramp_note_ref1);
-  select_object (ramp_note_ref2);
-
-  // Reversed drag (end before start): each note outside the span gets the
-  // value of its nearest endpoint (10 at tick 1000, 110 at tick 3000)
-  bool result = operator_->rampVelocities (
-    selection_model_.get (), nullptr, 3000.0, 110.0, 1000.0, 10.0);
-  EXPECT_TRUE (result);
-
-  EXPECT_EQ (
-    ramp_note_ref1.get_object_as<structure::arrangement::MidiNote> ()
-      ->velocity (),
-    10);
-  EXPECT_EQ (
-    ramp_note_ref2.get_object_as<structure::arrangement::MidiNote> ()
-      ->velocity (),
-    110);
-}
-
-// Test rampVelocities with identical start and end positions (vertical line)
-TEST_F (ArrangerObjectSelectionOperatorTest, RampVelocitiesEqualEndpoints)
-{
-  note_ref.get_object_as<structure::arrangement::MidiNote> ()->setVelocity (64);
-  select_object (note_ref);
-
-  bool result = operator_->rampVelocities (
-    selection_model_.get (), nullptr, 1000.0, 30.0, 1000.0, 90.0);
-  EXPECT_TRUE (result);
-
-  EXPECT_EQ (
-    note_ref.get_object_as<structure::arrangement::MidiNote> ()->velocity (),
-    90);
-  EXPECT_EQ (undo_stack_->index (), 1);
-}
-
-// Test rampVelocities with no selection
-TEST_F (ArrangerObjectSelectionOperatorTest, RampVelocitiesNoSelection)
-{
-  selection_model_->clear ();
-
-  bool result = operator_->rampVelocities (
-    selection_model_.get (), nullptr, 0.0, 0.0, 1000.0, 127.0);
-  EXPECT_FALSE (result);
-  EXPECT_EQ (undo_stack_->index (), 0);
-}
-
-// Test rampVelocities ignores selected objects that are not MIDI notes
-TEST_F (ArrangerObjectSelectionOperatorTest, RampVelocitiesIgnoresNonNotes)
-{
-  select_object (marker_ref);
-
-  bool result = operator_->rampVelocities (
-    selection_model_.get (), nullptr, 0.0, 0.0, 1000.0, 127.0);
-  EXPECT_FALSE (result);
-
-  // No command should be pushed when nothing changed
-  EXPECT_EQ (undo_stack_->index (), 0);
-}
-
-// Test rampVelocities applies to all notes inside the line's span when no
-// notes are selected
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  RampVelocitiesClipScopeWhenNoSelection)
-{
-  auto * clip = midi_clip_ref.get_object_as<structure::arrangement::MidiClip> ();
-  ASSERT_NE (clip, nullptr);
-
-  // Clip at timeline 2000 with identity warp: notes at timeline 2000, 3000
-  // and 7000
-  auto note1_ref = add_note_to_clip (*clip, 0.0, 100.0);
-  auto note2_ref = add_note_to_clip (*clip, 1000.0, 100.0);
-  auto note3_ref = add_note_to_clip (*clip, 5000.0, 100.0);
-  for (const auto &ramp_note_ref : { note1_ref, note2_ref, note3_ref })
-    {
-      ramp_note_ref.get_object_as<structure::arrangement::MidiNote> ()
-        ->setVelocity (64);
-    }
-
-  selection_model_->clear ();
-
-  bool result = operator_->rampVelocities (
-    selection_model_.get (), clip, 2000.0, 10.0, 3000.0, 110.0);
-  EXPECT_TRUE (result);
-
-  // Notes inside the span get the line's velocities
-  EXPECT_EQ (
-    note1_ref.get_object_as<structure::arrangement::MidiNote> ()->velocity (),
-    10);
-  EXPECT_EQ (
-    note2_ref.get_object_as<structure::arrangement::MidiNote> ()->velocity (),
-    110);
-  // Note outside the span is untouched
-  EXPECT_EQ (
-    note3_ref.get_object_as<structure::arrangement::MidiNote> ()->velocity (),
-    64);
-
-  EXPECT_EQ (undo_stack_->index (), 1);
-}
-
-// Test rampVelocities only affects the selected notes even when a clip is
-// given
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  RampVelocitiesSelectionTakesPrecedenceOverClip)
-{
-  auto * clip = midi_clip_ref.get_object_as<structure::arrangement::MidiClip> ();
-  ASSERT_NE (clip, nullptr);
-
-  // Selected note at timeline 2000 (outside the ramp span), unselected note
-  // at timeline 7000 (inside the ramp span)
-  auto selected_note_ref = add_note_to_clip (*clip, 0.0, 100.0);
-  auto other_note_ref = add_note_to_clip (*clip, 5000.0, 100.0);
-  for (const auto &ramp_note_ref : { selected_note_ref, other_note_ref })
-    {
-      ramp_note_ref.get_object_as<structure::arrangement::MidiNote> ()
-        ->setVelocity (64);
-    }
-  test_objects_.get<structure::arrangement::random_access_index> ().push_back (
-    selected_note_ref);
-  select_object (selected_note_ref);
-
-  bool result = operator_->rampVelocities (
-    selection_model_.get (), clip, 5000.0, 20.0, 7000.0, 80.0);
-  EXPECT_TRUE (result);
-
-  // Selected note outside the span gets the nearest endpoint's value
-  EXPECT_EQ (
-    selected_note_ref.get_object_as<structure::arrangement::MidiNote> ()
-      ->velocity (),
-    20);
-  // Unselected clip note inside the span is untouched
-  EXPECT_EQ (
-    other_note_ref.get_object_as<structure::arrangement::MidiNote> ()
-      ->velocity (),
-    64);
-}
-
 // Test selectionHasTimebaseProviders
 TEST_F (ArrangerObjectSelectionOperatorTest, SelectionHasTimebaseProviders)
 {
@@ -873,37 +460,6 @@ TEST_F (ArrangerObjectSelectionOperatorTest, SelectionHasTimebaseProviders)
     operator_->selectionHasTimebaseProviders (selection_model_.get ()));
 }
 
-// changeVelocities must clamp to [0,127] instead of rejecting, so a single
-// deferred commit on drag release never no-ops when overshooting.
-TEST_F (ArrangerObjectSelectionOperatorTest, ChangeVelocitiesClampsToMax)
-{
-  note_ref.get_object_as<structure::arrangement::MidiNote> ()->setVelocity (120);
-  select_object (note_ref);
-
-  const bool result =
-    operator_->changeVelocities (selection_model_.get (), 20); // 120 + 20 = 140
-
-  EXPECT_TRUE (result);
-  EXPECT_EQ (
-    note_ref.get_object_as<structure::arrangement::MidiNote> ()->velocity (),
-    127);
-  EXPECT_EQ (undo_stack_->index (), 1);
-}
-
-TEST_F (ArrangerObjectSelectionOperatorTest, ChangeVelocitiesClampsToMin)
-{
-  note_ref.get_object_as<structure::arrangement::MidiNote> ()->setVelocity (5);
-  select_object (note_ref);
-
-  const bool result =
-    operator_->changeVelocities (selection_model_.get (), -20); // 5 - 20 = -15
-
-  EXPECT_TRUE (result);
-  EXPECT_EQ (
-    note_ref.get_object_as<structure::arrangement::MidiNote> ()->velocity (), 0);
-  EXPECT_EQ (undo_stack_->index (), 1);
-}
-
 // A null selection model (e.g. a pane without a usable selection model)
 // must make every selection-based operation a safe no-op
 TEST_F (ArrangerObjectSelectionOperatorTest, NullSelectionModelIsNoOp)
@@ -913,195 +469,15 @@ TEST_F (ArrangerObjectSelectionOperatorTest, NullSelectionModelIsNoOp)
   EXPECT_FALSE (operator_->cloneObjects (nullptr));
   EXPECT_TRUE (operator_->duplicateObjects (nullptr).empty ());
   EXPECT_FALSE (operator_->moveByTicks (nullptr, 100.0));
+  EXPECT_FALSE (operator_->changeVelocities (nullptr, 10));
+  EXPECT_FALSE (
+    operator_->rampVelocities (nullptr, nullptr, 0.0, 0.0, 1000.0, 127.0));
   EXPECT_FALSE (operator_->deleteObjects (nullptr));
   EXPECT_FALSE (operator_->cutObjectsAt (nullptr, 4500.0));
   EXPECT_FALSE (operator_->toggleMute (nullptr));
   EXPECT_FALSE (operator_->selectionHasTimebaseProviders (nullptr));
   EXPECT_EQ (undo_stack_->count (), 0);
   EXPECT_FALSE (clipboard_.payload ().has_value ());
-}
-
-TEST_F (ArrangerObjectSelectionOperatorTest, ApplyMidiFunctionCrescendo)
-{
-  auto crescendo_note_ref1 = utils::create_object<
-    structure::arrangement::MidiNote> (registry_, *tempo_map_wrapper);
-  auto crescendo_note_ref2 = utils::create_object<
-    structure::arrangement::MidiNote> (registry_, *tempo_map_wrapper);
-  auto crescendo_note_ref3 = utils::create_object<
-    structure::arrangement::MidiNote> (registry_, *tempo_map_wrapper);
-  for (
-    const auto &crescendo_note_ref :
-    { crescendo_note_ref1, crescendo_note_ref2, crescendo_note_ref3 })
-    {
-      crescendo_note_ref.get_object_as<structure::arrangement::MidiNote> ()
-        ->setVelocity (64);
-      test_objects_.get<structure::arrangement::random_access_index> ()
-        .push_back (crescendo_note_ref);
-    }
-  crescendo_note_ref1.get ()->position ()->setTicks (1000.0);
-  crescendo_note_ref2.get ()->position ()->setTicks (2000.0);
-  crescendo_note_ref3.get ()->position ()->setTicks (3000.0);
-
-  select_object (crescendo_note_ref1);
-  select_object (crescendo_note_ref2);
-  select_object (crescendo_note_ref3);
-
-  const auto note_velocity = [] (const auto &ref) {
-    return ref.template get_object_as<structure::arrangement::MidiNote> ()
-      ->velocity ();
-  };
-
-  const bool result = operator_->applyMidiFunction (
-    selection_model_.get (), function_id (MidiFunction::Crescendo::kId),
-    QVariantMap{
-      { "startVelocity",  40                                      },
-      { "endVelocity",    100                                     },
-      { "curveAlgorithm",
-       ENUM_VALUE_TO_INT (dsp::CurveOptions::Algorithm::Exponent) },
-      { "curviness",      0.0                                     }
-  });
-  EXPECT_TRUE (result);
-
-  EXPECT_EQ (note_velocity (crescendo_note_ref1), 40);
-  EXPECT_EQ (note_velocity (crescendo_note_ref2), 70);
-  EXPECT_EQ (note_velocity (crescendo_note_ref3), 100);
-
-  // A single undo step for the whole function
-  EXPECT_EQ (undo_stack_->index (), 1);
-
-  undo_stack_->undo ();
-  EXPECT_EQ (note_velocity (crescendo_note_ref1), 64);
-  EXPECT_EQ (note_velocity (crescendo_note_ref2), 64);
-  EXPECT_EQ (note_velocity (crescendo_note_ref3), 64);
-  undo_stack_->redo ();
-  EXPECT_EQ (note_velocity (crescendo_note_ref2), 70);
-}
-
-TEST_F (ArrangerObjectSelectionOperatorTest, ApplyMidiFunctionFlamAddsGraceNote)
-{
-  auto flam_note_ref = utils::create_object<structure::arrangement::MidiNote> (
-    registry_, *tempo_map_wrapper);
-  flam_note_ref.get ()->position ()->setTicks (1920.0);
-  flam_note_ref.get ()->length ()->setTicks (960.0);
-  flam_note_ref.get_object_as<structure::arrangement::MidiNote> ()
-    ->setVelocity (60);
-  test_objects_.get<structure::arrangement::random_access_index> ().push_back (
-    flam_note_ref);
-  select_object (flam_note_ref);
-
-  const auto * mock_midi_note_owner =
-    static_cast<const structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::MidiNote> *> (mock_owner_.get ());
-  const auto children_before =
-    mock_midi_note_owner->get_children_view ().size ();
-
-  const bool result = operator_->applyMidiFunction (
-    selection_model_.get (), function_id (MidiFunction::Flam::kId),
-    QVariantMap{
-      { "time",     10.0 },
-      { "velocity", 80   }
-  });
-  EXPECT_TRUE (result);
-
-  // The original note is truncated and the grace note is owned alongside it
-  auto * flam_note =
-    flam_note_ref.get_object_as<structure::arrangement::MidiNote> ();
-  EXPECT_NEAR (flam_note->length ()->ticks (), 19.2, 1e-6);
-  ASSERT_EQ (
-    mock_midi_note_owner->get_children_view ().size (), children_before + 1);
-
-  undo_stack_->undo ();
-  EXPECT_DOUBLE_EQ (flam_note->length ()->ticks (), 960.0);
-  EXPECT_EQ (
-    mock_midi_note_owner->get_children_view ().size (), children_before);
-  undo_stack_->redo ();
-  EXPECT_NEAR (flam_note->length ()->ticks (), 19.2, 1e-6);
-  EXPECT_EQ (
-    mock_midi_note_owner->get_children_view ().size (), children_before + 1);
-}
-
-TEST_F (ArrangerObjectSelectionOperatorTest, ApplyMidiFunctionNoSelection)
-{
-  QSignalSpy refused_spy (
-    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
-
-  EXPECT_FALSE (operator_->applyMidiFunction (
-    selection_model_.get (), function_id (MidiFunction::Crescendo::kId),
-    QVariantMap{
-      { "curveAlgorithm", 999 }
-  }));
-  EXPECT_EQ (refused_spy.count (), 1);
-}
-
-TEST_F (ArrangerObjectSelectionOperatorTest, ApplyMidiFunctionVelocityOutOfRange)
-{
-  auto velocity_note_ref = utils::create_object<
-    structure::arrangement::MidiNote> (registry_, *tempo_map_wrapper);
-  test_objects_.get<structure::arrangement::random_access_index> ().push_back (
-    velocity_note_ref);
-  select_object (velocity_note_ref);
-
-  QSignalSpy refused_spy (
-    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
-
-  EXPECT_FALSE (operator_->applyMidiFunction (
-    selection_model_.get (), function_id (MidiFunction::Crescendo::kId),
-    QVariantMap{
-      { "startVelocity", 999 }
-  }));
-  EXPECT_EQ (refused_spy.count (), 1);
-}
-
-TEST_F (ArrangerObjectSelectionOperatorTest, ApplyMidiFunctionUnknownFunctionId)
-{
-  auto invalid_note_ref = utils::create_object<structure::arrangement::MidiNote> (
-    registry_, *tempo_map_wrapper);
-  test_objects_.get<structure::arrangement::random_access_index> ().push_back (
-    invalid_note_ref);
-  select_object (invalid_note_ref);
-
-  QSignalSpy refused_spy (
-    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
-
-  EXPECT_FALSE (operator_->applyMidiFunction (
-    selection_model_.get (), "no-such-function", {}));
-  EXPECT_EQ (refused_spy.count (), 1);
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  ApplyMidiFunctionInvalidCurveAlgorithm)
-{
-  auto algorithm_note_ref = utils::create_object<
-    structure::arrangement::MidiNote> (registry_, *tempo_map_wrapper);
-  test_objects_.get<structure::arrangement::random_access_index> ().push_back (
-    algorithm_note_ref);
-  select_object (algorithm_note_ref);
-
-  QSignalSpy refused_spy (
-    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
-
-  EXPECT_FALSE (operator_->applyMidiFunction (
-    selection_model_.get (), function_id (MidiFunction::Crescendo::kId),
-    QVariantMap{
-      { "curveAlgorithm", 999 }
-  }));
-  EXPECT_EQ (refused_spy.count (), 1);
-}
-
-TEST_F (ArrangerObjectSelectionOperatorTest, ApplyMidiFunctionNoOpPushesNothing)
-{
-  auto noop_note_ref = utils::create_object<structure::arrangement::MidiNote> (
-    registry_, *tempo_map_wrapper);
-  noop_note_ref.get ()->length ()->setTicks (48.0);
-  test_objects_.get<structure::arrangement::random_access_index> ().push_back (
-    noop_note_ref);
-  select_object (noop_note_ref);
-
-  // Staccato targets a length of 48 ticks, which the note already has
-  EXPECT_TRUE (operator_->applyMidiFunction (
-    selection_model_.get (), function_id (MidiFunction::Staccato::kId), {}));
-  EXPECT_EQ (undo_stack_->index (), 0);
 }
 
 TEST_F (
@@ -1476,97 +852,6 @@ TEST_F (
     -1.0, function_id (AudioFunction::Invert::kId), {}));
   EXPECT_EQ (refused_spy.count (), 1);
   EXPECT_EQ (undo_stack_->index (), 0);
-}
-
-TEST_F (ArrangerObjectSelectionOperatorTest, ApplyAutomationFunctionFlipVertical)
-{
-  const auto make_selected_point = [this] (double ticks, float value) {
-    auto point_ref = utils::create_object<
-      structure::arrangement::AutomationPoint> (registry_, *tempo_map_wrapper);
-    auto * point =
-      point_ref.get_object_as<structure::arrangement::AutomationPoint> ();
-    point->position ()->setTicks (ticks);
-    point->setValue (value);
-    test_objects_.get<structure::arrangement::random_access_index> ()
-      .push_back (point_ref);
-    mock_owner_->structure::arrangement::ArrangerObjectOwner<
-      structure::arrangement::AutomationPoint>::add_object (point_ref);
-    select_object (point_ref);
-    return point;
-  };
-  auto * point1 = make_selected_point (100.0, 0.2f);
-  auto * point2 = make_selected_point (200.0, 0.9f);
-  point1->curveOpts ()->setCurviness (0.4);
-  point2->curveOpts ()->setCurviness (-0.3);
-
-  const bool result = operator_->applyAutomationFunction (
-    selection_model_.get (),
-    function_id (AutomationFunction::FlipVertical::kId));
-  EXPECT_TRUE (result);
-  EXPECT_EQ (undo_stack_->index (), 1);
-
-  EXPECT_FLOAT_EQ (point1->value (), 0.8f);
-  EXPECT_FLOAT_EQ (point2->value (), 0.1f);
-  EXPECT_DOUBLE_EQ (point1->curveOpts ()->curviness (), -0.4);
-
-  undo_stack_->undo ();
-  EXPECT_FLOAT_EQ (point1->value (), 0.2f);
-  EXPECT_DOUBLE_EQ (point1->curveOpts ()->curviness (), 0.4);
-  undo_stack_->redo ();
-  EXPECT_FLOAT_EQ (point2->value (), 0.1f);
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  ApplyAutomationFunctionNoOpPushesNothing)
-{
-  auto point_ref = utils::create_object<structure::arrangement::AutomationPoint> (
-    registry_, *tempo_map_wrapper);
-  auto * point =
-    point_ref.get_object_as<structure::arrangement::AutomationPoint> ();
-  // Flipping a centered, straight point changes nothing
-  point->setValue (0.5f);
-  point->curveOpts ()->setCurviness (0.0);
-  test_objects_.get<structure::arrangement::random_access_index> ().push_back (
-    point_ref);
-  mock_owner_->structure::arrangement::ArrangerObjectOwner<
-    structure::arrangement::AutomationPoint>::add_object (point_ref);
-  select_object (point_ref);
-
-  EXPECT_TRUE (operator_->applyAutomationFunction (
-    selection_model_.get (),
-    function_id (AutomationFunction::FlipVertical::kId)));
-  EXPECT_EQ (undo_stack_->index (), 0);
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  ApplyAutomationFunctionUnknownFunctionId)
-{
-  auto point_ref = utils::create_object<structure::arrangement::AutomationPoint> (
-    registry_, *tempo_map_wrapper);
-  test_objects_.get<structure::arrangement::random_access_index> ().push_back (
-    point_ref);
-  select_object (point_ref);
-
-  QSignalSpy refused_spy (
-    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
-
-  EXPECT_FALSE (operator_->applyAutomationFunction (
-    selection_model_.get (), "no-such-function"));
-  EXPECT_EQ (refused_spy.count (), 1);
-}
-
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  ApplyAutomationFunctionNoPointsSelected)
-{
-  QSignalSpy refused_spy (
-    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
-
-  EXPECT_FALSE (operator_->applyAutomationFunction (
-    selection_model_.get (), function_id (AutomationFunction::Flatten::kId)));
-  EXPECT_EQ (refused_spy.count (), 1);
 }
 
 // Selecting only objects without a color feature refuses color operations

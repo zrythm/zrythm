@@ -1439,6 +1439,100 @@
       "summary": "Transpose MIDI notes"
     },
     {
+      "id": "note.shift_velocities",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "notes",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the MIDI notes to shift (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "delta",
+          "required": true,
+          "schema": {
+            "description": "Number to add to each note's velocity (-127 to 127); each velocity is clamped to 0 to 127",
+            "maximum": 127,
+            "minimum": -127,
+            "type": "integer"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Shift the velocities of MIDI notes"
+    },
+    {
+      "id": "note.ramp_velocities",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "notes",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the MIDI notes to ramp (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "start_ticks",
+          "required": true,
+          "schema": {
+            "description": "Timeline position of the start of the ramp, in ticks; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "start_velocity",
+          "required": true,
+          "schema": {
+            "description": "Velocity at the start of the ramp (0 to 127)",
+            "maximum": 127,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "end_ticks",
+          "required": true,
+          "schema": {
+            "description": "Timeline position of the end of the ramp, in ticks; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "end_velocity",
+          "required": true,
+          "schema": {
+            "description": "Velocity at the end of the ramp (0 to 127)",
+            "maximum": 127,
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Ramp the velocities of MIDI notes linearly"
+    },
+    {
       "id": "automation.add_point",
       "kind": "edit",
       "parameters": [
@@ -1506,6 +1600,41 @@
       ],
       "requires_expected_revision": true,
       "summary": "Shift the values of automation points"
+    },
+    {
+      "id": "automation.apply_function",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "automation_points",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the automation points (1 to 100000); all points must belong to the same clip",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "function",
+          "required": true,
+          "schema": {
+            "description": "Function to apply",
+            "enum": [
+              "flip_horizontal",
+              "flip_vertical",
+              "flatten"
+            ],
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Apply an editor function to automation points"
     },
     {
       "id": "chord.add",
@@ -1811,6 +1940,243 @@
       ],
       "requires_expected_revision": true,
       "summary": "Add a MIDI control event to a MIDI clip"
+    },
+    {
+      "id": "midi.apply_function",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "notes",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the MIDI notes (1 to 100000); all notes must belong to the same clip",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "function",
+          "required": true,
+          "schema": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "description": "Interpolate note velocities across a curve",
+                "properties": {
+                  "curve_algorithm": {
+                    "default": "SuperEllipse",
+                    "description": "Curve algorithm",
+                    "enum": [
+                      "Exponent",
+                      "SuperEllipse",
+                      "Vital",
+                      "Pulse",
+                      "Logarithmic"
+                    ],
+                    "type": "string"
+                  },
+                  "curviness": {
+                    "default": 0.5,
+                    "description": "Curve bend (-1 to 1)",
+                    "maximum": 1.0,
+                    "minimum": -1.0,
+                    "type": "number"
+                  },
+                  "end_velocity": {
+                    "default": 127,
+                    "description": "Velocity of the last note (1 to 127)",
+                    "maximum": 127,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "enum": [
+                      "crescendo"
+                    ],
+                    "type": "string"
+                  },
+                  "start_velocity": {
+                    "default": 1,
+                    "description": "Velocity of the first note (1 to 127)",
+                    "maximum": 127,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Add a grace note before or after each note",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "flam"
+                    ],
+                    "type": "string"
+                  },
+                  "time_ms": {
+                    "default": 10.0,
+                    "description": "Grace note offset in milliseconds (-100 to 100)",
+                    "maximum": 100.0,
+                    "minimum": -100.0,
+                    "type": "number"
+                  },
+                  "velocity": {
+                    "default": 127,
+                    "description": "Velocity of the grace notes (1 to 127)",
+                    "maximum": 127,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Mirror note positions within the selection",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "flip_horizontal"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Mirror note pitches within the selection",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "flip_vertical"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Extend each note to the next distinct onset",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "legato"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Extend each note to just before the next distinct onset",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "portato"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Shorten each note to a fixed length",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "staccato"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Spread note onsets over time by pitch following a curve",
+                "properties": {
+                  "ascending": {
+                    "default": true,
+                    "description": "Whether to spread from lowest to highest pitch",
+                    "type": "boolean"
+                  },
+                  "curve_algorithm": {
+                    "default": "SuperEllipse",
+                    "description": "Curve algorithm",
+                    "enum": [
+                      "Exponent",
+                      "SuperEllipse",
+                      "Vital",
+                      "Pulse",
+                      "Logarithmic"
+                    ],
+                    "type": "string"
+                  },
+                  "curviness": {
+                    "default": 0.5,
+                    "description": "Curve bend (-1 to 1)",
+                    "maximum": 1.0,
+                    "minimum": -1.0,
+                    "type": "number"
+                  },
+                  "kind": {
+                    "enum": [
+                      "strum"
+                    ],
+                    "type": "string"
+                  },
+                  "time_ms": {
+                    "default": 50.0,
+                    "description": "Total strum duration in milliseconds (1 to 200)",
+                    "maximum": 200.0,
+                    "minimum": 1.0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ],
+            "description": "Function to apply and its parameters"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Apply an editor function to MIDI notes"
     },
     {
       "id": "clip.get",

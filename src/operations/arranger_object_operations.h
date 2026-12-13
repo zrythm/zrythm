@@ -32,6 +32,8 @@
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_factory.h"
 #include "structure/arrangement/arranger_object_owner.h"
+#include "structure/arrangement/automation_function.h"
+#include "structure/arrangement/midi_function.h"
 #include "structure/scenes/clip_slot.h"
 #include "structure/tracks/automation_track.h"
 #include "structure/tracks/chord_track.h"
@@ -250,6 +252,31 @@ transpose_notes (
   int                                                 semitones);
 
 /**
+ * Adds @p delta to the velocity of each of @p notes, clamping each note
+ * independently to [0, 127], under the contract of
+ * note_shift_velocities_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+shift_note_velocities (
+  OperationContext                                   &ctx,
+  std::span<structure::arrangement::MidiNote * const> notes,
+  int                                                 delta);
+
+/**
+ * Ramps the velocities of @p notes linearly from (@p start_ticks,
+ * @p start_velocity) to (@p end_ticks, @p end_velocity) under the contract of
+ * note_ramp_velocities_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+ramp_note_velocities (
+  OperationContext                                   &ctx,
+  std::span<structure::arrangement::MidiNote * const> notes,
+  dsp::TimelineTick                                   start_ticks,
+  int                                                 start_velocity,
+  dsp::TimelineTick                                   end_ticks,
+  int                                                 end_velocity);
+
+/**
  * Adds @p delta to the value of each of @p points under the contract
  * of automation_shift_values_operation() and returns the report of
  * the call.
@@ -259,6 +286,26 @@ shift_automation_values (
   OperationContext                                          &ctx,
   std::span<structure::arrangement::AutomationPoint * const> points,
   double                                                     delta);
+
+/**
+ * Applies @p function to @p points under the contract of
+ * automation_apply_function_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+apply_automation_function (
+  OperationContext                                          &ctx,
+  std::span<structure::arrangement::AutomationPoint * const> points,
+  const structure::arrangement::AutomationFunction::Kind    &function);
+
+/**
+ * Applies @p function to @p notes under the contract of
+ * midi_apply_function_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+apply_midi_function (
+  OperationContext                                   &ctx,
+  std::span<structure::arrangement::MidiNote * const> notes,
+  const structure::arrangement::MidiFunction::Kind   &function);
 
 /**
  * Resizes @p clips under the contract of clip_resize_loop_operation()
@@ -1474,6 +1521,90 @@ note_transpose_operation ()
 }
 
 /**
+ * Shifts the velocities of MIDI notes. Edit; takes the notes (at least one,
+ * each named once) and an integer delta (-127 to 127), and adds delta to each
+ * note's velocity, clamping each note independently to 0 to 127. Applies to
+ * notes inside timeline clips and clip-slot clips. One call is one undo step,
+ * "Move Objects"; a shift merges with the shift of the same notes before it
+ * when that earlier shift clamped no note and the later one follows within a
+ * second. When no note's velocity changes, returns applied without pushing a
+ * command. The report lists each note whose velocity changed.
+ *
+ * Refuses the whole call, and changes nothing, when the list names a note
+ * twice (InvalidParameter) or names a note that no live clip holds
+ * (InvalidState).
+ */
+inline const auto &
+note_shift_velocities_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "note", "shift_velocities"
+  },
+    "Shift the velocities of MIDI notes",
+    std::array<ParamSpec, 2>{
+      { { "notes", "UUIDs of the MIDI notes to shift (1 to 100000)" },
+        { "delta",
+          "Number to add to each note's velocity (-127 to 127); each velocity "
+          "is clamped to 0 to 127" } } },
+    [] (
+      OperationContext &ctx, ArrayParam<MidiNoteParam, 1, kMaxNotesPerCall> notes,
+      BoundedIntParam<-127, 127> delta) -> OperationReport {
+      return detail::shift_note_velocities (ctx, notes.value (), delta.value ());
+    });
+  return operation;
+}
+
+/**
+ * Ramps the velocities of MIDI notes linearly across a timeline span. Edit;
+ * takes the notes (at least one, each named once), the start timeline position
+ * and velocity (0 to 127), and the end timeline position and velocity (0 to
+ * 127). Each note receives the rounded velocity of the line evaluated at its
+ * timeline position; notes outside the span receive the nearest endpoint's
+ * velocity. The endpoints may be given in either order. When start_ticks
+ * equals end_ticks, every note receives end_velocity. Applies to notes inside
+ * timeline clips and clip-slot clips. One call is one undo step, "Ramp
+ * Velocities". When no note's velocity changes, returns applied without
+ * pushing a command. The report lists each note whose velocity changed.
+ *
+ * Refuses the whole call, and changes nothing, when the list names a note
+ * twice (InvalidParameter) or names a note that no live clip holds
+ * (InvalidState).
+ */
+inline const auto &
+note_ramp_velocities_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "note", "ramp_velocities"
+  },
+    "Ramp the velocities of MIDI notes linearly",
+    std::array<ParamSpec, 5>{
+      { { "notes", "UUIDs of the MIDI notes to ramp (1 to 100000)" },
+        { "start_ticks",
+          "Timeline position of the start of the ramp, in ticks; 960 ticks "
+          "per quarter note" },
+        { "start_velocity", "Velocity at the start of the ramp (0 to 127)" },
+        { "end_ticks",
+          "Timeline position of the end of the ramp, in ticks; 960 ticks per "
+          "quarter note" },
+        { "end_velocity", "Velocity at the end of the ramp (0 to 127)" } } },
+    [] (
+      OperationContext &ctx, ArrayParam<MidiNoteParam, 1, kMaxNotesPerCall> notes,
+      detail::TimelineTicksParam start_ticks,
+      BoundedIntParam<0, 127>    start_velocity,
+      detail::TimelineTicksParam end_ticks,
+      BoundedIntParam<0, 127>    end_velocity) -> OperationReport {
+      return detail::ramp_note_velocities (
+        ctx, notes.value (), start_ticks.value (), start_velocity.value (),
+        end_ticks.value (), end_velocity.value ());
+    });
+  return operation;
+}
+
+/**
  * Adds an automation point to an automation clip. Edit; takes the
  * clip, the position of the point in ticks from the start of the clip
  * and its value (0 to 1). Returns the point's UUID in
@@ -1547,6 +1678,42 @@ automation_shift_values_operation ()
       BoundedFloatParam<-1.0, 1.0> value) -> OperationReport {
       return detail::shift_automation_values (
         ctx, automation_points.value (), value.value ());
+    });
+  return operation;
+}
+
+/**
+ * Applies a transformative editor function to automation points belonging to
+ * one clip. Edit; takes the points (at least one, each named once) and the
+ * wire name of the function. One call is one undo step, "Apply <Function>".
+ * When the function changes nothing, returns applied without pushing a
+ * command. The report lists each point that changed.
+ *
+ * Refuses the whole call, and changes nothing, when the list names a point
+ * twice or spans different clips (InvalidParameter), or names a point that no
+ * live clip holds (InvalidState).
+ */
+inline const auto &
+automation_apply_function_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "automation", "apply_function"
+  },
+    "Apply an editor function to automation points",
+    std::array<ParamSpec, 2>{
+      { { "automation_points",
+          "UUIDs of the automation points (1 to 100000); all points must "
+          "belong to the same clip" },
+        { "function", "Function to apply" } } },
+    [] (
+      OperationContext &ctx,
+      ArrayParam<AutomationPointParam, 1, kMaxAutomationPointsPerCall>
+                              automation_points,
+      AutomationFunctionParam function) -> OperationReport {
+      return detail::apply_automation_function (
+        ctx, automation_points.value (), function.value ());
     });
   return operation;
 }
@@ -1773,6 +1940,46 @@ midi_add_control_event_operation ()
       detail::attach_object<structure::arrangement::MidiControlEvent> (
         ctx, *clip.value (), event_ref, key);
       return detail::added (ctx, event_ref, key);
+    });
+  return operation;
+}
+
+/**
+ * Applies a transformative editor function to MIDI notes belonging to one
+ * clip. Edit; takes the notes (at least one, each named once) and a function
+ * object keyed by kind. Applies to notes inside timeline clips and clip-slot
+ * clips. One call is one undo step, "Apply <Function>". Flam adds one grace
+ * note per input note to the owning clip; result.added_notes carries the new
+ * notes' UUIDs (empty for other functions). When the function changes nothing
+ * and adds no notes, returns applied with an empty result.added_notes array
+ * and pushes no command. The report lists every modified or added note as
+ * affected.
+ *
+ * Refuses the whole call, and changes nothing, when the list names a note
+ * twice or spans different clips (InvalidParameter), names a note that no live
+ * clip holds (InvalidState), when a modified or added note would end past the
+ * tick bound (OutOfRange), or when the function's commands cannot be built
+ * (InvalidState).
+ */
+inline const auto &
+midi_apply_function_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "midi", "apply_function"
+  },
+    "Apply an editor function to MIDI notes",
+    std::array<ParamSpec, 2>{
+      { { "notes",
+          "UUIDs of the MIDI notes (1 to 100000); all notes must belong to "
+          "the same clip" },
+        { "function", "Function to apply and its parameters" } } },
+    [] (
+      OperationContext &ctx, ArrayParam<MidiNoteParam, 1, kMaxNotesPerCall> notes,
+      MidiFunctionParam function) -> OperationReport {
+      return detail::apply_midi_function (
+        ctx, notes.value (), function.value ());
     });
   return operation;
 }

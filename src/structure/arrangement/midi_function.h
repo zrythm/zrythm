@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2020, 2023-2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2020, 2023-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
@@ -27,11 +27,12 @@ class MidiNote;
  * notes.
  *
  * Each function is a kind: a struct whose instance carries the
- * function's parameters, which also declares its parameters for the
- * generic function dialog and its computation. Kinds are pure
- * computations: compute() derives the target state of each note (and,
- * for Flam, the grace notes to add) without mutating anything, so the
- * result can be captured in an undoable command.
+ * function's parameters, which also declares its id, its description
+ * for API schemas, its parameters for the generic function dialog and
+ * its computation. Kinds are pure computations: compute() derives the
+ * target state of each note (and, for Flam, the grace notes to add)
+ * without mutating anything, so the result can be captured in an
+ * undoable command.
  */
 class MidiFunction
 {
@@ -66,17 +67,27 @@ public:
   /// velocity, following a curve.
   struct Crescendo
   {
+    static constexpr int                          kMinVelocity = 1;
+    static constexpr int                          kMaxVelocity = 127;
+    static constexpr double                       kMinCurviness = -1.0;
+    static constexpr double                       kMaxCurviness = 1.0;
+    static constexpr int                          kDefaultStartVelocity = 1;
+    static constexpr int                          kDefaultEndVelocity = 127;
+    static constexpr dsp::CurveOptions::Algorithm kDefaultCurveAlgorithm =
+      dsp::CurveOptions::Algorithm::SuperEllipse;
+    static constexpr double kDefaultCurviness = 0.5;
+
     /// Velocity of the first note.
-    midi_byte_t start_vel{ 1 };
+    midi_byte_t start_vel{ kDefaultStartVelocity };
     /// Velocity of the last note.
-    midi_byte_t                  end_vel{ 127 };
-    dsp::CurveOptions::Algorithm curve_algo{
-      dsp::CurveOptions::Algorithm::SuperEllipse
-    };
-    double curviness{ 0.5 };
+    midi_byte_t                  end_vel{ kDefaultEndVelocity };
+    dsp::CurveOptions::Algorithm curve_algo{ kDefaultCurveAlgorithm };
+    double                       curviness{ kDefaultCurviness };
 
     static constexpr std::string_view kId = "crescendo";
-    static constexpr int              kMinimumSelectionCount = 1;
+    static constexpr std::string_view kDescription =
+      "Interpolate note velocities across a curve";
+    static constexpr int kMinimumSelectionCount = 1;
 
     static utils::Utf8String label (bool translate = false);
     static std::vector<EditorFunctionParam<Crescendo>> params ();
@@ -87,13 +98,22 @@ public:
   /// Adds a grace note before or after each note.
   struct Flam
   {
+    static constexpr double kMinTimeMs = -100.0;
+    static constexpr double kMaxTimeMs = 100.0;
+    static constexpr double kDefaultTimeMs = 10.0;
+    static constexpr int    kMinVelocity = 1;
+    static constexpr int    kMaxVelocity = 127;
+    static constexpr int    kDefaultVelocity = 127;
+
     /// Offset of the grace note from its note.
-    units::precise_second_t time{ units::seconds (0.010) };
+    units::precise_second_t time{ units::seconds (kDefaultTimeMs / 1000.0) };
     /// Velocity of the grace notes.
-    midi_byte_t vel{ 127 };
+    midi_byte_t vel{ kDefaultVelocity };
 
     static constexpr std::string_view kId = "flam";
-    static constexpr int              kMinimumSelectionCount = 1;
+    static constexpr std::string_view kDescription =
+      "Add a grace note before or after each note";
+    static constexpr int kMinimumSelectionCount = 1;
 
     static utils::Utf8String label (bool translate = false);
     static std::vector<EditorFunctionParam<Flam>> params ();
@@ -105,7 +125,9 @@ public:
   struct FlipHorizontal
   {
     static constexpr std::string_view kId = "flip-horizontal";
-    static constexpr int              kMinimumSelectionCount = 1;
+    static constexpr std::string_view kDescription =
+      "Mirror note positions within the selection";
+    static constexpr int kMinimumSelectionCount = 1;
 
     static utils::Utf8String label (bool translate = false);
     static std::vector<EditorFunctionParam<FlipHorizontal>> params ();
@@ -117,7 +139,9 @@ public:
   struct FlipVertical
   {
     static constexpr std::string_view kId = "flip-vertical";
-    static constexpr int              kMinimumSelectionCount = 1;
+    static constexpr std::string_view kDescription =
+      "Mirror note pitches within the selection";
+    static constexpr int kMinimumSelectionCount = 1;
 
     static utils::Utf8String label (bool translate = false);
     static std::vector<EditorFunctionParam<FlipVertical>> params ();
@@ -130,7 +154,9 @@ public:
   struct Legato
   {
     static constexpr std::string_view kId = "legato";
-    static constexpr int              kMinimumSelectionCount = 2;
+    static constexpr std::string_view kDescription =
+      "Extend each note to the next distinct onset";
+    static constexpr int kMinimumSelectionCount = 2;
 
     static utils::Utf8String label (bool translate = false);
     static std::vector<EditorFunctionParam<Legato>> params ();
@@ -142,7 +168,9 @@ public:
   struct Portato
   {
     static constexpr std::string_view kId = "portato";
-    static constexpr int              kMinimumSelectionCount = 2;
+    static constexpr std::string_view kDescription =
+      "Extend each note to just before the next distinct onset";
+    static constexpr int kMinimumSelectionCount = 2;
 
     static utils::Utf8String label (bool translate = false);
     static std::vector<EditorFunctionParam<Portato>> params ();
@@ -154,7 +182,9 @@ public:
   struct Staccato
   {
     static constexpr std::string_view kId = "staccato";
-    static constexpr int              kMinimumSelectionCount = 1;
+    static constexpr std::string_view kDescription =
+      "Shorten each note to a fixed length";
+    static constexpr int kMinimumSelectionCount = 1;
 
     static utils::Utf8String label (bool translate = false);
     static std::vector<EditorFunctionParam<Staccato>> params ();
@@ -165,17 +195,27 @@ public:
   /// Spreads the notes over time by pitch, following a curve.
   struct Strum
   {
+    static constexpr double                       kMinCurviness = -1.0;
+    static constexpr double                       kMaxCurviness = 1.0;
+    static constexpr double                       kMinTimeMs = 1.0;
+    static constexpr double                       kMaxTimeMs = 200.0;
+    static constexpr bool                         kDefaultAscending = true;
+    static constexpr dsp::CurveOptions::Algorithm kDefaultCurveAlgorithm =
+      dsp::CurveOptions::Algorithm::SuperEllipse;
+    static constexpr double kDefaultCurviness = 0.5;
+    static constexpr double kDefaultTimeMs = 50.0;
+
     /// Whether the strum spreads from the lowest to the highest pitch.
-    bool                         ascending{ true };
-    dsp::CurveOptions::Algorithm curve_algo{
-      dsp::CurveOptions::Algorithm::SuperEllipse
-    };
-    double curviness{ 0.5 };
+    bool                         ascending{ kDefaultAscending };
+    dsp::CurveOptions::Algorithm curve_algo{ kDefaultCurveAlgorithm };
+    double                       curviness{ kDefaultCurviness };
     /// Total spread time.
-    units::precise_second_t time{ units::seconds (0.050) };
+    units::precise_second_t time{ units::seconds (kDefaultTimeMs / 1000.0) };
 
     static constexpr std::string_view kId = "strum";
-    static constexpr int              kMinimumSelectionCount = 1;
+    static constexpr std::string_view kDescription =
+      "Spread note onsets over time by pitch following a curve";
+    static constexpr int kMinimumSelectionCount = 1;
 
     static utils::Utf8String label (bool translate = false);
     static std::vector<EditorFunctionParam<Strum>> params ();

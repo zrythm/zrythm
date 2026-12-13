@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <variant>
+#include <vector>
 
 #include "dsp/curve.h"
 #include "frontends/gui/backend/editor_function_registry.h"
@@ -10,6 +11,8 @@
 #include "structure/arrangement/midi_function.h"
 #include "utils/enum_utils.h"
 #include "utils/utf8_string.h"
+
+#include <QVariantMap>
 
 namespace zrythm::frontends::gui
 {
@@ -44,6 +47,24 @@ value_as_variant (const structure::arrangement::ParamValue &value)
   return std::visit ([] (const auto &v) { return QVariant (v); }, value);
 }
 
+/// The choices of a parameter as the {display, value} maps the dialog's
+/// combo box takes.
+QVariantList
+choices_as_variant (
+  const std::vector<structure::arrangement::ParamSpec::Choice> &choices)
+{
+  QVariantList list;
+  for (const auto &choice : choices)
+    {
+      list.push_back (
+        QVariantMap{
+          { QStringLiteral ("display"), choice.display },
+          { QStringLiteral ("value"),   choice.value   }
+      });
+    }
+  return list;
+}
+
 /// Builds the definitions of a function family from its kind variant:
 /// each alternative contributes its id, label, selection minimum and
 /// parameters.
@@ -63,7 +84,7 @@ definitions_for_family (EditorFunctionRegistry &registry, Family family)
               param.id.to_qstring (), param.label.to_qstring (),
               parameter_type_from (param.spec.kind), param.spec.minimum,
               param.spec.maximum, value_as_variant (param.spec.default_value),
-              param.spec.choices, param.spec.step));
+              choices_as_variant (param.spec.choices), param.spec.step));
           }
         auto * definition = new EditorFunctionDefinition (
           utils::Utf8String::from_utf8_encoded_string (K::kId).to_qstring (),

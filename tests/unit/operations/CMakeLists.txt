@@ -5,6 +5,7 @@ add_executable(zrythm_operations_unit_tests
   arranger_property_operations_test.cpp
   clipboard_operations_test.cpp
   job_tracker_test.cpp
+  midi_and_automation_function_operations_test.cpp
   operations_test.cpp
   param_types_test.cpp
   registry_dump_test.cpp

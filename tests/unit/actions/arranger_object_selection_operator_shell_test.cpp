@@ -7,6 +7,7 @@
 
 #include "actions/arranger_object_selection_operator.h"
 #include "dsp/chord_descriptor.h"
+#include "dsp/curve.h"
 #include "dsp/tick_types.h"
 #include "dsp/timebase.h"
 #include "dsp/timestretch_engine.h"
@@ -14,18 +15,23 @@
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_list_model.h"
 #include "structure/arrangement/arranger_object_owner.h"
+#include "structure/arrangement/automation_function.h"
+#include "structure/arrangement/midi_function.h"
 #include "structure/project/project.h"
 #include "structure/tracks/chord_track.h"
 #include "undo/undo_stack.h"
 #include "utils/composite_object_registry.h"
+#include "utils/enum_utils.h"
 #include "utils/registry_utils.h"
 #include "utils/units.h"
+#include "utils/utf8_string.h"
 
 #include <QColor>
 #include <QItemSelectionModel>
 #include <QSignalSpy>
 #include <QString>
 #include <QUuid>
+#include <QVariantMap>
 
 #include "helpers/project_fixture.h"
 
@@ -93,13 +99,8 @@ protected:
       operation_registry_, *environment_);
     operator_ = std::make_unique<ArrangerObjectSelectionOperator> (
       *undo_stack_, *dispatcher_,
-      [] (structure::arrangement::ArrangerObjectPtrVariant)
-        -> ArrangerObjectSelectionOperator::ArrangerObjectOwnerPtrVariant {
-        return static_cast<ArrangerObjectOwner<MidiClip> *> (nullptr);
-      },
       [] (ArrangerObject *) -> Track * { return nullptr; },
-      *project_->arrangerObjectFactory (), project_->projectRegistry (),
-      clipboard_);
+      project_->projectRegistry (), clipboard_);
   }
 
   void TearDown () override
@@ -1076,13 +1077,8 @@ TEST_F (
     operation_registry_, other_env);
   ArrangerObjectSelectionOperator other_op (
     other_undo, other_dispatcher,
-    [] (structure::arrangement::ArrangerObjectPtrVariant)
-      -> ArrangerObjectSelectionOperator::ArrangerObjectOwnerPtrVariant {
-      return static_cast<ArrangerObjectOwner<MidiClip> *> (nullptr);
-    },
     [] (ArrangerObject *) -> Track * { return nullptr; },
-    *other_project->arrangerObjectFactory (), other_project->projectRegistry (),
-    clipboard_);
+    other_project->projectRegistry (), clipboard_);
   QSignalSpy other_modified (
     &other_op, &ArrangerObjectSelectionOperator::pasteContentModified);
   const auto cross_pasted = other_op.pasteObjectsOnTimeline (nullptr, 3840.0);
@@ -1250,6 +1246,239 @@ TEST_F (
   undo_stack_->redo ();
   EXPECT_EQ (
     audio_clip->stretchAlgorithm (), dsp::StretchOptions::Algorithm::Beats);
+}
+
+// changeVelocities delegates to note.shift_velocities, clamps large drag
+// deltas and individual note velocities to [0, 127], and skips non-notes.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  ChangeVelocitiesShiftsSelectedNotesAndClamps)
+{
+  auto [clip, note1] = add_track_with_clip_and_note ();
+  object_refs_.push_back (
+    utils::create_object<MidiNote> (
+      project_->get_registry (), *project_->getTempoMap ()));
+  auto * note2 = object_refs_.back ().get_object_as<MidiNote> ();
+  clip->ArrangerObjectOwner<MidiNote>::add_object (object_refs_.back ());
+  auto * marker = add_custom_marker ();
+  note1->setVelocity (120);
+  note2->setVelocity (50);
+  const int undo_before = undo_stack_->count ();
+
+  EXPECT_FALSE (operator_->changeVelocities (nullptr, 10));
+  EXPECT_TRUE (operator_->changeVelocities (nullptr, 0));
+
+  ObjectSelection marker_only{ reference_of (*marker) };
+  marker_only.select (*marker);
+  EXPECT_FALSE (operator_->changeVelocities (&marker_only.selection, 10));
+  EXPECT_EQ (undo_stack_->count (), undo_before);
+
+  ObjectSelection mixed{
+    reference_of (*marker), reference_of (*note1), reference_of (*note2)
+  };
+  mixed.select (*marker);
+  mixed.select (*note1);
+  mixed.select (*note2);
+  EXPECT_TRUE (operator_->changeVelocities (&mixed.selection, 20));
+  EXPECT_EQ (note1->velocity (), 127);
+  EXPECT_EQ (note2->velocity (), 70);
+  EXPECT_EQ (undo_stack_->count (), undo_before + 1);
+
+  // Drag deltas outside [-127, 127] clamp to the bounds.
+  EXPECT_TRUE (operator_->changeVelocities (&mixed.selection, -300));
+  EXPECT_EQ (note1->velocity (), 0);
+  EXPECT_EQ (note2->velocity (), 0);
+  EXPECT_EQ (undo_stack_->count (), undo_before + 2);
+
+  // Already at 0: pushing further down is a no-op with no undo step.
+  EXPECT_TRUE (operator_->changeVelocities (&mixed.selection, -10));
+  EXPECT_EQ (undo_stack_->count (), undo_before + 2);
+
+  undo_stack_->undo ();
+  EXPECT_EQ (note1->velocity (), 127);
+  EXPECT_EQ (note2->velocity (), 70);
+  undo_stack_->undo ();
+  EXPECT_EQ (note1->velocity (), 120);
+  EXPECT_EQ (note2->velocity (), 50);
+}
+
+// rampVelocities delegates to note.ramp_velocities, resolves the no-selection
+// clip fallback, and rounds/clamps GUI endpoint values.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  RampVelocitiesSupportsSelectionAndClipFallback)
+{
+  auto [clip, n1] = add_track_with_clip_and_note ();
+  clip->position ()->setTicks (2000.0);
+  clip->length ()->setTicks (6000.0);
+  n1->position ()->setTicks (0.0);
+  n1->setVelocity (64);
+  object_refs_.push_back (
+    utils::create_object<MidiNote> (
+      project_->get_registry (), *project_->getTempoMap ()));
+  auto * n2 = object_refs_.back ().get_object_as<MidiNote> ();
+  n2->position ()->setTicks (1000.0);
+  n2->setVelocity (64);
+  clip->ArrangerObjectOwner<MidiNote>::add_object (object_refs_.back ());
+  object_refs_.push_back (
+    utils::create_object<MidiNote> (
+      project_->get_registry (), *project_->getTempoMap ()));
+  auto * n3 = object_refs_.back ().get_object_as<MidiNote> ();
+  n3->position ()->setTicks (5000.0);
+  n3->setVelocity (64);
+  clip->ArrangerObjectOwner<MidiNote>::add_object (object_refs_.back ());
+
+  ObjectSelection notes{
+    reference_of (*n1), reference_of (*n2), reference_of (*n3)
+  };
+  EXPECT_FALSE (
+    operator_->rampVelocities (nullptr, clip, 2000.0, 10.0, 3000.0, 110.0));
+  EXPECT_FALSE (operator_->rampVelocities (
+    &notes.selection, nullptr, 2000.0, 10.0, 3000.0, 110.0));
+
+  // Empty selection falls back to clip notes inside [2000, 3000]; n3 at 7000
+  // stays untouched.
+  const int undo_before = undo_stack_->count ();
+  EXPECT_TRUE (operator_->rampVelocities (
+    &notes.selection, clip, 2000.0, -5.0, 3000.0, 140.0));
+  EXPECT_EQ (n1->velocity (), 0);
+  EXPECT_EQ (n2->velocity (), 127);
+  EXPECT_EQ (n3->velocity (), 64);
+  EXPECT_EQ (undo_stack_->count (), undo_before + 1);
+
+  // Selection takes precedence over clip fallback and clamps outside span.
+  notes.select (*n1);
+  EXPECT_TRUE (operator_->rampVelocities (
+    &notes.selection, clip, 5000.0, 20.0, 7000.0, 80.0));
+  EXPECT_EQ (n1->velocity (), 20);
+  EXPECT_EQ (n3->velocity (), 64);
+  EXPECT_EQ (undo_stack_->count (), undo_before + 2);
+
+  undo_stack_->undo ();
+  undo_stack_->undo ();
+  EXPECT_EQ (n1->velocity (), 64);
+  EXPECT_EQ (n2->velocity (), 64);
+}
+
+// applyMidiFunction parses QML dialog options and delegates to
+// midi.apply_function, emitting operationRefused on invalid input.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  ApplyMidiFunctionDelegatesCrescendoFlamAndRefusals)
+{
+  using structure::arrangement::MidiFunction;
+  const auto fn_id = [] (std::string_view id) {
+    return utils::Utf8String::from_utf8_encoded_string (id).to_qstring ();
+  };
+
+  auto [clip, n1] = add_track_with_clip_and_note ();
+  n1->position ()->setTicks (1000.0);
+  n1->length ()->setTicks (960.0);
+  n1->setVelocity (64);
+  object_refs_.push_back (
+    utils::create_object<MidiNote> (
+      project_->get_registry (), *project_->getTempoMap ()));
+  auto * n2 = object_refs_.back ().get_object_as<MidiNote> ();
+  n2->position ()->setTicks (3000.0);
+  n2->length ()->setTicks (960.0);
+  n2->setVelocity (64);
+  clip->ArrangerObjectOwner<MidiNote>::add_object (object_refs_.back ());
+
+  ObjectSelection notes{ reference_of (*n1), reference_of (*n2) };
+  QSignalSpy      refused (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
+
+  // Empty selection, unknown function, and invalid options emit operationRefused.
+  EXPECT_FALSE (operator_->applyMidiFunction (
+    &notes.selection, fn_id (MidiFunction::Crescendo::kId), {}));
+  notes.select (*n1);
+  notes.select (*n2);
+  EXPECT_FALSE (
+    operator_->applyMidiFunction (&notes.selection, "no-such-function", {}));
+  EXPECT_FALSE (operator_->applyMidiFunction (
+    &notes.selection, fn_id (MidiFunction::Crescendo::kId),
+    QVariantMap{
+      { "start_velocity", 999 }
+  }));
+  EXPECT_FALSE (operator_->applyMidiFunction (
+    &notes.selection, fn_id (MidiFunction::Crescendo::kId),
+    QVariantMap{
+      { "curve_algorithm", 999 }
+  }));
+  EXPECT_EQ (refused.size (), 4);
+
+  const int undo_before = undo_stack_->count ();
+  EXPECT_TRUE (operator_->applyMidiFunction (
+    &notes.selection, fn_id (MidiFunction::Crescendo::kId),
+    QVariantMap{
+      { "start_velocity",  40                                     },
+      { "end_velocity",    100                                    },
+      { "curve_algorithm",
+       ENUM_VALUE_TO_INT (dsp::CurveOptions::Algorithm::Exponent) },
+      { "curviness",       0.0                                    },
+  }));
+  EXPECT_EQ (n1->velocity (), 40);
+  EXPECT_EQ (n2->velocity (), 100);
+  EXPECT_EQ (undo_stack_->count (), undo_before + 1);
+
+  // Flam adds grace notes to the owning clip in one undo step.
+  EXPECT_TRUE (operator_->applyMidiFunction (
+    &notes.selection, fn_id (MidiFunction::Flam::kId),
+    QVariantMap{
+      { "time_ms",  10.0 },
+      { "velocity", 80   }
+  }));
+  EXPECT_EQ (
+    clip->ArrangerObjectOwner<MidiNote>::get_children_view ().size (), 4u);
+  EXPECT_EQ (undo_stack_->count (), undo_before + 2);
+
+  undo_stack_->undo ();
+  EXPECT_EQ (
+    clip->ArrangerObjectOwner<MidiNote>::get_children_view ().size (), 2u);
+}
+
+// applyAutomationFunction delegates to automation.apply_function, skips
+// no-ops, and emits operationRefused on unknown ids or empty selection.
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  ApplyAutomationFunctionDelegatesAndReportsRefusals)
+{
+  using structure::arrangement::AutomationFunction;
+  const auto fn_id = [] (std::string_view id) {
+    return utils::Utf8String::from_utf8_encoded_string (id).to_qstring ();
+  };
+
+  auto * point = add_automation_point ();
+  point->setValue (0.2f);
+  point->curveOpts ()->setCurviness (0.4);
+  ObjectSelection points{ reference_of (*point) };
+  QSignalSpy      refused (
+    operator_.get (), &ArrangerObjectSelectionOperator::operationRefused);
+
+  EXPECT_FALSE (operator_->applyAutomationFunction (
+    &points.selection, fn_id (AutomationFunction::Flatten::kId)));
+  points.select (*point);
+  EXPECT_FALSE (
+    operator_->applyAutomationFunction (&points.selection, "no-such-function"));
+  EXPECT_EQ (refused.size (), 2);
+
+  const int undo_before = undo_stack_->count ();
+  EXPECT_TRUE (operator_->applyAutomationFunction (
+    &points.selection, fn_id (AutomationFunction::FlipVertical::kId)));
+  EXPECT_FLOAT_EQ (point->value (), 0.8f);
+  EXPECT_DOUBLE_EQ (point->curveOpts ()->curviness (), -0.4);
+  EXPECT_EQ (undo_stack_->count (), undo_before + 1);
+
+  // Flipping a centered straight point is a no-op and pushes nothing.
+  point->setValue (0.5f);
+  point->curveOpts ()->setCurviness (0.0);
+  EXPECT_TRUE (operator_->applyAutomationFunction (
+    &points.selection, fn_id (AutomationFunction::FlipVertical::kId)));
+  EXPECT_EQ (undo_stack_->count (), undo_before + 1);
+
+  undo_stack_->undo ();
+  EXPECT_FLOAT_EQ (point->value (), 0.2f);
+  EXPECT_DOUBLE_EQ (point->curveOpts ()->curviness (), 0.4);
 }
 
 } // namespace zrythm::actions

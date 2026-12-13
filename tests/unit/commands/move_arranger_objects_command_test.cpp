@@ -578,6 +578,40 @@ TEST_F (MoveArrangerObjectsCommandTest, MergeRefusesAnotherVerticalChangeKind)
   EXPECT_FALSE (velocity.merge_with (pitch));
 }
 
+// An unclamped velocity shift merges with a follow-up shift; once a note hits
+// a velocity bound, merging is declined so undo/redo stays exact.
+TEST_F (MoveArrangerObjectsCommandTest, VelocityMergeDeclinedAfterClamping)
+{
+  using VerticalChangeType = MoveArrangerObjectsCommand::VerticalChangeType;
+  auto * note =
+    test_objects_[1].get_object_as<structure::arrangement::MidiNote> ();
+  ASSERT_NE (note, nullptr);
+
+  note->setVelocity (60);
+  MoveArrangerObjectsCommand unclamped1 (
+    test_objects_, units::ticks (0.0), 10.0, VerticalChangeType::Velocity);
+  unclamped1.redo ();
+  MoveArrangerObjectsCommand unclamped2 (
+    test_objects_, units::ticks (0.0), 5.0, VerticalChangeType::Velocity);
+  unclamped2.redo ();
+  EXPECT_TRUE (unclamped1.merge_with (unclamped2));
+  unclamped1.undo ();
+  EXPECT_EQ (note->velocity (), 60);
+  unclamped1.redo ();
+  EXPECT_EQ (note->velocity (), 75);
+
+  note->setVelocity (120);
+  MoveArrangerObjectsCommand clamped1 (
+    test_objects_, units::ticks (0.0), 50.0, VerticalChangeType::Velocity);
+  clamped1.redo ();
+  EXPECT_EQ (note->velocity (), 127);
+  MoveArrangerObjectsCommand follow_up (
+    test_objects_, units::ticks (0.0), -10.0, VerticalChangeType::Velocity);
+  follow_up.redo ();
+  EXPECT_EQ (note->velocity (), 117);
+  EXPECT_FALSE (clamped1.merge_with (follow_up));
+}
+
 // Test command merging with different command ID (should not merge)
 TEST_F (MoveArrangerObjectsCommandTest, CommandMergingDifferentCommandType)
 {

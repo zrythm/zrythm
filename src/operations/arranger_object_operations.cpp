@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <concepts>
+#include <exception>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -14,18 +16,26 @@
 #include <utility>
 #include <vector>
 
+#include "commands/add_arranger_object_command.h"
+#include "commands/arranger_object_owner_ref.h"
 #include "commands/change_arranger_object_color_command.h"
 #include "commands/change_timebase_override_command.h"
 #include "commands/change_uuid_identifiable_object_property_command.h"
 #include "commands/move_arranger_objects_command.h"
 #include "commands/resize_arranger_objects_command.h"
+#include "commands/transform_arranger_objects_command.h"
+#include "dsp/content_time_warp.h"
 #include "dsp/midi_file.h"
 #include "dsp/timebase.h"
 #include "dsp/timestretch_engine.h"
 #include "structure/arrangement/arranger_object_all.h"
+#include "structure/arrangement/arranger_object_factory.h"
+#include "structure/arrangement/automation_function.h"
+#include "structure/arrangement/midi_function.h"
 #include "structure/scenes/scene.h"
 #include "undo/undo_stack.h"
 #include "utils/color.h"
+#include "utils/logger.h"
 #include "utils/units.h"
 
 #include <QObject>
@@ -35,6 +45,7 @@
 #include "operations/arranger_object_operations.h"
 #include "operations/arranger_operations.h"
 #include <fmt/format.h>
+#include <nlohmann/json.hpp>
 
 namespace zrythm::operations::detail
 {
@@ -275,6 +286,113 @@ transpose_notes (
 }
 
 OperationReport
+shift_note_velocities (
+  OperationContext                                   &ctx,
+  std::span<structure::arrangement::MidiNote * const> notes,
+  int                                                 delta)
+{
+  const auto objects = arranger_objects_of (notes);
+  if (const auto refusal = project_object_list_refusal (ctx, objects, "notes"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+
+  std::vector<structure::arrangement::ArrangerObject *> changed;
+  changed.reserve (notes.size ());
+  for (auto * note : notes)
+    {
+      if (std::clamp (note->velocity () + delta, 0, 127) != note->velocity ())
+        {
+          changed.push_back (note);
+        }
+    }
+  if (changed.empty ())
+    {
+      return ctx.applied ();
+    }
+
+  return apply_move (
+    ctx, changed,
+    { .vertical = static_cast<double> (delta),
+      .change =
+        commands::MoveArrangerObjectsCommand::VerticalChangeType::Velocity });
+}
+
+OperationReport
+ramp_note_velocities (
+  OperationContext                                   &ctx,
+  std::span<structure::arrangement::MidiNote * const> notes,
+  dsp::TimelineTick                                   start_ticks,
+  int                                                 start_velocity,
+  dsp::TimelineTick                                   end_ticks,
+  int                                                 end_velocity)
+{
+  const auto objects = arranger_objects_of (notes);
+  if (const auto refusal = project_object_list_refusal (ctx, objects, "notes"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+
+  const auto velocity_at = [=] (dsp::TimelineTick ticks) {
+    const double t =
+      (end_ticks == start_ticks)
+        ? 1.0
+        : std::clamp ((ticks - start_ticks) / (end_ticks - start_ticks), 0.0, 1.0);
+    return std::clamp (
+      static_cast<int> (std::lround (
+        static_cast<double> (start_velocity)
+        + t * static_cast<double> (end_velocity - start_velocity))),
+      0, 127);
+  };
+
+  struct PendingVelocity
+  {
+    structure::arrangement::MidiNote * note{};
+    int                                velocity{};
+  };
+  std::vector<PendingVelocity> changed;
+  changed.reserve (notes.size ());
+  for (auto * note : notes)
+    {
+      const int target =
+        velocity_at (structure::arrangement::timeline_ticks (*note));
+      if (target != note->velocity ())
+        {
+          changed.push_back (
+            PendingVelocity{ .note = note, .velocity = target });
+        }
+    }
+  if (changed.empty ())
+    {
+      return ctx.applied ();
+    }
+
+  auto &env = ctx.environment ();
+  auto &registry = env.project_object_registry ();
+  auto  edits =
+    changed | std::views::transform ([&] (const PendingVelocity &entry) {
+      return std::make_unique<
+        commands::ChangeUuidIdentifiableObjectPropertyCommand> (
+        *entry.note, registry, QStringLiteral ("velocity"), entry.velocity,
+        commands::Command::EngineRequirement::None);
+    })
+    | std::ranges::to<std::vector> ();
+
+  undo::UndoStack::ScopedMacro macro (
+    env.undo_stack (), QObject::tr ("Ramp Velocities"));
+  for (auto &&[edit, entry] : std::views::zip (edits, changed))
+    {
+      if (!ctx.push_command (std::move (edit)))
+        {
+          break;
+        }
+      ctx.note_affected (
+        uuid_to_string (*entry.note), std::string (kinds::midi_note));
+    }
+  return ctx.applied ();
+}
+
+OperationReport
 shift_automation_values (
   OperationContext                                          &ctx,
   std::span<structure::arrangement::AutomationPoint * const> points,
@@ -303,6 +421,268 @@ shift_automation_values (
     { .vertical = delta,
       .change = commands::MoveArrangerObjectsCommand::VerticalChangeType::
         AutomationValue });
+}
+
+OperationReport
+apply_automation_function (
+  OperationContext                                          &ctx,
+  std::span<structure::arrangement::AutomationPoint * const> points,
+  const structure::arrangement::AutomationFunction::Kind    &function)
+{
+  using structure::arrangement::AutomationFunction;
+  using structure::arrangement::AutomationPoint;
+
+  const auto objects = arranger_objects_of (points);
+  if (
+    const auto refusal =
+      project_object_list_refusal (ctx, objects, "automation_points"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  if (!share_position_space (objects))
+    {
+      return ctx.refused (
+        utils::RefusalKind::InvalidParameter,
+        "all automation points must belong to the same clip");
+    }
+
+  const auto result = AutomationFunction::compute (points, function);
+  const auto to_command_state = [] (const AutomationFunction::PointState &st) {
+    commands::TransformableObjectState command_state;
+    command_state.position_ticks_ = st.position_ticks_;
+    command_state.automation_value_ = st.value_;
+    command_state.curve_algorithm_ = st.curve_algorithm_;
+    command_state.curve_curviness_ = st.curve_curviness_;
+    return command_state;
+  };
+  const auto current_state = [] (const AutomationPoint &point) {
+    commands::TransformableObjectState state;
+    state.position_ticks_ = point.position ()->asTick ();
+    state.automation_value_ = point.value ();
+    state.curve_algorithm_ = point.curveOpts ()->algorithm ();
+    state.curve_curviness_ = point.curveOpts ()->curviness ();
+    return state;
+  };
+
+  auto &registry = ctx.environment ().project_object_registry ();
+  std::vector<structure::arrangement::ArrangerObjectUuidReference> changed_refs;
+  std::vector<AutomationPoint *>                  changed_points;
+  std::vector<commands::TransformableObjectState> changed_states;
+  changed_refs.reserve (points.size ());
+  changed_points.reserve (points.size ());
+  changed_states.reserve (points.size ());
+  for (const auto &[point, state] : std::views::zip (points, result.new_states_))
+    {
+      const auto after = to_command_state (state);
+      if (after == current_state (*point))
+        continue;
+      changed_refs.emplace_back (point->get_uuid (), registry);
+      changed_points.push_back (point);
+      changed_states.push_back (after);
+    }
+  if (changed_points.empty ())
+    {
+      return ctx.applied ();
+    }
+
+  const QString text =
+    QObject::tr ("Apply %1")
+      .arg (AutomationFunction::label (function, true).to_qstring ());
+  if (
+    ctx.push_command (
+      std::make_unique<commands::TransformArrangerObjectsCommand> (
+        std::move (changed_refs), std::move (changed_states), text)))
+    {
+      for (const auto * point : changed_points)
+        {
+          ctx.note_affected (
+            uuid_to_string (*point), std::string (kinds::automation_point));
+        }
+    }
+  return ctx.applied ();
+}
+
+OperationReport
+apply_midi_function (
+  OperationContext                                   &ctx,
+  std::span<structure::arrangement::MidiNote * const> notes,
+  const structure::arrangement::MidiFunction::Kind   &function)
+{
+  using structure::arrangement::MidiClip;
+  using structure::arrangement::MidiFunction;
+  using structure::arrangement::MidiNote;
+
+  const auto objects = arranger_objects_of (notes);
+  if (const auto refusal = project_object_list_refusal (ctx, objects, "notes"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  if (!share_position_space (objects))
+    {
+      return ctx.refused (
+        utils::RefusalKind::InvalidParameter,
+        "all notes must belong to the same clip");
+    }
+
+  assert (!notes.empty ());
+  auto * midi_clip = qobject_cast<MidiClip *> (notes.front ()->parentObject ());
+  assert (midi_clip != nullptr);
+
+  const auto result = MidiFunction::compute (notes, function);
+  const auto to_command_state = [] (const MidiFunction::NoteState &state) {
+    commands::TransformableObjectState command_state;
+    command_state.position_ticks_ = state.position_ticks_;
+    command_state.length_ticks_ = state.length_ticks_;
+    command_state.pitch_ = state.pitch_;
+    command_state.velocity_ = state.velocity_;
+    return command_state;
+  };
+  const auto current_state = [] (const MidiNote &note) {
+    commands::TransformableObjectState state;
+    state.position_ticks_ = note.position ()->asTick ();
+    state.length_ticks_ = note.length ()->asTick ();
+    state.pitch_ = note.pitch ();
+    state.velocity_ = note.velocity ();
+    return state;
+  };
+
+  auto        &env = ctx.environment ();
+  auto        &registry = env.project_object_registry ();
+  const auto * warp = midi_clip->contentWarp ();
+
+  std::vector<structure::arrangement::ArrangerObjectUuidReference> changed_refs;
+  std::vector<MidiNote *>                         changed_notes;
+  std::vector<commands::TransformableObjectState> changed_states;
+  changed_refs.reserve (notes.size ());
+  changed_notes.reserve (notes.size ());
+  changed_states.reserve (notes.size ());
+  for (const auto &[note, state] : std::views::zip (notes, result.new_states_))
+    {
+      const auto before = current_state (*note);
+      const auto after = to_command_state (state);
+      if (after == before)
+        continue;
+      if (
+        after.position_ticks_ != before.position_ticks_
+        || after.length_ticks_ != before.length_ticks_)
+        {
+          const auto end = warp->contentToTimeline (
+            after.position_ticks_ + after.length_ticks_);
+          if (
+            const auto checked = check_end (end.asQuantity (), name_of (*note));
+            !checked.has_value ())
+            {
+              return ctx.refused (
+                checked.error ().kind, checked.error ().reason);
+            }
+        }
+      changed_refs.emplace_back (note->get_uuid (), registry);
+      changed_notes.push_back (note);
+      changed_states.push_back (after);
+    }
+
+  for (const auto &added : result.added_notes_)
+    {
+      const auto end = warp->contentToTimeline (
+        added.state_.position_ticks_ + added.state_.length_ticks_);
+      if (
+        const auto checked = check_end (end.asQuantity (), "added note");
+        !checked.has_value ())
+        {
+          return ctx.refused (checked.error ().kind, checked.error ().reason);
+        }
+    }
+
+  if (changed_notes.empty () && result.added_notes_.empty ())
+    {
+      return ctx.applied (
+        {
+          { "added_notes", nlohmann::json::array () }
+      });
+    }
+
+  const QString text =
+    QObject::tr ("Apply %1")
+      .arg (MidiFunction::label (function, true).to_qstring ());
+
+  // Build all commands before opening the undo macro so any failure leaves
+  // history untouched and drops unattached clones.
+  std::unique_ptr<commands::Command> transform_cmd;
+  struct PendingAdd
+  {
+    std::unique_ptr<commands::Command> command;
+    std::string                        uuid;
+  };
+  std::vector<PendingAdd> pending_adds;
+  pending_adds.reserve (result.added_notes_.size ());
+
+  try
+    {
+      if (!changed_refs.empty ())
+        {
+          transform_cmd =
+            std::make_unique<commands::TransformArrangerObjectsCommand> (
+              std::move (changed_refs), std::move (changed_states), text);
+        }
+      auto &factory = env.arranger_object_factory ();
+      for (const auto &added : result.added_notes_)
+        {
+          auto new_note_ref =
+            factory.clone_new_object_identity (*notes[added.source_index_]);
+          auto * new_note = new_note_ref.get_object_as<MidiNote> ();
+          new_note->setPitch (added.state_.pitch_);
+          new_note->setVelocity (added.state_.velocity_);
+          new_note->position ()->set_ticks (added.state_.position_ticks_);
+          new_note->length ()->set_ticks (added.state_.length_ticks_);
+          pending_adds.push_back (
+            PendingAdd{
+              .command = std::make_unique<
+                commands::AddArrangerObjectCommand<MidiNote>> (
+                commands::make_owner_ref (*midi_clip, registry), new_note_ref),
+              .uuid = uuid_of (new_note_ref) });
+        }
+    }
+  catch (const std::exception &e)
+    {
+      z_error ("Failed to build MIDI function commands: {}", e.what ());
+      return ctx.refused (
+        utils::RefusalKind::InvalidState,
+        "the MIDI function could not be applied");
+    }
+
+  nlohmann::json added_uuids = nlohmann::json::array ();
+  {
+    undo::UndoStack::ScopedMacro macro (env.undo_stack (), text);
+    bool                         ok = true;
+    if (transform_cmd != nullptr)
+      {
+        ok = ctx.push_command (std::move (transform_cmd));
+        if (ok)
+          {
+            for (const auto * note : changed_notes)
+              {
+                ctx.note_affected (
+                  uuid_to_string (*note), std::string (kinds::midi_note));
+              }
+          }
+      }
+    if (ok)
+      {
+        for (auto &entry : pending_adds)
+          {
+            if (!ctx.push_command (std::move (entry.command)))
+              {
+                break;
+              }
+            ctx.note_affected (entry.uuid, std::string (kinds::midi_note));
+            added_uuids.push_back (std::move (entry.uuid));
+          }
+      }
+  }
+  return ctx.applied (
+    {
+      { "added_notes", std::move (added_uuids) }
+  });
 }
 
 OperationReport
@@ -570,11 +950,15 @@ make_arranger_object_operations ()
     Operation{ scale_add_operation () },
     Operation{ note_add_operation () },
     Operation{ note_transpose_operation () },
+    Operation{ note_shift_velocities_operation () },
+    Operation{ note_ramp_velocities_operation () },
     Operation{ automation_add_point_operation () },
     Operation{ automation_shift_values_operation () },
+    Operation{ automation_apply_function_operation () },
     Operation{ chord_add_operation () },
     Operation{ chord_set_descriptor_operation () },
     Operation{ midi_add_control_event_operation () },
+    Operation{ midi_apply_function_operation () },
   };
 }
 
