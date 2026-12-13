@@ -8,8 +8,6 @@
 #include <QtCanvasPainter/qcanvaspainteritem.h>
 #include <QtQmlIntegration/qqmlintegration.h>
 
-#include <kiss_fft.h>
-
 namespace zrythm::dsp
 {
 class AudioPort;

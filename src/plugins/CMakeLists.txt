@@ -214,6 +214,7 @@ target_link_libraries(zrythm_plugins_lib
     zrythm_dsp_lib
     zrythm_vst3_hosting_lib
     nlohmann_json_schema_validator
+    clap-helpers
     $<$<TARGET_EXISTS:zrythm_faust_plugins>:zrythm_faust_plugins>
     Qt6::Core
     Qt6::Gui

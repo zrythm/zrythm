@@ -11,6 +11,8 @@ target_link_libraries(zrythm_arrangement_lib
     zrythm::all_compile_options
     Qt6::Core
     Qt6::QmlModels
+  PRIVATE
+    zrythm::rubberband
 )
 target_sources(zrythm_arrangement_lib
   PRIVATE

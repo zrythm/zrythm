@@ -142,9 +142,18 @@ target_link_libraries(zrythm_utils_lib
     zrythm::all_compile_options
     Qt6::Core
     Qt6::Gui
+    xxHash::xxhash
+    MPMCQueue::MPMCQueue
+    zrythm::lightweight_semaphore
+    zrythm::chromaprint_lib
   PRIVATE
     Qt6::Concurrent
+    zrythm::soxr
+    zrythm::spdlog
 )
+if(ZRYTHM_TRACY)
+  target_link_libraries(zrythm_utils_lib PUBLIC Tracy::TracyClient)
+endif()
 
 # create a plugin so that types get exposed to QML
 qt_add_qml_module(zrythm_utils_lib

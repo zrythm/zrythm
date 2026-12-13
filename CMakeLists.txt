@@ -954,7 +954,6 @@ CPMGetPackage(loop-tempo-estimator)
 
 if(ZRYTHM_TRACY)
   find_package(Tracy REQUIRED)
-  list(APPEND zrythm_link_libs Tracy::TracyClient)
 endif()
 
 # Qt ships the CanvasPainter C++ module without QML type info, which leaves
@@ -1022,16 +1021,9 @@ endif()
 
 # Every target links the Qt modules it uses itself.
 list(APPEND zrythm_link_libs
-  zita-resampler::zita-resampler
-  zrythm::soxr
-  # PkgConfig::RTAUDIO
-  # PkgConfig::RTMIDI
   zstd::libzstd_static
-  zrythm::chromaprint_lib
   Threads::Threads
-  zrythm::rubberband
   ${CMAKE_DL_LIBS}
-  xxHash::xxhash
   nlohmann_json::nlohmann_json
   nlohmann_json_schema_validator
   magic_enum::magic_enum
@@ -1039,19 +1031,13 @@ list(APPEND zrythm_link_libs
   backward_cpp::backward_cpp
   fmt::fmt
   scn::scn
-  zrythm::spdlog
   type_safe::type_safe
-  midilib::midilib
-  kissfft::kissfft
   Boost::headers
   gsl-lite::gsl-lite
-  clap-helpers
   TBB::tbb
   farbot::farbot
-  MPMCQueue::MPMCQueue
   Au::au
   zrythm::sanitizers
-  zrythm::lightweight_semaphore
 )
 
 if(ZRYTHM_WITH_JACK)

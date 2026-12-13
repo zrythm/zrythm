@@ -78,3 +78,5 @@ target_sources(zrythm_frontends_gui_lib
     waveform_canvas_item.cpp
     waveform_canvas_renderer.cpp
 )
+
+target_link_libraries(zrythm_frontends_gui_lib PRIVATE kissfft::kissfft)
