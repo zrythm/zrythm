@@ -67,14 +67,13 @@ Arranger {
         readonly property MidiNote midiNote: arrangerObject as MidiNote
 
         arrangerSelectionModel: root.arrangerSelectionModel
+        customWidth: 6
         height: root.maxVelocityHeight
         model: midiNotesRepeater.model
         pxPerTick: root.ruler.pxPerTick
         scrollViewWidth: root.scrollViewWidth
         scrollX: root.scrollX
         unifiedObjectsModel: root.unifiedObjectsModel
-        useCustomWidth: true
-        width: 6
 
         sourceComponent: Component {
           Item {

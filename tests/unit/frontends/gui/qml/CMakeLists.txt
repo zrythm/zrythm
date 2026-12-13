@@ -9,11 +9,16 @@ qt_add_qml_module(zrythm_frontends_gui_qml_unit_tests
   IMPORTS
     TARGET zrythm_docking
     TARGET zrythm_frontends_gui_qml_lib
+  SOURCES
+    arranger_object_test_fixture.h
+    arranger_object_test_fixture.cpp
 )
 
 target_link_libraries(zrythm_frontends_gui_qml_unit_tests PRIVATE
   Qt6::QuickTest
+  zrythm_arrangement_lib
   zrythm_bootstrap_lib
+  zrythm_dsp_lib
   zrythm_frontends_mcp_lib
   zrythm_utils_lib
 )

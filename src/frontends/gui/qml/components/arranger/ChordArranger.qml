@@ -107,16 +107,17 @@ Arranger {
       readonly property ChordObject chordObject: arrangerObject as ChordObject
 
       function _recomputeLayout() {
-        const row = root.chordRowModel.rowForChordObject(chordObject);
+        const chordObj = chordObjectLoader.chordObject;
+        const row = root.chordRowModel.rowForChordObject(chordObj);
         if (row < 0)
           return; // not yet grouped — keep the last layout until repopulated
         chordObjectLoader.y = row * root.rowHeight;
 
         // Chord objects have no length — derive width from next sibling or clip end
-        const clip = chordObject.parentObject as ChordClip;
-        let endTicks = chordObject.position.ticks;
+        const clip = chordObj.parentObject as ChordClip;
+        let endTicks = chordObj.position.ticks;
         if (clip) {
-          const myPos = chordObject.position.ticks;
+          const myPos = chordObj.position.ticks;
           let nextPos = -1;
           const chordObjects = clip.chordObjects;
           for (let i = 0; i < chordObjects.rowCount(); i++) {
@@ -127,10 +128,11 @@ Arranger {
           }
           endTicks = nextPos >= 0 ? nextPos : clip.length.ticks;
         }
-        chordObjectLoader.width = Math.max((endTicks - chordObject.position.ticks) * root.ruler.pxPerTick, 2);
+        chordObjectLoader.customWidth = Math.max((endTicks - chordObj.position.ticks) * root.ruler.pxPerTick, 2);
       }
 
       arrangerSelectionModel: root.arrangerSelectionModel
+      customWidth: 2
       dragDeltaPx: root.dragState.dragDeltaPx
       dragDeltaY: root.dragState.dragDeltaY
       dragMode: root.dragState.dragMode
@@ -141,7 +143,6 @@ Arranger {
       scrollViewWidth: root.scrollViewWidth
       scrollX: root.scrollX
       unifiedObjectsModel: root.unifiedObjectsModel
-      useCustomWidth: true
 
       sourceComponent: Component {
         ChordObjectView {

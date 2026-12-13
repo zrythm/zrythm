@@ -142,6 +142,7 @@ Arranger {
 
         arrangerSelectionModel: root.arrangerSelectionModel
         centeredOnPosition: true
+        customWidth: automationPointLoader.height
         dragDeltaPx: root.dragState.dragDeltaPx
         dragDeltaY: root.dragState.dragDeltaY
         dragMode: root.dragState.dragMode
@@ -152,7 +153,6 @@ Arranger {
         scrollViewWidth: root.scrollViewWidth
         scrollX: root.scrollX
         unifiedObjectsModel: root.unifiedObjectsModel
-        width: height
         y: (1.0 - automationPoint.value) * parent.height - height / 2
         z: 2
 
