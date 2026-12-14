@@ -125,8 +125,8 @@ struct Invert
 
   static utils::Utf8String label (bool translate = false);
   static std::vector<EditorFunctionParam<Invert>> params ();
-  static void apply (std::span<float> range, const Invert &kind);
-  QString     detail () const;
+  static void    apply (std::span<float> range, const Invert &kind);
+  static QString detail ();
 
   bool operator== (const Invert &) const = default;
 };
@@ -140,8 +140,8 @@ struct Reverse
 
   static utils::Utf8String label (bool translate = false);
   static std::vector<EditorFunctionParam<Reverse>> params ();
-  static void apply (std::span<float> range, const Reverse &kind);
-  QString     detail () const;
+  static void    apply (std::span<float> range, const Reverse &kind);
+  static QString detail ();
 
   bool operator== (const Reverse &) const = default;
 };

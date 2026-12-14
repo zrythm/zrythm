@@ -72,11 +72,11 @@ public:
   void redo () override
   {
     const auto &sends = group_.get_sends ();
-    index_ = std::ranges::distance (
+    index_ = static_cast<int> (std::ranges::distance (
       sends.begin (),
       std::ranges::find (
         sends, send_ref_.id (),
-        &structure::tracks::ChannelSendUuidReference::id));
+        &structure::tracks::ChannelSendUuidReference::id)));
     group_.remove_send (send_ref_.id ());
   }
 

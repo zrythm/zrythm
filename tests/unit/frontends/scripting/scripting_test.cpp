@@ -231,7 +231,7 @@ protected:
     return nlohmann::json::parse (std::string (messages_.front ().view ()));
   }
 
-  std::string uuid_of (const structure::tracks::Track &track) const
+  static std::string uuid_of (const structure::tracks::Track &track)
   {
     return std::string (
       utils::Utf8String::from_qstring (

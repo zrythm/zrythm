@@ -58,6 +58,7 @@
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
 #include "operations/param_types.h"
+#include "operations_test_helpers.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 #include <type_safe/strong_typedef.hpp>
@@ -85,14 +86,6 @@ using structure::arrangement::TempoObject;
 using structure::arrangement::TimeSignatureObject;
 
 constexpr double kBarTicks = 3840.0;
-
-std::string
-id_of (const utils::UuidIdentifiableObject &object)
-{
-  return utils::Utf8String::
-    from_qstring (object.raw_uuid ().toString (QUuid::WithoutBraces))
-      .str ();
-}
 
 template <typename ObjectT>
 const ObjectT *

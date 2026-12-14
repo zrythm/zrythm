@@ -66,7 +66,6 @@ target_sources(zrythm_test_helpers_lib
       helpers/mock_qobject.h
       helpers/mock_uuid_object.h
       helpers/mock_settings_backend.h
-      helpers/project_fixture.h
       helpers/project_json_comparators.h
       helpers/qt_helpers.h
       helpers/scoped_env_var.h
@@ -150,6 +149,29 @@ target_include_directories(zrythm_arranger_test_helpers_lib
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
 set_target_properties(zrythm_arranger_test_helpers_lib PROPERTIES
+  VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
+)
+
+# Test fixture that constructs a full Project. It needs
+# zrythm_structure_project_lib (and transitively zrythm_plugins_lib), so only
+# the suites that use ProjectTestFixture link this library.
+add_library(zrythm_project_test_helpers_lib STATIC)
+target_sources(zrythm_project_test_helpers_lib
+  PUBLIC
+    FILE_SET HEADERS
+    FILES
+      helpers/project_fixture.h
+)
+target_link_libraries(zrythm_project_test_helpers_lib
+  PUBLIC
+    zrythm_test_helpers_lib
+    zrythm_structure_project_lib
+)
+target_include_directories(zrythm_project_test_helpers_lib
+  INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+set_target_properties(zrythm_project_test_helpers_lib PROPERTIES
   VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
 )
 

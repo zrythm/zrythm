@@ -435,8 +435,8 @@ McpWorkerThread::McpWorkerThread (
   // event loop runs.
   QMetaObject::invokeMethod (
     worker_,
-    [worker = worker_, config = std::move (config)] () mutable {
-      worker->start_server (std::move (config));
+    [worker = worker_, worker_config = std::move (config)] () mutable {
+      worker->start_server (std::move (worker_config));
     },
     Qt::QueuedConnection);
   thread_->start ();

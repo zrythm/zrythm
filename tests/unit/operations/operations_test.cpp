@@ -82,6 +82,7 @@
 #include "operations/port_connection_operations.h"
 #include "operations/project_operations.h"
 #include "operations/track_operations.h"
+#include "operations_test_helpers.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
@@ -4274,33 +4275,11 @@ first_lane (structure::tracks::Track &track)
   return track.lanes ()->at (0);
 }
 
-/** The UUID of @p object in the string form of reports. */
-template <typename T>
-std::string
-id_of (const T &object)
-{
-  return uuid_to_string (type_safe::get (object.get_uuid ()));
-}
-
 /** The UUID an applied report carries under @p key. */
 std::string
 result_id (const OperationReport &report, std::string_view key)
 {
   return report.result.at (std::string (key)).get<std::string> ();
-}
-
-/** The timeline position @p ticks. */
-dsp::TimelineTick
-at (double ticks)
-{
-  return dsp::TimelineTick{ units::ticks (ticks) };
-}
-
-/** The position @p ticks from the start of a clip. */
-dsp::ContentTick
-inside (double ticks)
-{
-  return dsp::ContentTick{ units::ticks (ticks) };
 }
 
 /**

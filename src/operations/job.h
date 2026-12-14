@@ -132,7 +132,7 @@ private:
   /** A job with the report of the operation that started it. */
   struct Entry
   {
-    std::uint64_t   ordinal;
+    std::uint64_t   ordinal{};
     Job             job;
     OperationReport started;
   };

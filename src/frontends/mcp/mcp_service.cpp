@@ -574,8 +574,10 @@ McpService::run_dispatch (const McpDispatchRequest &request)
   const auto result = render_report (report);
   QMetaObject::invokeMethod (
     worker_thread_->controller (),
-    [worker = worker_thread_->controller (), completion = request.completion,
-     result] () mutable { worker->fulfill_call (completion, result); },
+    [completion = request.completion, result] () mutable {
+      McpWorkerController::fulfill_call (
+        std::move (completion), std::move (result));
+    },
     Qt::QueuedConnection);
 }
 

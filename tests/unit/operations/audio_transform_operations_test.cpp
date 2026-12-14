@@ -46,7 +46,6 @@
 #include <QObject>
 #include <QSignalSpy>
 #include <QString>
-#include <QUuid>
 
 #include "helpers/arranger_object_parts.h"
 #include "helpers/ramp_audio_source.h"
@@ -57,6 +56,7 @@
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
+#include "operations_test_helpers.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
@@ -71,20 +71,6 @@ using structure::arrangement::ArrangerObjectOwner;
 using structure::arrangement::AudioClip;
 using structure::arrangement::AudioSourceObject;
 using structure::arrangement::MidiClip;
-
-std::string
-id_of (const utils::UuidIdentifiableObject &object)
-{
-  return utils::Utf8String::
-    from_qstring (object.raw_uuid ().toString (QUuid::WithoutBraces))
-      .str ();
-}
-
-dsp::TimelineTick
-at (double ticks)
-{
-  return dsp::TimelineTick{ units::ticks (ticks) };
-}
 
 class AudioTransformOperationsTest : public ::testing::Test
 {

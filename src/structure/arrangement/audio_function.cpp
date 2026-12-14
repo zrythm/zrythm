@@ -88,7 +88,7 @@ Invert::params ()
 }
 
 QString
-Invert::detail () const
+Invert::detail ()
 {
   return {};
 }
@@ -107,7 +107,7 @@ Reverse::params ()
 }
 
 QString
-Reverse::detail () const
+Reverse::detail ()
 {
   return {};
 }

@@ -49,7 +49,6 @@
 #include <QObject>
 #include <QPointer>
 #include <QSignalSpy>
-#include <QUuid>
 
 #include "helpers/arranger_object_parts.h"
 #include "helpers/scoped_qcoreapplication.h"
@@ -62,6 +61,7 @@
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
 #include "operations/param_types.h"
+#include "operations_test_helpers.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
@@ -86,26 +86,6 @@ using structure::arrangement::MidiNote;
 using structure::arrangement::ScaleObject;
 using structure::arrangement::TempoObject;
 using structure::arrangement::TimeSignatureObject;
-
-std::string
-id_of (const utils::UuidIdentifiableObject &object)
-{
-  return utils::Utf8String::
-    from_qstring (object.raw_uuid ().toString (QUuid::WithoutBraces))
-      .str ();
-}
-
-dsp::TimelineTick
-at (double ticks)
-{
-  return dsp::TimelineTick{ units::ticks (ticks) };
-}
-
-dsp::ContentTick
-inside (double ticks)
-{
-  return dsp::ContentTick{ units::ticks (ticks) };
-}
 
 class ArrangerPropertyOperationsTest : public ::testing::Test
 {

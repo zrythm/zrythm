@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <iterator>
+#include <span>
 #include <vector>
 
 #include "utils/float_ranges.h"
@@ -42,11 +44,12 @@ struct RecordingAudioPacket
     slot.timeline_position = source.timeline_position;
     slot.transport_recording = source.transport_recording;
     slot.nframes = source.nframes;
-    const auto n = source.nframes.in<size_t> (units::samples);
+    const auto n =
+      source.nframes.in<std::vector<float>::difference_type> (units::samples);
     slot.l_frames.assign (
-      source.l_frames.begin (), source.l_frames.begin () + n);
+      source.l_frames.begin (), std::ranges::next (source.l_frames.begin (), n));
     slot.r_frames.assign (
-      source.r_frames.begin (), source.r_frames.begin () + n);
+      source.r_frames.begin (), std::ranges::next (source.r_frames.begin (), n));
   }
 
   static void

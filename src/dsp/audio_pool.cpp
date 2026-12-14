@@ -337,7 +337,7 @@ void
 AudioPool::copy_referenced_blocks (
   const std::unordered_set<BlockId, BlockIdHash> &referenced,
   const std::filesystem::path                    &src_blocks_dir,
-  const std::filesystem::path                    &dest_blocks_dir) const
+  const std::filesystem::path                    &dest_blocks_dir)
 {
   std::filesystem::create_directories (dest_blocks_dir);
   for (const auto &id : referenced)

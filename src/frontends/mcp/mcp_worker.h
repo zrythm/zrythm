@@ -118,7 +118,7 @@ public:
   void stop_server ();
 
   /** Fulfills a call marshaled back from the main thread. */
-  void fulfill_call (
+  static void fulfill_call (
     std::shared_ptr<QPromise<zrythm::mcp::CallToolResult>> completion,
     zrythm::mcp::CallToolResult                            result);
 

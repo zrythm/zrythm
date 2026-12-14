@@ -25,6 +25,7 @@ target_link_libraries(zrythm_frontends_gui_backend_unit_tests PRIVATE
   GTest::gmock_main
   zrythm_frontends_gui_lib
   zrythm_test_helpers_lib
+  zrythm_project_test_helpers_lib
   zrythm_test_warning_suppressions_link_last
 )
 

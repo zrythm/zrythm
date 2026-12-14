@@ -156,10 +156,10 @@ private:
    * @p dest_blocks_dir from @p src_blocks_dir. The destination
    * directory is created if needed.
    */
-  void copy_referenced_blocks (
+  static void copy_referenced_blocks (
     const std::unordered_set<BlockId, BlockIdHash> &referenced,
     const std::filesystem::path                    &src_blocks_dir,
-    const std::filesystem::path                    &dest_blocks_dir) const;
+    const std::filesystem::path                    &dest_blocks_dir);
 
   /**
    * Copies every referenced block missing from @p dest_blocks_dir from

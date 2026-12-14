@@ -347,7 +347,7 @@ protected:
    * Sends a tools/call in the stateless revision and returns the result
    * that the server sent.
    */
-  nlohmann::json stateless_call (
+  static nlohmann::json stateless_call (
     http_test::McpHttpClient &client,
     const QByteArray         &token,
     int                       id,
@@ -369,7 +369,7 @@ protected:
     return response.json ().value ("result", nlohmann::json ());
   }
 
-  std::string uuid_of (const structure::tracks::Track &track) const
+  static std::string uuid_of (const structure::tracks::Track &track)
   {
     return std::string (
       utils::Utf8String::from_qstring (
