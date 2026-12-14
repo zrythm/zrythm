@@ -328,19 +328,22 @@ McpWorkerController::start_server (Config config)
       auto arguments = call.arguments.value_or (nlohmann::json::object ());
       McpDispatchRequest dispatch;
       dispatch.operation = tool->second.id;
-      if (
-        const auto expected =
-          arguments.find (operations::kExpectedRevisionArgument);
-        expected != arguments.end ())
+      if (tool->second.requires_expected_revision)
         {
-          const auto revision = parse_expected_revision (*expected);
-          if (!revision.has_value ())
+          if (
+            const auto expected =
+              arguments.find (operations::kExpectedRevisionArgument);
+            expected != arguments.end ())
             {
-              return finished_with (
-                zrythm::mcp::CallToolResult::error (revision.error ()));
+              const auto revision = parse_expected_revision (*expected);
+              if (!revision.has_value ())
+                {
+                  return finished_with (
+                    zrythm::mcp::CallToolResult::error (revision.error ()));
+                }
+              dispatch.expected_revision = *revision;
+              arguments.erase (expected);
             }
-          dispatch.expected_revision = *revision;
-          arguments.erase (expected);
         }
       dispatch.arguments = std::move (arguments);
       const auto completion =

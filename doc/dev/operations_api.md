@@ -72,7 +72,9 @@ per parameter, in the order of the parameter specs. The signature of
 the handler is the parameter schema. A mismatch between the parameter
 specs and the signature does not compile. A value that a parameter
 type rejects refuses the operation before the handler runs, and the
-message names the parameter.
+message names the parameter. A JSON call with non-object arguments or
+an argument name the operation does not declare is also refused before
+the handler runs.
 
 The parameter types live in `param_types.h`. Each one parses its value
 from JSON and describes its JSON schema. From the declaration the

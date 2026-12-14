@@ -793,6 +793,8 @@ TEST_F (OperationsTest, ToolDefinitionsDescribeTheirInput)
       EXPECT_EQ (schema.at ("type").get<std::string> (), "object");
       EXPECT_TRUE (schema.contains ("properties"));
       EXPECT_TRUE (schema.contains ("required"));
+      EXPECT_FALSE (schema.at ("additionalProperties").get<bool> ())
+        << op.id ().to_string ();
     }
 
   const auto * set_name_op = operation_registry_.find ({ "track", "set_name" });
@@ -2239,7 +2241,7 @@ TEST_F (OperationsTest, EditRefusesStaleExpectedRevision)
 
   // the stale revision is reported before the missing arguments
   report = dispatch (
-    OperationId{ "track", "set_name" }, {},
+    OperationId{ "track", "set_name" }, nlohmann::json::object (),
     DispatchOptions{ .expected_revision = first.revision_before });
   ASSERT_TRUE (report.refused ());
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::StaleRevision);
@@ -2259,7 +2261,8 @@ TEST_F (OperationsTest, EditRefusesStaleExpectedRevision)
 TEST_F (OperationsTest, QueryAndControlIgnoreExpectedRevision)
 {
   auto report = dispatch (
-    { "track", "list" }, {}, DispatchOptions{ .expected_revision = 99 });
+    { "track", "list" }, nlohmann::json::object (),
+    DispatchOptions{ .expected_revision = 99 });
   EXPECT_TRUE (report.applied ());
 
   report = dispatch (
@@ -2296,7 +2299,8 @@ TEST_F (OperationsTest, EditRefusesAMissingExpectedRevision)
 
   // the missing revision is reported before the missing arguments
   report = operation_registry_.dispatch (
-    OperationId{ "track", "set_name" }, {}, *environment_);
+    OperationId{ "track", "set_name" }, nlohmann::json::object (),
+    *environment_);
   ASSERT_TRUE (report.refused ());
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::MissingRevision);
 
@@ -2314,8 +2318,8 @@ TEST_F (OperationsTest, EditRefusesAMissingExpectedRevision)
 
 TEST_F (OperationsTest, QueryAndControlNeedNoExpectedRevision)
 {
-  auto report =
-    operation_registry_.dispatch ({ "track", "list" }, {}, *environment_);
+  auto report = operation_registry_.dispatch (
+    { "track", "list" }, nlohmann::json::object (), *environment_);
   EXPECT_TRUE (report.applied ());
 
   report = operation_registry_.dispatch (
@@ -2415,8 +2419,8 @@ TEST_F (OperationsTest, HistoryStepsRequireTheExpectedRevision)
   ASSERT_TRUE (edit.applied ()) << edit.message;
 
   // without a revision the registry refuses before anything moves
-  const auto missing =
-    operation_registry_.dispatch ({ "history", "undo" }, {}, *environment_);
+  const auto missing = operation_registry_.dispatch (
+    { "history", "undo" }, nlohmann::json::object (), *environment_);
   ASSERT_TRUE (missing.refused ());
   EXPECT_EQ (missing.refusal_kind, utils::RefusalKind::MissingRevision);
 
@@ -4090,6 +4094,157 @@ TEST_F (OperationsTest, UnknownOperationFails)
 
   ASSERT_TRUE (report.failed ());
   EXPECT_NE (report.message.find ("unknown operation"), std::string::npos);
+}
+
+TEST_F (OperationsTest, EveryOperationRefusesAnUnknownArgument)
+{
+  for (const auto &op : operation_registry_.operations ())
+    {
+      const auto report = dispatch (
+        op.id (),
+        {
+          { "not_a_parameter", 1 }
+      });
+      EXPECT_TRUE (report.refused ()) << op.id ().to_string ();
+      EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter)
+        << op.id ().to_string ();
+      EXPECT_NE (report.message.find ("not_a_parameter"), std::string::npos)
+        << op.id ().to_string () << ": " << report.message;
+      EXPECT_TRUE (report.command_texts.empty ()) << op.id ().to_string ();
+      EXPECT_TRUE (report.affected_objects.empty ()) << op.id ().to_string ();
+      EXPECT_EQ (report.revision_before, report.revision_after)
+        << op.id ().to_string ();
+    }
+}
+
+TEST_F (OperationsTest, DispatchRefusesUnknownArgumentsAndPreservesCheckOrder)
+{
+  auto * track = add_audio_track_directly ();
+  track->setName ("Original");
+  const OperationId set_name_id{ .group = "track", .function = "set_name" };
+
+  // an unknown key alongside valid arguments is refused before the handler runs
+  auto report = dispatch (
+    set_name_id,
+    {
+      { "track",    uuid_of (*track) },
+      { "new_name", "Intro"          },
+      { "extra",    1                }
+  });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (report.message.find ("extra"), std::string::npos);
+  EXPECT_EQ (track->name (), QString ("Original"));
+  EXPECT_EQ (undo_stack_->count (), 0);
+
+  // an unknown key with a null value is refused as well
+  report = dispatch (
+    set_name_id,
+    {
+      { "track",    uuid_of (*track) },
+      { "new_name", "Intro"          },
+      { "extra",    nullptr          }
+  });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (report.message.find ("extra"), std::string::npos);
+
+  // unknown-name checks run before required-parameter checks, so a typo names
+  // the misspelled key
+  report = dispatch (
+    set_name_id,
+    {
+      { "track",   uuid_of (*track) },
+      { "new_nam", "Intro"          }
+  });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (report.message.find ("new_nam"), std::string::npos);
+
+  // revision checks run before argument validation
+  report = operation_registry_.dispatch (
+    set_name_id,
+    {
+      { "extra", 1 }
+  },
+    *environment_);
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::MissingRevision);
+
+  report = dispatch (
+    set_name_id,
+    {
+      { "extra", 1 }
+  },
+    DispatchOptions{ .expected_revision = undo_stack_->revision () + 1 });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::StaleRevision);
+  EXPECT_EQ (undo_stack_->count (), 0);
+}
+
+TEST_F (OperationsTest, DispatchRefusesExpectedRevisionInArguments)
+{
+  auto * track = add_audio_track_directly ();
+  track->setName ("Original");
+  const auto revision = undo_stack_->revision ();
+
+  auto report = dispatch (
+    OperationId{
+      .group = "track", .function = "set_name"
+  },
+    { { "track", uuid_of (*track) },
+      { "new_name", "Intro" },
+      { "expected_revision", revision } },
+    DispatchOptions{ .expected_revision = revision });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (report.message.find ("expected_revision"), std::string::npos);
+  EXPECT_EQ (track->name (), QString ("Original"));
+  EXPECT_EQ (undo_stack_->count (), 0);
+
+  report = dispatch (
+    OperationId{
+      .group = "track", .function = "list"
+  },
+    { { "expected_revision", 0 } });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (report.message.find ("expected_revision"), std::string::npos);
+
+  report = dispatch (
+    OperationId{
+      .group = "transport", .function = "play"
+  },
+    { { "expected_revision", 0 } });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (report.message.find ("expected_revision"), std::string::npos);
+}
+
+TEST_F (OperationsTest, DispatchRefusesNonObjectArguments)
+{
+  const auto invalid_values = std::array<nlohmann::json, 6>{
+    nlohmann::json (nullptr),      nlohmann::json::array (),
+    nlohmann::json::array ({ 1 }), nlohmann::json ("text"),
+    nlohmann::json (42),           nlohmann::json (true),
+  };
+  for (const auto &args : invalid_values)
+    {
+      for (
+        const auto &id : std::array<OperationId, 2>{
+          { OperationId{ .group = "track", .function = "list" },
+           OperationId{ .group = "track", .function = "set_name" } }
+      })
+        {
+          const auto report = dispatch (id, args);
+          EXPECT_TRUE (report.refused ())
+            << id.to_string () << " with " << args.dump ();
+          EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter)
+            << id.to_string () << " with " << args.dump ();
+          EXPECT_NE (report.message.find ("object"), std::string::npos)
+            << id.to_string () << ": " << report.message;
+        }
+    }
 }
 
 // ============================================================================

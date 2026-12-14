@@ -42,6 +42,9 @@ struct McpCatalogTool
   /** The grant a call of the tool needs. It defaults to the full
    * grant. */
   McpGrant required_grant = McpGrant::Full;
+
+  /** Whether calls of the tool take expected_revision. */
+  bool requires_expected_revision{};
 };
 
 /**

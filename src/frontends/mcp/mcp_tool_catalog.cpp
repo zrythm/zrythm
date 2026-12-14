@@ -76,7 +76,9 @@ make_tool_catalog (const operations::OperationRegistry &registry)
         McpCatalogTool{
           .id = id,
           .kind = kind,
-          .required_grant = required_grant_of (id, kind) });
+          .required_grant = required_grant_of (id, kind),
+          .requires_expected_revision = operation.requires_expected_revision (),
+        });
       catalog.tools.push_back (std::move (*tool));
     }
   return catalog;

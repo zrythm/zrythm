@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -681,6 +683,53 @@ TEST_F (ScriptingTest, MisusedArgumentsThrowAndAnUnknownOperationFails)
     answer.at (2).at ("message").get<std::string> (),
     "unknown operation 'a.b.c'");
   // no misuse reached the undo stack
+  EXPECT_TRUE (journal_entries_.empty ());
+}
+
+TEST_F (ScriptingTest, UnknownArgumentsRefuseWithoutMutatingTheProject)
+{
+  auto * track = add_audio_track ();
+  track->setName ("Original");
+
+  const auto result = run_for (
+    R"js(
+    (function () {
+      const revision = zrythm.track.list ().revision_after;
+      const edit = zrythm.track.set_name (
+        { track: "@id@", new_name: "Renamed", typo: 1 }, revision);
+      const query = zrythm.track.list ({ extra: 1 });
+      const control = zrythm.call ("transport.play", { bogus: true });
+      const edit_with_revision = zrythm.track.set_name (
+        { track: "@id@", new_name: "Renamed", expected_revision: 999 },
+        revision);
+      const query_with_revision = zrythm.track.list (
+        { expected_revision: "junk" });
+      zrythm.app.notify ({
+        message: JSON.stringify (
+          [ edit, query, control, edit_with_revision, query_with_revision ])
+      });
+    }) ()
+  )js",
+    uuid_of (*track));
+
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  const auto reports = notified_json ();
+  ASSERT_EQ (reports.size (), 5);
+
+  const std::array<std::string_view, 5> expected_keys{
+    "typo", "extra", "bogus", "expected_revision", "expected_revision",
+  };
+  for (const auto i : std::views::iota (std::size_t{ 0 }, expected_keys.size ()))
+    {
+      const auto &report = reports.at (i);
+      const auto  key = expected_keys.at (i);
+      EXPECT_EQ (report.at ("status"), "refused") << key;
+      EXPECT_EQ (report.at ("refusal_kind"), "invalid_parameter") << key;
+      EXPECT_NE (
+        report.at ("message").get<std::string> ().find (key), std::string::npos)
+        << report.at ("message");
+    }
+  EXPECT_EQ (track->name (), QString ("Original"));
   EXPECT_TRUE (journal_entries_.empty ());
 }
 

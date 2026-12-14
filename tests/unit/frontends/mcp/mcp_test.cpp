@@ -706,6 +706,9 @@ TEST_F (McpFrontendTest, ToolCatalogMatchesRegistry)
         << "missing catalog entry for " << operation.id ().to_string ();
       EXPECT_EQ (entry->second.id, operation.id ());
       EXPECT_EQ (entry->second.kind, operation.kind ());
+      EXPECT_EQ (
+        entry->second.requires_expected_revision,
+        operation.requires_expected_revision ());
 
       const auto tool = std::ranges::find_if (
         catalog->tools, [&tool_name] (const zrythm::mcp::Tool &candidate) {
@@ -1383,6 +1386,85 @@ TEST_F (McpFrontendTest, StatelessRevisionRefusesAnEditWithoutExpectedRevision)
   EXPECT_EQ (report_of (applied_result).at ("status"), "applied");
   EXPECT_EQ (track->name (), QString ("Renamed"));
   EXPECT_EQ (undo_stack_->count (), 1);
+}
+
+TEST_F (McpFrontendTest, StatelessRevisionRefusesUnknownToolArguments)
+{
+  const auto port = http_test::McpHttpClient::pick_free_port ();
+  start_service (
+    { McpToken::from_secret (
+      QStringLiteral ("full"), McpGrant::Full, QStringLiteral ("full-secret")) },
+    port);
+
+  http_test::McpHttpClient client (port);
+  const QByteArray         token ("full-secret");
+  auto *                   track = add_audio_track ();
+  track->setName ("Original");
+  const auto track_uuid = uuid_of (*track);
+  const auto revision = undo_stack_->revision ();
+
+  const auto edit_result = stateless_call (
+    client, token, 1, "track_set_name",
+    {
+      { "track",             track_uuid },
+      { "new_name",          "Renamed"  },
+      { "expected_revision", revision   },
+      { "typo",              true       }
+  });
+  EXPECT_TRUE (edit_result.at ("isError").get<bool> ());
+  const auto edit_report = report_of (edit_result);
+  EXPECT_EQ (edit_report.at ("status"), "refused");
+  EXPECT_EQ (edit_report.at ("refusal_kind"), "invalid_parameter");
+  EXPECT_NE (
+    edit_report.at ("message").get<std::string> ().find ("typo"),
+    std::string::npos);
+  EXPECT_EQ (track->name (), QString ("Original"));
+  EXPECT_EQ (undo_stack_->count (), 0);
+
+  const auto query_result = stateless_call (
+    client, token, 2, "track_list",
+    {
+      { "extra_key", 1 }
+  });
+  EXPECT_TRUE (query_result.at ("isError").get<bool> ());
+  const auto query_report = report_of (query_result);
+  EXPECT_EQ (query_report.at ("status"), "refused");
+  EXPECT_EQ (query_report.at ("refusal_kind"), "invalid_parameter");
+  EXPECT_NE (
+    query_report.at ("message").get<std::string> ().find ("extra_key"),
+    std::string::npos);
+
+  const auto control_result = stateless_call (
+    client, token, 3, "transport_play",
+    {
+      { "extra_key", 1 }
+  });
+  EXPECT_TRUE (control_result.at ("isError").get<bool> ());
+  const auto control_report = report_of (control_result);
+  EXPECT_EQ (control_report.at ("status"), "refused");
+  EXPECT_EQ (control_report.at ("refusal_kind"), "invalid_parameter");
+  EXPECT_NE (
+    control_report.at ("message").get<std::string> ().find ("extra_key"),
+    std::string::npos);
+
+  // Tools that do not require expected_revision refuse it like any other
+  // undeclared argument.
+  for (const auto tool_name : std::array{ "track_list", "transport_play" })
+    {
+      const auto result = stateless_call (
+        client, token, 4, tool_name,
+        {
+          { "expected_revision", 0 }
+      });
+      EXPECT_TRUE (result.at ("isError").get<bool> ()) << tool_name;
+      const auto report = report_of (result);
+      EXPECT_EQ (report.at ("status"), "refused") << tool_name;
+      EXPECT_EQ (report.at ("refusal_kind"), "invalid_parameter") << tool_name;
+      EXPECT_NE (
+        report.at ("message").get<std::string> ().find ("expected_revision"),
+        std::string::npos)
+        << tool_name << ": " << report.at ("message");
+    }
 }
 
 // ============================================================================

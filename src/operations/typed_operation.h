@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <concepts>
@@ -16,6 +17,8 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+
+#include "utils/refusal.h"
 
 #include "operations/operation.h"
 #include "operations/operation_context.h"
@@ -183,7 +186,8 @@ public:
   /**
    * Validates the arguments and runs the handler.
    *
-   * Parameter validation failures are refused before the handler runs.
+   * Parameter validation failures, non-object arguments and undeclared
+   * argument names are refused before the handler runs.
    */
   OperationReport
   invoke (const nlohmann::json &args, OperationEnvironment &env) const
@@ -253,6 +257,7 @@ public:
           { "type", "object" },
           { "properties", std::move (properties) },
           { "required", std::move (required) },
+          { "additionalProperties", false },
         }                                      },
     };
     if (kind_ == OperationKind::Query)
@@ -333,12 +338,44 @@ private:
     return parsed;
   }
 
+  /**
+   * Refuses @p args when it is not a JSON object, or when it carries a key
+   * the operation does not declare.
+   */
+  std::optional<Refusal>
+  validate_argument_names (const nlohmann::json &args) const
+  {
+    if (!args.is_object ())
+      {
+        return Refusal{
+          .kind = utils::RefusalKind::InvalidParameter,
+          .reason = "arguments must be a JSON object",
+        };
+      }
+    for (const auto &[key, _] : args.items ())
+      {
+        const std::string_view key_view{ key };
+        if (!std::ranges::contains (specs_, key_view, &ParamSpec::name))
+          {
+            return Refusal{
+              .kind = utils::RefusalKind::InvalidParameter,
+              .reason = fmt::format ("unknown parameter '{}'", key),
+            };
+          }
+      }
+    return std::nullopt;
+  }
+
   template <std::size_t... I>
   OperationReport invoke_with (
     const nlohmann::json &args,
     OperationContext     &ctx,
     std::index_sequence<I...>) const
   {
+    if (auto refusal = validate_argument_names (args); refusal.has_value ())
+      {
+        return ctx.refused (refusal->kind, std::move (refusal->reason));
+      }
     std::optional<Refusal> failure;
     [[maybe_unused]] auto  parsed = std::tuple{
       parse_one<param_at<I>> (args, specs_[I], ctx.environment (), failure)...
