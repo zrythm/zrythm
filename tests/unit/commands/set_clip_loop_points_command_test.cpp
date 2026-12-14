@@ -194,6 +194,38 @@ TEST_F (SetClipLoopPointsCommandTest, CommandText)
     dsp::ContentTick{ units::ticks (0.0) },
     dsp::ContentTick{ units::ticks (0.0) });
   EXPECT_EQ (command.text (), QString ("Change Clip Loop Points"));
+
+  SetClipLoopPointsCommand custom_command (
+    clip_ref (), dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (4000.0) },
+    QStringLiteral ("Reset Clip Loop Points"));
+  EXPECT_EQ (custom_command.text (), QString ("Reset Clip Loop Points"));
+}
+
+// restore_snapshot restores exact positions and the track_bounds flag.
+TEST_F (SetClipLoopPointsCommandTest, RestoreSnapshotPreservesTrackBounds)
+{
+  auto * c = clip ();
+  c->length ()->setTicks (4000.0);
+  c->set_loop_range (
+    dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (4000.0) });
+  ASSERT_FALSE (c->trackBounds ());
+
+  const auto saved = SetClipLoopPointsCommand::snapshot_of (*c);
+  SetClipLoopPointsCommand::apply_to_clip (
+    *c, dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (4000.0) });
+  ASSERT_TRUE (c->trackBounds ());
+
+  SetClipLoopPointsCommand::restore_snapshot (*c, saved);
+  EXPECT_DOUBLE_EQ (c->clipStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (c->loopStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (c->loopEndPosition ()->ticks (), 4000.0);
+  EXPECT_FALSE (c->trackBounds ());
 }
 
 } // namespace zrythm::commands

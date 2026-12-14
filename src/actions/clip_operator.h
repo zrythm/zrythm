@@ -6,26 +6,23 @@
 #include "commands/set_clip_loop_points_command.h"
 #include "dsp/tick_types.h"
 #include "structure/arrangement/clip.h"
-#include "undo/undo_stack.h"
-#include "utils/iobject_registry.h"
 
+#include <QObject>
 #include <QtQmlIntegration/qqmlintegration.h>
+
+#include "operations/operation_dispatcher.h"
 
 namespace zrythm::actions
 {
 
 /**
- * @brief QML-facing operator for edits on a single clip (the clip-editor
- * scope), mirroring the @c ArrangerObjectCreator pattern: one instance per
- * project, owned by @c ProjectSession, with its dependencies (object registry
- * and undo stack) injected in C++.
+ * @brief QML-facing operator for edits on a single clip.
  *
  * Loop-point dragging uses a preview-then-commit lifecycle: @ref
  * updateClipLoopPointsDrag mutates the clip directly for live visual feedback,
- * and @ref endClipLoopPointsDrag pushes a single immutable
- * @c SetClipLoopPointsCommand capturing the before/after states. An entire drag
- * is therefore one undo entry, and no command is ever mutated once it is on the
- * stack. @ref abortClipLoopPointsDrag reverts the live preview without pushing.
+ * and @ref endClipLoopPointsDrag restores the pre-drag state and commits once
+ * through @c clip.set_loop_points. @ref abortClipLoopPointsDrag reverts the
+ * live preview without committing.
  */
 class ClipOperator : public QObject
 {
@@ -37,10 +34,9 @@ class ClipOperator : public QObject
   QML_UNCREATABLE ("One instance per project")
 
 public:
-  ClipOperator (
-    utils::IObjectRegistry &registry,
-    undo::UndoStack        &undoStack,
-    QObject *               parent = nullptr);
+  explicit ClipOperator (
+    operations::OperationDispatcher &operation_dispatcher,
+    QObject *                        parent = nullptr);
 
   structure::arrangement::Clip * clip () const { return clip_; }
   void                           setClip (structure::arrangement::Clip * clip);
@@ -58,16 +54,15 @@ public:
     double loopStartTicks,
     double loopEndTicks);
 
-  /// Commit the drag: push one @c SetClipLoopPointsCommand capturing the
-  /// before/after states. A no-op gesture (no net change) pushes nothing.
+  /// Commit the drag through @c clip.set_loop_points. A no-op gesture pushes
+  /// nothing.
   Q_INVOKABLE void endClipLoopPointsDrag ();
 
-  /// Revert the live preview to the pre-drag state without pushing a command.
+  /// Revert the live preview to the pre-drag state without committing.
   Q_INVOKABLE void abortClipLoopPointsDrag ();
 
 private:
-  utils::IObjectRegistry                      &registry_;
-  undo::UndoStack                             &undo_stack_;
+  operations::OperationDispatcher             &operation_dispatcher_;
   structure::arrangement::Clip *               clip_{};
   bool                                         drag_active_{ false };
   commands::SetClipLoopPointsCommand::Snapshot drag_before_;

@@ -365,6 +365,27 @@ set_audio_clips_timestretch_mode (
   dsp::StretchOptions::Algorithm                       mode);
 
 /**
+ * Sets the loop points of @p clip under the contract of
+ * clip_set_loop_points_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+set_clip_loop_points (
+  OperationContext               &ctx,
+  structure::arrangement::Clip   &clip,
+  std::optional<dsp::ContentTick> clip_start,
+  std::optional<dsp::ContentTick> loop_start,
+  std::optional<dsp::ContentTick> loop_end);
+
+/**
+ * Resets the loop points of @p clip to its content bounds under the contract
+ * of clip_reset_loop_points_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+reset_clip_loop_points (
+  OperationContext             &ctx,
+  structure::arrangement::Clip &clip);
+
+/**
  * Appends an audio transform entry to @p clip under the contract of
  * clip_add_audio_transform_operation() and returns the report of the call.
  */
@@ -1340,6 +1361,93 @@ clip_set_timestretch_mode_operation ()
       EnumParam<dsp::StretchOptions::Algorithm> mode) -> OperationReport {
       return detail::set_audio_clips_timestretch_mode (
         ctx, clips.value (), mode.value ());
+    });
+  return operation;
+}
+
+/**
+ * Sets a clip's loop points in content ticks. Edit; takes the clip and
+ * optional clip_start_ticks, loop_start_ticks and loop_end_ticks (at least
+ * one must be given; omitted positions keep their current value). Applies to
+ * clips on the timeline and in clip slots. Setting the positions to the
+ * clip's default range (0, 0, content length) re-engages length-tracking; any
+ * other range disables it. One call is one undo step, "Change Clip Loop
+ * Points". When neither the positions nor length-tracking would change,
+ * returns applied without pushing a command. The report lists the clip as
+ * affected when it changes.
+ *
+ * Refuses the call, leaving the clip unchanged, when none of the three
+ * positions is given (InvalidParameter), when the clip has no live owner
+ * (InvalidState), or when the resulting loop_end_ticks is less than 1 tick
+ * after clip_start_ticks or loop_start_ticks (OutOfRange).
+ */
+inline const auto &
+clip_set_loop_points_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    OperationId{
+      .group = "clip",
+      .function = "set_loop_points",
+  },
+    "Set the loop points of a clip",
+    std::array<ParamSpec, 4>{
+      { ParamSpec{ .name = "clip", .description = "UUID of the clip" },
+        ParamSpec{
+          .name = "clip_start_ticks",
+          .description =
+            "Start of playback in content ticks; keeps the current value when "
+            "absent; 960 ticks per quarter note",
+        },
+        ParamSpec{
+          .name = "loop_start_ticks",
+          .description =
+            "Start of the loop in content ticks; keeps the current value when "
+            "absent; 960 ticks per quarter note",
+        },
+        ParamSpec{
+          .name = "loop_end_ticks",
+          .description =
+            "End of the loop in content ticks; keeps the current value when "
+            "absent; 960 ticks per quarter note",
+        } } },
+    [] (
+      OperationContext &ctx, AnyClipParam clip,
+      OptionalParam<detail::ContentTicksParam> clip_start_ticks,
+      OptionalParam<detail::ContentTicksParam> loop_start_ticks,
+      OptionalParam<detail::ContentTicksParam> loop_end_ticks) -> OperationReport {
+      return detail::set_clip_loop_points (
+        ctx, *clip.value (), clip_start_ticks.value (),
+        loop_start_ticks.value (), loop_end_ticks.value ());
+    });
+  return operation;
+}
+
+/**
+ * Resets a clip's loop points to its content bounds (0, 0, content length)
+ * and re-engages length-tracking. Edit; takes the clip. Applies to clips on
+ * the timeline and in clip slots. One call is one undo step, "Reset Clip Loop
+ * Points". When the clip already tracks its bounds at the default range,
+ * returns applied without pushing a command. The report lists the clip as
+ * affected when it changes.
+ *
+ * Refuses the call, leaving the clip unchanged, when the clip has no live
+ * owner (InvalidState).
+ */
+inline const auto &
+clip_reset_loop_points_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    OperationId{
+      .group = "clip",
+      .function = "reset_loop_points",
+    },
+    "Reset the loop points of a clip to its bounds",
+    std::array<ParamSpec, 1>{
+      { ParamSpec{ .name = "clip", .description = "UUID of the clip" } } },
+    [] (OperationContext &ctx, AnyClipParam clip) -> OperationReport {
+      return detail::reset_clip_loop_points (ctx, *clip.value ());
     });
   return operation;
 }

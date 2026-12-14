@@ -53,6 +53,7 @@ describe_clip (const structure::arrangement::Clip &clip);
 
 /**
  * Describes @p clip in full: all fields of describe_clip() plus its
+ * content length and loop points in content ticks, looped state,
  * muted state, custom color (hex string or null), timebase override
  * (or null), effective timebase, and for an audio clip its timestretch
  * mode and ordered transform entries.
@@ -263,11 +264,13 @@ namespace zrythm::operations
  * Describes a clip and lists its objects. Query; takes the clip, an
  * optional page limit and an optional cursor from a previous
  * response's next_cursor. The result holds the clip under `clip` (its
- * UUID, kind, name, start and length in ticks on the timeline, muted
- * state, custom color or null, timebase override or null, effective
- * timebase, and for an audio clip its timestretch mode and ordered
- * `transform_entries` list) and one page of the objects of the clip
- * under `items`, with the envelope of a
+ * UUID, kind, name, start and length in ticks on the timeline, content
+ * length and loop points (`content_length_ticks`, `clip_start_ticks`,
+ * `loop_start_ticks`, `loop_end_ticks`, `looped`), muted state, custom
+ * color or null, timebase override or null, effective timebase, and for
+ * an audio clip its timestretch mode and ordered `transform_entries`
+ * list) and one page of the objects of the clip under `items`, with the
+ * envelope of a
  * list query. The objects are in list order: by position, then by
  * UUID. Each holds its UUID, its kind and its start in ticks from the
  * start of the clip. A note also holds its length in ticks, its pitch,

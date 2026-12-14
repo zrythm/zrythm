@@ -1,70 +1,98 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <memory>
+
 #include "actions/clip_operator.h"
 #include "dsp/tick_types.h"
 #include "structure/arrangement/arranger_object_all.h"
-#include "structure/arrangement/arranger_object_factory.h"
+#include "structure/arrangement/arranger_object_owner.h"
+#include "structure/project/project.h"
+#include "structure/tracks/midi_track.h"
+#include "structure/tracks/track_lane.h"
+#include "structure/tracks/track_lane_list.h"
 #include "undo/undo_stack.h"
-#include "utils/app_settings.h"
+#include "utils/composite_object_registry.h"
 #include "utils/object_registry.h"
+#include "utils/units.h"
 
-#include "helpers/in_memory_settings_backend.h"
+#include "helpers/project_fixture.h"
 
-#include "unit/actions/mock_undo_stack.h"
+#include "operations/builtin_operations.h"
+#include "operations/operation_dispatcher.h"
+#include "operations/operation_environment.h"
+#include "operations/operation_registry.h"
 #include <gtest/gtest.h>
 
 namespace zrythm::actions
 {
 
-class ClipOperatorTest : public ::testing::Test
+class ClipOperatorTest : public test_helpers::ProjectTestFixture
 {
 protected:
   void SetUp () override
   {
-    tempo_map = std::make_unique<dsp::TempoMap> (units::sample_rate (44100.0));
-    tempo_map_wrapper = std::make_unique<dsp::TempoMapWrapper> (*tempo_map);
+    ProjectTestFixture::SetUp ();
+    project_ = create_minimal_project ();
+    project_->add_default_tracks ();
+    undo_stack = std::make_unique<undo::UndoStack> ([] (auto action, bool) {
+      action ();
+    });
+    operations::register_builtin_operations (operation_registry_);
+    composite_registry_ = std::make_unique<utils::CompositeObjectRegistry> (
+      project_->get_registry (), app_registry_);
+    environment_ = std::make_unique<operations::OperationEnvironment> (
+      *composite_registry_, project_->get_registry (), *undo_stack,
+      *project_->tracklist ()->collection (), *project_->track_factory_,
+      *project_->tracklist ()->trackRouting (),
+      *project_->tracklist ()->channelSendRouting (),
+      *project_->tracklist ()->singletonTracks (),
+      *project_->port_connections_manager_, *project_->arrangerObjectFactory (),
+      *project_->tempoObjectManager (), *project_->getTempoMap (),
+      *project_->clipLauncher ()->scenes ());
+    dispatcher_ = std::make_unique<operations::OperationDispatcher> (
+      operation_registry_, *environment_);
 
-    app_settings = std::make_unique<utils::AppSettings> (
-      std::make_unique<test_helpers::InMemorySettingsBackend> (),
-      utils::UserDirectories{});
-
-    factory = std::make_unique<structure::arrangement::ArrangerObjectFactory> (
-      structure::arrangement::ArrangerObjectFactory::Dependencies{
-        .tempo_map_ = *tempo_map_wrapper,
-        .registry_ = object_registry,
-        .last_timeline_obj_len_provider_ = [] () { return 100.0; },
-        .last_editor_obj_len_provider_ = [] () { return 50.0; },
-        .automation_curve_algorithm_provider_ =
-          [] () { return dsp::CurveOptions::Algorithm::Exponent; } },
-      [] () { return units::sample_rate (44100); },
-      [] () { return units::bpm (120.0); });
-
-    midi_clip_ref =
-      factory->get_builder<structure::arrangement::MidiClip> ()
+    auto track_ref = project_->track_factory_->create_empty_track<
+      structure::tracks::MidiTrack> ();
+    auto * track = track_ref.get_object_as<structure::tracks::MidiTrack> ();
+    project_->tracklist ()->collection ()->add_track (track_ref);
+    track->lanes ()->create_missing_lanes (0);
+    auto * lane = track->lanes ()->getFirstLane ();
+    auto   clip_ref =
+      project_->arrangerObjectFactory ()
+        ->get_builder<structure::arrangement::MidiClip> ()
         .build_in_registry ();
+    lane->structure::arrangement::ArrangerObjectOwner<
+      structure::arrangement::MidiClip>::add_object (clip_ref);
+    clip_ = clip_ref.get_object_as<structure::arrangement::MidiClip> ();
 
-    undo_stack = create_mock_undo_stack ();
-    clip_operator =
-      std::make_unique<ClipOperator> (object_registry, *undo_stack, nullptr);
+    clip_operator = std::make_unique<ClipOperator> (*dispatcher_, nullptr);
     clip_operator->setClip (clip ());
   }
 
-  structure::arrangement::MidiClip * clip ()
+  void TearDown () override
   {
-    return midi_clip_ref.get_object_as<structure::arrangement::MidiClip> ();
+    clip_operator.reset ();
+    dispatcher_.reset ();
+    environment_.reset ();
+    composite_registry_.reset ();
+    undo_stack.reset ();
+    project_.reset ();
+    ProjectTestFixture::TearDown ();
   }
 
-  std::unique_ptr<dsp::TempoMap>        tempo_map;
-  std::unique_ptr<dsp::TempoMapWrapper> tempo_map_wrapper;
-  utils::ObjectRegistry                 object_registry;
-  std::unique_ptr<utils::AppSettings>   app_settings;
-  std::unique_ptr<structure::arrangement::ArrangerObjectFactory> factory;
-  structure::arrangement::ArrangerObjectUuidReference            midi_clip_ref{
-    object_registry
-  };
-  std::unique_ptr<undo::UndoStack> undo_stack;
-  std::unique_ptr<ClipOperator>    clip_operator;
+  structure::arrangement::MidiClip * clip () { return clip_; }
+
+  std::unique_ptr<structure::project::Project>      project_;
+  utils::ObjectRegistry                             app_registry_;
+  std::unique_ptr<utils::CompositeObjectRegistry>   composite_registry_;
+  std::unique_ptr<undo::UndoStack>                  undo_stack;
+  operations::OperationRegistry                     operation_registry_;
+  std::unique_ptr<operations::OperationEnvironment> environment_;
+  std::unique_ptr<operations::OperationDispatcher>  dispatcher_;
+  structure::arrangement::MidiClip *                clip_{};
+  std::unique_ptr<ClipOperator>                     clip_operator;
 };
 
 // A press-without-drag (begin, no update, end) pushes nothing.
@@ -175,6 +203,31 @@ TEST_F (ClipOperatorTest, SetClipMidDragFinalizesOldGesture)
   EXPECT_EQ (undo_stack->count (), 1);
   EXPECT_DOUBLE_EQ (c->clipStartPosition ()->ticks (), 250.0);
   EXPECT_EQ (clip_operator->clip (), nullptr);
+}
+
+// Committing a drag against a clip with no live owner refuses cleanly and
+// leaves the clip at its pre-drag state.
+TEST_F (ClipOperatorTest, RefusedCommitRevertsToPreDragState)
+{
+  auto orphan_ref =
+    project_->arrangerObjectFactory ()
+      ->get_builder<structure::arrangement::MidiClip> ()
+      .build_in_registry ();
+  auto * orphan = orphan_ref.get_object_as<structure::arrangement::MidiClip> ();
+  orphan->length ()->setTicks (4000.0);
+
+  clip_operator->setClip (orphan);
+  const auto rev_before = undo_stack->revision ();
+
+  clip_operator->beginClipLoopPointsDrag ();
+  clip_operator->updateClipLoopPointsDrag (300.0, 0.0, 4000.0);
+  ASSERT_DOUBLE_EQ (orphan->clipStartPosition ()->ticks (), 300.0);
+  clip_operator->endClipLoopPointsDrag ();
+
+  EXPECT_EQ (undo_stack->count (), 0);
+  EXPECT_EQ (undo_stack->revision (), rev_before);
+  EXPECT_DOUBLE_EQ (orphan->clipStartPosition ()->ticks (), 0.0);
+  EXPECT_TRUE (orphan->trackBounds ());
 }
 
 } // namespace zrythm::actions

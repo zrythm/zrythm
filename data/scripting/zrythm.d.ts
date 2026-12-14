@@ -299,6 +299,24 @@ interface ZrythmClipSetTimestretchModeArgs {
   mode: "Beats" | "Monophonic" | "Polyphonic" | "Repitch";
 }
 
+/** The arguments of `clip.set_loop_points`. */
+interface ZrythmClipSetLoopPointsArgs {
+  /** UUID of the clip */
+  clip: string;
+  /** Start of playback in content ticks; keeps the current value when absent; 960 ticks per quarter note */
+  clip_start_ticks?: number;
+  /** Start of the loop in content ticks; keeps the current value when absent; 960 ticks per quarter note */
+  loop_start_ticks?: number;
+  /** End of the loop in content ticks; keeps the current value when absent; 960 ticks per quarter note */
+  loop_end_ticks?: number;
+}
+
+/** The arguments of `clip.reset_loop_points`. */
+interface ZrythmClipResetLoopPointsArgs {
+  /** UUID of the clip */
+  clip: string;
+}
+
 /** The arguments of `clip.add_audio_transform`. */
 interface ZrythmClipAddAudioTransformArgs {
   /** UUID of the audio clip */
@@ -802,6 +820,10 @@ declare const zrythm: {
     clear_timebase (args: ZrythmClipClearTimebaseArgs, expectedRevision: number): ZrythmOperationReport;
     /** Set the timestretch mode of one or more audio clips. Kind: edit. */
     set_timestretch_mode (args: ZrythmClipSetTimestretchModeArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Set the loop points of a clip. Kind: edit. */
+    set_loop_points (args: ZrythmClipSetLoopPointsArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Reset the loop points of a clip to its bounds. Kind: edit. */
+    reset_loop_points (args: ZrythmClipResetLoopPointsArgs, expectedRevision: number): ZrythmOperationReport;
     /** Append a non-destructive audio transform to an audio clip. Kind: edit. */
     add_audio_transform (args: ZrythmClipAddAudioTransformArgs, expectedRevision: number): ZrythmOperationReport;
     /** Move an audio transform entry within an audio clip's transform stack. Kind: edit. */

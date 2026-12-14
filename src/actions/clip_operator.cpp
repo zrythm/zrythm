@@ -1,17 +1,21 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <optional>
+
 #include "actions/clip_operator.h"
-#include "utils/typed_uuid_reference.h"
+#include "utils/logger.h"
+#include "utils/units.h"
+
+#include "operations/arranger_object_operations.h"
 
 namespace zrythm::actions
 {
 
 ClipOperator::ClipOperator (
-  utils::IObjectRegistry &registry,
-  undo::UndoStack        &undoStack,
-  QObject *               parent)
-    : QObject (parent), registry_ (registry), undo_stack_ (undoStack)
+  operations::OperationDispatcher &operation_dispatcher,
+  QObject *                        parent)
+    : QObject (parent), operation_dispatcher_ (operation_dispatcher)
 {
 }
 
@@ -34,7 +38,7 @@ ClipOperator::beginClipLoopPointsDrag ()
 {
   if (clip_ == nullptr)
     return;
-  drag_before_ = commands::SetClipLoopPointsCommand::snapshotOf (*clip_);
+  drag_before_ = commands::SetClipLoopPointsCommand::snapshot_of (*clip_);
   drag_active_ = true;
 }
 
@@ -46,7 +50,7 @@ ClipOperator::updateClipLoopPointsDrag (
 {
   if (!drag_active_ || clip_ == nullptr)
     return;
-  commands::SetClipLoopPointsCommand::applyToClip (
+  commands::SetClipLoopPointsCommand::apply_to_clip (
     *clip_, dsp::ContentTick{ units::ticks (clipStartTicks) },
     dsp::ContentTick{ units::ticks (loopStartTicks) },
     dsp::ContentTick{ units::ticks (loopEndTicks) });
@@ -62,29 +66,23 @@ ClipOperator::endClipLoopPointsDrag ()
     }
 
   // Snapshot the post-drag state, then restore the clip to the pre-drag state
-  // so the command constructor (which captures `before_` from the clip) records
-  // the correct origin. The pushed command's redo() will re-apply `after`.
-  const auto after = commands::SetClipLoopPointsCommand::snapshotOf (*clip_);
+  // so the operation records the pre-drag origin.
+  const auto after = commands::SetClipLoopPointsCommand::snapshot_of (*clip_);
   drag_active_ = false;
-  commands::SetClipLoopPointsCommand::applyToClip (
-    *clip_, drag_before_.clip_start, drag_before_.loop_start,
-    drag_before_.loop_end);
+  commands::SetClipLoopPointsCommand::restore_snapshot (*clip_, drag_before_);
 
   // No-op gesture: nothing to undo.
-  const bool unchanged =
-    after.clip_start.asDouble () == drag_before_.clip_start.asDouble ()
-    && after.loop_start.asDouble () == drag_before_.loop_start.asDouble ()
-    && after.loop_end.asDouble () == drag_before_.loop_end.asDouble ()
-    && after.track_bounds == drag_before_.track_bounds;
-  if (unchanged)
+  if (after == drag_before_)
     return;
 
-  utils::TypedUuidReference<structure::arrangement::Clip> ref{
-    clip_->get_uuid (), registry_
-  };
-  undo_stack_.push (
-    std::make_unique<commands::SetClipLoopPointsCommand> (
-      std::move (ref), after.clip_start, after.loop_start, after.loop_end));
+  const auto report = operation_dispatcher_.invoke (
+    operations::clip_set_loop_points_operation (), clip_,
+    std::optional{ after.clip_start }, std::optional{ after.loop_start },
+    std::optional{ after.loop_end });
+  if (!report.applied ())
+    {
+      z_warning ("refused clip loop points edit: {}", report.message);
+    }
 }
 
 void
@@ -95,10 +93,8 @@ ClipOperator::abortClipLoopPointsDrag ()
       drag_active_ = false;
       return;
     }
-  // Revert the live preview to the pre-drag state; push nothing.
-  commands::SetClipLoopPointsCommand::applyToClip (
-    *clip_, drag_before_.clip_start, drag_before_.loop_start,
-    drag_before_.loop_end);
+  // Revert the live preview to the pre-drag state.
+  commands::SetClipLoopPointsCommand::restore_snapshot (*clip_, drag_before_);
   drag_active_ = false;
 }
 

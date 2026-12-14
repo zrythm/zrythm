@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <utility>
+
 #include "commands/set_clip_loop_points_command.h"
+#include "utils/units.h"
 
 #include <au/math.hh>
 
@@ -11,10 +14,8 @@ namespace zrythm::commands
 static constexpr auto k_default_epsilon =
   dsp::ContentTick{ units::ticks (1e-6) };
 
-/// Whether the given positions are the clip's default loop range
-/// (0, 0, length) — the range length-tracking reproduces.
-static bool
-is_default_range (
+bool
+SetClipLoopPointsCommand::is_default_range (
   const structure::arrangement::Clip &clip,
   dsp::ContentTick                    clip_start,
   dsp::ContentTick                    loop_start,
@@ -29,22 +30,23 @@ SetClipLoopPointsCommand::SetClipLoopPointsCommand (
   utils::TypedUuidReference<structure::arrangement::Clip> clip,
   dsp::ContentTick                                        new_clip_start,
   dsp::ContentTick                                        new_loop_start,
-  dsp::ContentTick                                        new_loop_end)
-    : Command (QObject::tr ("Change Clip Loop Points"), EngineRequirement::None),
+  dsp::ContentTick                                        new_loop_end,
+  QString                                                 text)
+    : Command (std::move (text), EngineRequirement::None),
       clip_ (std::move (clip))
 {
-  before_ = snapshotOf (*clip_.get ());
+  before_ = snapshot_of (*clip_.get ());
   after_.clip_start = new_clip_start;
   after_.loop_start = new_loop_start;
   after_.loop_end = new_loop_end;
-  // redo() derives tracking from the positions (see applyToClip); mirror that
-  // derivation here so after_ is a faithful post-redo snapshot.
+  // redo() derives tracking from the positions (see apply_to_clip); mirror
+  // that derivation here so after_ is a faithful post-redo snapshot.
   after_.track_bounds = is_default_range (
     *clip_.get (), new_clip_start, new_loop_start, new_loop_end);
 }
 
 void
-SetClipLoopPointsCommand::applyToClip (
+SetClipLoopPointsCommand::apply_to_clip (
   structure::arrangement::Clip &clip,
   dsp::ContentTick              clip_start,
   dsp::ContentTick              loop_start,
@@ -57,8 +59,22 @@ SetClipLoopPointsCommand::applyToClip (
     clip.setTrackBounds (true);
 }
 
+void
+SetClipLoopPointsCommand::restore_snapshot (
+  structure::arrangement::Clip &clip,
+  const Snapshot               &snapshot)
+{
+  // Restore the positions atomically, then re-engage tracking if it was on.
+  // set_loop_range disables tracking internally, so setTrackBounds is safe to
+  // call afterwards.
+  clip.set_loop_range (
+    snapshot.clip_start, snapshot.loop_start, snapshot.loop_end);
+  if (snapshot.track_bounds)
+    clip.setTrackBounds (true);
+}
+
 SetClipLoopPointsCommand::Snapshot
-SetClipLoopPointsCommand::snapshotOf (const structure::arrangement::Clip &clip)
+SetClipLoopPointsCommand::snapshot_of (const structure::arrangement::Clip &clip)
 {
   return Snapshot{
     .clip_start = clip.clipStartPosition ()->asTick (),
@@ -74,7 +90,7 @@ SetClipLoopPointsCommand::redo ()
   auto * clip = clip_.get ();
   if (clip == nullptr)
     return;
-  applyToClip (*clip, after_.clip_start, after_.loop_start, after_.loop_end);
+  apply_to_clip (*clip, after_.clip_start, after_.loop_start, after_.loop_end);
 }
 
 void
@@ -83,13 +99,7 @@ SetClipLoopPointsCommand::undo ()
   auto * clip = clip_.get ();
   if (clip == nullptr)
     return;
-  // Restore the positions atomically, then re-engage tracking if it was on.
-  // set_loop_range disables tracking internally, so setTrackBounds is safe to
-  // call afterwards.
-  clip->set_loop_range (
-    before_.clip_start, before_.loop_start, before_.loop_end);
-  if (before_.track_bounds)
-    clip->setTrackBounds (true);
+  restore_snapshot (*clip, before_);
 }
 
 } // namespace zrythm::commands

@@ -79,10 +79,8 @@ ProjectSession::ProjectSession (
         utils::make_qobject_unique<
           ArrangerObjectCreator> (*operation_dispatcher (), this)),
       clip_operator_ (
-        utils::make_qobject_unique<actions::ClipOperator> (
-          project ()->get_registry (),
-          *undo_stack (),
-          this)),
+        utils::make_qobject_unique<
+          actions::ClipOperator> (*operation_dispatcher (), this)),
       arranger_object_selection_operator_ (
         utils::make_qobject_unique<actions::ArrangerObjectSelectionOperator> (
           *undo_stack (),

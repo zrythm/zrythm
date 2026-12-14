@@ -31,6 +31,7 @@
 #include "commands/move_arranger_objects_command.h"
 #include "commands/resize_arranger_objects_command.h"
 #include "commands/set_audio_clip_transforms_command.h"
+#include "commands/set_clip_loop_points_command.h"
 #include "commands/transform_arranger_objects_command.h"
 #include "dsp/content_time_warp.h"
 #include "dsp/file_audio_source.h"
@@ -49,6 +50,7 @@
 #include "utils/exceptions.h"
 #include "utils/logger.h"
 #include "utils/refusal.h"
+#include "utils/typed_uuid_reference.h"
 #include "utils/units.h"
 
 #include <QObject>
@@ -940,9 +942,9 @@ namespace
 {
 
 std::optional<Refusal>
-audio_clip_owner_refusal (
-  OperationContext                        &ctx,
-  const structure::arrangement::AudioClip &clip)
+clip_owner_refusal (
+  OperationContext                   &ctx,
+  const structure::arrangement::Clip &clip)
 {
   if (!has_project_owner (ctx, clip))
     {
@@ -1004,7 +1006,99 @@ push_audio_transform_entries (
     }
 }
 
+OperationReport
+apply_clip_loop_points (
+  OperationContext             &ctx,
+  structure::arrangement::Clip &clip,
+  dsp::ContentTick              target_clip_start,
+  dsp::ContentTick              target_loop_start,
+  dsp::ContentTick              target_loop_end,
+  QString                       command_text)
+{
+  const auto min_loop_end =
+    (std::max) (target_clip_start, target_loop_start)
+    + dsp::ContentTick{ units::ticks (1.0) };
+  if (target_loop_end < min_loop_end)
+    {
+      return OperationContext::refused (
+        utils::RefusalKind::OutOfRange,
+        fmt::format (
+          "loop_end_ticks ({}) must be at least 1 tick after "
+          "clip_start_ticks ({}) and loop_start_ticks ({})",
+          target_loop_end.asDouble (), target_clip_start.asDouble (),
+          target_loop_start.asDouble ()));
+    }
+
+  const auto before = commands::SetClipLoopPointsCommand::snapshot_of (clip);
+  const commands::SetClipLoopPointsCommand::Snapshot target{
+    .clip_start = target_clip_start,
+    .loop_start = target_loop_start,
+    .loop_end = target_loop_end,
+    .track_bounds = commands::SetClipLoopPointsCommand::is_default_range (
+      clip, target_clip_start, target_loop_start, target_loop_end),
+  };
+  if (target == before)
+    {
+      return OperationContext::applied ();
+    }
+
+  auto &registry = ctx.environment ().project_object_registry ();
+  if (
+    ctx.push_command (
+      std::make_unique<commands::SetClipLoopPointsCommand> (
+        utils::TypedUuidReference<structure::arrangement::Clip>{
+          clip.get_uuid (), registry },
+        target_clip_start, target_loop_start, target_loop_end,
+        std::move (command_text))))
+    {
+      ctx.note_affected (
+        uuid_to_string (clip), std::string (kind_of (clip.type ())));
+    }
+  return OperationContext::applied ();
+}
+
 } // namespace
+
+OperationReport
+set_clip_loop_points (
+  OperationContext               &ctx,
+  structure::arrangement::Clip   &clip,
+  std::optional<dsp::ContentTick> clip_start,
+  std::optional<dsp::ContentTick> loop_start,
+  std::optional<dsp::ContentTick> loop_end)
+{
+  if (
+    !clip_start.has_value () && !loop_start.has_value ()
+    && !loop_end.has_value ())
+    {
+      return OperationContext::refused (
+        utils::RefusalKind::InvalidParameter,
+        "at least one of clip_start_ticks, loop_start_ticks or loop_end_ticks "
+        "is required");
+    }
+  if (const auto refusal = clip_owner_refusal (ctx, clip))
+    {
+      return OperationContext::refused (refusal->kind, refusal->reason);
+    }
+  const auto before = commands::SetClipLoopPointsCommand::snapshot_of (clip);
+  return apply_clip_loop_points (
+    ctx, clip, clip_start.value_or (before.clip_start),
+    loop_start.value_or (before.loop_start), loop_end.value_or (before.loop_end),
+    QObject::tr ("Change Clip Loop Points"));
+}
+
+OperationReport
+reset_clip_loop_points (OperationContext &ctx, structure::arrangement::Clip &clip)
+{
+  if (const auto refusal = clip_owner_refusal (ctx, clip))
+    {
+      return OperationContext::refused (refusal->kind, refusal->reason);
+    }
+  const auto zero = dsp::ContentTick{ units::ticks (0.0) };
+  return apply_clip_loop_points (
+    ctx, clip, zero, zero, clip.length ()->asTick (),
+    QObject::tr ("Reset Clip Loop Points"));
+}
 
 OperationReport
 add_audio_transform (
@@ -1015,7 +1109,7 @@ add_audio_transform (
 {
   namespace AudioFunction = structure::arrangement::AudioFunction;
 
-  if (const auto refusal = audio_clip_owner_refusal (ctx, clip))
+  if (const auto refusal = clip_owner_refusal (ctx, clip))
     {
       return ctx.refused (refusal->kind, refusal->reason);
     }
@@ -1097,7 +1191,7 @@ move_audio_transform (
   int                                from_index,
   int                                to_index)
 {
-  if (const auto refusal = audio_clip_owner_refusal (ctx, clip))
+  if (const auto refusal = clip_owner_refusal (ctx, clip))
     {
       return ctx.refused (refusal->kind, refusal->reason);
     }
@@ -1138,7 +1232,7 @@ remove_audio_transform (
 {
   namespace AudioFunction = structure::arrangement::AudioFunction;
 
-  if (const auto refusal = audio_clip_owner_refusal (ctx, clip))
+  if (const auto refusal = clip_owner_refusal (ctx, clip))
     {
       return ctx.refused (refusal->kind, refusal->reason);
     }
@@ -1171,7 +1265,7 @@ set_audio_transform_enabled (
 {
   namespace AudioFunction = structure::arrangement::AudioFunction;
 
-  if (const auto refusal = audio_clip_owner_refusal (ctx, clip))
+  if (const auto refusal = clip_owner_refusal (ctx, clip))
     {
       return ctx.refused (refusal->kind, refusal->reason);
     }
@@ -1203,7 +1297,7 @@ bake_audio_clip (OperationContext &ctx, structure::arrangement::AudioClip &clip)
 {
   namespace AudioFunction = structure::arrangement::AudioFunction;
 
-  if (const auto refusal = audio_clip_owner_refusal (ctx, clip))
+  if (const auto refusal = clip_owner_refusal (ctx, clip))
     {
       return ctx.refused (refusal->kind, refusal->reason);
     }
@@ -1286,6 +1380,8 @@ make_arranger_object_operations ()
     Operation{ clip_set_timebase_operation () },
     Operation{ clip_clear_timebase_operation () },
     Operation{ clip_set_timestretch_mode_operation () },
+    Operation{ clip_set_loop_points_operation () },
+    Operation{ clip_reset_loop_points_operation () },
     Operation{ clip_add_audio_transform_operation () },
     Operation{ clip_move_audio_transform_operation () },
     Operation{ clip_remove_audio_transform_operation () },

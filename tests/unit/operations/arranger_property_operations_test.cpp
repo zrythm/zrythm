@@ -1075,6 +1075,12 @@ TEST_F (
     { { "clip", id_of (*midi_clip) } });
   ASSERT_TRUE (report.applied ()) << report.message;
   const auto &initial_midi = report.result.at ("clip");
+  EXPECT_DOUBLE_EQ (
+    initial_midi.at ("content_length_ticks").get<double> (), 960.0);
+  EXPECT_DOUBLE_EQ (initial_midi.at ("clip_start_ticks").get<double> (), 0.0);
+  EXPECT_DOUBLE_EQ (initial_midi.at ("loop_start_ticks").get<double> (), 0.0);
+  EXPECT_DOUBLE_EQ (initial_midi.at ("loop_end_ticks").get<double> (), 960.0);
+  EXPECT_FALSE (initial_midi.at ("looped").get<bool> ());
   EXPECT_FALSE (initial_midi.at ("muted").get<bool> ());
   EXPECT_TRUE (initial_midi.at ("color").is_null ());
   EXPECT_TRUE (initial_midi.at ("timebase_override").is_null ());
@@ -1109,6 +1115,13 @@ TEST_F (
         std::vector<AudioClip *>{ audio_clip },
         dsp::StretchOptions::Algorithm::Monophonic)
       .applied ());
+  ASSERT_TRUE (
+    dispatcher_
+      ->invoke (
+        clip_set_loop_points_operation (), midi_clip,
+        std::optional{ inside (120.0) }, std::optional{ inside (240.0) },
+        std::optional{ inside (720.0) })
+      .applied ());
 
   report = dispatch (
     {
@@ -1117,6 +1130,12 @@ TEST_F (
     { { "clip", id_of (*midi_clip) } });
   ASSERT_TRUE (report.applied ()) << report.message;
   const auto &updated_midi = report.result.at ("clip");
+  EXPECT_DOUBLE_EQ (
+    updated_midi.at ("content_length_ticks").get<double> (), 960.0);
+  EXPECT_DOUBLE_EQ (updated_midi.at ("clip_start_ticks").get<double> (), 120.0);
+  EXPECT_DOUBLE_EQ (updated_midi.at ("loop_start_ticks").get<double> (), 240.0);
+  EXPECT_DOUBLE_EQ (updated_midi.at ("loop_end_ticks").get<double> (), 720.0);
+  EXPECT_TRUE (updated_midi.at ("looped").get<bool> ());
   EXPECT_TRUE (updated_midi.at ("muted").get<bool> ());
   EXPECT_EQ (updated_midi.at ("color").get<std::string> (), "#075588");
   EXPECT_EQ (
@@ -1168,10 +1187,339 @@ TEST_F (
   ASSERT_TRUE (report.applied ()) << report.message;
   const auto &lane_clip = report.result.at ("lanes").at (0).at ("clips").at (0);
   EXPECT_EQ (lane_clip.at ("uuid").get<std::string> (), id_of (*audio_clip));
+  EXPECT_FALSE (lane_clip.contains ("content_length_ticks"));
+  EXPECT_FALSE (lane_clip.contains ("clip_start_ticks"));
+  EXPECT_FALSE (lane_clip.contains ("loop_start_ticks"));
+  EXPECT_FALSE (lane_clip.contains ("loop_end_ticks"));
+  EXPECT_FALSE (lane_clip.contains ("looped"));
   EXPECT_FALSE (lane_clip.contains ("muted"));
   EXPECT_FALSE (lane_clip.contains ("color"));
   EXPECT_FALSE (lane_clip.contains ("timebase_override"));
   EXPECT_FALSE (lane_clip.contains ("timestretch_mode"));
+}
+
+// ============================================================================
+// clip.set_loop_points and clip.reset_loop_points
+// ============================================================================
+
+TEST_F (
+  ArrangerPropertyOperationsTest,
+  ClipSetLoopPointsFullPartialAtomicAndUndoRedo)
+{
+  auto * midi_track = add_midi_track ();
+  auto * clip = add_midi_clip (*midi_track, 0.0);
+  clip->length ()->setTicks (3840.0);
+  ASSERT_TRUE (clip->trackBounds ());
+  ASSERT_DOUBLE_EQ (clip->loopEndPosition ()->ticks (), 3840.0);
+
+  // Partial update: set only loop_end_ticks via JSON wire dispatch.
+  const int undo_before = undo_stack_->count ();
+  auto      report = dispatch (
+    OperationId{
+      .group = "clip", .function = "set_loop_points"
+  },
+    {
+      { "clip", id_of (*clip) },
+      { "loop_end_ticks", 960.0 },
+    });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_EQ (report.affected_objects.size (), 1u);
+  EXPECT_EQ (report.affected_objects.front ().uuid, id_of (*clip));
+  EXPECT_EQ (report.affected_objects.front ().kind, "midi_clip");
+  EXPECT_EQ (undo_stack_->count (), undo_before + 1);
+  ASSERT_EQ (report.command_texts.size (), 1u);
+  EXPECT_EQ (report.command_texts.front (), "Change Clip Loop Points");
+  EXPECT_DOUBLE_EQ (clip->clipStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (clip->loopStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (clip->loopEndPosition ()->ticks (), 960.0);
+  EXPECT_FALSE (clip->trackBounds ());
+  EXPECT_TRUE (clip->looped ());
+
+  // Atomic non-overlapping shift: move loop from [0, 960] to [1920, 3840].
+  report = dispatch (
+    OperationId{
+      .group = "clip", .function = "set_loop_points"
+  },
+    {
+      { "clip", id_of (*clip) },
+      { "clip_start_ticks", 480.0 },
+      { "loop_start_ticks", 1920.0 },
+      { "loop_end_ticks", 3840.0 },
+    });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (undo_stack_->count (), undo_before + 2);
+  EXPECT_DOUBLE_EQ (clip->clipStartPosition ()->ticks (), 480.0);
+  EXPECT_DOUBLE_EQ (clip->loopStartPosition ()->ticks (), 1920.0);
+  EXPECT_DOUBLE_EQ (clip->loopEndPosition ()->ticks (), 3840.0);
+  EXPECT_FALSE (clip->trackBounds ());
+
+  // No-op when values and track_bounds already match.
+  const auto rev_before_noop = undo_stack_->revision ();
+  report = dispatch (
+    OperationId{
+      .group = "clip", .function = "set_loop_points"
+  },
+    {
+      { "clip", id_of (*clip) },
+      { "clip_start_ticks", 480.0 },
+    });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_TRUE (report.affected_objects.empty ());
+  EXPECT_TRUE (report.command_texts.empty ());
+  EXPECT_EQ (undo_stack_->count (), undo_before + 2);
+  EXPECT_EQ (undo_stack_->revision (), rev_before_noop);
+
+  // Undo steps back through the atomic shift and the initial edit.
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (clip->clipStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (clip->loopStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (clip->loopEndPosition ()->ticks (), 960.0);
+  EXPECT_FALSE (clip->trackBounds ());
+
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (clip->clipStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (clip->loopStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (clip->loopEndPosition ()->ticks (), 3840.0);
+  EXPECT_TRUE (clip->trackBounds ());
+
+  undo_stack_->redo ();
+  undo_stack_->redo ();
+  EXPECT_DOUBLE_EQ (clip->clipStartPosition ()->ticks (), 480.0);
+  EXPECT_DOUBLE_EQ (clip->loopStartPosition ()->ticks (), 1920.0);
+  EXPECT_DOUBLE_EQ (clip->loopEndPosition ()->ticks (), 3840.0);
+
+  // Setting the default range (0, 0, content length) re-engages trackBounds.
+  report = dispatch (
+    OperationId{
+      .group = "clip", .function = "set_loop_points"
+  },
+    {
+      { "clip", id_of (*clip) },
+      { "clip_start_ticks", 0.0 },
+      { "loop_start_ticks", 0.0 },
+      { "loop_end_ticks", 3840.0 },
+    });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_TRUE (clip->trackBounds ());
+  EXPECT_FALSE (clip->looped ());
+}
+
+TEST_F (ArrangerPropertyOperationsTest, ClipSetLoopPointsWorksOnClipSlotClips)
+{
+  auto * midi_track = add_midi_track ();
+  auto * scene = add_scene ();
+  auto * slot = scene->clipSlots ()->clipSlotForTrack (midi_track);
+  ASSERT_TRUE (
+    dispatcher_
+      ->invoke (
+        clip_add_midi_operation (), slot, std::nullopt, units::ticks (1920.0),
+        std::nullopt, std::nullopt)
+      .applied ());
+  auto * slot_clip = slot->clip ();
+  ASSERT_NE (slot_clip, nullptr);
+
+  const auto report = dispatcher_->invoke (
+    clip_set_loop_points_operation (), slot_clip, std::optional{ inside (0.0) },
+    std::optional{ inside (480.0) }, std::optional{ inside (1440.0) });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_DOUBLE_EQ (slot_clip->loopStartPosition ()->ticks (), 480.0);
+  EXPECT_DOUBLE_EQ (slot_clip->loopEndPosition ()->ticks (), 1440.0);
+  EXPECT_FALSE (slot_clip->trackBounds ());
+
+  const auto reset_report =
+    dispatcher_->invoke (clip_reset_loop_points_operation (), slot_clip);
+  ASSERT_TRUE (reset_report.applied ()) << reset_report.message;
+  EXPECT_DOUBLE_EQ (slot_clip->loopStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (slot_clip->loopEndPosition ()->ticks (), 1920.0);
+  EXPECT_TRUE (slot_clip->trackBounds ());
+}
+
+TEST_F (
+  ArrangerPropertyOperationsTest,
+  ClipSetLoopPointsRefusesInvalidInputsAndDetachedClips)
+{
+  auto * midi_track = add_midi_track ();
+  auto * clip = add_midi_clip (*midi_track, 0.0);
+  clip->length ()->setTicks (1920.0);
+  const int undo_before = undo_stack_->count ();
+
+  // None of the three positions supplied -> InvalidParameter.
+  auto report = dispatch (
+    OperationId{
+      .group = "clip", .function = "set_loop_points"
+  },
+    { { "clip", id_of (*clip) } });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  // loop_end_ticks less than 1 tick after loop_start_ticks -> OutOfRange.
+  report = dispatch (
+    OperationId{
+      .group = "clip", .function = "set_loop_points"
+  },
+    {
+      { "clip", id_of (*clip) },
+      { "loop_start_ticks", 960.0 },
+      { "loop_end_ticks", 960.5 },
+    });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  // loop_end_ticks less than 1 tick after clip_start_ticks -> OutOfRange.
+  report = dispatch (
+    OperationId{
+      .group = "clip", .function = "set_loop_points"
+  },
+    {
+      { "clip", id_of (*clip) },
+      { "clip_start_ticks", 960.0 },
+      { "loop_end_ticks", 960.0 },
+    });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  // Partial update pushing clip_start_ticks past current loop_end_ticks.
+  report = dispatch (
+    OperationId{
+      .group = "clip", .function = "set_loop_points"
+  },
+    {
+      { "clip", id_of (*clip) },
+      { "clip_start_ticks", 1920.0 },
+    });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  // Negative tick -> OutOfRange from parameter validation.
+  report = dispatch (
+    OperationId{
+      .group = "clip", .function = "set_loop_points"
+  },
+    {
+      { "clip", id_of (*clip) },
+      { "clip_start_ticks", -1.0 },
+    });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  // Detached (unowned) clip -> InvalidState.
+  auto orphan_ref =
+    arranger_parts_->arranger_object_factory ()
+      .get_builder<MidiClip> ()
+      .build_in_registry ();
+  auto * orphan = orphan_ref.get_object_as<MidiClip> ();
+  orphan->length ()->setTicks (1920.0);
+  report = dispatcher_->invoke (
+    clip_set_loop_points_operation (), orphan, std::optional{ inside (100.0) },
+    std::nullopt, std::nullopt);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+
+  // Non-clip UUID -> NotFound.
+  auto * marker_track = singleton_tracks_->markerTrack ();
+  ASSERT_TRUE (
+    dispatcher_
+      ->invoke (
+        marker_add_operation (), marker_track,
+        utils::Utf8String::from_utf8_encoded_string ("M1"), at (0.0))
+      .applied ());
+  auto * marker =
+    marker_track->ArrangerObjectOwner<Marker>::get_children_view ().back ();
+  report = dispatch (
+    OperationId{
+      .group = "clip", .function = "set_loop_points"
+  },
+    {
+      { "clip", id_of (*marker) },
+      { "loop_end_ticks", 960.0 },
+    });
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
+
+  // None of the refused calls mutated the clip or pushed a command.
+  EXPECT_DOUBLE_EQ (clip->clipStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (clip->loopStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (clip->loopEndPosition ()->ticks (), 1920.0);
+  EXPECT_TRUE (clip->trackBounds ());
+  EXPECT_EQ (undo_stack_->count (), undo_before + 1); // only marker_add pushed
+}
+
+TEST_F (
+  ArrangerPropertyOperationsTest,
+  ClipResetLoopPointsResetsToBoundsElidesNoOpAndRefusesDetached)
+{
+  auto * midi_track = add_midi_track ();
+  auto * clip = add_midi_clip (*midi_track, 0.0);
+  clip->length ()->setTicks (3840.0);
+
+  // Already at default range with track_bounds on: no-op.
+  const int  undo_before = undo_stack_->count ();
+  const auto rev_before = undo_stack_->revision ();
+  auto       report = dispatch (
+    OperationId{
+      .group = "clip", .function = "reset_loop_points"
+  },
+    { { "clip", id_of (*clip) } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_TRUE (report.affected_objects.empty ());
+  EXPECT_TRUE (report.command_texts.empty ());
+  EXPECT_EQ (undo_stack_->count (), undo_before);
+  EXPECT_EQ (undo_stack_->revision (), rev_before);
+
+  // Customize loop points, then reset via JSON wire dispatch.
+  ASSERT_TRUE (
+    dispatcher_
+      ->invoke (
+        clip_set_loop_points_operation (), clip, std::optional{ inside (240.0) },
+        std::optional{ inside (480.0) }, std::optional{ inside (1920.0) })
+      .applied ());
+  ASSERT_FALSE (clip->trackBounds ());
+
+  report = dispatch (
+    OperationId{
+      .group = "clip", .function = "reset_loop_points"
+  },
+    { { "clip", id_of (*clip) } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_EQ (report.affected_objects.size (), 1u);
+  EXPECT_EQ (report.affected_objects.front ().uuid, id_of (*clip));
+  EXPECT_EQ (report.affected_objects.front ().kind, "midi_clip");
+  ASSERT_EQ (report.command_texts.size (), 1u);
+  EXPECT_EQ (report.command_texts.front (), "Reset Clip Loop Points");
+  EXPECT_DOUBLE_EQ (clip->clipStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (clip->loopStartPosition ()->ticks (), 0.0);
+  EXPECT_DOUBLE_EQ (clip->loopEndPosition ()->ticks (), 3840.0);
+  EXPECT_TRUE (clip->trackBounds ());
+  EXPECT_FALSE (clip->looped ());
+
+  // Undo restores the custom loop points and disabled trackBounds.
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (clip->clipStartPosition ()->ticks (), 240.0);
+  EXPECT_DOUBLE_EQ (clip->loopStartPosition ()->ticks (), 480.0);
+  EXPECT_DOUBLE_EQ (clip->loopEndPosition ()->ticks (), 1920.0);
+  EXPECT_FALSE (clip->trackBounds ());
+
+  // Default positions with trackBounds disabled still re-engage trackBounds.
+  clip->set_loop_range (inside (0.0), inside (0.0), inside (3840.0));
+  ASSERT_FALSE (clip->trackBounds ());
+  report = dispatch (
+    OperationId{
+      .group = "clip", .function = "reset_loop_points"
+  },
+    { { "clip", id_of (*clip) } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_EQ (report.affected_objects.size (), 1u);
+  EXPECT_TRUE (clip->trackBounds ());
+
+  // Detached clip is refused with InvalidState.
+  auto orphan_ref =
+    arranger_parts_->arranger_object_factory ()
+      .get_builder<MidiClip> ()
+      .build_in_registry ();
+  auto * orphan = orphan_ref.get_object_as<MidiClip> ();
+  report = dispatcher_->invoke (clip_reset_loop_points_operation (), orphan);
+  EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
 }
 
 } // namespace

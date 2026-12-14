@@ -14,11 +14,13 @@
 #include <vector>
 
 #include "dsp/curve.h"
+#include "dsp/position.h"
 #include "dsp/timebase.h"
 #include "dsp/timestretch_engine.h"
 #include "structure/arrangement/audio_clip.h"
 #include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/automation_point.h"
+#include "structure/arrangement/clip.h"
 #include "structure/arrangement/colored_object.h"
 #include "structure/arrangement/muteable_object.h"
 #include "structure/tracks/chord_track.h"
@@ -100,6 +102,11 @@ nlohmann::json
 describe_clip_details (const structure::arrangement::Clip &clip)
 {
   auto described = describe_clip (clip);
+  described["content_length_ticks"] = clip.length ()->ticks ();
+  described["clip_start_ticks"] = clip.clipStartPosition ()->ticks ();
+  described["loop_start_ticks"] = clip.loopStartPosition ()->ticks ();
+  described["loop_end_ticks"] = clip.loopEndPosition ()->ticks ();
+  described["looped"] = clip.looped ();
   described["muted"] = clip.mute () != nullptr && clip.mute ()->muted ();
   const auto * color_obj = clip.color ();
   described["color"] =
