@@ -4,7 +4,7 @@ include(_common)
 
 [settings]
 os=Macos
-os.version=13.0
+os.version=14.4
 arch=armv8|x86_64
 compiler=apple-clang
 compiler.version=21
