@@ -16,6 +16,7 @@
 #include "utils/audio.h"
 #include "utils/exceptions.h"
 #include "utils/resampler.h"
+#include "utils/views.h"
 
 #include <QtGlobal>
 
@@ -86,7 +87,7 @@ resample (
   const auto piece = chunk_frames > 0 ? chunk_frames : input.getNumSamples ();
   for (
     const auto start :
-    std::views::iota (0, input.getNumSamples ()) | std::views::stride (piece))
+    std::views::iota (0, input.getNumSamples ()) | utils::views::stride (piece))
     {
       const auto count = std::min (piece, input.getNumSamples () - start);
       chunk.setSize (kChannels, count, false, false, true);

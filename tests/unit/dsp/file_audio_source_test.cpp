@@ -14,6 +14,7 @@
 #include "utils/io_utils.h"
 #include "utils/serialization.h"
 #include "utils/utf8_string.h"
+#include "utils/views.h"
 
 #include <QSignalSpy>
 
@@ -565,7 +566,7 @@ write_in_pieces (
   auto       writer = src->write_content (new_rate);
   for (
     const auto start :
-    std::views::iota (0, num_frames) | std::views::stride (append_size))
+    std::views::iota (0, num_frames) | utils::views::stride (append_size))
     {
       writer.append (piece_of (
         new_content, start, std::min (append_size, num_frames - start)));

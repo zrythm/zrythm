@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cassert>
 #include <cstddef>
 #include <ranges>
 #include <utility>
@@ -23,6 +24,32 @@ struct EnumerateAdaptor : std::ranges::range_adaptor_closure<EnumerateAdaptor>
     return std::views::zip (
       std::views::iota (std::size_t{ 0 }), std::forward<Range> (r));
   }
+};
+
+/**
+ * @brief Yields every n-th element of the range, starting with the first.
+ *
+ * n must be positive.
+ */
+struct StrideAdaptor : std::ranges::range_adaptor_closure<StrideAdaptor>
+{
+  constexpr explicit StrideAdaptor (std::ptrdiff_t n) : n_ (n)
+  {
+    assert (n > 0);
+  }
+
+  template <std::ranges::viewable_range Range> auto operator() (Range &&r) const
+  {
+    return std::views::zip (
+             std::views::iota (std::ptrdiff_t{ 0 }), std::forward<Range> (r))
+           | std::views::filter ([n = n_] (const auto &indexed) {
+               return std::get<0> (indexed) % n == 0;
+             })
+           | std::views::elements<1>;
+  }
+
+private:
+  std::ptrdiff_t n_;
 };
 
 /** Filters out null pointers from a range of pointers. */
@@ -72,6 +99,13 @@ struct QObjectCastAndFilterAdaptor
 } // namespace detail
 
 inline constexpr detail::EnumerateAdaptor enumerate{};
+
+/** Yields every n-th element of the range, starting with the first. */
+constexpr auto
+stride (std::ptrdiff_t n)
+{
+  return detail::StrideAdaptor{ n };
+}
 
 inline constexpr detail::FilterNullAdaptor filter_null{};
 

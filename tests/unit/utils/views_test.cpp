@@ -151,6 +151,48 @@ TEST (ViewsTest, EnumerateTake)
   EXPECT_EQ (count, 2);
 }
 
+TEST (ViewsTest, StrideVector)
+{
+  const auto result = std::vector<int>{
+    1, 2, 3, 4, 5, 6, 7
+  } | stride (3) | std::ranges::to<std::vector> ();
+
+  EXPECT_EQ (result, (std::vector<int>{ 1, 4, 7 }));
+}
+
+TEST (ViewsTest, StrideOfOneYieldsAllElements)
+{
+  const auto result =
+    std::vector<int>{ 1, 2, 3 } | stride (1) | std::ranges::to<std::vector> ();
+
+  EXPECT_EQ (result, (std::vector<int>{ 1, 2, 3 }));
+}
+
+TEST (ViewsTest, StrideCountsFromTheStartElement)
+{
+  const auto result =
+    std::views::iota (0, 7) | std::views::drop (1) | stride (3)
+    | std::ranges::to<std::vector> ();
+
+  EXPECT_EQ (result, (std::vector<int>{ 1, 4 }));
+}
+
+TEST (ViewsTest, StrideLargerThanRange)
+{
+  const auto result =
+    std::vector<int>{ 1, 2, 3 } | stride (10) | std::ranges::to<std::vector> ();
+
+  EXPECT_EQ (result, (std::vector<int>{ 1 }));
+}
+
+TEST (ViewsTest, StrideOfEmptyRange)
+{
+  const auto result =
+    std::vector<int>{} | stride (3) | std::ranges::to<std::vector> ();
+
+  EXPECT_TRUE (result.empty ());
+}
+
 TEST (ViewsTest, FilterNullPointers)
 {
   int  a = 1, b = 2, c = 3;
