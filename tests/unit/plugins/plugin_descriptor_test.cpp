@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: © 2024-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <string_view>
+
 #include "plugins/plugin_descriptor.h"
+#include "plugins/plugin_format_utils.h"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -159,7 +162,7 @@ TEST (PluginDescriptorTest, Serialization)
 {
   auto original = create_test_descriptor (PluginCategory::Delay);
   original->path_or_id_ = utils::Utf8String (u8"http://example.org/plugin");
-  original->unique_id_ = 12345;
+  original->unique_id_ = u8"http://example.org/plugin";
 
   nlohmann::json j = *original;
   auto           deserialized = std::make_unique<PluginDescriptor> ();
@@ -168,11 +171,47 @@ TEST (PluginDescriptorTest, Serialization)
   EXPECT_TRUE (original->is_same_plugin (*deserialized));
 }
 
+// A descriptor from a project file of the older format stores a numeric
+// identifier, which is refused
+TEST (PluginDescriptorTest, DeserializationRejectsANumericUniqueId)
+{
+  auto           original = create_test_descriptor (PluginCategory::Delay);
+  nlohmann::json j = *original;
+  j["uniqueId"] = 12345;
+
+  PluginDescriptor deserialized;
+  EXPECT_THROW (from_json (j, deserialized), nlohmann::json::type_error);
+}
+
+// JUCE identifies a plugin by an integer: the identifier of its own
+// formats as a decimal string, or the hash of the identifier of another
+// format
+TEST (PluginDescriptorTest, JuceDescriptionCarriesTheIdentifierOfEachFormat)
+{
+  auto juce_format = create_test_descriptor (PluginCategory::Delay);
+  juce_format->unique_id_ = u8"12345";
+  EXPECT_EQ (juce_format->to_juce_description ()->uniqueId, 12345);
+
+  auto lv2 = create_test_descriptor (PluginCategory::Delay);
+  lv2->protocol_ = Protocol::ProtocolType::LV2;
+  lv2->unique_id_ = u8"http://lv2plug.in/plugins/eg-amp";
+  EXPECT_EQ (
+    lv2->to_juce_description ()->uniqueId,
+    get_hash_for_range (std::string_view{ "http://lv2plug.in/plugins/eg-amp" }));
+
+  juce::PluginDescription description;
+  description.pluginFormatName = "VST3";
+  description.uniqueId = 12345;
+  EXPECT_EQ (
+    PluginDescriptor::from_juce_description (description)->unique_id_.str (),
+    "12345");
+}
+
 TEST (PluginDescriptorTest, DeserializationAcceptsMissingScanTimestamps)
 {
   auto original = create_test_descriptor (PluginCategory::Delay);
   original->path_or_id_ = utils::Utf8String (u8"http://example.org/plugin");
-  original->unique_id_ = 12345;
+  original->unique_id_ = u8"http://example.org/plugin";
   original->last_file_mod_time_ms_ = 1000;
   original->last_info_update_time_ms_ = 2000;
 

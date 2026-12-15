@@ -56,7 +56,7 @@ public:
     descriptor->name_ = u8"Test Plugin";
     descriptor->protocol_ = Protocol::ProtocolType::VST3;
     descriptor->path_or_id_ = identifier.to_path ();
-    descriptor->unique_id_ = 12345;
+    descriptor->unique_id_ = u8"12345";
     descriptor->juce_compat_deprecated_unique_id_ = 12345;
     descriptor->last_file_mod_time_ms_ = file_modification_ms.value_or (0);
     descriptor->last_info_update_time_ms_ = 2000;
@@ -454,7 +454,7 @@ TEST_F (ScanManagerTest, FullRescanRemovesDescriptorsFromRemovedPaths)
   internal_desc->name_ = u8"Built-in Synth";
   internal_desc->protocol_ = Protocol::ProtocolType::Internal;
   internal_desc->path_or_id_ = utils::Utf8String{ u8"builtin://synth" };
-  internal_desc->unique_id_ = 999;
+  internal_desc->unique_id_ = u8"builtin://synth";
   catalog->add_descriptor (std::move (internal_desc));
 
   bool use_search_path = true;

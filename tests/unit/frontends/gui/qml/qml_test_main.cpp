@@ -128,7 +128,7 @@ public:
     descriptor->name_ = u8"QML Test Plugin";
     descriptor->protocol_ = zrythm::plugins::Protocol::ProtocolType::VST3;
     descriptor->path_or_id_ = identifier.to_path ();
-    descriptor->unique_id_ = 777;
+    descriptor->unique_id_ = u8"777";
     descriptor->juce_compat_deprecated_unique_id_ = 777;
     descriptor->last_file_mod_time_ms_ =
       zrythm::plugins::effective_modification_time (identifier.to_juce_file ())

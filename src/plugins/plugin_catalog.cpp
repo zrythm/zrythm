@@ -32,7 +32,7 @@ constexpr auto kBlacklistedIdentifiersKey = "blacklistedIdentifiers"sv;
 constexpr auto kProtocolKey = "protocol"sv;
 constexpr auto kIdentifierKey = "identifier"sv;
 constexpr int  kMajorSchemaVersion = 1;
-constexpr int  kMinorSchemaVersion = 1;
+constexpr int  kMinorSchemaVersion = 2;
 
 /** Lazily-initialized validator for the embedded known-plugins schema. */
 class CatalogSchemaValidator
@@ -199,7 +199,7 @@ PluginCatalog::descriptor_key (const PluginDescriptor &descriptor)
 {
   return format_name (descriptor.protocol_) + QStringLiteral ("/")
          + descriptor.source_identifier ().to_qstring () + QStringLiteral ("/")
-         + QString::number (descriptor.unique_id_) + QStringLiteral ("/")
+         + descriptor.unique_id_.to_qstring () + QStringLiteral ("/")
          + QString::number (descriptor.juce_compat_deprecated_unique_id_);
 }
 

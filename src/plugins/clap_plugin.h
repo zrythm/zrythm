@@ -4,6 +4,7 @@
 #pragma once
 
 #include "plugins/plugin.h"
+#include "utils/utf8_string.h"
 
 #include <clap/clap.h>
 #include <clap/helpers/host.hh>
@@ -184,17 +185,17 @@ private Q_SLOTS:
 
 private:
   /**
-   * @brief Loads the plugin with the given unique ID hash at the given path.
+   * @brief Loads the plugin with the CLAP id @p plugin_unique_id from the
+   * library at @p path.
    *
-   * This is done with a hash at the moment because CLAPPluginFormat only saves
-   * the hash in the juce descriptor (we don't have the full ID).
-   *
-   * @param path
-   * @param plugin_unique_id The hash of the CLAP plugin ID.
+   * @param path Path to the .clap file.
+   * @param plugin_unique_id The CLAP id of the plugin.
+   * @param generate_new_ports Whether to create Zrythm ports from the
+   *   plugin's port metadata.
    */
   bool load_plugin (
     const std::filesystem::path &path,
-    int64_t                      plugin_unique_id,
+    const utils::Utf8String     &plugin_unique_id,
     bool                         generate_new_ports = true);
   void unload_current_plugin ();
 

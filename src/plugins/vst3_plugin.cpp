@@ -1295,7 +1295,7 @@ Vst3Plugin::get_single_playback_latency () const
 bool
 Vst3Plugin::load_plugin (
   const std::filesystem::path &path,
-  int64_t                      plugin_unique_id,
+  const utils::Utf8String     &plugin_unique_id,
   bool                         generate_new_ports)
 {
   if (pimpl_->module_ != nullptr)
@@ -1310,49 +1310,21 @@ Vst3Plugin::load_plugin (
       return false;
     }
 
-  // Find the class matching the scanned unique ID (a 32-bit hash of the
-  // TUID string); when several classes of the module hash to the same
-  // value, the class name disambiguates
+  // Find the class whose class ID matches
   const auto &class_infos = module->getFactory ().classInfos ();
-  const auto  matches_hash = [plugin_unique_id] (const auto &ci) {
-    return get_hash_for_range (ci.ID ().toString ()) == plugin_unique_id;
+  const auto  is_named_class = [&plugin_unique_id] (const auto &ci) {
+    return plugin_unique_id.view () == ci.ID ().toString ();
   };
   const auto matches_name = [this] (const auto &ci) {
     return ci.name () == get_name ().str ();
   };
-  auto class_info_it = std::ranges::find_if (class_infos, matches_hash);
-  if (
-    class_info_it != class_infos.end ()
-    && std::ranges::find_if (
-         std::ranges::next (class_info_it), class_infos.end (), matches_hash)
-         != class_infos.end ())
-    {
-      // Multiple classes in this module hash to the same unique ID:
-      // disambiguate by class name
-      const auto by_name =
-        std::ranges::find_if (class_infos, [&] (const auto &ci) {
-          return matches_hash (ci) && matches_name (ci);
-        });
-      if (by_name == class_infos.end ())
-        {
-          z_warning (
-            "VST3: unique ID hash collision in module '{}' with no "
-            "name match; refusing to load",
-            path);
-          return false;
-        }
-      z_warning (
-        "VST3: unique ID hash collision in module '{}'; matched class by "
-        "name",
-        path);
-      class_info_it = by_name;
-    }
+  auto class_info_it = std::ranges::find_if (class_infos, is_named_class);
   if (class_info_it == class_infos.end ())
     {
       class_info_it = std::ranges::find_if (class_infos, matches_name);
       if (class_info_it != class_infos.end ())
         {
-          z_debug ("VST3: matched class by name (uid hash mismatch)");
+          z_debug ("VST3: matched class by name (class ID mismatch)");
         }
     }
   if (class_info_it == class_infos.end ())

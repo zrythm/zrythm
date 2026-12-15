@@ -329,7 +329,7 @@ CLAPPluginFormat::scan_identifier (const utils::Utf8String &identifier)
       descriptor->version_ = utils::Utf8String::from_utf8_encoded_string (
         plugin_info->version != nullptr ? plugin_info->version : "");
       descriptor->unique_id_ =
-        get_hash_for_range (std::string_view{ plugin_info->id });
+        utils::Utf8String::from_utf8_encoded_string (plugin_info->id);
       descriptor->category_ =
         is_instrument ? PluginCategory::Instrument : PluginCategory::None;
       descriptor->category_str_ =

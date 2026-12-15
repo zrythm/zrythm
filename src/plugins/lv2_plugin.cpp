@@ -273,8 +273,13 @@ public:
     size_t atom_scratch_byte_offset{};
   };
 
-  /** Resolves the lilv plugin for @p bundle matching @p uri_hash. */
-  bool resolve_plugin (const std::filesystem::path &bundle, int64_t uri_hash);
+  /**
+   * Resolves the lilv plugin of @p bundle that @p plugin_unique_id
+   * names.
+   */
+  bool resolve_plugin (
+    const std::filesystem::path &bundle,
+    const utils::Utf8String     &plugin_unique_id);
 
   /** Reads the port metadata of plugin_ into ports_. Returns false when
    * the plugin data is malformed (e.g. a port without a direction). */
@@ -1353,11 +1358,11 @@ Lv2Plugin::on_configuration_changed (
 bool
 Lv2Plugin::Lv2PluginImpl::resolve_plugin (
   const std::filesystem::path &bundle,
-  int64_t                      uri_hash)
+  const utils::Utf8String     &plugin_unique_id)
 {
   for (const auto &info : get_plugins_in_bundle (*owner_.world_, bundle))
     {
-      if (get_hash_for_range (std::string (info.uri_.view ())) != uri_hash)
+      if (plugin_unique_id.view () != info.uri_.view ())
         continue;
 
       const auto * plugin =
@@ -1374,7 +1379,7 @@ Lv2Plugin::Lv2PluginImpl::resolve_plugin (
       return true;
     }
   z_warning (
-    "LV2: no plugin with URI hash {} found in bundle {}", uri_hash, bundle);
+    "LV2: no plugin '{}' found in bundle {}", plugin_unique_id.view (), bundle);
   return false;
 }
 
@@ -1862,14 +1867,14 @@ Lv2Plugin::Lv2PluginImpl::read_port_metadata ()
 bool
 Lv2Plugin::load_plugin (
   const std::filesystem::path &bundle_path,
-  int64_t                      uri_hash,
+  const utils::Utf8String     &plugin_unique_id,
   bool                         generate_new)
 {
   assert (QThread::currentThread () == thread ());
 
   unload_current_plugin ();
 
-  if (!pimpl_->resolve_plugin (bundle_path, uri_hash))
+  if (!pimpl_->resolve_plugin (bundle_path, plugin_unique_id))
     {
       return false;
     }

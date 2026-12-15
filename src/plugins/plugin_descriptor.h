@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 
 #include "plugins/plugin_protocol.h"
@@ -104,7 +105,7 @@ class PluginDescriptor : public QObject
   Q_PROPERTY (QString format READ format CONSTANT FINAL)
   Q_PROPERTY (QString category READ category CONSTANT FINAL)
   Q_PROPERTY (QString pathOrId READ pathOrId CONSTANT FINAL)
-  Q_PROPERTY (qint64 uniqueId READ uniqueId CONSTANT FINAL)
+  Q_PROPERTY (QString uniqueId READ uniqueId CONSTANT FINAL)
   QML_UNCREATABLE ("")
 
 public:
@@ -132,7 +133,7 @@ public:
    * internal and AudioUnit plugins).
    */
   [[nodiscard]] QString pathOrId () const;
-  [[nodiscard]] qint64  uniqueId () const { return unique_id_; }
+  [[nodiscard]] QString uniqueId () const { return unique_id_.to_qstring (); }
 
   /**
    * @brief Serializes the descriptor to a string.
@@ -253,8 +254,13 @@ public:
    */
   std::variant<std::filesystem::path, utils::Utf8String> path_or_id_;
 
-  /** Used by some plugin formats to uniquely identify the plugin. */
-  int64_t unique_id_{};
+  /**
+   * @brief The identifier the format gives the plugin inside what
+   * path_or_id_ names: the LV2 URI, the VST3 class ID, the CLAP id,
+   * the key of a bundled plugin, or the JUCE identifier of the other
+   * formats as a decimal string.
+   */
+  utils::Utf8String unique_id_;
 
   /** This is additionally needed by JUCE for some plugin formats. */
   int juce_compat_deprecated_unique_id_{};
@@ -314,7 +320,7 @@ template <> struct hash<zrythm::plugins::PluginDescriptor>
         h =
           h ^ qHash (std::get<zrythm::utils::Utf8String> (d.path_or_id_).str ());
       }
-    h = h ^ qHash (d.unique_id_);
+    h = h ^ qHash (d.unique_id_.str ());
     h = h ^ qHash (d.juce_compat_deprecated_unique_id_);
     return h;
   }

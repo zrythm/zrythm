@@ -166,9 +166,9 @@ Lv2PluginFormat::scan_identifier (const utils::Utf8String &identifier)
       descriptor->name_ = info.name_;
       descriptor->author_ = info.author_;
       descriptor->version_ = info.version_;
-      descriptor->unique_id_ = get_hash_for_range (info.uri_.view ());
+      descriptor->unique_id_ = info.uri_;
       descriptor->juce_compat_deprecated_unique_id_ =
-        static_cast<int> (descriptor->unique_id_);
+        get_hash_for_range (info.uri_.view ());
       descriptor->category_ =
         info.is_instrument_ ? PluginCategory::Instrument : PluginCategory::None;
       descriptor->category_str_ =

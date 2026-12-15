@@ -462,8 +462,7 @@ TEST_F (PluginFactoryTest, SampleRateAndBufferSizeProviders)
   auto lv2_config = create_test_configuration (Protocol::ProtocolType::LV2);
   lv2_config->descr_->path_or_id_ =
     std::filesystem::path (TEST_LV2_SEARCH_PATHS) / "eg-amp.lv2";
-  lv2_config->descr_->unique_id_ =
-    get_hash_for_range (std::string ("http://lv2plug.in/plugins/eg-amp"));
+  lv2_config->descr_->unique_id_ = u8"http://lv2plug.in/plugins/eg-amp";
 
   bool handler_called = false;
   bool handler_successful = false;

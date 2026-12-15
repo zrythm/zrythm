@@ -23,7 +23,7 @@ TEST_F (ProjectSerializationTest, SerializeProject_TopLevelFields)
 
   EXPECT_EQ (j["documentType"].get<std::string> (), "ZrythmProject");
   EXPECT_EQ (j["schemaVersion"]["major"].get<int> (), 2);
-  EXPECT_EQ (j["schemaVersion"]["minor"].get<int> (), 2);
+  EXPECT_EQ (j["schemaVersion"]["minor"].get<int> (), 3);
   EXPECT_EQ (j["appVersion"]["major"].get<int> (), 2);
   EXPECT_EQ (j["appVersion"]["minor"].get<int> (), 0);
   EXPECT_EQ (j["title"].get<std::string> (), test_title);

@@ -33,7 +33,8 @@ protected:
     descriptor->protocol_ = protocol;
     descriptor->path_or_id_ =
       utils::Utf8String::from_qstring (identifier).to_path ();
-    descriptor->unique_id_ = unique_id;
+    descriptor->unique_id_ =
+      utils::Utf8String::from_utf8_encoded_string (std::to_string (unique_id));
     descriptor->juce_compat_deprecated_unique_id_ = unique_id;
     descriptor->num_audio_ins_ = 2;
     descriptor->num_audio_outs_ = 2;
@@ -317,7 +318,7 @@ TEST_F (PluginCatalogTest, SerializationRoundTrip)
   auto * restored_descriptor = descriptor_at (restored, 0);
   ASSERT_NE (restored_descriptor, nullptr);
   EXPECT_EQ (restored_descriptor->name_.to_qstring (), u"Test"_s);
-  EXPECT_EQ (restored_descriptor->unique_id_, 42);
+  EXPECT_EQ (restored_descriptor->unique_id_.str (), "42");
   EXPECT_EQ (restored_descriptor->num_midi_outs_, 2);
   EXPECT_EQ (restored_descriptor->num_cv_outs_, 3);
   EXPECT_EQ (
@@ -343,6 +344,18 @@ TEST_F (PluginCatalogTest, DeserializeRejectsWrongDocumentType)
 {
   auto json = catalog_->serialize ();
   json[utils::serialization::kDocumentTypeKey] = "NotKnownPlugins";
+  EXPECT_THROW (catalog_->deserialize (json), utils::ZrythmException);
+}
+
+// A cache of the older format stores a numeric identifier and is
+// refused, so the next scan rebuilds it
+TEST_F (PluginCatalogTest, DeserializeRejectsANumericUniqueId)
+{
+  auto original = make_descriptor (u"Old Format"_s, 42);
+  ASSERT_TRUE (catalog_->add_descriptor (std::move (original)));
+
+  auto json = catalog_->serialize ();
+  json["plugins"][0]["uniqueId"] = 42;
   EXPECT_THROW (catalog_->deserialize (json), utils::ZrythmException);
 }
 

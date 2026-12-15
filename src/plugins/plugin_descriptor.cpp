@@ -3,13 +3,40 @@
 
 #include "zrythm-config.h"
 
+#include <charconv>
+
 #include "plugins/plugin_descriptor.h"
+#include "plugins/plugin_format_utils.h"
 #include "utils/bidirectional_map.h"
 #include "utils/logger.h"
 #include "utils/serialization.h"
 
 namespace zrythm::plugins
 {
+
+namespace
+{
+
+/**
+ * The integer JUCE identifies the plugin by: the JUCE identifier that
+ * the decimal string holds, or the hash of an identifier of another
+ * format.
+ */
+int
+juce_unique_id_of (const utils::Utf8String &unique_id)
+{
+  const auto text = unique_id.str ();
+  int        value{};
+  const auto [end, error] =
+    std::from_chars (text.data (), text.data () + text.size (), value);
+  if (error == std::errc{} && end == text.data () + text.size ())
+    {
+      return value;
+    }
+  return get_hash_for_range (text);
+}
+
+} // namespace
 
 std::unique_ptr<PluginDescriptor>
 PluginDescriptor::from_juce_description (
@@ -19,7 +46,8 @@ PluginDescriptor::from_juce_description (
   descr->name_ = utils::Utf8String::from_juce_string (juce_desc.name);
   descr->author_ =
     utils::Utf8String::from_juce_string (juce_desc.manufacturerName);
-  descr->unique_id_ = juce_desc.uniqueId;
+  descr->unique_id_ = utils::Utf8String::from_utf8_encoded_string (
+    std::to_string (juce_desc.uniqueId));
   descr->juce_compat_deprecated_unique_id_ = juce_desc.deprecatedUid;
   descr->protocol_ =
     Protocol::from_juce_format_name (juce_desc.pluginFormatName);
@@ -90,7 +118,7 @@ PluginDescriptor::to_juce_description () const
   juce_desc->version = version_.to_juce_string ();
   juce_desc->lastFileModTime = juce::Time (last_file_mod_time_ms_);
   juce_desc->lastInfoUpdateTime = juce::Time (last_info_update_time_ms_);
-  juce_desc->uniqueId = static_cast<int> (unique_id_);
+  juce_desc->uniqueId = juce_unique_id_of (unique_id_);
   juce_desc->deprecatedUid = juce_compat_deprecated_unique_id_;
   juce_desc->isInstrument = category_ == PluginCategory::Instrument;
   juce_desc->numInputChannels = num_audio_ins_;

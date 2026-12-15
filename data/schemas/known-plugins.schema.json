@@ -137,10 +137,8 @@
             "description": "CV output port count"
           },
           "uniqueId": {
-            "type": "integer",
-            "minimum": -9223372036854775808,
-            "maximum": 9223372036854775807,
-            "description": "Stable plugin identifier used by the format"
+            "type": "string",
+            "description": "Identifier the plugin format gives the plugin inside its file: the LV2 URI, the VST3 class ID, the CLAP id, the key of a bundled plugin, or the JUCE identifier of the other formats as a decimal string"
           },
           "deprecatedUniqueId": {
             "type": "integer",

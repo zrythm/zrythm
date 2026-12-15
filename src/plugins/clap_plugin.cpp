@@ -43,6 +43,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <utility>
 
 #include "utils/format_qt.h"
@@ -1590,7 +1591,7 @@ ClapPlugin::get_single_playback_latency () const
 bool
 ClapPlugin::load_plugin (
   const std::filesystem::path &path,
-  int64_t                      plugin_unique_id,
+  const utils::Utf8String     &plugin_unique_id,
   bool                         generate_new_ports)
 {
   assert (is_main_thread);
@@ -1637,7 +1638,7 @@ ClapPlugin::load_plugin (
           pimpl_->pluginFactory_, i);
         if (cur_desc == nullptr || cur_desc->id == nullptr)
           continue;
-        if (get_hash_for_range (std::string (cur_desc->id)) == plugin_unique_id)
+        if (plugin_unique_id.view () == std::string_view{ cur_desc->id })
           {
             return cur_desc;
           }

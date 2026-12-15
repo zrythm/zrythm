@@ -10,7 +10,6 @@
 
 #include "plugins/faust/faust_controls.h"
 #include "plugins/faust/faust_registry.h"
-#include "utils/hash.h"
 
 // Factory functions emitted by the Faust architecture file into each
 // generated source file (data/plugins/generated-cpp/)
@@ -56,9 +55,7 @@ make_faust_plugin_descriptor (const FaustPluginInfo &info)
   descr->category_str_ = PluginDescriptor::category_to_string (info.category_);
   descr->protocol_ = Protocol::ProtocolType::Internal;
   descr->path_or_id_ = info.key_;
-  const auto key_sv = info.key_.str ();
-  descr->unique_id_ = static_cast<int64_t> (
-    utils::hash::get_custom_hash (key_sv.data (), key_sv.size ()));
+  descr->unique_id_ = info.key_;
   descr->num_audio_ins_ = proto->getNumInputs ();
   descr->num_audio_outs_ = proto->getNumOutputs ();
   if (info.is_instrument_)

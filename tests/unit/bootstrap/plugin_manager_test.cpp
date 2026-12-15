@@ -57,7 +57,7 @@ public:
     descriptor->name_ = u8"Recovered VST3";
     descriptor->protocol_ = plugins::Protocol::ProtocolType::VST3;
     descriptor->path_or_id_ = identifier.to_path ();
-    descriptor->unique_id_ = 4242;
+    descriptor->unique_id_ = u8"4242";
     descriptor->juce_compat_deprecated_unique_id_ = 4242;
     descriptor->last_file_mod_time_ms_ =
       plugins::effective_modification_time (identifier.to_juce_file ())

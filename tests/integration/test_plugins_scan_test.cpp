@@ -306,7 +306,7 @@ TEST_F (TestPluginsScanTest, ScanAllTestLv2Plugins)
           EXPECT_EQ (descriptor->protocol_, Protocol::ProtocolType::LV2);
           EXPECT_TRUE (identifier.to_qstring ().endsWith (".lv2"))
             << identifier.view ();
-          EXPECT_NE (descriptor->unique_id_, 0);
+          EXPECT_FALSE (descriptor->unique_id_.empty ());
           EXPECT_FALSE (descriptor->name_.empty ());
         }
     }
@@ -351,12 +351,10 @@ TEST_F (TestPluginsScanTest, Lv2PortCountsComeFromDeclaredPorts)
   ASSERT_TRUE (amp_result.has_value ());
   // the amp and the float-window amp
   ASSERT_EQ (amp_result->size (), 2);
-  const auto amp_unique_id =
-    get_hash_for_range (std::string_view{ "http://lv2plug.in/plugins/eg-amp" });
   const PluginDescriptor * amp = nullptr;
   for (const auto &descriptor : *amp_result)
     {
-      if (descriptor->unique_id_ == amp_unique_id)
+      if (descriptor->unique_id_.str () == "http://lv2plug.in/plugins/eg-amp")
         amp = descriptor.get ();
     }
   ASSERT_NE (amp, nullptr);

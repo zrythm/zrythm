@@ -7,7 +7,6 @@
 
 #include "plugins/modulators/engines/midi_to_cv_engine.h"
 #include "plugins/modulators/modulator_runtime_context.h"
-#include "utils/hash.h"
 #include "utils/midi.h"
 
 namespace zrythm::plugins::modulators
@@ -25,8 +24,8 @@ MidiToCvEngine::make_descriptor ()
   descriptor->protocol_ = Protocol::ProtocolType::Internal;
   descriptor->path_or_id_ =
     utils::Utf8String::from_utf8_encoded_string (kDescriptorId);
-  descriptor->unique_id_ = static_cast<int64_t> (utils::hash::get_custom_hash (
-    kDescriptorId.data (), kDescriptorId.size ()));
+  descriptor->unique_id_ =
+    utils::Utf8String::from_utf8_encoded_string (kDescriptorId);
   descriptor->num_midi_ins_ = 1;
   descriptor->num_cv_outs_ = 3;
   return descriptor;

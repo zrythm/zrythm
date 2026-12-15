@@ -235,9 +235,11 @@ Vst3PluginFormat::scan_identifier (const utils::Utf8String &identifier)
         class_info.vendor ().empty () ? factory_vendor : class_info.vendor ());
       descriptor->version_ =
         utils::Utf8String::from_utf8_encoded_string (class_info.version ());
-      descriptor->unique_id_ = get_hash_for_range (class_info.ID ().toString ());
+      const auto class_id = class_info.ID ().toString ();
+      descriptor->unique_id_ =
+        utils::Utf8String::from_utf8_encoded_string (class_id);
       descriptor->juce_compat_deprecated_unique_id_ =
-        static_cast<int> (descriptor->unique_id_);
+        get_hash_for_range (class_id);
       descriptor->category_ =
         class_info_is_instrument (class_info)
           ? PluginCategory::Instrument
