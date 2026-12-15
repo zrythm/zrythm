@@ -26,3 +26,9 @@ deadlock:QSslSocketPrivate*tlsBackendInUse*
 # Qt Wayland: client-side decoration accessed from main thread and
 # QSGRenderThread without synchronization.
 race:QWaylandAbstractDecoration
+
+# Qt Gui: QFileSystemModel starts its QFileInfoGatherer thread in the
+# QFileSystemModelPrivate constructor before QFileSystemModelPrivate::init
+# connects its signals. The worker thread's QThread::started emission then
+# races with the main thread adding those connections.
+race:QFileSystemModelPrivate::init

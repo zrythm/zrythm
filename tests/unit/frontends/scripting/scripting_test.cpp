@@ -194,8 +194,9 @@ protected:
   /** Waits until the run that started ended and returns how it ended. */
   ScriptRunResult wait_for_end ()
   {
-    EXPECT_TRUE (QTest::qWaitFor ([this] { return result_.has_value (); }))
-      << "the run did not report its end";
+    const auto ended =
+      QTest::qWaitFor ([this] { return result_.has_value (); }, 30000);
+    EXPECT_TRUE (ended) << "the run did not report its end";
     return result_.value_or (
       ScriptRunResult{
         ScriptOutcome::Interrupted, "the run reported no result", 0 });
@@ -903,7 +904,9 @@ TEST_F (ScriptingTest, AWaitLongerThanTheWaitTimeoutStopsTheRun)
 // timeout does not stop the run
 TEST_F (ScriptingTest, AWaitLongerThanTheTimeoutDoesNotStopTheRun)
 {
-  service_->set_timeout (std::chrono::milliseconds{ 200 });
+  constexpr auto step_timeout = std::chrono::milliseconds{ 3000 };
+  constexpr auto wait_time = std::chrono::milliseconds{ 4000 };
+  service_->set_timeout (step_timeout);
   service_->set_wait_timeout (std::chrono::seconds{ 10 });
   const auto job_id = start_job ();
   start (replace_marker (
@@ -921,7 +924,7 @@ TEST_F (ScriptingTest, AWaitLongerThanTheTimeoutDoesNotStopTheRun)
   QObject::connect (&job_timer, &QTimer::timeout, &context, [this] {
     end_with_success ();
   });
-  job_timer.start (std::chrono::milliseconds{ 400 });
+  job_timer.start (wait_time);
   const auto result = wait_for_end ();
 
   ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;

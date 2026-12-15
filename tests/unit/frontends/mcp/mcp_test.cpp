@@ -1202,6 +1202,7 @@ TEST_F (McpFrontendTest, CallWhoseDispatchStopsTheEndpointGetsItsReply)
       QStringLiteral ("full"), McpGrant::Full, QStringLiteral ("full-secret")) },
     port);
 
+  QSignalSpy               stopped (service_.get (), &McpService::stopped);
   http_test::McpHttpClient client (port);
   const auto               response = client.send (
     http_test::McpHttpClient::Request{
@@ -1217,6 +1218,10 @@ TEST_F (McpFrontendTest, CallWhoseDispatchStopsTheEndpointGetsItsReply)
   ASSERT_EQ (response.status, 200) << response.body.toStdString ();
   EXPECT_EQ (
     report_of (response.json ().at ("result")).at ("status"), "applied");
+  if (stopped.isEmpty ())
+    {
+      ASSERT_TRUE (stopped.wait (10000)) << "the endpoint did not stop";
+    }
   EXPECT_FALSE (service_->is_running ());
 }
 

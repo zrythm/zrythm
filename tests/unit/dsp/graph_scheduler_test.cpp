@@ -138,7 +138,7 @@ TEST_F (GraphSchedulerTest, NodeTriggeringOrder)
   ON_CALL (*processable_, process_block (_, _, _))
     .WillByDefault ([&] (auto, auto &, auto &) {
       std::lock_guard<std::mutex> lock (mutex);
-      process_order.push_back (process_order.size ());
+      process_order.push_back (static_cast<int> (process_order.size ()));
     });
 
   scheduler_->rechain_from_finalized_graph (

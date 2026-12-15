@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2020-2024 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2020-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "zrythm-config.h"
@@ -17,10 +17,16 @@ Backtrace::Backtrace () = default;
 std::unique_ptr<backward::SignalHandling>
 Backtrace::init_signal_handlers ()
 {
-#if defined(__has_feature) && __has_feature(thread_sanitizer)
+#if defined(__has_feature)
+#  if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
+  return nullptr;
+#  else
+  return std::make_unique<backward::SignalHandling> ();
+#  endif
+#elif defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
   return nullptr;
 #else
-  // this attaches signal handlers automatically
+  // the constructor attaches the signal handlers
   return std::make_unique<backward::SignalHandling> ();
 #endif
 }
