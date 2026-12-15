@@ -282,19 +282,22 @@ with one selection. A scope with no open view returns no items.
 ## Plugins
 
 A descriptor describes an installed plugin. A descriptor is not an
-object of the project, so it has no UUID. Three values tell one
-descriptor from another, and `plugin.list` returns all three:
+object of the project, so it has no UUID. The identity of a plugin is
+the name of its format and the identifier the format gives the plugin.
+The identity does not name where the plugin is installed: a plugin
+installed in two places has one identity and two descriptors. A
+descriptor is told apart by its identity and its install location, and
+`plugin.list` returns both:
 
 | Field | Meaning |
 |---|---|
 | `protocol` | The plugin format. `Internal` is a plugin bundled with Zrythm. `LV2`, `VST3` and `CLAP` are scanned by Zrythm. `LADSPA` (GNU/Linux) and `AudioUnit` (macOS) are scanned by JUCE. |
-| `path_or_id` | Where the plugin comes from. For a format with plugin files, the absolute path of the file or bundle. For a bundled plugin, the key of the plugin. |
-| `unique_id` | Which plugin it is inside what `path_or_id` names. The identifier the format gives each plugin, spelled as the format spells it: an LV2 URI, a CLAP id, a VST3 class ID. |
+| `unique_id` | Which plugin it is. The identifier the format gives each plugin, spelled as the format spells it: an LV2 URI, a CLAP id, a VST3 class ID. |
+| `path_or_id` | Where this copy of the plugin is installed. For a format with plugin files, the absolute path of the file or bundle. For a bundled plugin, the key of the plugin. |
 
-The last two fields answer two different questions. `path_or_id` names
-a file, and `unique_id` names one plugin in that file. One shared
-library can hold several plugins, and each of them has its own
-`unique_id`:
+`path_or_id` names a file or bundle, and `unique_id` names one plugin
+in it. One shared library can hold several plugins, and each of them
+has its own `unique_id`:
 
 ```mermaid
 flowchart LR
@@ -306,21 +309,22 @@ flowchart LR
 
 The format decides which identifier `unique_id` carries:
 
-| Format | `path_or_id` | `unique_id` is |
-|---|---|---|
-| `VST3` | Path of the `.vst3` bundle | The class ID |
-| `CLAP` | Path of the `.clap` file | The plugin ID |
-| `LV2` | Path of the bundle directory | The plugin URI |
-| `Internal` | The key of the plugin | The same key |
+| Format | `unique_id` is |
+|---|---|
+| `VST3` | The class ID |
+| `CLAP` | The plugin ID |
+| `LV2` | The plugin URI |
+| `Internal` | The key of the plugin |
 
 `LADSPA` and `AudioUnit` give an integer identifier, which `unique_id`
 carries as a decimal string.
 
-A caller reads the three values of every installed plugin with
-`plugin.list`, a Query. It takes `limit` and `cursor` like every list
-query and returns one page in catalog order. Each entry carries the
-three identity values, the `name`, `author` and `category` of the
-plugin, and four flags that tell where the plugin can be added:
+A caller reads the identity and the install location of every installed
+plugin with `plugin.list`, a Query. It takes `limit` and `cursor` like
+every list query and returns one page in catalog order. Each entry
+carries the identity and location fields, the `name`, `author` and
+`category` of the plugin, and four flags that tell where the plugin can
+be added:
 
 - `is_instrument`: the plugin turns MIDI into audio.
 - `is_midi_modifier`: the plugin has a MIDI output.

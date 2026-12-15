@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 
+#include "plugins/plugin_identity.h"
 #include "plugins/plugin_protocol.h"
 #include "utils/icloneable.h"
 #include "utils/utf8_string.h"
@@ -148,6 +149,12 @@ public:
    */
   [[nodiscard]] utils::Utf8String source_identifier () const;
 
+  /** Returns the identity of the plugin. */
+  [[nodiscard]] PluginIdentity identity () const
+  {
+    return PluginIdentity{ .protocol_ = protocol_, .unique_id_ = unique_id_ };
+  }
+
   Q_INVOKABLE bool isInstrument () const;
   Q_INVOKABLE bool isEffect () const;
   Q_INVOKABLE bool isModulator () const;
@@ -156,8 +163,7 @@ public:
   // =========================================================
 
   /**
-   * Returns whether the two descriptors describe the same plugin, ignoring
-   * irrelevant fields.
+   * Returns whether the two descriptors identify the same plugin.
    */
   bool is_same_plugin (const PluginDescriptor &other) const;
 
@@ -203,12 +209,7 @@ private:
 
   friend bool operator== (const PluginDescriptor &a, const PluginDescriptor &b)
   {
-    constexpr auto tie = [] (const auto &p) {
-      return std::tie (
-        p.arch_, p.protocol_, p.path_or_id_, p.unique_id_,
-        p.juce_compat_deprecated_unique_id_, p.has_custom_ui_);
-    };
-    return tie (a) == tie (b);
+    return a.identity () == b.identity ();
   }
 
 public:
@@ -307,21 +308,10 @@ template <> struct hash<zrythm::plugins::PluginDescriptor>
 {
   size_t operator() (const zrythm::plugins::PluginDescriptor &d) const
   {
-    size_t h{};
-    h = h ^ qHash (d.protocol_);
-    h = h ^ qHash (d.arch_);
-    if (std::holds_alternative<std::filesystem::path> (d.path_or_id_))
-      {
-        h =
-          h ^ qHash (std::get<std::filesystem::path> (d.path_or_id_).string ());
-      }
-    else
-      {
-        h =
-          h ^ qHash (std::get<zrythm::utils::Utf8String> (d.path_or_id_).str ());
-      }
-    h = h ^ qHash (d.unique_id_.str ());
-    h = h ^ qHash (d.juce_compat_deprecated_unique_id_);
+    const auto identity = d.identity ();
+    size_t     h{};
+    h = h ^ qHash (identity.protocol_);
+    h = h ^ qHash (identity.unique_id_.str ());
     return h;
   }
 };

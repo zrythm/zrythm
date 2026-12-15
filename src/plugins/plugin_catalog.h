@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "plugins/plugin_descriptor.h"
+#include "plugins/plugin_identity.h"
 
 #include <QAbstractListModel>
 #include <QReadWriteLock>
@@ -95,6 +96,16 @@ public:
     const utils::Utf8String &identifier) const;
 
   /**
+   * @brief Returns a clone of the first descriptor with @p identity.
+   *
+   * @return The clone, or nullptr when no installed plugin has @p identity.
+   * When several installed copies have the same identity, the first one in
+   * row order is returned.
+   */
+  [[nodiscard]] std::unique_ptr<PluginDescriptor>
+  descriptor_for_identity (const PluginIdentity &identity) const;
+
+  /**
    * @brief Adds or replaces a single descriptor.
    *
    * @return Whether a new descriptor identity was added.
@@ -170,8 +181,6 @@ Q_SIGNALS:
   void availableFormatsChanged ();
 
 private:
-  static QString descriptor_key (const PluginDescriptor &descriptor);
-
   /** Returns whether the persistent metadata of two descriptors is equal. */
   static bool
   same_metadata (const PluginDescriptor &a, const PluginDescriptor &b);

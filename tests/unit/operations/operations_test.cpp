@@ -9644,20 +9644,20 @@ TEST_F (
 namespace
 {
 
-/** The identity of a plugin: where it comes from and the identifier
- * the format gives it inside that. */
-struct PluginIdentity
+/** A plugin as the plugin.list tests describe it: its format, where it is
+ * installed and the identifier the format gives it. */
+struct PluginEntry
 {
   plugins::Protocol::ProtocolType protocol;
   std::string                     path_or_id;
   std::string                     unique_id;
 };
 
-/** The identity of a plugin bundled with Zrythm, of the key @p key. */
-PluginIdentity
-bundled_identity (std::string key)
+/** A plugin bundled with Zrythm, of the key @p key. */
+PluginEntry
+bundled_plugin (std::string key)
 {
-  return PluginIdentity{
+  return PluginEntry{
     .protocol = plugins::Protocol::ProtocolType::Internal,
     .path_or_id = key,
     .unique_id = std::move (key)
@@ -9665,25 +9665,24 @@ bundled_identity (std::string key)
 }
 
 /**
- * Adds a descriptor of @p name with the identity @p identity to the
- * plugin catalog of the fixture, and returns it. The catalog owns the
- * descriptor.
+ * Adds a descriptor of @p name for @p entry to the plugin catalog of the
+ * fixture, and returns it. The catalog owns the descriptor.
  */
 plugins::PluginDescriptor *
 add_plugin_descriptor (
   plugins::discovery::PluginCatalog &catalog,
-  const PluginIdentity              &identity,
+  const PluginEntry                 &entry,
   std::string                        name,
   int                                num_midi_outs = 0,
   int                                num_cv_outs = 0)
 {
   auto descriptor = std::make_unique<plugins::PluginDescriptor> ();
   descriptor->name_ = utils::Utf8String::from_utf8_encoded_string (name);
-  descriptor->protocol_ = identity.protocol;
+  descriptor->protocol_ = entry.protocol;
   descriptor->path_or_id_ =
-    utils::Utf8String::from_utf8_encoded_string (identity.path_or_id).to_path ();
+    utils::Utf8String::from_utf8_encoded_string (entry.path_or_id).to_path ();
   descriptor->unique_id_ =
-    utils::Utf8String::from_utf8_encoded_string (identity.unique_id);
+    utils::Utf8String::from_utf8_encoded_string (entry.unique_id);
   descriptor->num_audio_ins_ = 2;
   descriptor->num_audio_outs_ = 2;
   descriptor->num_midi_outs_ = num_midi_outs;
@@ -9725,16 +9724,15 @@ TEST_F (OperationsTest, PluginListOfAnEmptyCatalogIsEmpty)
   EXPECT_FALSE (report.result.at ("revision_changed").get<bool> ());
 }
 
-// Each plugin is one entry in catalog order, with its identity and the
-// fields that tell what it is
-TEST_F (OperationsTest, PluginListDescribesEachPluginWithItsIdentity)
+// Each plugin is one entry in catalog order, with its identity, its
+// install location and the fields that tell what it is
+TEST_F (OperationsTest, PluginListDescribesEachPluginWithItsIdentityAndLocation)
 {
   add_plugin_descriptor (
-    *plugin_catalog_, bundled_identity ("zrythm.faust.compressor"),
-    "Compressor");
+    *plugin_catalog_, bundled_plugin ("zrythm.faust.compressor"), "Compressor");
   add_plugin_descriptor (
     *plugin_catalog_,
-    PluginIdentity{
+    PluginEntry{
       .protocol = plugins::Protocol::ProtocolType::VST3,
       .path_or_id = "/lib/Synth.vst3",
       .unique_id = "4F3A2B1C9D8E7F605142434445464748" },
@@ -9761,14 +9759,14 @@ TEST_F (OperationsTest, PluginListGivesTheIdentifierOfEachFormatVerbatim)
 {
   add_plugin_descriptor (
     *plugin_catalog_,
-    PluginIdentity{
+    PluginEntry{
       .protocol = plugins::Protocol::ProtocolType::LV2,
       .path_or_id = "/lib/amp.lv2",
       .unique_id = "http://lv2plug.in/plugins/eg-amp" },
     "Amp");
   add_plugin_descriptor (
     *plugin_catalog_,
-    PluginIdentity{
+    PluginEntry{
       .protocol = plugins::Protocol::ProtocolType::CLAP,
       .path_or_id = "/lib/test.clap",
       .unique_id = "org.zrythm.test-plugin" },
@@ -9780,6 +9778,37 @@ TEST_F (OperationsTest, PluginListGivesTheIdentifierOfEachFormatVerbatim)
   ASSERT_EQ (items.size (), 2u);
   EXPECT_EQ (items.at (0).at ("unique_id"), "http://lv2plug.in/plugins/eg-amp");
   EXPECT_EQ (items.at (1).at ("unique_id"), "org.zrythm.test-plugin");
+}
+
+// A plugin installed in two places is listed once per copy; both entries
+// carry the same identity and their own path_or_id
+TEST_F (OperationsTest, PluginListListsEachInstalledCopy)
+{
+  add_plugin_descriptor (
+    *plugin_catalog_,
+    PluginEntry{
+      .protocol = plugins::Protocol::ProtocolType::VST3,
+      .path_or_id = "/opt/plugins/Synth.vst3",
+      .unique_id = "4F3A2B1C9D8E7F605142434445464748" },
+    "Synth");
+  add_plugin_descriptor (
+    *plugin_catalog_,
+    PluginEntry{
+      .protocol = plugins::Protocol::ProtocolType::VST3,
+      .path_or_id = "/usr/lib/vst3/Synth.vst3",
+      .unique_id = "4F3A2B1C9D8E7F605142434445464748" },
+    "Synth");
+
+  const auto report = dispatch ({ "plugin", "list" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto &items = report.result.at ("items");
+  ASSERT_EQ (items.size (), 2u);
+  EXPECT_EQ (items.at (0).at ("protocol"), "VST3");
+  EXPECT_EQ (items.at (0).at ("unique_id"), "4F3A2B1C9D8E7F605142434445464748");
+  EXPECT_EQ (items.at (0).at ("path_or_id"), "/opt/plugins/Synth.vst3");
+  EXPECT_EQ (items.at (1).at ("protocol"), "VST3");
+  EXPECT_EQ (items.at (1).at ("unique_id"), "4F3A2B1C9D8E7F605142434445464748");
+  EXPECT_EQ (items.at (1).at ("path_or_id"), "/usr/lib/vst3/Synth.vst3");
 }
 
 // The plugins of one shared library share path_or_id and differ in
@@ -9796,7 +9825,7 @@ TEST_F (OperationsTest, PluginListGivesEachPluginOfASharedLibraryItsOwnEntry)
     {
       add_plugin_descriptor (
         *plugin_catalog_,
-        PluginIdentity{
+        PluginEntry{
           .protocol = plugins::Protocol::ProtocolType::VST3,
           .path_or_id = library,
           .unique_id = id },
@@ -9825,25 +9854,24 @@ TEST_F (OperationsTest, PluginListTellsWhatEachPluginIs)
 {
   // The instrument is marked by its category
   auto * const instrument = add_plugin_descriptor (
-    *plugin_catalog_, bundled_identity ("inst"), "Instrument");
+    *plugin_catalog_, bundled_plugin ("inst"), "Instrument");
   instrument->category_ = plugins::PluginCategory::Instrument;
-  add_plugin_descriptor (
-    *plugin_catalog_, bundled_identity ("effect"), "Effect");
+  add_plugin_descriptor (*plugin_catalog_, bundled_plugin ("effect"), "Effect");
   // The MIDI modifier and the modulator have no audio ports, so each
   // has its own flag only
   auto * const midi_modifier = add_plugin_descriptor (
-    *plugin_catalog_, bundled_identity ("midi"), "Midi Modifier",
+    *plugin_catalog_, bundled_plugin ("midi"), "Midi Modifier",
     /*num_midi_outs=*/1);
   midi_modifier->num_audio_ins_ = 0;
   midi_modifier->num_audio_outs_ = 0;
   auto * const modulator = add_plugin_descriptor (
-    *plugin_catalog_, bundled_identity ("mod"), "Modulator",
+    *plugin_catalog_, bundled_plugin ("mod"), "Modulator",
     /*num_midi_outs=*/0, /*num_cv_outs=*/1);
   modulator->num_audio_ins_ = 0;
   modulator->num_audio_outs_ = 0;
   // An effect with a MIDI output is a MIDI modifier too
   add_plugin_descriptor (
-    *plugin_catalog_, bundled_identity ("both"), "Effect With MIDI Out",
+    *plugin_catalog_, bundled_plugin ("both"), "Effect With MIDI Out",
     /*num_midi_outs=*/1);
 
   const auto report = dispatch ({ "plugin", "list" });
@@ -9883,7 +9911,7 @@ TEST_F (OperationsTest, PluginListPagesTheCatalog)
 {
   for (const auto &name : std::array{ "A", "B", "C", "D", "E" })
     {
-      add_plugin_descriptor (*plugin_catalog_, bundled_identity (name), name);
+      add_plugin_descriptor (*plugin_catalog_, bundled_plugin (name), name);
     }
 
   const auto first = dispatch (
@@ -9931,7 +9959,7 @@ TEST_F (OperationsTest, PluginListKeepsTheCursorShortForALongPath)
     {
       add_plugin_descriptor (
         *plugin_catalog_,
-        PluginIdentity{
+        PluginEntry{
           .protocol = plugins::Protocol::ProtocolType::VST3,
           .path_or_id = long_path,
           .unique_id = id },
@@ -9961,7 +9989,7 @@ TEST_F (OperationsTest, PluginListReportsACatalogThatChangedBetweenPages)
 {
   for (const auto &name : std::array{ "A", "B", "C" })
     {
-      add_plugin_descriptor (*plugin_catalog_, bundled_identity (name), name);
+      add_plugin_descriptor (*plugin_catalog_, bundled_plugin (name), name);
     }
   const auto first = dispatch (
     {
@@ -9971,7 +9999,7 @@ TEST_F (OperationsTest, PluginListReportsACatalogThatChangedBetweenPages)
   ASSERT_TRUE (first.applied ()) << first.message;
   const auto cursor = first.result.at ("next_cursor").get<std::string> ();
 
-  add_plugin_descriptor (*plugin_catalog_, bundled_identity ("D"), "D");
+  add_plugin_descriptor (*plugin_catalog_, bundled_plugin ("D"), "D");
 
   const auto second = dispatch (
     {

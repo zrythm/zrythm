@@ -21,6 +21,7 @@ add_executable(zrythm_plugins_unit_tests
   plugin_factory_test.cpp
   plugin_group_test.cpp
   plugin_host_window_test.cpp
+  plugin_identity_test.cpp
   plugin_instantiation_wait_test.cpp
   plugin_parameter_list_model_test.cpp
   plugin_preset_list_model_test.cpp

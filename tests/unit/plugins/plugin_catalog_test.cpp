@@ -156,6 +156,42 @@ TEST_F (PluginCatalogTest, SuccessfulEmptyScanRemovesStaleRows)
   EXPECT_EQ (catalog_->rowCount (), 0);
 }
 
+TEST_F (PluginCatalogTest, DescriptorForIdentityReturnsTheFirstInstalledCopy)
+{
+  const PluginIdentity identity{
+    .protocol_ = Protocol::ProtocolType::VST3,
+    .unique_id_ = u8"7",
+  };
+  EXPECT_EQ (catalog_->descriptor_for_identity (identity), nullptr);
+
+  ASSERT_TRUE (catalog_->add_descriptor (make_descriptor (
+    u"First"_s, 7, Protocol::ProtocolType::VST3, u"/a.vst3"_s)));
+  ASSERT_TRUE (catalog_->add_descriptor (make_descriptor (
+    u"Second"_s, 7, Protocol::ProtocolType::VST3, u"/b.vst3"_s)));
+  ASSERT_EQ (catalog_->rowCount (), 2);
+
+  const auto found = catalog_->descriptor_for_identity (identity);
+  ASSERT_NE (found, nullptr);
+  EXPECT_EQ (found->name_.to_qstring (), u"First"_s);
+  EXPECT_EQ (found->source_identifier ().to_qstring (), u"/a.vst3"_s);
+  EXPECT_NE (found.get (), descriptor_at (*catalog_, 0));
+
+  EXPECT_EQ (
+    catalog_->descriptor_for_identity (
+      PluginIdentity{
+        .protocol_ = Protocol::ProtocolType::VST3,
+        .unique_id_ = u8"8",
+      }),
+    nullptr);
+  EXPECT_EQ (
+    catalog_->descriptor_for_identity (
+      PluginIdentity{
+        .protocol_ = Protocol::ProtocolType::CLAP,
+        .unique_id_ = u8"7",
+      }),
+    nullptr);
+}
+
 TEST_F (PluginCatalogTest, ScanReplacementOnlyAffectsScannedProtocol)
 {
   const auto identifier = u"/shared-plugin"_s;

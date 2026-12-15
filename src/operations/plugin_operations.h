@@ -33,17 +33,18 @@ namespace detail
 inline nlohmann::json
 describe_plugin_descriptor (const plugins::PluginDescriptor &descriptor)
 {
+  const auto identity = descriptor.identity ();
   return nlohmann::json{
-    { "protocol",         plugins::Protocol::to_string (descriptor.protocol_) },
-    { "path_or_id",       descriptor.source_identifier ().str ()              },
-    { "unique_id",        descriptor.unique_id_.str ()                        },
-    { "name",             descriptor.name_.str ()                             },
-    { "author",           descriptor.author_.str ()                           },
-    { "category",         descriptor.category_str_.str ()                     },
-    { "is_instrument",    descriptor.isInstrument ()                          },
-    { "is_midi_modifier", descriptor.isMidiModifier ()                        },
-    { "is_modulator",     descriptor.isModulator ()                           },
-    { "is_effect",        descriptor.isEffect ()                              },
+    { "protocol",         plugins::Protocol::to_string (identity.protocol_) },
+    { "path_or_id",       descriptor.source_identifier ().str ()            },
+    { "unique_id",        identity.unique_id_.str ()                        },
+    { "name",             descriptor.name_.str ()                           },
+    { "author",           descriptor.author_.str ()                         },
+    { "category",         descriptor.category_str_.str ()                   },
+    { "is_instrument",    descriptor.isInstrument ()                        },
+    { "is_midi_modifier", descriptor.isMidiModifier ()                      },
+    { "is_modulator",     descriptor.isModulator ()                         },
+    { "is_effect",        descriptor.isEffect ()                            },
   };
 }
 
@@ -62,14 +63,14 @@ describe_plugin_descriptor (const plugins::PluginDescriptor &descriptor)
  * reports that, and a caller that needs a consistent list restarts
  * from the first page.
  *
- * Each summary tells the plugin apart with three values: `protocol`,
- * the name of the plugin format; `path_or_id`, the path of the file
- * or bundle the plugin comes from, or the key of a plugin bundled
- * with Zrythm; and `unique_id`, the identifier the format gives the
- * plugin inside that file, such as an LV2 URI or a CLAP id. The
- * summary also carries the name, author and category of the plugin
- * and the flags that tell where it can be added. Refuses with
- * Unavailable in a session that has no plugin catalog.
+ * Each summary carries the identity of the plugin: `protocol`, the
+ * name of the plugin format, and `unique_id`, the identifier the
+ * format gives the plugin, such as an LV2 URI or a CLAP id. It also
+ * carries `path_or_id`, where this copy of the plugin is installed:
+ * the path of the file or bundle, or the key of a plugin bundled with
+ * Zrythm. The summary carries the name, author and category of the
+ * plugin as well, and the flags that tell where it can be added.
+ * Refuses with Unavailable in a session that has no plugin catalog.
  */
 inline const auto &
 plugin_list_operation ()

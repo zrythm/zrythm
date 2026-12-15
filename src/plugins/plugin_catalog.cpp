@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
+#include <iterator>
 #include <ranges>
 #include <tuple>
 #include <utility>
@@ -71,6 +72,18 @@ format_name (Protocol::ProtocolType protocol)
   return utils::Utf8String::
     from_utf8_encoded_string (Protocol::to_string (protocol))
       .to_qstring ();
+}
+
+/** The catalog key of a descriptor: its identity, where it was scanned from
+ * and the deprecated JUCE identifier. */
+QString
+descriptor_key (const PluginDescriptor &descriptor)
+{
+  const auto identity = descriptor.identity ();
+  return format_name (identity.protocol_) + QStringLiteral ("/")
+         + descriptor.source_identifier ().to_qstring () + QStringLiteral ("/")
+         + identity.unique_id_.to_qstring () + QStringLiteral ("/")
+         + QString::number (descriptor.juce_compat_deprecated_unique_id_);
 }
 } // namespace
 
@@ -194,13 +207,24 @@ PluginCatalog::descriptors_for_identifier (
          | std::ranges::to<std::vector> ();
 }
 
-QString
-PluginCatalog::descriptor_key (const PluginDescriptor &descriptor)
+std::unique_ptr<PluginDescriptor>
+PluginCatalog::descriptor_for_identity (const PluginIdentity &identity) const
 {
-  return format_name (descriptor.protocol_) + QStringLiteral ("/")
-         + descriptor.source_identifier ().to_qstring () + QStringLiteral ("/")
-         + descriptor.unique_id_.to_qstring () + QStringLiteral ("/")
-         + QString::number (descriptor.juce_compat_deprecated_unique_id_);
+  QReadLocker lock (&lock_);
+  const auto  matches =
+    [&identity] (const std::unique_ptr<PluginDescriptor> &descriptor) {
+      return descriptor->identity () == identity;
+    };
+  const auto it = std::ranges::find_if (descriptors_, matches);
+  if (it == descriptors_.end ())
+    return nullptr;
+  if (std::ranges::any_of (std::ranges::next (it), descriptors_.end (), matches))
+    {
+      z_debug (
+        "Plugin '{}' is installed in more than one place; using '{}'",
+        identity.unique_id_, (*it)->source_identifier ());
+    }
+  return utils::clone_unique (**it);
 }
 
 bool

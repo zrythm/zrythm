@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: © 2024-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <functional>
 #include <string_view>
 
 #include "plugins/plugin_descriptor.h"
@@ -156,6 +157,33 @@ TEST (PluginDescriptorTest, CloneAndEquality)
 
   clone->protocol_ = Protocol::ProtocolType::AudioUnit;
   EXPECT_FALSE (original->is_same_plugin (*clone));
+}
+
+// Descriptors of the same plugin installed in two places have the same
+// identity
+TEST (PluginDescriptorTest, IdentityIgnoresInstallLocationAndMetadata)
+{
+  auto first = create_test_descriptor (
+    PluginCategory::Delay, Protocol::ProtocolType::VST3);
+  first->unique_id_ = u8"4F3A2B1C9D8E7F605142434445464748";
+  first->path_or_id_ = utils::Utf8String (u8"/opt/plugins/Synth.vst3");
+  first->has_custom_ui_ = true;
+
+  auto second = utils::clone_unique (*first);
+  second->path_or_id_ = utils::Utf8String (u8"/usr/lib/vst3/Synth.vst3");
+  second->has_custom_ui_ = false;
+  second->arch_ = PluginArchitecture::Arch32Bit;
+
+  EXPECT_EQ (first->identity (), second->identity ());
+  EXPECT_EQ (*first, *second);
+  EXPECT_TRUE (first->is_same_plugin (*second));
+  EXPECT_EQ (
+    std::hash<PluginDescriptor>{}(*first),
+    std::hash<PluginDescriptor>{}(*second));
+
+  second->unique_id_ = u8"00000000000000000000000000000000";
+  EXPECT_NE (*first, *second);
+  EXPECT_FALSE (first->is_same_plugin (*second));
 }
 
 TEST (PluginDescriptorTest, Serialization)
