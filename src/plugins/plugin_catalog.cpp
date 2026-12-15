@@ -257,6 +257,7 @@ PluginCatalog::add_descriptor (std::unique_ptr<PluginDescriptor> descriptor)
         changed_row = static_cast<int> (
           std::ranges::distance (descriptors_.begin (), existing_it));
         *existing_it = std::move (descriptor);
+        ++revision_;
         update_available_formats ();
       }
     else
@@ -268,6 +269,7 @@ PluginCatalog::add_descriptor (std::unique_ptr<PluginDescriptor> descriptor)
         beginInsertRows ({}, new_row, new_row);
         lock.relock ();
         descriptors_.push_back (std::move (descriptor));
+        ++revision_;
         lock.unlock ();
         endInsertRows ();
         lock.relock ();
@@ -341,6 +343,7 @@ PluginCatalog::replace_results_for_scan (
         descriptors_.erase (
           descriptors_.begin () + run.front (),
           descriptors_.begin () + run.back () + 1);
+        ++revision_;
         lock.unlock ();
         endRemoveRows ();
         lock.relock ();
@@ -364,6 +367,7 @@ PluginCatalog::replace_results_for_scan (
           }
         descriptors_[static_cast<size_t> (row)] = std::move (fresh_descriptor);
         changed_rows.push_back (static_cast<int> (row));
+        ++revision_;
       }
 
     std::vector<std::unique_ptr<PluginDescriptor>> new_descriptors;
@@ -384,6 +388,7 @@ PluginCatalog::replace_results_for_scan (
           descriptors_.end (),
           std::make_move_iterator (new_descriptors.begin ()),
           std::make_move_iterator (new_descriptors.end ()));
+        ++revision_;
         lock.unlock ();
         endInsertRows ();
         lock.relock ();
@@ -421,6 +426,7 @@ PluginCatalog::remove_descriptor (const PluginDescriptor &descriptor)
   beginRemoveRows ({}, row, row);
   lock.relock ();
   descriptors_.erase (existing_it);
+  ++revision_;
   lock.unlock ();
   endRemoveRows ();
   lock.relock ();
@@ -435,6 +441,7 @@ PluginCatalog::clear ()
     QWriteLocker lock (&lock_);
     descriptors_.clear ();
     blacklisted_identifiers_.clear ();
+    ++revision_;
     update_available_formats ();
   }
   endResetModel ();
@@ -457,6 +464,27 @@ PluginCatalog::descriptors () const
              return utils::clone_unique (*descriptor);
            })
          | std::ranges::to<std::vector> ();
+}
+
+std::uint64_t
+PluginCatalog::revision () const
+{
+  QReadLocker lock (&lock_);
+  return revision_;
+}
+
+PluginCatalog::Snapshot
+PluginCatalog::snapshot () const
+{
+  QReadLocker lock (&lock_);
+  auto        clones =
+    descriptors_
+    | std::views::transform (
+      [] (const std::unique_ptr<PluginDescriptor> &descriptor) {
+        return utils::clone_unique (*descriptor);
+      })
+    | std::ranges::to<std::vector> ();
+  return Snapshot{ .descriptors = std::move (clones), .revision = revision_ };
 }
 
 bool
@@ -567,6 +595,7 @@ PluginCatalog::deserialize (const nlohmann::json &json)
     QWriteLocker lock (&lock_);
     descriptors_ = std::move (descriptors);
     blacklisted_identifiers_ = std::move (blacklist);
+    ++revision_;
     update_available_formats ();
   }
   endResetModel ();

@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "frontends/scripting/typescript_definitions.h"
 
@@ -62,6 +64,20 @@ dump_of (nlohmann::json operations)
   };
 }
 
+/** The dump of an operation with one parameter @p name of the schema
+ * @p schema. */
+nlohmann::json
+dump_of_parameter (std::string name, nlohmann::json schema)
+{
+  return dump_of (
+    nlohmann::json::array (
+      { described_operation (
+        "track.set_gains", "edit", true, "Set the gains",
+        nlohmann::json::array (
+          { described_parameter (
+            std::move (name), true, std::move (schema)) })) }));
+}
+
 /** The dump of track.set_name, an edit that requires the revision. */
 nlohmann::json
 track_set_name_dump ()
@@ -92,6 +108,66 @@ void
 expect_holds (const std::string &text, std::string_view part)
 {
   EXPECT_NE (text.find (part), std::string::npos) << text;
+}
+
+/** The schema of a value of @p type, described as @p description. */
+nlohmann::json
+described (std::string type, std::string description)
+{
+  auto schema = nlohmann::json::object ();
+  schema["type"] = std::move (type);
+  schema["description"] = std::move (description);
+  return schema;
+}
+
+/**
+ * The schema of an object with @p properties, each a name and its
+ * schema, and with @p required properties.
+ */
+nlohmann::json
+object_schema (
+  std::vector<std::pair<std::string, nlohmann::json>> properties,
+  std::vector<std::string>                            required = {})
+{
+  auto schema = nlohmann::json::object ();
+  schema["type"] = "object";
+  schema["properties"] = nlohmann::json::object ();
+  for (auto &[name, property] : properties)
+    {
+      schema["properties"][std::move (name)] = std::move (property);
+    }
+  schema["required"] = std::move (required);
+  return schema;
+}
+
+/**
+ * The schema of one branch of a union of objects whose required "kind"
+ * property has the schema @p kind_schema. @p extra are the other
+ * properties of the branch.
+ */
+nlohmann::json
+branch_with_kind (
+  nlohmann::json                                      kind_schema,
+  std::vector<std::pair<std::string, nlohmann::json>> extra = {})
+{
+  extra.emplace_back ("kind", std::move (kind_schema));
+  return object_schema (std::move (extra), { "kind" });
+}
+
+/**
+ * The schema of one branch of a union of objects, told by the value @p
+ * kind of its required "kind" property. @p extra are the other
+ * properties of the branch.
+ */
+nlohmann::json
+kind_branch (
+  std::string                                         kind,
+  std::vector<std::pair<std::string, nlohmann::json>> extra = {})
+{
+  auto kind_schema = nlohmann::json::object ();
+  kind_schema["type"] = "string";
+  kind_schema["enum"] = nlohmann::json::array ({ kind });
+  return branch_with_kind (std::move (kind_schema), std::move (extra));
 }
 
 } // namespace
@@ -265,6 +341,177 @@ TEST (TypeScriptDefinitionsTest, TypesTheValuesOfEachSchema)
   owner: string;
   target?: string | number;
 }
+)ts");
+}
+
+// An object parameter whose properties carry descriptions becomes an
+// interface, with the description of each property as a doc comment
+TEST (TypeScriptDefinitionsTest, DeclaresADescribedObjectParameterAsAnInterface)
+{
+  auto descriptor = object_schema (
+    {
+      { "protocol",  described ("string",  "The plugin format")          },
+      { "unique_id", described ("integer", "The plugin inside the file") }
+  },
+    { "protocol", "unique_id" });
+  descriptor["description"] = "The plugin to add";
+  const auto text = make_typescript_definitions (dump_of (
+    nlohmann::json::array (
+      { described_operation (
+        "plugin.add", "edit", true, "Add a plugin",
+        nlohmann::json::array (
+          { described_parameter (
+            "descriptor", true, std::move (descriptor)) })) })));
+  expect_holds (text, R"ts(interface ZrythmPluginAddArgsDescriptor {
+  /** The plugin format */
+  protocol: string;
+  /** The plugin inside the file */
+  unique_id: number;
+}
+
+/** The arguments of `plugin.add`. */
+interface ZrythmPluginAddArgs {
+  /** The plugin to add */
+  descriptor: ZrythmPluginAddArgsDescriptor;
+}
+
+)ts");
+}
+
+// The described branches of a discriminated union keep one interface
+// each, named after the value of their kind; a branch without described
+// properties stays inline
+TEST (TypeScriptDefinitionsTest, DeclaresOneInterfacePerDescribedUnionBranch)
+{
+  auto fade_in = kind_branch (
+    "fade_in",
+    {
+      { "curviness", described ("number", "Curve bend (-1 to 1)") }
+  });
+  fade_in["description"] = "Fade the audio in";
+  auto any_of = nlohmann::json::object ();
+  any_of["anyOf"] = nlohmann::json::array (
+    { kind_branch ("invert_polarity"), std::move (fade_in) });
+  const auto text = make_typescript_definitions (dump_of (
+    nlohmann::json::array (
+      { described_operation (
+        "clip.transform", "edit", true, "Transform a clip",
+        nlohmann::json::array (
+          { described_parameter ("transform", true, std::move (any_of)) })) })));
+  expect_holds (text, R"ts(/** Fade the audio in */
+interface ZrythmClipTransformArgsTransformFadeIn {
+  /** Curve bend (-1 to 1) */
+  curviness?: number;
+  kind: "fade_in";
+}
+
+)ts");
+  expect_holds (
+    text,
+    R"ts(  transform: { kind: "invert_polarity" } | ZrythmClipTransformArgsTransformFadeIn;
+)ts");
+  // The branch without descriptions is not an interface
+  EXPECT_EQ (
+    text.find ("interface ZrythmClipTransformArgsTransformInvertPolarity"),
+    std::string::npos)
+    << text;
+}
+
+// A described object inside an array parameter gets its own interface,
+// named after the path that leads to it
+TEST (
+  TypeScriptDefinitionsTest,
+  DeclaresADescribedObjectInsideAnArrayAsAnInterface)
+{
+  auto gains = nlohmann::json::object ();
+  gains["type"] = "array";
+  gains["description"] = "The gains to set";
+  gains["items"] = object_schema (
+    {
+      { "track", described ("string", "The track")      },
+      { "gain",  described ("number", "The gain in dB") }
+  },
+    { "track", "gain" });
+  const auto text = make_typescript_definitions (dump_of (
+    nlohmann::json::array (
+      { described_operation (
+        "track.set_gains", "edit", true, "Set several gains",
+        nlohmann::json::array (
+          { described_parameter ("gains", true, std::move (gains)) })) })));
+  // The properties come in the alphabetical order of the JSON object
+  expect_holds (text, R"ts(interface ZrythmTrackSetGainsArgsGains {
+  /** The gain in dB */
+  gain: number;
+  /** The track */
+  track: string;
+}
+
+/** The arguments of `track.set_gains`. */
+interface ZrythmTrackSetGainsArgs {
+  /** The gains to set */
+  gains: ZrythmTrackSetGainsArgsGains[];
+}
+
+)ts");
+}
+
+// Two described branches of a union without a kind of one value would
+// take one interface name; the generator refuses the schema
+TEST (TypeScriptDefinitionsTest, RefusesTwoDescribedBranchesWithOneName)
+{
+  const auto described_object = [] {
+    return object_schema (
+      {
+        { "gain", described ("number", "The gain") }
+    },
+      { "gain" });
+  };
+  auto any_of = nlohmann::json::object ();
+  any_of["anyOf"] =
+    nlohmann::json::array ({ described_object (), described_object () });
+
+  EXPECT_THROW (
+    (void) make_typescript_definitions (
+      dump_of_parameter ("gains", std::move (any_of))),
+    std::runtime_error);
+}
+
+// A described branch whose kind is not a string gets no name; the
+// generator refuses the schema
+TEST (
+  TypeScriptDefinitionsTest,
+  RefusesADescribedUnionBranchWhoseKindIsNotAString)
+{
+  auto kind_schema = nlohmann::json::object ();
+  kind_schema["type"] = "integer";
+  kind_schema["enum"] = nlohmann::json::array ({ 1 });
+  const std::vector<std::pair<std::string, nlohmann::json>> extra{
+    { "gain", described ("number", "The gain") }
+  };
+  auto branch = branch_with_kind (kind_schema, extra);
+  auto any_of = nlohmann::json::object ();
+  any_of["anyOf"] = nlohmann::json::array ({ std::move (branch) });
+
+  EXPECT_THROW (
+    (void) make_typescript_definitions (
+      dump_of_parameter ("gains", std::move (any_of))),
+    std::runtime_error);
+}
+
+// A branch without described properties stays inline also when its kind
+// is not a string
+TEST (TypeScriptDefinitionsTest, DeclaresAnInlineBranchWhoseKindIsAnInteger)
+{
+  auto kind_schema = nlohmann::json::object ();
+  kind_schema["type"] = "integer";
+  kind_schema["enum"] = nlohmann::json::array ({ 1 });
+  auto branch = branch_with_kind (std::move (kind_schema));
+  auto any_of = nlohmann::json::object ();
+  any_of["anyOf"] = nlohmann::json::array ({ std::move (branch) });
+
+  const auto text = make_typescript_definitions (
+    dump_of_parameter ("gains", std::move (any_of)));
+  expect_holds (text, R"ts(  gains: { kind: 1 };
 )ts");
 }
 

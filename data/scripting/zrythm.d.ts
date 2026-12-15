@@ -317,14 +317,40 @@ interface ZrythmClipResetLoopPointsArgs {
   clip: string;
 }
 
+/** Fade the audio in from silence along a curve */
+interface ZrythmClipAddAudioTransformArgsTransformFadeIn {
+  /** Curve algorithm */
+  curve_algorithm?: "Exponent" | "SuperEllipse" | "Vital" | "Pulse" | "Logarithmic";
+  /** Curve bend */
+  curviness?: number;
+  kind: "fade_in";
+}
+
+/** Fade the audio out to silence along a curve */
+interface ZrythmClipAddAudioTransformArgsTransformFadeOut {
+  /** Curve algorithm */
+  curve_algorithm?: "Exponent" | "SuperEllipse" | "Vital" | "Pulse" | "Logarithmic";
+  /** Curve bend */
+  curviness?: number;
+  kind: "fade_out";
+}
+
+/** Affected range in ticks from the start of the clip; covers the clip's full audio source when absent */
+interface ZrythmClipAddAudioTransformArgsRange {
+  /** End of the range in ticks from the start of the clip (exclusive); must be greater than start_ticks */
+  end_ticks: number;
+  /** Start of the range in ticks from the start of the clip; 960 ticks per quarter note */
+  start_ticks: number;
+}
+
 /** The arguments of `clip.add_audio_transform`. */
 interface ZrythmClipAddAudioTransformArgs {
   /** UUID of the audio clip */
   clip: string;
   /** Audio transform to append, with its kind and options */
-  transform: { kind: "invert_polarity" } | { kind: "reverse" } | { kind: "normalize_peak" } | { kind: "normalize_rms" } | { curve_algorithm?: "Exponent" | "SuperEllipse" | "Vital" | "Pulse" | "Logarithmic"; curviness?: number; kind: "fade_in" } | { curve_algorithm?: "Exponent" | "SuperEllipse" | "Vital" | "Pulse" | "Logarithmic"; curviness?: number; kind: "fade_out" };
+  transform: { kind: "invert_polarity" } | { kind: "reverse" } | { kind: "normalize_peak" } | { kind: "normalize_rms" } | ZrythmClipAddAudioTransformArgsTransformFadeIn | ZrythmClipAddAudioTransformArgsTransformFadeOut;
   /** Affected range in ticks from the start of the clip; covers the clip's full audio source when absent */
-  range?: { end_ticks: number; start_ticks: number };
+  range?: ZrythmClipAddAudioTransformArgsRange;
 }
 
 /** The arguments of `clip.move_audio_transform`. */
@@ -511,12 +537,47 @@ interface ZrythmMidiAddControlEventArgs {
   value: number;
 }
 
+/** Interpolate note velocities across a curve */
+interface ZrythmMidiApplyFunctionArgsFunctionCrescendo {
+  /** Curve algorithm */
+  curve_algorithm?: "Exponent" | "SuperEllipse" | "Vital" | "Pulse" | "Logarithmic";
+  /** Curve bend (-1 to 1) */
+  curviness?: number;
+  /** Velocity of the last note (1 to 127) */
+  end_velocity?: number;
+  kind: "crescendo";
+  /** Velocity of the first note (1 to 127) */
+  start_velocity?: number;
+}
+
+/** Add a grace note before or after each note */
+interface ZrythmMidiApplyFunctionArgsFunctionFlam {
+  kind: "flam";
+  /** Grace note offset in milliseconds (-100 to 100) */
+  time_ms?: number;
+  /** Velocity of the grace notes (1 to 127) */
+  velocity?: number;
+}
+
+/** Spread note onsets over time by pitch following a curve */
+interface ZrythmMidiApplyFunctionArgsFunctionStrum {
+  /** Whether to spread from lowest to highest pitch */
+  ascending?: boolean;
+  /** Curve algorithm */
+  curve_algorithm?: "Exponent" | "SuperEllipse" | "Vital" | "Pulse" | "Logarithmic";
+  /** Curve bend (-1 to 1) */
+  curviness?: number;
+  kind: "strum";
+  /** Total strum duration in milliseconds (1 to 200) */
+  time_ms?: number;
+}
+
 /** The arguments of `midi.apply_function`. */
 interface ZrythmMidiApplyFunctionArgs {
   /** UUIDs of the MIDI notes (1 to 100000); all notes must belong to the same clip */
   notes: string[];
   /** Function to apply and its parameters */
-  function: { curve_algorithm?: "Exponent" | "SuperEllipse" | "Vital" | "Pulse" | "Logarithmic"; curviness?: number; end_velocity?: number; kind: "crescendo"; start_velocity?: number } | { kind: "flam"; time_ms?: number; velocity?: number } | { kind: "flip_horizontal" } | { kind: "flip_vertical" } | { kind: "legato" } | { kind: "portato" } | { kind: "staccato" } | { ascending?: boolean; curve_algorithm?: "Exponent" | "SuperEllipse" | "Vital" | "Pulse" | "Logarithmic"; curviness?: number; kind: "strum"; time_ms?: number };
+  function: ZrythmMidiApplyFunctionArgsFunctionCrescendo | ZrythmMidiApplyFunctionArgsFunctionFlam | { kind: "flip_horizontal" } | { kind: "flip_vertical" } | { kind: "legato" } | { kind: "portato" } | { kind: "staccato" } | ZrythmMidiApplyFunctionArgsFunctionStrum;
 }
 
 /** The arguments of `clip.get`. */
@@ -691,6 +752,14 @@ interface ZrythmParameterSetValueLiveArgs {
   parameter: string;
   /** New base value in the normalized 0.0-1.0 range */
   value: number;
+}
+
+/** The arguments of `plugin.list`. */
+interface ZrythmPluginListArgs {
+  /** Maximum number of plugins to return */
+  limit?: number;
+  /** Opaque pagination cursor from a previous response's next_cursor */
+  cursor?: string;
 }
 
 /** The arguments of `app.log`. */
@@ -891,6 +960,11 @@ declare const zrythm: {
     set_value (args: ZrythmParameterSetValueArgs, expectedRevision: number): ZrythmOperationReport;
     /** Set a parameter's base value as live, non-undoable state. Kind: control. */
     set_value_live (args: ZrythmParameterSetValueLiveArgs): ZrythmOperationReport;
+  };
+
+  plugin: {
+    /** List the plugins installed on this system. Kind: query. */
+    list (args?: ZrythmPluginListArgs): ZrythmOperationReport;
   };
 
   port: {

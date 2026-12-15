@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -126,6 +127,23 @@ public:
   [[nodiscard]] std::vector<std::unique_ptr<PluginDescriptor>>
   descriptors () const;
 
+  /**
+   * The revision of the list of descriptors: every change to the list
+   * advances it. A caller that pages through the list compares the
+   * revision of two pages to learn whether the list changed in between.
+   */
+  [[nodiscard]] std::uint64_t revision () const;
+
+  /** The descriptors in row order and the revision of the list, read
+   * together under the lock of the catalog. */
+  struct Snapshot
+  {
+    std::vector<std::unique_ptr<PluginDescriptor>> descriptors;
+    std::uint64_t                                  revision{};
+  };
+
+  [[nodiscard]] Snapshot snapshot () const;
+
   [[nodiscard]] bool is_blacklisted (
     Protocol::ProtocolType   protocol,
     const utils::Utf8String &identifier) const;
@@ -181,6 +199,7 @@ private:
   std::vector<std::unique_ptr<PluginDescriptor>> descriptors_;
   std::vector<BlacklistEntry>                    blacklisted_identifiers_;
   QStringList                                    available_formats_;
+  std::uint64_t                                  revision_{};
 };
 
 } // namespace zrythm::plugins::discovery

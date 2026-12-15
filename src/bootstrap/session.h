@@ -26,6 +26,14 @@ class Project;
 class ProjectUiState;
 }
 
+namespace zrythm::plugins
+{
+namespace discovery
+{
+class PluginCatalog;
+}
+}
+
 namespace zrythm::services
 {
 class Clipboard;
@@ -118,6 +126,9 @@ public:
    * @param project The project of the session. The session takes
    *   ownership.
    * @param hooks The callouts of the host.
+   * @param plugin_catalog The catalog of the installed plugins, which
+   *   the plugin operations of the session read. The session keeps no
+   *   ownership of it.
    * @param parent Parent object.
    */
   Session (
@@ -126,6 +137,7 @@ public:
     services::Clipboard                           &clipboard,
     std::unique_ptr<structure::project::Project> &&project,
     HostHooks                                      hooks,
+    plugins::discovery::PluginCatalog             &plugin_catalog,
     QObject *                                      parent = nullptr);
   ~Session () override;
   Q_DISABLE_COPY_MOVE (Session)

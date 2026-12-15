@@ -298,7 +298,8 @@ HeadlessHost::make_session (const std::filesystem::path &project_dir)
         -> std::expected<void, QString> {
         return impl_->active_session_manager_->replace_active_session (
           replacement_dir);
-      } });
+      } },
+    *plugin_manager.getPluginDescriptors ());
   // A save that fails ends the run with a failure
   QObject::connect (
     session.get (), &bootstrap::Session::saveFailed, this,

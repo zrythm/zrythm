@@ -168,6 +168,9 @@ public:
   ProjectRegistry       &projectRegistry () { return project_registry_; }
   const ProjectRegistry &projectRegistry () const { return project_registry_; }
 
+  /** The factory that instantiates the plugins of the project. */
+  plugins::PluginFactory &pluginFactory () const { return *plugin_factory_; }
+
   const auto &tempo_map () const { return tempo_map_; }
 
   /**

@@ -10,6 +10,7 @@
 #include "operations/history_operations.h"
 #include "operations/job_operations.h"
 #include "operations/parameter_operations.h"
+#include "operations/plugin_operations.h"
 #include "operations/port_connection_operations.h"
 #include "operations/project_operations.h"
 #include "operations/selection_operations.h"
@@ -30,6 +31,7 @@ register_builtin_operations (OperationRegistry &registry)
   registry.register_operations (make_transport_operations ());
   registry.register_operations (make_port_connection_operations ());
   registry.register_operations (make_parameter_operations ());
+  registry.register_operations (make_plugin_operations ());
   registry.register_operations (make_history_operations ());
   registry.register_operations (make_app_operations ());
   registry.register_operations (make_selection_operations ());

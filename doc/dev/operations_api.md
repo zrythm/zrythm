@@ -230,7 +230,8 @@ and calls again with that revision.
 
 `OperationEnvironment` holds what every session has: the undo stack,
 the object registries, the track collection, the track factory, the
-tempo map, the transport and the job tracker. `SessionHooks` holds
+tempo map, the transport and the job tracker. It also holds the plugin
+services when the session has them (see Plugins). `SessionHooks` holds
 what a session may lack, as callables:
 
 - The queries that tell whether a send or a port connection is
@@ -278,6 +279,63 @@ The scopes name the views of the GUI: `timeline`, `midi_editor`,
 `plugin`. The views of a scope keep one selection, so the scope answers
 with one selection. A scope with no open view returns no items.
 
+## Plugins
+
+A descriptor describes an installed plugin. A descriptor is not an
+object of the project, so it has no UUID. Three values tell one
+descriptor from another, and `plugin.list` returns all three:
+
+| Field | Meaning |
+|---|---|
+| `protocol` | The plugin format. `Internal` is a plugin bundled with Zrythm. `LV2`, `VST3` and `CLAP` are scanned by Zrythm. `LADSPA` (GNU/Linux) and `AudioUnit` (macOS) are scanned by JUCE. |
+| `path_or_id` | Where the plugin comes from. For a format with plugin files, the absolute path of the file or bundle. For a bundled plugin, the key of the plugin. |
+| `unique_id` | Which plugin it is inside what `path_or_id` names. The identifier the format gives each plugin, spelled as the format spells it: an LV2 URI, a CLAP id, a VST3 class ID. |
+
+The last two fields answer two different questions. `path_or_id` names
+a file, and `unique_id` names one plugin in that file. One shared
+library can hold several plugins, and each of them has its own
+`unique_id`:
+
+```mermaid
+flowchart LR
+    lib["`/lib/Bundle.vst3`<br/>path_or_id"]
+    lib -->|"unique_id AAA"| a["First"]
+    lib -->|"unique_id BBB"| b["Second"]
+    lib -->|"unique_id CCC"| c["Third"]
+```
+
+The format decides which identifier `unique_id` carries:
+
+| Format | `path_or_id` | `unique_id` is |
+|---|---|---|
+| `VST3` | Path of the `.vst3` bundle | The class ID |
+| `CLAP` | Path of the `.clap` file | The plugin ID |
+| `LV2` | Path of the bundle directory | The plugin URI |
+| `Internal` | The key of the plugin | The same key |
+
+`LADSPA` and `AudioUnit` give an integer identifier, which `unique_id`
+carries as a decimal string.
+
+A caller reads the three values of every installed plugin with
+`plugin.list`, a Query. It takes `limit` and `cursor` like every list
+query and returns one page in catalog order. Each entry carries the
+three identity values, the `name`, `author` and `category` of the
+plugin, and four flags that tell where the plugin can be added:
+
+- `is_instrument`: the plugin turns MIDI into audio.
+- `is_midi_modifier`: the plugin has a MIDI output.
+- `is_modulator`: the plugin has a CV output.
+- `is_effect`: the plugin has a category other than instrument and
+  MIDI, or it has no category and takes audio and returns audio.
+
+`total_count` is the number of installed plugins. The catalog belongs
+to the application, so its changes do not move the project revision.
+`revision_changed` therefore reports the revision of the catalog: a
+scan that adds or removes plugins between two pages shifts the rows,
+and a caller that needs a consistent list restarts from the first page.
+A session without a plugin catalog refuses `plugin.list` with
+`unavailable`.
+
 ## Where to Look
 
 | File | Content |
@@ -292,3 +350,4 @@ with one selection. A scope with no open view returns no items.
 | `builtin_operations.h` | `register_builtin_operations()` |
 | `job.h` | The job tracker |
 | `job_operations.h` | `job.get` and `job.list` |
+| `plugin_operations.h` | `plugin.list` and the identity of a plugin descriptor |

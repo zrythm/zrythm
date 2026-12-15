@@ -3218,6 +3218,35 @@
       "summary": "Set a parameter's base value as live, non-undoable state"
     },
     {
+      "id": "plugin.list",
+      "kind": "query",
+      "parameters": [
+        {
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "default": 1000,
+            "description": "Maximum number of plugins to return",
+            "maximum": 5000,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "cursor",
+          "required": false,
+          "schema": {
+            "default": "",
+            "description": "Opaque pagination cursor from a previous response's next_cursor",
+            "maxLength": 256,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "List the plugins installed on this system"
+    },
+    {
       "id": "history.undo",
       "kind": "control",
       "parameters": [],

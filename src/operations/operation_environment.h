@@ -63,6 +63,16 @@ class ArrangerObjectFactory;
 class TempoObjectManager;
 } // namespace zrythm::structure::arrangement
 
+namespace zrythm::plugins
+{
+class PluginFactory;
+}
+
+namespace zrythm::plugins::discovery
+{
+class PluginCatalog;
+}
+
 namespace zrythm::structure::scenes
 {
 class SceneList;
@@ -256,6 +266,60 @@ private:
 };
 
 /**
+ * The plugin services of a session: the catalog its plugin
+ * operations read and the factory they instantiate through.
+ *
+ * A default-constructed PluginSupport has neither, and the plugin
+ * operations then refuse with Unavailable. Support with a catalog
+ * and no factory lists the installed plugins and instantiates
+ * nothing.
+ */
+class PluginSupport
+{
+public:
+  PluginSupport () = default;
+
+  /**
+   * The support of a session that lists the plugins of @p catalog and
+   * instantiates them through @p plugin_factory.
+   */
+  PluginSupport (
+    plugins::discovery::PluginCatalog &catalog,
+    plugins::PluginFactory            &plugin_factory)
+      : catalog_ (&catalog), plugin_factory_ (&plugin_factory)
+  {
+  }
+
+  /**
+   * The support of a session that lists the plugins of @p catalog. A
+   * session with this support has no factory, so it instantiates
+   * nothing.
+   */
+  explicit PluginSupport (plugins::discovery::PluginCatalog &catalog)
+      : catalog_ (&catalog)
+  {
+  }
+
+  /** The catalog of the descriptors of every installed plugin, or
+   * null when unwired. */
+  [[nodiscard]] plugins::discovery::PluginCatalog * catalog () const
+  {
+    return catalog_;
+  }
+
+  /** The factory that instantiates the plugins of the project, or null
+   * when unwired. */
+  [[nodiscard]] plugins::PluginFactory * plugin_factory () const
+  {
+    return plugin_factory_;
+  }
+
+private:
+  plugins::discovery::PluginCatalog * catalog_{};
+  plugins::PluginFactory *            plugin_factory_{};
+};
+
+/**
  * The callouts a session gives its operations.
  *
  * A session fills in the ones it has; each use states what an empty
@@ -302,7 +366,8 @@ public:
     structure::scenes::SceneList                  &scenes,
     dsp::Transport *                               transport = nullptr,
     SessionHooks                                   hooks = {},
-    ClipboardSupport                               clipboard = {});
+    ClipboardSupport                               clipboard = {},
+    PluginSupport                                  plugins = {});
 
   utils::CompositeObjectRegistry &object_registry () const;
 
@@ -381,6 +446,13 @@ public:
   services::Clipboard * clipboard () const;
 
   /**
+   * The plugin services of the session: the catalog of the installed
+   * plugins and the factory that instantiates them. catalog() and
+   * plugin_factory() are null when the session wired none.
+   */
+  [[nodiscard]] const PluginSupport &plugins () const;
+
+  /**
    * The concrete project registry for clipboard serialization and import, or
    * null when unwired.
    */
@@ -433,6 +505,7 @@ private:
   dsp::Transport *                               transport_;
   SessionHooks                                   hooks_;
   ClipboardSupport                               clipboard_;
+  PluginSupport                                  plugins_;
   utils::QObjectUniquePtr<JobTracker>            jobs_;
 };
 

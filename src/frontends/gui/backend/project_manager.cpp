@@ -118,7 +118,7 @@ ProjectManager::ProjectManager (
               },
             .session_preparer =
               [] (bootstrap::Session &session) {
-                register_plugin_uis (static_cast<ProjectSession &> (session));
+                register_plugin_uis (dynamic_cast<ProjectSession &> (session));
               } },
           this))
 {
@@ -137,13 +137,13 @@ ProjectManager::ProjectManager (
   QObject::connect (
     manager, &bootstrap::ActiveSessionManager::activeSessionChanged, this,
     [this] (bootstrap::Session * session) {
-      Q_EMIT activeSessionChanged (static_cast<ProjectSession *> (session));
+      Q_EMIT activeSessionChanged (dynamic_cast<ProjectSession *> (session));
     });
   QObject::connect (
     manager, &bootstrap::ActiveSessionManager::projectLoaded, this,
     [this] (bootstrap::Session * session) {
       recent_projects_model_->addRecentProject (session->project_directory ());
-      Q_EMIT projectLoaded (static_cast<ProjectSession *> (session));
+      Q_EMIT projectLoaded (dynamic_cast<ProjectSession *> (session));
     });
 }
 
@@ -353,7 +353,8 @@ ProjectManager::make_session (const std::filesystem::path &project_dir)
     zapp->pluginManager ()->get_lv2_world ());
   return utils::make_qobject_unique<ProjectSession> (
     app_settings_, *clipboard_, zapp->appScope ().registry (), std::move (prj),
-    *zapp->notificationCenter (), zapp->quit_request (), zapp->load_request ());
+    *zapp->notificationCenter (), zapp->quit_request (), zapp->load_request (),
+    *zapp->pluginManager ()->getPluginDescriptors ());
 }
 
 bool
@@ -395,7 +396,7 @@ ProjectManager::loadProject (const QString &filepath)
 ProjectSession *
 ProjectManager::activeSession () const
 {
-  return static_cast<ProjectSession *> (
+  return dynamic_cast<ProjectSession *> (
     active_session_manager_->active_session ());
 }
 

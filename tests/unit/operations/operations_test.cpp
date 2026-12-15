@@ -26,6 +26,9 @@
 #include "dsp/tick_types.h"
 #include "dsp/timebase.h"
 #include "dsp/transport.h"
+#include "plugins/plugin_catalog.h"
+#include "plugins/plugin_descriptor.h"
+#include "plugins/plugin_protocol.h"
 #include "structure/project/port_connections_manager.h"
 #include "structure/project/project_directory.h"
 #include "structure/project/project_path_provider.h"
@@ -79,6 +82,7 @@
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
 #include "operations/operation_report_json.h"
+#include "operations/pagination.h"
 #include "operations/port_connection_operations.h"
 #include "operations/project_operations.h"
 #include "operations/track_operations.h"
@@ -199,6 +203,8 @@ protected:
       std::make_unique<structure::project::PortConnectionsManager> ();
     arranger_parts_ = std::make_unique<test_helpers::ArrangerObjectParts> (
       tempo_map_wrapper_, registry_, *track_collection_);
+    plugin_catalog_ =
+      utils::make_qobject_unique<plugins::discovery::PluginCatalog> ();
     environment_ = make_environment (
       transport_.get (),
       SessionHooks{
@@ -362,12 +368,15 @@ protected:
   /**
    * An environment over the parts of this fixture, with @p transport
    * and @p hooks. Its singleton tracks are @p singletons, or those of
-   * this fixture when @p singletons is null.
+   * this fixture when @p singletons is null. The environment reaches
+   * the plugin catalog of the fixture when @p with_plugin_catalog is
+   * true.
    */
   std::unique_ptr<OperationEnvironment> make_environment (
     dsp::Transport *                     transport = nullptr,
     SessionHooks                         hooks = {},
-    structure::tracks::SingletonTracks * singletons = nullptr)
+    structure::tracks::SingletonTracks * singletons = nullptr,
+    bool                                 with_plugin_catalog = true)
   {
     return std::make_unique<OperationEnvironment> (
       composite_registry_, registry_, *undo_stack_, *track_collection_,
@@ -375,7 +384,9 @@ protected:
       singletons != nullptr ? *singletons : *singleton_tracks_,
       *port_connections_manager_, arranger_parts_->arranger_object_factory (),
       arranger_parts_->tempo_object_manager (), tempo_map_wrapper_,
-      arranger_parts_->scenes (), transport, std::move (hooks));
+      arranger_parts_->scenes (), transport, std::move (hooks),
+      ClipboardSupport{},
+      with_plugin_catalog ? PluginSupport{ *plugin_catalog_ } : PluginSupport{});
   }
 
   /**
@@ -417,6 +428,10 @@ protected:
   std::unique_ptr<structure::project::PortConnectionsManager>
                                    port_connections_manager_;
   std::unique_ptr<undo::UndoStack> undo_stack_;
+
+  /** The plugins installed in the session of the fixture; a test adds
+   * the ones it needs. */
+  utils::QObjectUniquePtr<plugins::discovery::PluginCatalog> plugin_catalog_;
 
   /** The transport settings of the fixture; a test sets them before a call. */
   int  metronome_countin_bars_ = 0;
@@ -539,6 +554,7 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "port",       "set_connection_enabled"    },
     { "parameter",  "set_value"                 },
     { "parameter",  "set_value_live"            },
+    { "plugin",     "list"                      },
     { "history",    "undo"                      },
     { "history",    "redo"                      },
     { "app",        "log"                       },
@@ -9618,6 +9634,382 @@ TEST_F (
   // 0.6 * kMaxTicks content ticks exceeds kMaxTicks on the timeline.
   report = duplicate_objects (dispatcher, { slow_note }, kMaxTicks * 0.6);
   EXPECT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+}
+
+// ============================================================================
+// plugin.list
+// ============================================================================
+
+namespace
+{
+
+/** The identity of a plugin: where it comes from and the identifier
+ * the format gives it inside that. */
+struct PluginIdentity
+{
+  plugins::Protocol::ProtocolType protocol;
+  std::string                     path_or_id;
+  std::string                     unique_id;
+};
+
+/** The identity of a plugin bundled with Zrythm, of the key @p key. */
+PluginIdentity
+bundled_identity (std::string key)
+{
+  return PluginIdentity{
+    .protocol = plugins::Protocol::ProtocolType::Internal,
+    .path_or_id = key,
+    .unique_id = std::move (key)
+  };
+}
+
+/**
+ * Adds a descriptor of @p name with the identity @p identity to the
+ * plugin catalog of the fixture, and returns it. The catalog owns the
+ * descriptor.
+ */
+plugins::PluginDescriptor *
+add_plugin_descriptor (
+  plugins::discovery::PluginCatalog &catalog,
+  const PluginIdentity              &identity,
+  std::string                        name,
+  int                                num_midi_outs = 0,
+  int                                num_cv_outs = 0)
+{
+  auto descriptor = std::make_unique<plugins::PluginDescriptor> ();
+  descriptor->name_ = utils::Utf8String::from_utf8_encoded_string (name);
+  descriptor->protocol_ = identity.protocol;
+  descriptor->path_or_id_ =
+    utils::Utf8String::from_utf8_encoded_string (identity.path_or_id).to_path ();
+  descriptor->unique_id_ =
+    utils::Utf8String::from_utf8_encoded_string (identity.unique_id);
+  descriptor->num_audio_ins_ = 2;
+  descriptor->num_audio_outs_ = 2;
+  descriptor->num_midi_outs_ = num_midi_outs;
+  descriptor->num_cv_outs_ = num_cv_outs;
+  auto * added = descriptor.get ();
+  catalog.add_descriptor (std::move (descriptor));
+  return added;
+}
+
+/** The names of the plugins of one page, in order. */
+std::vector<std::string>
+plugin_names_of (const nlohmann::json &page)
+{
+  return page.at ("items")
+         | std::views::transform ([] (const nlohmann::json &plugin) {
+             return plugin.at ("name").get<std::string> ();
+           })
+         | std::ranges::to<std::vector> ();
+}
+
+/** The expected names of a page, for a comparison with
+ * plugin_names_of(). */
+std::vector<std::string>
+plugin_names (std::initializer_list<std::string> names)
+{
+  return names;
+}
+
+} // namespace
+
+// An empty catalog gives an empty page, no next cursor and no change
+TEST_F (OperationsTest, PluginListOfAnEmptyCatalogIsEmpty)
+{
+  const auto report = dispatch ({ "plugin", "list" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_TRUE (report.result.at ("items").empty ());
+  EXPECT_TRUE (report.result.at ("next_cursor").is_null ());
+  EXPECT_EQ (report.result.at ("total_count"), 0);
+  EXPECT_FALSE (report.result.at ("revision_changed").get<bool> ());
+}
+
+// Each plugin is one entry in catalog order, with its identity and the
+// fields that tell what it is
+TEST_F (OperationsTest, PluginListDescribesEachPluginWithItsIdentity)
+{
+  add_plugin_descriptor (
+    *plugin_catalog_, bundled_identity ("zrythm.faust.compressor"),
+    "Compressor");
+  add_plugin_descriptor (
+    *plugin_catalog_,
+    PluginIdentity{
+      .protocol = plugins::Protocol::ProtocolType::VST3,
+      .path_or_id = "/lib/Synth.vst3",
+      .unique_id = "4F3A2B1C9D8E7F605142434445464748" },
+    "Synth");
+
+  const auto report = dispatch ({ "plugin", "list" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto &items = report.result.at ("items");
+  ASSERT_EQ (items.size (), 2u);
+  EXPECT_EQ (items.at (0).at ("name"), "Compressor");
+  EXPECT_EQ (items.at (0).at ("protocol"), "Internal");
+  EXPECT_EQ (items.at (0).at ("path_or_id"), "zrythm.faust.compressor");
+  EXPECT_EQ (items.at (0).at ("unique_id"), "zrythm.faust.compressor");
+  EXPECT_EQ (items.at (1).at ("name"), "Synth");
+  EXPECT_EQ (items.at (1).at ("protocol"), "VST3");
+  EXPECT_EQ (items.at (1).at ("path_or_id"), "/lib/Synth.vst3");
+  EXPECT_EQ (items.at (1).at ("unique_id"), "4F3A2B1C9D8E7F605142434445464748");
+  EXPECT_EQ (report.result.at ("total_count"), 2);
+}
+
+// The identifier of each format is given as the format spells it: an
+// LV2 URI and a CLAP id
+TEST_F (OperationsTest, PluginListGivesTheIdentifierOfEachFormatVerbatim)
+{
+  add_plugin_descriptor (
+    *plugin_catalog_,
+    PluginIdentity{
+      .protocol = plugins::Protocol::ProtocolType::LV2,
+      .path_or_id = "/lib/amp.lv2",
+      .unique_id = "http://lv2plug.in/plugins/eg-amp" },
+    "Amp");
+  add_plugin_descriptor (
+    *plugin_catalog_,
+    PluginIdentity{
+      .protocol = plugins::Protocol::ProtocolType::CLAP,
+      .path_or_id = "/lib/test.clap",
+      .unique_id = "org.zrythm.test-plugin" },
+    "Test");
+
+  const auto report = dispatch ({ "plugin", "list" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto &items = report.result.at ("items");
+  ASSERT_EQ (items.size (), 2u);
+  EXPECT_EQ (items.at (0).at ("unique_id"), "http://lv2plug.in/plugins/eg-amp");
+  EXPECT_EQ (items.at (1).at ("unique_id"), "org.zrythm.test-plugin");
+}
+
+// The plugins of one shared library share path_or_id and differ in
+// unique_id; each is its own entry
+TEST_F (OperationsTest, PluginListGivesEachPluginOfASharedLibraryItsOwnEntry)
+{
+  const std::string library = "/lib/Bundle.vst3";
+  const std::array<std::pair<const char *, const char *>, 3> plugins{
+    { { "First", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
+     { "Second", "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB" },
+     { "Third", "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC" } }
+  };
+  for (const auto &[name, id] : plugins)
+    {
+      add_plugin_descriptor (
+        *plugin_catalog_,
+        PluginIdentity{
+          .protocol = plugins::Protocol::ProtocolType::VST3,
+          .path_or_id = library,
+          .unique_id = id },
+        name);
+    }
+
+  const auto report = dispatch ({ "plugin", "list" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto &items = report.result.at ("items");
+  ASSERT_EQ (items.size (), 3u);
+  for (const auto &item : items)
+    {
+      EXPECT_EQ (item.at ("path_or_id"), library);
+    }
+  // The unique id names the plugin inside the shared library
+  EXPECT_EQ (items.at (0).at ("unique_id"), "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+  EXPECT_EQ (items.at (1).at ("unique_id"), "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+  EXPECT_EQ (items.at (2).at ("unique_id"), "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC");
+  EXPECT_EQ (
+    plugin_names_of (report.result),
+    plugin_names ({ "First", "Second", "Third" }));
+}
+
+// The flags tell what each plugin is
+TEST_F (OperationsTest, PluginListTellsWhatEachPluginIs)
+{
+  // The instrument is marked by its category
+  auto * const instrument = add_plugin_descriptor (
+    *plugin_catalog_, bundled_identity ("inst"), "Instrument");
+  instrument->category_ = plugins::PluginCategory::Instrument;
+  add_plugin_descriptor (
+    *plugin_catalog_, bundled_identity ("effect"), "Effect");
+  // The MIDI modifier and the modulator have no audio ports, so each
+  // has its own flag only
+  auto * const midi_modifier = add_plugin_descriptor (
+    *plugin_catalog_, bundled_identity ("midi"), "Midi Modifier",
+    /*num_midi_outs=*/1);
+  midi_modifier->num_audio_ins_ = 0;
+  midi_modifier->num_audio_outs_ = 0;
+  auto * const modulator = add_plugin_descriptor (
+    *plugin_catalog_, bundled_identity ("mod"), "Modulator",
+    /*num_midi_outs=*/0, /*num_cv_outs=*/1);
+  modulator->num_audio_ins_ = 0;
+  modulator->num_audio_outs_ = 0;
+  // An effect with a MIDI output is a MIDI modifier too
+  add_plugin_descriptor (
+    *plugin_catalog_, bundled_identity ("both"), "Effect With MIDI Out",
+    /*num_midi_outs=*/1);
+
+  const auto report = dispatch ({ "plugin", "list" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto &items = report.result.at ("items");
+  ASSERT_EQ (items.size (), 5u);
+  const auto flag = [&items] (std::size_t index, const char * name) {
+    return items.at (index).at (name).get<bool> ();
+  };
+  // Each of the first four plugins has the flag of its kind and no
+  // other
+  EXPECT_TRUE (flag (0, "is_instrument"));
+  EXPECT_FALSE (flag (0, "is_effect"));
+  EXPECT_FALSE (flag (0, "is_midi_modifier"));
+  EXPECT_FALSE (flag (0, "is_modulator"));
+  EXPECT_FALSE (flag (1, "is_instrument"));
+  EXPECT_TRUE (flag (1, "is_effect"));
+  EXPECT_FALSE (flag (1, "is_midi_modifier"));
+  EXPECT_FALSE (flag (1, "is_modulator"));
+  EXPECT_FALSE (flag (2, "is_instrument"));
+  EXPECT_FALSE (flag (2, "is_effect"));
+  EXPECT_TRUE (flag (2, "is_midi_modifier"));
+  EXPECT_FALSE (flag (2, "is_modulator"));
+  EXPECT_FALSE (flag (3, "is_instrument"));
+  EXPECT_FALSE (flag (3, "is_effect"));
+  EXPECT_FALSE (flag (3, "is_midi_modifier"));
+  EXPECT_TRUE (flag (3, "is_modulator"));
+  EXPECT_FALSE (flag (4, "is_instrument"));
+  EXPECT_TRUE (flag (4, "is_effect"));
+  EXPECT_TRUE (flag (4, "is_midi_modifier"));
+  EXPECT_FALSE (flag (4, "is_modulator"));
+}
+
+// A page holds at most limit plugins, and the cursor of a page leads to
+// the plugins after it
+TEST_F (OperationsTest, PluginListPagesTheCatalog)
+{
+  for (const auto &name : std::array{ "A", "B", "C", "D", "E" })
+    {
+      add_plugin_descriptor (*plugin_catalog_, bundled_identity (name), name);
+    }
+
+  const auto first = dispatch (
+    {
+      "plugin", "list"
+  },
+    nlohmann::json{ { "limit", 2 } });
+  ASSERT_TRUE (first.applied ()) << first.message;
+  EXPECT_EQ (plugin_names_of (first.result), plugin_names ({ "A", "B" }));
+  EXPECT_EQ (first.result.at ("total_count"), 5);
+  const auto cursor = first.result.at ("next_cursor").get<std::string> ();
+  EXPECT_FALSE (cursor.empty ());
+
+  const auto second = dispatch (
+    {
+      "plugin", "list"
+  },
+    nlohmann::json{ { "limit", 2 }, { "cursor", cursor } });
+  ASSERT_TRUE (second.applied ()) << second.message;
+  EXPECT_EQ (plugin_names_of (second.result), plugin_names ({ "C", "D" }));
+  const auto cursor2 = second.result.at ("next_cursor").get<std::string> ();
+  EXPECT_FALSE (cursor2.empty ());
+
+  const auto third = dispatch (
+    {
+      "plugin", "list"
+  },
+    nlohmann::json{ { "limit", 2 }, { "cursor", cursor2 } });
+  ASSERT_TRUE (third.applied ()) << third.message;
+  EXPECT_EQ (plugin_names_of (third.result), plugin_names ({ "E" }));
+  // The last page has no next cursor, and the catalog did not change
+  EXPECT_TRUE (third.result.at ("next_cursor").is_null ());
+  EXPECT_FALSE (third.result.at ("revision_changed").get<bool> ());
+}
+
+// The cursor stays short enough to be accepted however long the paths
+// of the plugins are
+TEST_F (OperationsTest, PluginListKeepsTheCursorShortForALongPath)
+{
+  const std::string long_path (200, 'p');
+  const std::array<std::pair<const char *, const char *>, 3> plugins{
+    { { "A", "1" }, { "B", "2" }, { "C", "3" } }
+  };
+  for (const auto &[name, id] : plugins)
+    {
+      add_plugin_descriptor (
+        *plugin_catalog_,
+        PluginIdentity{
+          .protocol = plugins::Protocol::ProtocolType::VST3,
+          .path_or_id = long_path,
+          .unique_id = id },
+        name);
+    }
+
+  const auto first = dispatch (
+    {
+      "plugin", "list"
+  },
+    nlohmann::json{ { "limit", 2 } });
+  ASSERT_TRUE (first.applied ()) << first.message;
+  const auto cursor = first.result.at ("next_cursor").get<std::string> ();
+  EXPECT_LE (cursor.size (), CursorParam::maximum_length);
+
+  const auto second = dispatch (
+    {
+      "plugin", "list"
+  },
+    nlohmann::json{ { "limit", 2 }, { "cursor", cursor } });
+  ASSERT_TRUE (second.applied ()) << second.message;
+  EXPECT_EQ (plugin_names_of (second.result), plugin_names ({ "C" }));
+}
+
+// A catalog that changed between two pages is reported
+TEST_F (OperationsTest, PluginListReportsACatalogThatChangedBetweenPages)
+{
+  for (const auto &name : std::array{ "A", "B", "C" })
+    {
+      add_plugin_descriptor (*plugin_catalog_, bundled_identity (name), name);
+    }
+  const auto first = dispatch (
+    {
+      "plugin", "list"
+  },
+    nlohmann::json{ { "limit", 1 } });
+  ASSERT_TRUE (first.applied ()) << first.message;
+  const auto cursor = first.result.at ("next_cursor").get<std::string> ();
+
+  add_plugin_descriptor (*plugin_catalog_, bundled_identity ("D"), "D");
+
+  const auto second = dispatch (
+    {
+      "plugin", "list"
+  },
+    nlohmann::json{ { "limit", 1 }, { "cursor", cursor } });
+  ASSERT_TRUE (second.applied ()) << second.message;
+  EXPECT_TRUE (second.result.at ("revision_changed").get<bool> ());
+}
+
+// A session without a plugin catalog refuses
+TEST_F (OperationsTest, PluginListRefusesWithoutACatalog)
+{
+  environment_ = make_environment (nullptr, SessionHooks{}, nullptr, false);
+
+  const auto report = dispatch ({ "plugin", "list" });
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+}
+
+// A cursor that is not one of ours is refused, and so is a limit out of
+// range
+TEST_F (OperationsTest, PluginListRefusesABadCursorAndALimitOutOfRange)
+{
+  auto report = dispatch (
+    {
+      "plugin", "list"
+  },
+    nlohmann::json{ { "cursor", "not-a-cursor" } });
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  report = dispatch (
+    {
+      "plugin", "list"
+  },
+    nlohmann::json{ { "limit", 0 } });
+  ASSERT_TRUE (report.refused ()) << report.message;
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
 }
 

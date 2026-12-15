@@ -8,6 +8,7 @@
 #include "bootstrap/session.h"
 #include "frontends/mcp/mcp_endpoint.h"
 #include "frontends/scripting/script_service.h"
+#include "plugins/plugin_catalog.h"
 #include "services/clipboard.h"
 #include "services/project_file.h"
 #include "structure/project/project_directory.h"
@@ -57,6 +58,8 @@ protected:
   {
     ProjectTestFixture::SetUp ();
     script_service_ = std::make_unique<frontends::scripting::ScriptService> ();
+    plugin_catalog_ =
+      utils::make_qobject_unique<plugins::discovery::PluginCatalog> ();
     // The settings decide whether the MCP endpoint starts
     qunsetenv ("ZRYTHM_MCP_TOKEN");
     qunsetenv ("ZRYTHM_MCP_PORT");
@@ -96,14 +99,14 @@ protected:
     auto project = create_minimal_project ();
     return utils::make_qobject_unique<Session> (
       *app_settings_, app_registry_, clipboard_, std::move (project),
-      std::move (hooks));
+      std::move (hooks), *plugin_catalog_);
   }
 
   /**
    * Dispatches @p id with the current revision of the undo stack of
    * @p session.
    */
-  operations::OperationReport
+  static operations::OperationReport
   dispatch (Session &session, operations::OperationId id, nlohmann::json args)
   {
     const operations::DispatchOptions options{
@@ -121,7 +124,7 @@ protected:
 
   /** Waits for the save @p future and for @p session to see the end
    * of the save. */
-  void wait_for_save (Session &session, QFuture<QString> &future)
+  static void wait_for_save (Session &session, QFuture<QString> &future)
   {
     ASSERT_TRUE (wait_for_end (future));
     ASSERT_TRUE (
@@ -132,7 +135,8 @@ protected:
 
   /** Saves @p session to @p directory and waits for the end of the
    * save. */
-  void save_and_wait (Session &session, const std::filesystem::path &directory)
+  static void
+  save_and_wait (Session &session, const std::filesystem::path &directory)
   {
     session.set_project_directory (
       utils::Utf8String::from_path (directory).to_qstring ());
@@ -182,7 +186,7 @@ protected:
 
   /** Renames the first track of @p session, which makes the project
    * unsaved. */
-  void rename_first_track (Session &session, const char * name)
+  static void rename_first_track (Session &session, const char * name)
   {
     const auto tracks =
       dispatch (session, { "track", "list" }, nlohmann::json::object ());
@@ -221,8 +225,9 @@ protected:
   test_helpers::ScopedEnvVar token_guard_{ "ZRYTHM_MCP_TOKEN" };
   test_helpers::ScopedEnvVar port_guard_{ "ZRYTHM_MCP_PORT" };
   // declared before any session so that they outlive it
-  utils::ObjectRegistry              app_registry_;
-  services::Clipboard                clipboard_;
+  utils::ObjectRegistry                                      app_registry_;
+  services::Clipboard                                        clipboard_;
+  utils::QObjectUniquePtr<plugins::discovery::PluginCatalog> plugin_catalog_;
   int                                quit_request_count_{};
   std::vector<std::string>           status_messages_;
   std::vector<operations::ObjectRef> selected_;

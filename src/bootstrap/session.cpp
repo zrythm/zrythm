@@ -217,7 +217,8 @@ public:
     utils::IObjectRegistry                        &app_registry,
     services::Clipboard                           &clipboard,
     std::unique_ptr<structure::project::Project> &&project,
-    HostHooks                                      hooks)
+    HostHooks                                      hooks,
+    plugins::discovery::PluginCatalog             &plugin_catalog)
       : session_ (session), app_settings_ (app_settings),
         project_ (project.release ()),
         composite_registry_ (
@@ -296,7 +297,9 @@ public:
               project_->projectRegistry (),
               [this] () -> QString {
                 return project_->project_id ().toString (QUuid::WithoutBraces);
-              }))),
+              }),
+            operations::
+              PluginSupport (plugin_catalog, project_->pluginFactory ()))),
         operation_registry_ (std::make_unique<operations::OperationRegistry> ()),
         operation_dispatcher_ (
           utils::make_qobject_unique<operations::OperationDispatcher> (
@@ -848,6 +851,7 @@ Session::Session (
   services::Clipboard                           &clipboard,
   std::unique_ptr<structure::project::Project> &&project,
   HostHooks                                      hooks,
+  plugins::discovery::PluginCatalog             &plugin_catalog,
   QObject *                                      parent)
     : QObject (parent),
       impl_ (
@@ -857,7 +861,8 @@ Session::Session (
           app_registry,
           clipboard,
           std::move (project),
-          std::move (hooks)))
+          std::move (hooks),
+          plugin_catalog))
 {
 }
 

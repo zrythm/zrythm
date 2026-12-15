@@ -5,9 +5,12 @@
 #include <cctype>
 #include <map>
 #include <ranges>
+#include <set>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "frontends/scripting/typescript_definitions.h"
@@ -175,156 +178,315 @@ type_named (std::string_view name)
   return "unknown";
 }
 
-std::string
-type_of (const nlohmann::json &schema);
-
-/**
- * The TypeScript type of a value that matches one of the schemas @p
- * schemas: a union of their distinct types.
- */
-std::string
-union_of (const nlohmann::json &schemas)
+/** Whether any property of the object schema @p schema is described. */
+bool
+has_described_properties (const nlohmann::json &schema)
 {
-  const auto types =
-    schemas | std::views::transform (type_of) | std::ranges::to<std::vector> ();
-  // each type once, in the order of its first branch
-  const auto first_of_each_type =
-    types | utils::views::enumerate
-    | std::views::filter ([&] (const auto &indexed) {
-        const auto &[index, type] = indexed;
-        return !std::ranges::contains (std::span (types).first (index), type);
-      })
-    | std::views::values | std::ranges::to<std::vector> ();
-  return fmt::format ("{}", fmt::join (first_of_each_type, " | "));
+  return schema.contains ("properties")
+         && std::ranges::any_of (
+           schema.at ("properties"), [] (const nlohmann::json &property) {
+             return !property.value ("description", std::string{}).empty ();
+           });
+}
+
+/** Whether @p schema requires the property @p property. */
+bool
+is_required (const nlohmann::json &schema, std::string_view property)
+{
+  return std::ranges::contains (
+    schema.value ("required", nlohmann::json::array ()),
+    nlohmann::json (property));
+}
+
+/** The description of @p schema, or an empty string when it has none. */
+std::string
+description_of (const nlohmann::json &schema)
+{
+  return schema.value ("description", std::string{});
 }
 
 /**
- * The TypeScript type of the values of an object schema @p schema: an
- * inline type with one member per property. A property the schema
- * does not require is optional.
- */
-std::string
-object_type_of (const nlohmann::json &schema)
-{
-  if (!schema.contains ("properties"))
-    {
-      return "unknown";
-    }
-  const auto  required = schema.value ("required", nlohmann::json::array ());
-  std::string type = "{ ";
-  bool        first = true;
-  for (const auto &[name, property] : schema.at ("properties").items ())
-    {
-      if (!first)
-        {
-          type += "; ";
-        }
-      first = false;
-      type += name;
-      type +=
-        std::ranges::contains (required, nlohmann::json (name)) ? ": " : "?: ";
-      type += type_of (property);
-    }
-  return type + " }";
-}
-
-/**
- * The TypeScript type of the values of a parameter with @p schema.
+ * Writes the TypeScript types of the values of JSON schemas, and the
+ * interfaces of the objects whose properties carry descriptions.
  *
- * A list of types gives a union, anyOf a union of the distinct types
- * of its branches, an array takes the type of its items and an object
- * takes an inline type of its properties.
+ * A list of types gives a union, anyOf a union of the distinct types of
+ * its branches and an array takes the type of its items. An object is an
+ * inline type with one member per property. When a property of the
+ * object carries a description, the object becomes an interface with one
+ * doc line per described property. Each interface the writer declares is
+ * collected in interfaces(), before the interfaces that refer to it.
  */
-std::string
-type_of (const nlohmann::json &schema)
+class TypeWriter
 {
-  if (schema.contains ("enum"))
-    {
-      std::string type;
-      for (const auto &value : schema.at ("enum"))
-        {
-          if (!type.empty ())
-            {
-              type += " | ";
-            }
-          // a string comes out as a quoted string literal
-          type += value.dump ();
-        }
-      return type;
-    }
-  if (schema.contains ("anyOf"))
-    {
-      return union_of (schema.at ("anyOf"));
-    }
-  if (!schema.contains ("type"))
-    {
-      return "unknown";
-    }
-  const auto &type = schema.at ("type");
-  if (type.is_array ())
-    {
-      std::string union_type;
-      for (const auto &name : type)
-        {
-          if (!union_type.empty ())
-            {
-              union_type += " | ";
-            }
-          union_type += type_named (name.get<std::string> ());
-        }
-      return union_type;
-    }
-  const auto name = type.get<std::string> ();
-  if (name == "object")
-    {
-      return object_type_of (schema);
-    }
-  if (name != "array")
-    {
-      return type_named (name);
-    }
-  if (!schema.contains ("items"))
-    {
-      return "unknown[]";
-    }
-  // A union is one type of the elements only inside parentheses
-  auto items = type_of (schema.at ("items"));
-  if (items.contains (" | "))
-    {
-      items = "(" + items + ")";
-    }
-  return items + "[]";
-}
+public:
+  /** The interfaces declared so far, in declaration order. */
+  [[nodiscard]] const std::vector<std::string> &interfaces () const
+  {
+    return interfaces_;
+  }
+
+  /**
+   * The TypeScript type of the values of @p schema.
+   *
+   * @p name is the type name the object takes when it becomes an
+   * interface. A nested object extends it with the path of properties
+   * that leads to it.
+   */
+  std::string type_of (const nlohmann::json &schema, std::string_view name)
+  {
+    if (schema.contains ("enum"))
+      {
+        std::string type;
+        for (const auto &value : schema.at ("enum"))
+          {
+            if (!type.empty ())
+              {
+                type += " | ";
+              }
+            // a string comes out as a quoted string literal
+            type += value.dump ();
+          }
+        return type;
+      }
+    if (schema.contains ("anyOf"))
+      {
+        return union_of (schema.at ("anyOf"), name);
+      }
+    if (!schema.contains ("type"))
+      {
+        return "unknown";
+      }
+    const auto &type = schema.at ("type");
+    if (type.is_array ())
+      {
+        std::string union_type;
+        for (const auto &type_name : type)
+          {
+            if (!union_type.empty ())
+              {
+                union_type += " | ";
+              }
+            union_type += type_named (type_name.get<std::string> ());
+          }
+        return union_type;
+      }
+    const auto type_name = type.get<std::string> ();
+    if (type_name == "object")
+      {
+        return object_type_of (schema, name);
+      }
+    if (type_name != "array")
+      {
+        return type_named (type_name);
+      }
+    if (!schema.contains ("items"))
+      {
+        return "unknown[]";
+      }
+    // A union is one type of the elements only inside parentheses
+    auto items = type_of (schema.at ("items"), name);
+    if (items.contains (" | "))
+      {
+        items = "(" + items + ")";
+      }
+    return items + "[]";
+  }
+
+private:
+  /**
+   * The TypeScript type of a value that matches one of the schemas @p
+   * schemas: a union of their distinct types.
+   *
+   * A branch of the union that becomes an interface is named after @p
+   * name and the one value of its `kind` property, so the branches of
+   * a discriminated union keep a type each.
+   */
+  std::string union_of (const nlohmann::json &schemas, std::string_view name)
+  {
+    const auto types =
+      schemas | std::views::transform ([&] (const nlohmann::json &schema) {
+        return type_of (schema, branch_name (schema, name));
+      })
+      | std::ranges::to<std::vector> ();
+    // each type once, in the order of its first branch
+    const auto first_of_each_type =
+      types | utils::views::enumerate
+      | std::views::filter ([&] (const auto &indexed) {
+          const auto &[index, type] = indexed;
+          return !std::ranges::contains (std::span (types).first (index), type);
+        })
+      | std::views::values | std::ranges::to<std::vector> ();
+    return fmt::format ("{}", fmt::join (first_of_each_type, " | "));
+  }
+
+  /**
+   * The type name of the object schema @p schema under @p name: @p name
+   * extended with the one value of its `kind` property, when the
+   * property is an enum of one string. Throws when the value is not a
+   * string and the schema becomes an interface.
+   */
+  static std::string
+  branch_name (const nlohmann::json &schema, std::string_view name)
+  {
+    if (!schema.contains ("properties"))
+      {
+        return std::string (name);
+      }
+    const auto &properties = schema.at ("properties");
+    const auto  kind = properties.find ("kind");
+    if (
+      kind == properties.end () || !kind->contains ("enum")
+      || kind->at ("enum").size () != 1)
+      {
+        return std::string (name);
+      }
+    const auto &value = kind->at ("enum").at (0);
+    if (!value.is_string ())
+      {
+        // Only an interface takes its name from its kind
+        if (!has_described_properties (schema))
+          {
+            return std::string (name);
+          }
+        throw std::runtime_error (
+          "the kind of a union branch must be an enum of one string");
+      }
+    return std::string (name) + pascal_case (value.get<std::string> ());
+  }
+
+  /**
+   * The TypeScript type of the values of an object schema @p schema:
+   * the interface @p name when one of its properties carries a
+   * description, else an inline type with one member per property. A
+   * property the schema does not require is optional. Throws when
+   * another interface already has the name.
+   */
+  std::string
+  object_type_of (const nlohmann::json &schema, std::string_view name)
+  {
+    if (!schema.contains ("properties"))
+      {
+        return "unknown";
+      }
+    if (has_described_properties (schema))
+      {
+        // A second interface with the same name makes TypeScript
+        // reject the whole file
+        if (!interface_names_.insert (std::string (name)).second)
+          {
+            throw std::runtime_error (
+              "two object schemas map to the interface name '"
+              + std::string (name)
+              + "'; a branch of a union needs a kind of one value to "
+                "tell it from the other branches");
+          }
+        interfaces_.push_back (object_interface_of (schema, name));
+        return std::string (name);
+      }
+    std::string type = "{ ";
+    bool        first = true;
+    for (
+      const auto &[property_name, property] : schema.at ("properties").items ())
+      {
+        if (!first)
+          {
+            type += "; ";
+          }
+        first = false;
+        type += property_name;
+        type += is_required (schema, property_name) ? ": " : "?: ";
+        type += type_of (property, member_name (name, property_name));
+      }
+    return type + " }";
+  }
+
+  /**
+   * The interface @p name of the object schema @p schema, with one doc
+   * line per described property.
+   */
+  std::string
+  object_interface_of (const nlohmann::json &schema, std::string_view name)
+  {
+    std::string text;
+    if (const auto description = description_of (schema); !description.empty ())
+      {
+        text += doc_line (description, 0);
+      }
+    text += "interface " + std::string (name) + " {\n";
+    for (
+      const auto &[property_name, property] : schema.at ("properties").items ())
+      {
+        if (
+          const auto description = description_of (property);
+          !description.empty ())
+          {
+            text += doc_line (description, 2);
+          }
+        text += "  " + property_name;
+        text += is_required (schema, property_name) ? ": " : "?: ";
+        text += type_of (property, member_name (name, property_name)) + ";\n";
+      }
+    text += "}\n\n";
+    return text;
+  }
+
+  /**
+   * The type name of an object under the property @p property of the
+   * object named @p name.
+   */
+  static std::string
+  member_name (std::string_view name, std::string_view property)
+  {
+    return std::string (name) + pascal_case (property);
+  }
+
+  std::vector<std::string> interfaces_;
+  /** The names of the interfaces in interfaces(), to keep them
+   * distinct. */
+  std::set<std::string> interface_names_;
+};
 
 /**
- * The interface of the arguments of @p operation, or nothing for an
- * operation without parameters.
+ * The declarations of @p operation: the interfaces of its described
+ * object parameters, then the interface of its arguments, which refer
+ * to them. An operation without parameters declares nothing.
  */
 std::string
-args_interface_of (const nlohmann::json &operation)
+declarations_of (const nlohmann::json &operation)
 {
   const auto &parameters = operation.at ("parameters");
   if (parameters.empty ())
     {
       return {};
     }
-  const auto  id = operation.at ("id").get<std::string> ();
-  std::string text = "/** The arguments of `" + id + "`. */\n";
-  text += "interface " + args_type_name (id) + " {\n";
+  const auto id = operation.at ("id").get<std::string> ();
+  const auto args_name = args_type_name (id);
+  // The interfaces of the parameters are declared before the arguments
+  TypeWriter  writer;
+  std::string args = "/** The arguments of `" + id + "`. */\n";
+  args += "interface " + args_name + " {\n";
   for (const auto &parameter : parameters)
     {
       const auto &schema = parameter.at ("schema");
-      const auto  description = schema.value ("description", std::string{});
-      if (!description.empty ())
+      if (
+        const auto description = description_of (schema); !description.empty ())
         {
-          text += doc_line (description, 2);
+          args += doc_line (description, 2);
         }
-      text += "  " + parameter.at ("name").get<std::string> ();
-      text += parameter.at ("required").get<bool> () ? ": " : "?: ";
-      text += type_of (schema) + ";\n";
+      const auto parameter_name = parameter.at ("name").get<std::string> ();
+      args += "  " + parameter_name;
+      args += parameter.at ("required").get<bool> () ? ": " : "?: ";
+      args +=
+        writer.type_of (schema, args_name + pascal_case (parameter_name))
+        + ";\n";
     }
-  text += "}\n\n";
-  return text;
+  args += "}\n\n";
+  std::string text;
+  for (const auto &interface : writer.interfaces ())
+    {
+      text += interface;
+    }
+  return text + args;
 }
 
 /** The method of @p operation, inside the object of its group. */
@@ -396,7 +558,7 @@ make_typescript_definitions (const nlohmann::json &registry_dump)
   text += kReport;
   for (const auto &operation : registry_dump.at ("operations"))
     {
-      text += args_interface_of (operation);
+      text += declarations_of (operation);
     }
 
   // The groups come in alphabetical order, separated by a blank line

@@ -8,6 +8,7 @@
 
 #include "bootstrap/active_session_manager.h"
 #include "bootstrap/session.h"
+#include "plugins/plugin_catalog.h"
 #include "services/clipboard.h"
 #include "structure/project/project.h"
 #include "structure/project/project_directory.h"
@@ -31,6 +32,13 @@ namespace zrythm::bootstrap
 class ActiveSessionManagerTest : public test_helpers::ProjectTestFixture
 {
 protected:
+  void SetUp () override
+  {
+    ProjectTestFixture::SetUp ();
+    plugin_catalog_ =
+      utils::make_qobject_unique<plugins::discovery::PluginCatalog> ();
+  }
+
   /** Creates a manager whose sessions are built from the fixture. */
   utils::QObjectUniquePtr<ActiveSessionManager> make_manager ()
   {
@@ -49,9 +57,10 @@ protected:
   /** Creates a session over a new project. */
   utils::QObjectUniquePtr<Session> make_session ()
   {
+    auto project = create_minimal_project ();
     return utils::make_qobject_unique<Session> (
-      *app_settings_, *registry_, clipboard_, create_minimal_project (),
-      Session::HostHooks{});
+      *app_settings_, *registry_, clipboard_, std::move (project),
+      Session::HostHooks{}, *plugin_catalog_);
   }
 
   static utils::Utf8String name (const char * text)
@@ -71,7 +80,7 @@ protected:
    * Creates the project @p project_name in @p parent and waits until
    * it is the active session of @p manager.
    */
-  void create_and_wait (
+  static void create_and_wait (
     ActiveSessionManager        &manager,
     const std::filesystem::path &parent,
     const char *                 project_name,
@@ -97,7 +106,7 @@ protected:
 
   /** Loads the saved project in @p project_dir and waits until it is
    * the active session of @p manager. */
-  void load_and_wait (
+  static void load_and_wait (
     ActiveSessionManager        &manager,
     const std::filesystem::path &project_dir)
   {
@@ -128,8 +137,9 @@ protected:
    */
   std::function<void ()> on_session_built_;
 
-  int                 prepare_count_{};
-  services::Clipboard clipboard_;
+  int                                                        prepare_count_{};
+  services::Clipboard                                        clipboard_;
+  utils::QObjectUniquePtr<plugins::discovery::PluginCatalog> plugin_catalog_;
 };
 
 // A creation that starts saves the project, makes it the active

@@ -92,7 +92,8 @@ OperationEnvironment::OperationEnvironment (
   structure::scenes::SceneList                  &scenes,
   dsp::Transport *                               transport,
   SessionHooks                                   hooks,
-  ClipboardSupport                               clipboard)
+  ClipboardSupport                               clipboard,
+  PluginSupport                                  plugins)
     : object_registry_ (object_registry),
       project_object_registry_ (project_object_registry),
       undo_stack_ (undo_stack), track_collection_ (track_collection),
@@ -103,7 +104,7 @@ OperationEnvironment::OperationEnvironment (
       arranger_object_factory_ (arranger_object_factory),
       tempo_object_manager_ (tempo_object_manager), tempo_map_ (tempo_map),
       scenes_ (scenes), transport_ (transport), hooks_ (std::move (hooks)),
-      clipboard_ (std::move (clipboard)),
+      clipboard_ (std::move (clipboard)), plugins_ (std::move (plugins)),
       jobs_ (utils::make_qobject_unique<JobTracker> ())
 {
 }
@@ -208,6 +209,12 @@ structure::project::ProjectRegistry *
 OperationEnvironment::project_registry () const
 {
   return clipboard_.project_registry ();
+}
+
+const PluginSupport &
+OperationEnvironment::plugins () const
+{
+  return plugins_;
 }
 
 QString

@@ -18,6 +18,7 @@ target_sources(zrythm_operations_lib
     operation_environment.cpp
     operation_report_json.cpp
     parameter_operations.cpp
+    plugin_operations.cpp
     port_connection_operations.cpp
     project_operations.cpp
     registry_dump.cpp
@@ -47,6 +48,7 @@ target_sources(zrythm_operations_lib
       pagination.h
       param_types.h
       parameter_operations.h
+      plugin_operations.h
       port_connection_operations.h
       project_operations.h
       registry_dump.h

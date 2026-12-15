@@ -54,7 +54,8 @@ ProjectSession::ProjectSession (
   utils::QObjectUniquePtr<structure::project::Project> &&project_ptr,
   NotificationCenter                                    &notification_center,
   operations::QuitRequest                                quit_request,
-  bootstrap::Session::ProjectLoadRequest                 load_request)
+  bootstrap::Session::ProjectLoadRequest                 load_request,
+  plugins::discovery::PluginCatalog                     &plugin_catalog)
     : bootstrap::Session (
         settings,
         app_registry,
@@ -67,7 +68,8 @@ ProjectSession::ProjectSession (
             },
           .status_message_sink = make_status_message_sink (notification_center),
           .quit_request = std::move (quit_request),
-          .load_request = std::move (load_request) }),
+          .load_request = std::move (load_request) },
+        plugin_catalog),
       clipboard_ (clipboard),
       quantize_opts_editor_ (
         std::make_unique<old_dsp::QuantizeOptions> (

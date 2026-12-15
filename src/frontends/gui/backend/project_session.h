@@ -45,6 +45,11 @@ namespace zrythm::frontends::gui::old_dsp
 class QuantizeOptions;
 }
 
+namespace zrythm::plugins::discovery
+{
+class PluginCatalog;
+}
+
 namespace zrythm::frontends::gui
 {
 
@@ -145,6 +150,8 @@ public:
    * asks for it.
    * @param load_request Opens another project in place of this one
    * when a session operation asks for it.
+   * @param plugin_catalog The catalog of the installed plugins, which
+   * the plugin operations of the session read.
    */
   ProjectSession (
     utils::AppSettings                                    &app_settings,
@@ -153,7 +160,8 @@ public:
     utils::QObjectUniquePtr<structure::project::Project> &&project,
     NotificationCenter                                    &notification_center,
     operations::QuitRequest                                quit_request,
-    bootstrap::Session::ProjectLoadRequest                 load_request);
+    bootstrap::Session::ProjectLoadRequest                 load_request,
+    plugins::discovery::PluginCatalog                     &plugin_catalog);
 
   ~ProjectSession () override;
 
