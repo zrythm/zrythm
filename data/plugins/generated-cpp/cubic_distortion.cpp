@@ -4,7 +4,7 @@ copyright: "© 2022 Alexandros Theodotou"
 license: "AGPL-3.0-or-later"
 name: "Cubic Distortion"
 version: "1.0"
-Code generated with Faust 2.88.0 (https://faust.grame.fr)
+Code generated with Faust 2.95.5 (https://faust.grame.fr)
 Compilation options: -a data/plugins/zrythm-arch.cpp -lang cpp -fpga-mem-th 4 -ct 1 -cn cubic_distortion -es 1 -mcd 16 -mdd 1024 -mdy 33 -single -ftz 0
 ------------------------------------------------------------ */
 
@@ -67,8 +67,8 @@ inline int faust_wrap_mul(int a, int b) { return int((unsigned int)a * (unsigned
 #define RESTRICT __restrict__
 #endif
 
-static float cubic_distortion_faustpower2_f(float value) {
-	return value * value;
+static float cubic_distortion_faustpower2_f(float value_f) {
+	return value_f * value_f;
 }
 
 class cubic_distortion : public dsp {
@@ -123,7 +123,7 @@ class cubic_distortion : public dsp {
 		m->declare("math.lib/deprecated", "This library is deprecated and is not maintained anymore. It will be removed in August 2017.");
 		m->declare("math.lib/license", "LGPL with exception");
 		m->declare("math.lib/name", "Math Library");
-		m->declare("math.lib/version", "1.0");
+		m->declare("math.lib/version", "1.0.1");
 		m->declare("music.lib/author", "GRAME");
 		m->declare("music.lib/copyright", "GRAME");
 		m->declare("music.lib/deprecated", "This library is deprecated and is not maintained anymore. It will be removed in August 2017.");
@@ -145,7 +145,7 @@ class cubic_distortion : public dsp {
 		return 1;
 	}
 	
-	static void classInit(int sample_rate) {
+	static void classInit(int) {
 	}
 	
 	virtual void instanceConstants(int sample_rate) {
@@ -196,12 +196,12 @@ class cubic_distortion : public dsp {
 		ui_interface->openVerticalBox("CUBIC NONLINEARITY cubicnl");
 		ui_interface->declare(0, "1", "");
 		ui_interface->openHorizontalBox("0x00");
-		ui_interface->declare(&fHslider1, "1", "");
-		ui_interface->declare(&fHslider1, "tooltip", "Amount of distortion");
-		ui_interface->addHorizontalSlider("Drive", &fHslider1, FAUSTFLOAT(0.0f), FAUSTFLOAT(0.0f), FAUSTFLOAT(1.0f), FAUSTFLOAT(0.01f));
-		ui_interface->declare(&fHslider0, "2", "");
-		ui_interface->declare(&fHslider0, "tooltip", "Brings in even harmonics");
-		ui_interface->addHorizontalSlider("Offset", &fHslider0, FAUSTFLOAT(0.0f), FAUSTFLOAT(0.0f), FAUSTFLOAT(1.0f), FAUSTFLOAT(0.01f));
+		ui_interface->declare(&fHslider0, "1", "");
+		ui_interface->declare(&fHslider0, "tooltip", "Amount of distortion");
+		ui_interface->addHorizontalSlider("Drive", &fHslider0, FAUSTFLOAT(0.0f), FAUSTFLOAT(0.0f), FAUSTFLOAT(1.0f), FAUSTFLOAT(0.01f));
+		ui_interface->declare(&fHslider1, "2", "");
+		ui_interface->declare(&fHslider1, "tooltip", "Brings in even harmonics");
+		ui_interface->addHorizontalSlider("Offset", &fHslider1, FAUSTFLOAT(0.0f), FAUSTFLOAT(0.0f), FAUSTFLOAT(1.0f), FAUSTFLOAT(0.01f));
 		ui_interface->closeBox();
 		ui_interface->closeBox();
 	}
@@ -214,7 +214,7 @@ class cubic_distortion : public dsp {
 		for (int i0 = 0; i0 < count; i0 = faust_wrap_add(i0, 1)) {
 			fRec1[0] = fSlow0 + 0.999f * fRec1[1];
 			fRec2[0] = fSlow1 + 0.999f * fRec2[1];
-			float fTemp0 = std::max<float>(-1.0f, std::min<float>(1.0f, static_cast<float>(input0[i0]) * std::pow(1e+01f, 2.0f * fRec2[0]) + fRec1[0]));
+			float fTemp0 = std::max<float>(-1.0f, std::min<float>(1.0f, static_cast<float>(input0[i0]) * std::pow(1e+01f, 2.0f * fRec1[0]) + fRec2[0]));
 			float fTemp1 = fTemp0 * (1.0f - 0.33333334f * cubic_distortion_faustpower2_f(fTemp0));
 			fVec0[0] = fTemp1;
 			fRec0[0] = 0.995f * fRec0[1] + fTemp1 - fVec0[1];

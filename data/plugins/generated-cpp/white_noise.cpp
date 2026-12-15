@@ -4,7 +4,7 @@ copyright: "© 2022 Alexandros Theodotou"
 license: "AGPL-3.0-or-later"
 name: "White Noise"
 version: "1.0"
-Code generated with Faust 2.88.0 (https://faust.grame.fr)
+Code generated with Faust 2.95.5 (https://faust.grame.fr)
 Compilation options: -a data/plugins/zrythm-arch.cpp -lang cpp -fpga-mem-th 4 -ct 1 -cn white_noise -es 1 -mcd 16 -mdd 1024 -mdy 33 -single -ftz 0
 ------------------------------------------------------------ */
 
@@ -73,12 +73,12 @@ class white_noise : public dsp {
 	
  private:
 	
+	int iRec0[2];
+	FAUSTFLOAT fHslider0;
+	float fVec0[2];
 	int fSampleRate;
 	float fConst0;
-	float fConst1;
-	FAUSTFLOAT fHslider0;
-	float fRec0[2];
-	int iRec1[2];
+	float fRec1[2];
 	
  public:
 	white_noise() {
@@ -93,7 +93,7 @@ class white_noise : public dsp {
 	void metadata(Meta* m) { 
 		m->declare("author", "Zrythm");
 		m->declare("basics.lib/name", "Faust Basic Element Library");
-		m->declare("basics.lib/version", "1.23.0");
+		m->declare("basics.lib/version", "1.23.10");
 		m->declare("compile_options", "-a data/plugins/zrythm-arch.cpp -lang cpp -fpga-mem-th 4 -ct 1 -cn white_noise -es 1 -mcd 16 -mdd 1024 -mdy 33 -single -ftz 0");
 		m->declare("copyright", "© 2022 Alexandros Theodotou");
 		m->declare("description", "White noise generator");
@@ -103,14 +103,14 @@ class white_noise : public dsp {
 		m->declare("maths.lib/copyright", "GRAME");
 		m->declare("maths.lib/license", "LicenseRef-LGPL-2.1-or-later-with-Faust-exception");
 		m->declare("maths.lib/name", "Faust Math Library");
-		m->declare("maths.lib/version", "2.9.0");
+		m->declare("maths.lib/version", "2.9.6");
 		m->declare("name", "White Noise");
 		m->declare("noises.lib/name", "Faust Noise Generator Library");
-		m->declare("noises.lib/version", "1.6.0");
+		m->declare("noises.lib/version", "1.9.3");
 		m->declare("platform.lib/name", "Generic Platform Library");
-		m->declare("platform.lib/version", "1.3.0");
+		m->declare("platform.lib/version", "1.3.2");
 		m->declare("signals.lib/name", "Faust Routing Library");
-		m->declare("signals.lib/version", "1.7.0");
+		m->declare("signals.lib/version", "1.8.3");
 		m->declare("version", "1.0");
 		m->declare("zrythm-utils.lib/copyright", "© 2022 Alexandros Theodotou");
 		m->declare("zrythm-utils.lib/license", "AGPL-3.0-or-later");
@@ -125,13 +125,12 @@ class white_noise : public dsp {
 		return 2;
 	}
 	
-	static void classInit(int sample_rate) {
+	static void classInit(int) {
 	}
 	
 	virtual void instanceConstants(int sample_rate) {
 		fSampleRate = sample_rate;
-		fConst0 = 44.1f / std::min<float>(1.92e+05f, std::max<float>(1.0f, static_cast<float>(fSampleRate)));
-		fConst1 = 1.0f - fConst0;
+		fConst0 = 1.0f - 44.1f / std::min<float>(1.92e+05f, std::max<float>(5e+01f, static_cast<float>(fSampleRate)));
 	}
 	
 	virtual void instanceResetUserInterface() {
@@ -140,10 +139,13 @@ class white_noise : public dsp {
 	
 	virtual void instanceClear() {
 		for (int l0 = 0; l0 < 2; l0 = faust_wrap_add(l0, 1)) {
-			fRec0[l0] = 0.0f;
+			iRec0[l0] = 0;
 		}
 		for (int l1 = 0; l1 < 2; l1 = faust_wrap_add(l1, 1)) {
-			iRec1[l1] = 0;
+			fVec0[l1] = 0.0f;
+		}
+		for (int l2 = 0; l2 < 2; l2 = faust_wrap_add(l2, 1)) {
+			fRec1[l2] = 0.0f;
 		}
 	}
 	
@@ -176,15 +178,17 @@ class white_noise : public dsp {
 	virtual void compute(int count, FAUSTFLOAT** RESTRICT inputs, FAUSTFLOAT** RESTRICT outputs) {
 		FAUSTFLOAT* output0 = outputs[0];
 		FAUSTFLOAT* output1 = outputs[1];
-		float fSlow0 = fConst0 * std::pow(1e+01f, 0.05f * static_cast<float>(fHslider0));
+		float fSlow0 = std::pow(1e+01f, 0.05f * static_cast<float>(fHslider0));
 		for (int i0 = 0; i0 < count; i0 = faust_wrap_add(i0, 1)) {
-			fRec0[0] = fSlow0 + fConst1 * fRec0[1];
-			iRec1[0] = faust_wrap_add(12345, faust_wrap_mul(1103515245, iRec1[1]));
-			float fTemp0 = 4.656613e-10f * static_cast<float>(iRec1[0]) * fRec0[0];
+			iRec0[0] = faust_wrap_add(12345, faust_wrap_mul(1103515245, iRec0[1]));
+			fVec0[0] = fSlow0;
+			fRec1[0] = fConst0 * (std::min<float>(3.4028235e+38f, fVec0[1] - fSlow0) + fRec1[1]);
+			float fTemp0 = 4.656613e-10f * static_cast<float>(iRec0[0]) * (fSlow0 + fRec1[0]);
 			output0[i0] = static_cast<FAUSTFLOAT>(fTemp0);
 			output1[i0] = static_cast<FAUSTFLOAT>(fTemp0);
-			fRec0[1] = fRec0[0];
-			iRec1[1] = iRec1[0];
+			iRec0[1] = iRec0[0];
+			fVec0[1] = fVec0[0];
+			fRec1[1] = fRec1[0];
 		}
 	}
 

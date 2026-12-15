@@ -4,7 +4,7 @@ copyright: "© 2022 Alexandros Theodotou"
 license: "AGPL-3.0-or-later"
 name: "Highpass Filter"
 version: "1.0"
-Code generated with Faust 2.88.0 (https://faust.grame.fr)
+Code generated with Faust 2.95.5 (https://faust.grame.fr)
 Compilation options: -a data/plugins/zrythm-arch.cpp -lang cpp -fpga-mem-th 4 -ct 1 -cn highpass_filter -es 1 -mcd 16 -mdd 1024 -mdy 33 -single -ftz 0
 ------------------------------------------------------------ */
 
@@ -68,9 +68,6 @@ inline int faust_wrap_mul(int a, int b) { return int((unsigned int)a * (unsigned
 #define RESTRICT __restrict__
 #endif
 
-static float highpass_filter_faustpower2_f(float value) {
-	return value * value;
-}
 
 class highpass_filter : public dsp {
 	
@@ -79,12 +76,14 @@ class highpass_filter : public dsp {
 	int fSampleRate;
 	float fConst0;
 	float fConst1;
-	float fConst2;
 	FAUSTFLOAT fHslider0;
+	float fVec0[2];
+	float fConst2;
+	float fRec2[2];
 	float fRec0[2];
-	float fConst3;
-	float fRec1[3];
-	float fRec2[3];
+	float fRec1[2];
+	float fRec3[2];
+	float fRec4[2];
 	
  public:
 	highpass_filter() {
@@ -102,37 +101,30 @@ class highpass_filter : public dsp {
 		m->declare("copyright", "© 2022 Alexandros Theodotou");
 		m->declare("description", "2nd-order Butterworth highpass filter");
 		m->declare("filename", "highpass_filter.dsp");
-		m->declare("filters.lib/fir:author", "Julius O. Smith III");
-		m->declare("filters.lib/fir:copyright", "Copyright (C) 2003-2019 by Julius O. Smith III <jos@ccrma.stanford.edu>");
-		m->declare("filters.lib/fir:license", "LicenseRef-STK-4.3");
 		m->declare("filters.lib/highpass:author", "Julius O. Smith III");
 		m->declare("filters.lib/highpass:copyright", "Copyright (C) 2003-2019 by Julius O. Smith III <jos@ccrma.stanford.edu>");
 		m->declare("filters.lib/highpass:license", "LicenseRef-STK-4.3");
-		m->declare("filters.lib/iir:author", "Julius O. Smith III");
-		m->declare("filters.lib/iir:copyright", "Copyright (C) 2003-2019 by Julius O. Smith III <jos@ccrma.stanford.edu>");
-		m->declare("filters.lib/iir:license", "LicenseRef-STK-4.3");
 		m->declare("filters.lib/lowpass0_highpass1:author", "Julius O. Smith III");
 		m->declare("filters.lib/lowpass0_highpass1:copyright", "Copyright (C) 2003-2019 by Julius O. Smith III <jos@ccrma.stanford.edu>");
 		m->declare("filters.lib/lowpass0_highpass1:license", "LicenseRef-STK-4.3");
 		m->declare("filters.lib/name", "Faust Filters Library");
-		m->declare("filters.lib/tf2:author", "Julius O. Smith III");
-		m->declare("filters.lib/tf2:copyright", "Copyright (C) 2003-2019 by Julius O. Smith III <jos@ccrma.stanford.edu>");
-		m->declare("filters.lib/tf2:license", "LicenseRef-STK-4.3");
-		m->declare("filters.lib/tf2s:author", "Julius O. Smith III");
-		m->declare("filters.lib/tf2s:copyright", "Copyright (C) 2003-2019 by Julius O. Smith III <jos@ccrma.stanford.edu>");
-		m->declare("filters.lib/tf2s:license", "LicenseRef-STK-4.3");
-		m->declare("filters.lib/version", "1.9.0");
+		m->declare("filters.lib/svf:author", "Oleg Nesterov");
+		m->declare("filters.lib/svf:copyright", "Copyright (C) 2020 Oleg Nesterov <oleg@redhat.com>");
+		m->declare("filters.lib/svf:license", "LicenseRef-STK-4.3");
+		m->declare("filters.lib/version", "1.13.7");
 		m->declare("license", "AGPL-3.0-or-later");
 		m->declare("maths.lib/author", "GRAME");
 		m->declare("maths.lib/copyright", "GRAME");
 		m->declare("maths.lib/license", "LicenseRef-LGPL-2.1-or-later-with-Faust-exception");
 		m->declare("maths.lib/name", "Faust Math Library");
-		m->declare("maths.lib/version", "2.9.0");
+		m->declare("maths.lib/version", "2.9.6");
 		m->declare("name", "Highpass Filter");
 		m->declare("platform.lib/name", "Generic Platform Library");
-		m->declare("platform.lib/version", "1.3.0");
+		m->declare("platform.lib/version", "1.3.2");
+		m->declare("routes.lib/name", "Faust Signal Routing Library");
+		m->declare("routes.lib/version", "1.4.1");
 		m->declare("signals.lib/name", "Faust Routing Library");
-		m->declare("signals.lib/version", "1.7.0");
+		m->declare("signals.lib/version", "1.8.3");
 		m->declare("version", "1.0");
 		m->declare("zrythm-utils.lib/copyright", "© 2022 Alexandros Theodotou");
 		m->declare("zrythm-utils.lib/license", "AGPL-3.0-or-later");
@@ -147,15 +139,14 @@ class highpass_filter : public dsp {
 		return 2;
 	}
 	
-	static void classInit(int sample_rate) {
+	static void classInit(int) {
 	}
 	
 	virtual void instanceConstants(int sample_rate) {
 		fSampleRate = sample_rate;
-		fConst0 = std::min<float>(1.92e+05f, std::max<float>(1.0f, static_cast<float>(fSampleRate)));
-		fConst1 = 44.1f / fConst0;
-		fConst2 = 1.0f - fConst1;
-		fConst3 = 3.1415927f / fConst0;
+		fConst0 = std::min<float>(1.92e+05f, std::max<float>(5e+01f, static_cast<float>(fSampleRate)));
+		fConst1 = 3.1415927f / fConst0;
+		fConst2 = 1.0f - 44.1f / fConst0;
 	}
 	
 	virtual void instanceResetUserInterface() {
@@ -164,13 +155,22 @@ class highpass_filter : public dsp {
 	
 	virtual void instanceClear() {
 		for (int l0 = 0; l0 < 2; l0 = faust_wrap_add(l0, 1)) {
-			fRec0[l0] = 0.0f;
+			fVec0[l0] = 0.0f;
 		}
-		for (int l1 = 0; l1 < 3; l1 = faust_wrap_add(l1, 1)) {
-			fRec1[l1] = 0.0f;
+		for (int l1 = 0; l1 < 2; l1 = faust_wrap_add(l1, 1)) {
+			fRec2[l1] = 0.0f;
 		}
-		for (int l2 = 0; l2 < 3; l2 = faust_wrap_add(l2, 1)) {
-			fRec2[l2] = 0.0f;
+		for (int l2 = 0; l2 < 2; l2 = faust_wrap_add(l2, 1)) {
+			fRec0[l2] = 0.0f;
+		}
+		for (int l3 = 0; l3 < 2; l3 = faust_wrap_add(l3, 1)) {
+			fRec1[l3] = 0.0f;
+		}
+		for (int l4 = 0; l4 < 2; l4 = faust_wrap_add(l4, 1)) {
+			fRec3[l4] = 0.0f;
+		}
+		for (int l5 = 0; l5 < 2; l5 = faust_wrap_add(l5, 1)) {
+			fRec4[l5] = 0.0f;
 		}
 	}
 	
@@ -207,25 +207,33 @@ class highpass_filter : public dsp {
 		FAUSTFLOAT* input1 = inputs[1];
 		FAUSTFLOAT* output0 = outputs[0];
 		FAUSTFLOAT* output1 = outputs[1];
-		float fSlow0 = fConst1 * static_cast<float>(fHslider0);
+		float fSlow0 = static_cast<float>(fHslider0);
 		for (int i0 = 0; i0 < count; i0 = faust_wrap_add(i0, 1)) {
-			fRec0[0] = fSlow0 + fConst2 * fRec0[1];
-			float fTemp0 = std::tan(fConst3 * fRec0[0]);
-			float fTemp1 = 1.0f / fTemp0;
-			float fTemp2 = 1.0f + (1.4142135f + fTemp1) / fTemp0;
-			float fTemp3 = highpass_filter_faustpower2_f(fTemp0);
-			float fTemp4 = fTemp3 * fTemp2;
-			float fTemp5 = 1.0f - 1.0f / fTemp3;
-			float fTemp6 = 1.0f + (-1.4142135f + fTemp1) / fTemp0;
-			fRec1[0] = static_cast<float>(input0[i0]) - (fRec1[2] * fTemp6 + 2.0f * fRec1[1] * fTemp5) / fTemp2;
-			output0[i0] = static_cast<FAUSTFLOAT>((fRec1[2] + (fRec1[0] - 2.0f * fRec1[1])) / fTemp4);
-			fRec2[0] = static_cast<float>(input1[i0]) - (fTemp6 * fRec2[2] + 2.0f * fTemp5 * fRec2[1]) / fTemp2;
-			output1[i0] = static_cast<FAUSTFLOAT>((fRec2[2] + (fRec2[0] - 2.0f * fRec2[1])) / fTemp4);
-			fRec0[1] = fRec0[0];
-			fRec1[2] = fRec1[1];
-			fRec1[1] = fRec1[0];
-			fRec2[2] = fRec2[1];
+			float fTemp0 = static_cast<float>(input0[i0]);
+			fVec0[0] = fSlow0;
+			fRec2[0] = fConst2 * (std::min<float>(3.4028235e+38f, fVec0[1] - fSlow0) + fRec2[1]);
+			float fTemp1 = std::tan(std::max<float>(0.0f, std::min<float>(fConst1 * (fSlow0 + fRec2[0]), 1.5676547f)));
+			float fTemp2 = 1.4142135f + fTemp1;
+			float fTemp3 = std::min<float>(3.4028235e+38f, 1.0f / (1.0f + fTemp1 * fTemp2));
+			float fTemp4 = fTemp1 * (fTemp0 - (fTemp2 * fRec0[1] + fRec1[1])) * fTemp3;
+			fRec0[0] = fRec0[1] + 2.0f * fTemp4;
+			float fTemp5 = fRec0[1] + fTemp4;
+			float fTemp6 = fTemp1 * fTemp5;
+			fRec1[0] = fRec1[1] + 2.0f * fTemp6;
+			output0[i0] = static_cast<FAUSTFLOAT>(fTemp0 - (fRec1[1] + fTemp6 + 1.4142135f * fTemp5));
+			float fTemp7 = static_cast<float>(input1[i0]);
+			float fTemp8 = fTemp1 * fTemp3 * (fTemp7 - (fTemp2 * fRec3[1] + fRec4[1]));
+			fRec3[0] = fRec3[1] + 2.0f * fTemp8;
+			float fTemp9 = fRec3[1] + fTemp8;
+			float fTemp10 = fTemp1 * fTemp9;
+			fRec4[0] = fRec4[1] + 2.0f * fTemp10;
+			output1[i0] = static_cast<FAUSTFLOAT>(fTemp7 - (fRec4[1] + fTemp10 + 1.4142135f * fTemp9));
+			fVec0[1] = fVec0[0];
 			fRec2[1] = fRec2[0];
+			fRec0[1] = fRec0[0];
+			fRec1[1] = fRec1[0];
+			fRec3[1] = fRec3[0];
+			fRec4[1] = fRec4[0];
 		}
 	}
 
