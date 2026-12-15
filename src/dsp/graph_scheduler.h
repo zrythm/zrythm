@@ -26,6 +26,11 @@
 
 #pragma once
 
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <optional>
+
 #include "dsp/fork_join_executor.h"
 #include "dsp/graph_node.h"
 #include "utils/rt_thread_id.h"
@@ -93,6 +98,14 @@ public:
    * @brief Takes ownership of the given finalized graph and prepares it
    * for processing.
    *
+   * @pre Processing is suspended: no @ref run_cycle(), @ref start_threads()
+   * or @ref terminate_threads() runs during this call.
+   *
+   * If preparing the new graph throws, the exception propagates after the
+   * worker threads were resumed. The new graph then stays installed with
+   * the nodes prepared so far, and the scheduler accepts another rechain
+   * or @ref terminate_threads().
+   *
    * @warning Nodes in the graph are expected to be unique for their
    * IProcessable's. This means that an IProcessable-derived object may not be
    * in more than one graph at a time, otherwise @ref release_node_resources()
@@ -120,7 +133,10 @@ public:
   void start_threads (std::optional<int> num_threads = std::nullopt);
 
   /**
-   * Tell all threads to terminate.
+   * @brief Tells all threads to terminate and waits until they exited.
+   *
+   * Also valid when only some of the threads were created or started,
+   * or none were.
    */
   void terminate_threads ();
 
@@ -177,9 +193,70 @@ public:
 
 private:
   /**
-   * Called when an upstream (parent) node has completed processing.
+   * @brief Takes a node from the trigger queue.
+   *
+   * @param node Receives the node when one is available.
+   * @return Whether a node was taken.
    */
-  [[gnu::hot]] void trigger_node (GraphNode &node);
+  [[gnu::hot]] bool try_pop_node (GraphNode *&node) noexcept;
+
+  /**
+   * @brief Queues a runnable node without waking a worker.
+   *
+   * @ref wake_workers_for() sends the wake-ups for the queued nodes.
+   */
+  [[gnu::hot]] void push_node (GraphNode &node);
+
+  /**
+   * @brief Wakes up to @p queued_nodes idle workers, one per node.
+   *
+   * @pre The nodes were queued with @ref push_node() before this call.
+   */
+  [[gnu::hot]] void wake_workers_for (int queued_nodes) noexcept;
+
+  /**
+   * @brief Lowers the reference count of every node @p node feeds.
+   *
+   * The first node that becomes ready is returned for the calling thread
+   * to run next. The others are queued, with at most one wake-up for each.
+   *
+   * @return The node for the calling thread to run next, or null if no
+   * child becomes ready.
+   */
+  [[gnu::hot]] GraphNode * trigger_feeds (GraphNode &node);
+
+  /**
+   * @brief Takes the next runnable node, sleeping until one arrives.
+   *
+   * Counts the calling thread as idle while it waits (see @ref
+   * idle_thread_cnt_).
+   *
+   * @param thread The calling thread. The wait ends when this thread is
+   * asked to exit.
+   * @return A runnable node, or null when @p thread was asked to exit.
+   */
+  [[gnu::hot]] GraphNode *
+  pop_node_or_sleep (const GraphThread &thread) noexcept;
+
+  /**
+   * @brief Ends a rechain pause.
+   *
+   * Wakes the workers parked in @ref pop_node_or_sleep() and waits until
+   * each of them left the pause, so that @ref paused_thread_cnt_ is zero
+   * when this returns.
+   *
+   * @param worker_count The number of parked workers.
+   */
+  void resume_parked_workers (int worker_count) noexcept;
+
+  /**
+   * @brief Starts a cycle of the current graph.
+   *
+   * Queues every trigger node and wakes up to one idle worker for each
+   * trigger node beyond the first. The calling thread runs one trigger
+   * node itself.
+   */
+  void start_cycle ();
 
   /**
    * @brief Called before calling run_cycle() to make sure each node has
@@ -229,21 +306,35 @@ private:
    * @brief Set while @ref rechain_from_finalized_graph() replaces the
    * trigger queue.
    *
-   * Workers that wake up while this is set go back to sleep without
-   * accessing the queue. They are still counted in @ref idle_thread_cnt_
-   * between waking up and decrementing the counter, so the idle-count wait
-   * in rechain alone cannot tell whether a woken worker is about to access
-   * the queue.
+   * Idle workers that see this park on @ref rechain_sem_ and are counted
+   * in @ref paused_thread_cnt_ until the new queue is in place.
    */
   std::atomic<bool> rechain_pending_{ false };
 
-  /** Wake up graph node process threads. */
-  // This is not a std::counting_semaphore due to issues on MSVC/Windows.
-  moodycamel::LightweightSemaphore trigger_sem_{ 0 };
+  /** Number of idle workers parked while a rechain is in progress. */
+  std::atomic<int> paused_thread_cnt_ = 0;
+
+  /**
+   * @brief Allows parked workers to resume after a rechain.
+   *
+   * Workers wait on it while @ref rechain_pending_ is set. The waits do
+   * not spin.
+   */
+  moodycamel::LightweightSemaphore rechain_sem_{ 0, 0 };
+
+  /**
+   * @brief Wakes a worker that sleeps in @ref pop_node_or_sleep.
+   *
+   * Waits do not spin: a worker with no work sleeps immediately.
+   */
+  // Not a std::counting_semaphore due to issues on MSVC/Windows.
+  moodycamel::LightweightSemaphore trigger_sem_{ 0, 0 };
+
+  using TriggerQueue = rigtorp::MPMCQueue<GraphNode *>;
 
   /** Queue containing nodes that can be processed. */
-  std::optional<rigtorp::MPMCQueue<GraphNode *>> trigger_queue_{
-    std::in_place, 8
+  std::unique_ptr<TriggerQueue> trigger_queue_{
+    std::make_unique<TriggerQueue> (8)
   };
 
   /**

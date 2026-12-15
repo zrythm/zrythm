@@ -115,10 +115,13 @@ GraphThread::on_reached_terminal_node ()
       /* Ensure that all background threads are idle.
        * When freewheeling there may be an immediate restart:
        * If there are more threads than CPU cores, some worker- threads may only
-       * be "on the way" to become idle. */
+       * be "on the way" to become idle.
+       * A thread that exits on the way lowers the count again, so the wait
+       * also ends when this thread is asked to exit. */
       while (
         scheduler_.idle_thread_cnt_.load ()
-        != static_cast<int> (scheduler_.num_threads ()))
+          != static_cast<int> (scheduler_.num_threads ())
+        && !threadShouldExit ())
         {
 #if defined(__has_feature) && __has_feature(realtime_sanitizer)
           __rtsan::ScopedDisabler d;
@@ -139,13 +142,8 @@ GraphThread::on_reached_terminal_node ()
       scheduler_.terminal_refcnt_.store (
         static_cast<int> (scheduler_.finalized_graph_.terminal_nodes ().size ()));
 
-      /* and start the initial nodes */
-      for (auto node : scheduler_.finalized_graph_.trigger_nodes ())
-        {
-          const bool pushed [[maybe_unused]] =
-            scheduler_.trigger_queue_->try_push (std::addressof (node.get ()));
-          assert (pushed);
-        }
+      /* and start the next cycle */
+      scheduler_.start_cycle ();
       /* continue in worker-thread */
     }
 }
@@ -153,85 +151,28 @@ GraphThread::on_reached_terminal_node ()
 void
 GraphThread::run_worker () noexcept
 {
-  auto * scheduler = &scheduler_;
+  /* The node to run next when the node processed before it handed it
+   * over directly, instead of a node from the trigger queue */
+  GraphNode * to_run_direct = nullptr;
 
   for (;;)
     {
-      GraphNode * to_run = nullptr;
-
       if (threadShouldExit ()) [[unlikely]]
         {
           return;
         }
 
-      /* Wake up idle threads, but at most as many as there's work in the
-       * trigger queue that can be processed by other threads */
-      if (scheduler->trigger_queue_->try_pop (to_run))
+      /* The node to run next: the first ready node downstream of the
+       * previous one when there was one, otherwise a node from the queue */
+      GraphNode * to_run = std::exchange (to_run_direct, nullptr);
+      if (to_run == nullptr)
         {
-          assert (to_run != nullptr);
-          if constexpr (DEBUG_THREADS)
-            {
-              z_debug (
-                "[{}]: dequeued node below\n{}", id_,
-                to_run->print_node_to_str ());
-              z_debug (
-                "[{}]: Waking up an idle thread (idle count {})", id_,
-                scheduler->idle_thread_cnt_.load ());
-            }
-
-          scheduler->trigger_sem_.signal ();
-        }
-
-      while (to_run == nullptr)
-        {
-          /* wait for work, fall asleep */
-          scheduler->idle_thread_cnt_.fetch_add (1);
-
-          if constexpr (DEBUG_THREADS)
-            {
-              int idle_thread_cnt = scheduler->idle_thread_cnt_;
-              z_debug (
-                "[{}]: no node to run. just increased idle thread count and waiting for work "
-                "(current idle threads {})",
-                id_, idle_thread_cnt);
-              if (idle_thread_cnt > static_cast<int> (scheduler->num_threads ()))
-                [[unlikely]]
-                {
-                  z_error (
-                    "[{}]: idle thread count {} is greater than the number of threads "
-                    "{}. this should never occur",
-                    id_, idle_thread_cnt, scheduler->num_threads ());
-                }
-            }
-
-          scheduler->trigger_sem_.wait ();
-
-          if (threadShouldExit ()) [[unlikely]]
+          /* Returns null only when this thread is asked to exit */
+          to_run = scheduler_.pop_node_or_sleep (*this);
+          if (to_run == nullptr)
             {
               return;
             }
-
-          /* not idle anymore - decrease idle thread count */
-          scheduler->idle_thread_cnt_.fetch_sub (1);
-          if constexpr (DEBUG_THREADS)
-            {
-              z_info (
-                "[{}]: work found, decremented idle thread count (current count %d) and "
-                "dequeuing node to process",
-                id_, scheduler->idle_thread_cnt_.load ());
-            }
-
-          /* If a rechain is pending, the trigger queue may be replaced at
-           * any moment (the idle count cannot see woken workers), so go
-           * back to sleep without touching the queue */
-          if (scheduler->rechain_pending_.load (std::memory_order_acquire))
-            [[unlikely]]
-            {
-              continue;
-            }
-
-          /* try to find some work to do */
-          scheduler->trigger_queue_->try_pop (to_run);
         }
 
       /* this thread has now claimed the graph node for processing - process it */
@@ -253,11 +194,10 @@ GraphThread::run_worker () noexcept
         }
       else
         {
-          /* notify downstream nodes that depend on this node */
-          for (const auto child_node : to_run->feeds ())
-            {
-              scheduler->trigger_node (child_node);
-            }
+          /* notify downstream nodes that depend on this node: the first
+           * one that becomes ready is run by this thread next, the others
+           * go to the queue for idle threads */
+          to_run_direct = scheduler_.trigger_feeds (*to_run);
         }
     }
 }
@@ -275,14 +215,18 @@ GraphThread::run ()
       audio_workgroup_->join (workgroup_token);
     }
 
+  bool process_nodes = true;
   if (is_main_)
     {
       auto graph = &scheduler_;
 
-      /* Wait until all worker threads are active */
+      /* Wait until all worker threads are active. A thread that exits
+       * lowers the count again, so the wait also ends when this thread is
+       * asked to exit. */
       while (
         graph->idle_thread_cnt_.load ()
-        != static_cast<int> (graph->num_threads ()))
+          != static_cast<int> (graph->num_threads ())
+        && !threadShouldExit ())
         {
           yield ();
         }
@@ -290,44 +234,46 @@ GraphThread::run ()
       /* wait for initial process callback */
       graph->callback_start_sem_.wait ();
 
-      /* first time setup */
-
-      /* bootstrap trigger-list.
-       * (later this is done by Graph.reached_terminal_node())*/
-      for (const auto node : graph->finalized_graph_.trigger_nodes ())
+      /* The request to exit can arrive together with the first callback,
+       * before any cycle ran */
+      process_nodes = !threadShouldExit ();
+      if (process_nodes)
         {
-          /*z_info ("[main] pushing back node {} during bootstrap", i);*/
-          const bool pushed [[maybe_unused]] =
-            graph->trigger_queue_->try_push (std::addressof (node.get ()));
-          assert (pushed);
+          /* bootstrap the first cycle; later cycles are started from
+           * on_reached_terminal_node() */
+          graph->start_cycle ();
         }
 
       /* after setup, the main-thread just becomes a normal worker */
     }
 
-  DspContextRAII dsp_context_raii;
-
-  zrythm::utils::set_thread_name (
-    id_ == -1 ? "DSP main" : fmt::format ("DSP worker {}", id_), 1780889180);
-
-  z_info (
-    "Worker thread {} created (num threads {})", id_, scheduler_.num_threads ());
-
-  /* wait for all threads to get created */
-  if (id_ < static_cast<int> (scheduler_.num_threads ()) - 1)
+  if (process_nodes)
     {
-      yield ();
-    }
+      DspContextRAII dsp_context_raii;
 
-  run_worker ();
+      zrythm::utils::set_thread_name (
+        id_ == -1 ? "DSP main" : fmt::format ("DSP worker {}", id_), 1780889180);
 
-  if (id_ == -1)
-    {
-      z_info ("terminating main thread");
-    }
-  else
-    {
-      z_info ("[{}]: terminating thread", id_);
+      z_info (
+        "Worker thread {} created (num threads {})", id_,
+        scheduler_.num_threads ());
+
+      /* wait for all threads to get created */
+      if (id_ < static_cast<int> (scheduler_.num_threads ()) - 1)
+        {
+          yield ();
+        }
+
+      run_worker ();
+
+      if (id_ == -1)
+        {
+          z_info ("terminating main thread");
+        }
+      else
+        {
+          z_info ("[{}]: terminating thread", id_);
+        }
     }
 
   /* Mark that this thread has completely finished execution */

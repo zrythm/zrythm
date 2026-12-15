@@ -23,6 +23,12 @@
  * ---
  */
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <exception>
+#include <memory>
+#include <thread>
 #include <utility>
 
 #include "dsp/graph_scheduler.h"
@@ -77,26 +83,150 @@ GraphScheduler::GraphScheduler (
     }
 }
 
-void
-GraphScheduler::trigger_node (GraphNode &node)
+bool
+GraphScheduler::try_pop_node (GraphNode *&node) noexcept
 {
-  /* check if we can run */
-  if (node.refcount_.fetch_sub (1) == 1)
+  return trigger_queue_->try_pop (node);
+}
+
+void
+GraphScheduler::push_node (GraphNode &node)
+{
+  // Cannot fail in practice: the queue is sized to the number of graph
+  // nodes and each node is queued at most once per cycle
+  const bool pushed [[maybe_unused]] = trigger_queue_->try_push (&node);
+  assert (pushed);
+}
+
+void
+GraphScheduler::wake_workers_for (int queued_nodes) noexcept
+{
+  /* Each queued node needs one worker. A worker that wakes and finds
+   * the queue empty, because another worker took its node, goes back to
+   * sleep. */
+
+  /* Pairs with the fence in pop_node_or_sleep(): the queued nodes are
+   * visible before the idle count is read, and a worker's idle count is
+   * visible before it checks the queue. An idle worker therefore either
+   * gets one of the wake-ups below or finds a queued node itself. */
+  std::atomic_thread_fence (std::memory_order_seq_cst);
+  const auto to_wake =
+    std::min (queued_nodes, idle_thread_cnt_.load (std::memory_order_acquire));
+  trigger_sem_.signal (to_wake);
+}
+
+void
+GraphScheduler::start_cycle ()
+{
+  /* The calling thread runs one trigger node itself */
+  const auto &trigger_nodes = finalized_graph_.trigger_nodes ();
+  for (const auto &node : trigger_nodes)
     {
-      /* reset reference count for next cycle */
-      node.refcount_.store (node.init_refcount_);
+      push_node (node.get ());
+    }
+  if (trigger_nodes.size () > 1)
+    {
+      wake_workers_for (static_cast<int> (trigger_nodes.size ()) - 1);
+    }
+}
 
-      // FIXME: is the code below correct? seems like it would cause data
-      // races since we are increasing the size but the pointer might not be
-      // pushed in the queue yet?
+GraphNode *
+GraphScheduler::trigger_feeds (GraphNode &node)
+{
+  /* The first ready child runs on the calling thread, the others go to
+   * the queue with at most one wake-up each. */
+  GraphNode * first_ready = nullptr;
+  int         queued = 0;
+  for (const auto child_ref : node.feeds ())
+    {
+      auto &child = child_ref.get ();
+      /* check if we can run */
+      if (child.refcount_.fetch_sub (1) == 1)
+        {
+          /* reset reference count for next cycle */
+          child.refcount_.store (child.init_refcount_);
 
-      /* all nodes that feed this node have completed, so this node be
-       * processed now. */
-      /*z_info ("triggering node, pushing back");*/
-      // Cannot fail in practice: the queue is sized to the number of graph
-      // nodes and each node is queued at most once per cycle
-      const bool pushed [[maybe_unused]] = trigger_queue_->try_push (&node);
-      assert (pushed);
+          /* all nodes that feed this node have completed, so this node can
+           * be processed now */
+          if (first_ready == nullptr)
+            {
+              /* the calling thread runs this node next */
+              first_ready = &child;
+              continue;
+            }
+
+          push_node (child);
+          ++queued;
+        }
+    }
+  if (queued > 0)
+    {
+      wake_workers_for (queued);
+    }
+  return first_ready;
+}
+
+GraphNode *
+GraphScheduler::pop_node_or_sleep (const GraphThread &thread) noexcept
+{
+  /* An exit request is honored even if a node is waiting: queued nodes
+   * belong to a cycle that is being abandoned */
+  if (thread.threadShouldExit ())
+    {
+      return nullptr;
+    }
+
+  GraphNode * node = nullptr;
+  if (try_pop_node (node))
+    {
+      return node;
+    }
+
+  /* Count this thread as idle before the final queue check, so a node
+   * pushed after the check is covered by the pusher's wake-up and one
+   * pushed before it is found here */
+  idle_thread_cnt_.fetch_add (1, std::memory_order_release);
+  /* Pairs with the fence in wake_workers_for() */
+  std::atomic_thread_fence (std::memory_order_seq_cst);
+
+  for (;;)
+    {
+      if (thread.threadShouldExit ())
+        {
+          idle_thread_cnt_.fetch_sub (1, std::memory_order_acq_rel);
+          return nullptr;
+        }
+
+      /* A rechain replaces the queue while every worker is parked here:
+       * count this thread as parked and wait until the new queue is in
+       * place without touching the old one */
+      if (rechain_pending_.load (std::memory_order_acquire))
+        {
+          paused_thread_cnt_.fetch_add (1, std::memory_order_acq_rel);
+          while (rechain_pending_.load (std::memory_order_acquire))
+            {
+              if (thread.threadShouldExit ())
+                {
+                  paused_thread_cnt_.fetch_sub (1, std::memory_order_acq_rel);
+                  idle_thread_cnt_.fetch_sub (1, std::memory_order_acq_rel);
+                  return nullptr;
+                }
+              rechain_sem_.wait ();
+            }
+          paused_thread_cnt_.fetch_sub (1, std::memory_order_acq_rel);
+          continue;
+        }
+
+      if (try_pop_node (node))
+        {
+          idle_thread_cnt_.fetch_sub (1, std::memory_order_acq_rel);
+          return node;
+        }
+
+      trigger_sem_.wait ();
+
+      /* A wake-up for a node another thread took first, or one sent by a
+       * rechain, leaves nothing to do: look again and sleep again */
     }
 }
 
@@ -108,18 +238,37 @@ GraphScheduler::rechain_from_finalized_graph (
 {
   z_debug ("rechaining graph...");
 
-  /* Wait for all workers to go idle before replacing the graph state - a
-   * worker woken near the end of the previous cycle can still be inside a
-   * queue pop.
-   * num_threads() only changes via start_threads()/terminate_threads(),
-   * which callers serialize with this through the engine lock. */
-  if (const auto worker_count = num_threads (); worker_count > 0)
+  /* Allocate the queue of the new graph before the workers are parked: the
+   * allocation can fail, and the old queue stays in use until the swap */
+  auto new_trigger_queue = std::make_unique<TriggerQueue> (
+    std::max<size_t> (graph.nodes ().size (), 1));
+
+  /* Replace the trigger queue only while no worker can touch it.
+   * run_cycle(), start_threads() and terminate_threads() must not run
+   * concurrently with this call. */
+  const int worker_count = static_cast<int> (num_threads ());
+
+  /* Resumes the parked workers if an exception leaves this function
+   * before the normal resume at the end */
+  struct ResumeOnException
+  {
+    GraphScheduler &scheduler;
+    int             worker_count;
+    ~ResumeOnException ()
     {
-      /* Workers are still counted as idle between waking up and
-       * decrementing the counter, so the wait below cannot see them - tell
-       * them to go back to sleep without touching the queue */
+      if (std::uncaught_exceptions () > 0 && worker_count > 0)
+        {
+          scheduler.resume_parked_workers (worker_count);
+        }
+    }
+  } resume_on_exception{ .scheduler = *this, .worker_count = worker_count };
+
+  if (worker_count > 0)
+    {
       rechain_pending_.store (true, std::memory_order_release);
 
+      /* When this wait ends, the only thread not counted as idle is the
+       * one that waits for the next cycle to start */
       int tries = 0;
       while (
         idle_thread_cnt_.load (std::memory_order_acquire)
@@ -135,6 +284,26 @@ GraphScheduler::rechain_from_finalized_graph (
             }
           std::this_thread::sleep_for (10us);
         }
+
+      /* Wake the idle workers so they see the flag and park. Parked
+       * workers wait on rechain_sem_, which no other path signals, so
+       * each wake reaches a worker that has not parked yet */
+      trigger_sem_.signal (worker_count);
+
+      tries = 0;
+      while (
+        paused_thread_cnt_.load (std::memory_order_acquire)
+        != static_cast<int> (worker_count))
+        {
+          if ((++tries % 100000) == 0) [[unlikely]]
+            {
+              z_warning (
+                "still waiting for {} graph workers to park before "
+                "rechaining (current parked {})",
+                worker_count, paused_thread_cnt_.load ());
+            }
+          std::this_thread::sleep_for (10us);
+        }
     }
 
   // cleanup previous graph nodes
@@ -147,17 +316,45 @@ GraphScheduler::rechain_from_finalized_graph (
   terminal_refcnt_.store (
     static_cast<int> (finalized_graph_.terminal_nodes ().size ()));
 
-  trigger_queue_.emplace (
-    std::max<size_t> (finalized_graph_.nodes ().size (), 1));
-
-  /* the queue has been replaced - workers may touch it again */
-  rechain_pending_.store (false, std::memory_order_release);
+  trigger_queue_ = std::move (new_trigger_queue);
 
   sample_rate_ = sample_rate;
   max_block_length_ = max_block_length;
   prepare_nodes_for_processing ();
 
+  if (worker_count > 0)
+    {
+      resume_parked_workers (worker_count);
+    }
+
   z_debug ("rechaining done");
+}
+
+void
+GraphScheduler::resume_parked_workers (int worker_count) noexcept
+{
+  /* Drop the wake-ups sent to bring the workers into the pause */
+  while (trigger_sem_.wait (0))
+    ;
+
+  rechain_pending_.store (false, std::memory_order_release);
+  rechain_sem_.signal (worker_count);
+
+  /* Wait until every worker left the pause: only then does the parked
+   * count belong to the next rechain */
+  int tries = 0;
+  while (paused_thread_cnt_.load (std::memory_order_acquire) != 0)
+    {
+      /* warn every ~1s (10us per try) */
+      if ((++tries % 100000) == 0) [[unlikely]]
+        {
+          z_warning (
+            "still waiting for graph workers to leave the pause after "
+            "rechaining (current parked {})",
+            paused_thread_cnt_.load ());
+        }
+      std::this_thread::sleep_for (10us);
+    }
 }
 
 void
@@ -293,7 +490,10 @@ GraphScheduler::terminate_threads ()
   thread_set_->threads_.cvisit_all ([&] (auto &thread) {
     thread->signalThreadShouldExit ();
   });
-  thread_set_->main_thread_->signalThreadShouldExit ();
+  if (thread_set_->main_thread_)
+    {
+      thread_set_->main_thread_->signalThreadShouldExit ();
+    }
 
   /* wait for all threads to go idle */
   constexpr auto max_tries = 100;
@@ -316,19 +516,22 @@ GraphScheduler::terminate_threads ()
       z_warning (
         "expected {} idle threads, found {}", thread_set_->threads_.size (), tc);
     }
-  for (const auto _ : std::views::iota (0, tc))
-    {
-      trigger_sem_.signal ();
-    }
+  trigger_sem_.signal (tc);
 
-  /* and the main thread */
+  /* Wake the one thread parked between cycles: the thread that completed
+   * the last terminal node, which can be any worker or the main thread.
+   * Before the first cycle that is the main thread waiting for the first
+   * callback. */
   callback_start_sem_.signal ();
 
   /* join threads - wait indefinitely to ensure complete termination */
   thread_set_->threads_.cvisit_all ([&] (auto &thread) {
     thread->waitForThreadToExit (-1);
   });
-  thread_set_->main_thread_->waitForThreadToExit (-1);
+  if (thread_set_->main_thread_)
+    {
+      thread_set_->main_thread_->waitForThreadToExit (-1);
+    }
 
   /* Clear threads only after all threads have been joined */
   thread_set_->threads_.clear ();
@@ -337,6 +540,16 @@ GraphScheduler::terminate_threads ()
 
   /* Reset leftover idle counts from exited threads */
   idle_thread_cnt_.store (0, std::memory_order_relaxed);
+  paused_thread_cnt_.store (0, std::memory_order_relaxed);
+
+  /* Drain wake-ups left from the terminated threads so they do not wake
+   * a thread of the next start */
+  while (trigger_sem_.wait (0))
+    ;
+  while (callback_start_sem_.wait (0))
+    ;
+  while (rechain_sem_.wait (0))
+    ;
 
   z_info ("graph terminated");
 }
