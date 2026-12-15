@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <cstddef>
+
 #include "structure/arrangement/arranger_object_owner.h"
 #include "structure/arrangement/marker.h"
 #include "structure/tracks/track.h"
@@ -26,7 +28,7 @@ public:
 
   MarkerTrack (FinalTrackDependencies dependencies);
 
-  auto get_marker_at (size_t index) const
+  auto get_marker_at (std::ptrdiff_t index) const
   {
     return get_children_view ()[index];
   }

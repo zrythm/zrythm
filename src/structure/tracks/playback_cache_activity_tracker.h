@@ -33,7 +33,7 @@ public:
   double                    startTick{};
   double                    endTick{};
   bool                      isFullContent{};
-  std::chrono::milliseconds createdAtMs;
+  std::chrono::milliseconds createdAtMs{};
 };
 
 /**

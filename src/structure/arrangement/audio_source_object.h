@@ -47,7 +47,7 @@ public:
 
   dsp::ContentPosition * position () const override
   {
-    return static_cast<dsp::ContentPosition *> (ArrangerObject::position ());
+    return dynamic_cast<dsp::ContentPosition *> (ArrangerObject::position ());
   }
 
   // ========================================================================

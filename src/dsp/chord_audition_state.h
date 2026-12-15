@@ -109,7 +109,7 @@ private:
   struct ActiveChordEntry
   {
     ChordDescriptor::ChordPitches pitches;
-    midi_byte_t                   velocity;
+    midi_byte_t                   velocity{};
   };
 
   /**

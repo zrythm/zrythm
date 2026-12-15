@@ -43,7 +43,7 @@ public:
 
   dsp::TimelinePosition * position () const override
   {
-    return static_cast<dsp::TimelinePosition *> (ArrangerObject::position ());
+    return dynamic_cast<dsp::TimelinePosition *> (ArrangerObject::position ());
   }
 
   // ========================================================================

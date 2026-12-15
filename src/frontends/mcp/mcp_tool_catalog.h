@@ -37,7 +37,7 @@ mcp_tool_name (const operations::OperationId &id);
 struct McpCatalogTool
 {
   operations::OperationId   id;
-  operations::OperationKind kind;
+  operations::OperationKind kind{};
 
   /** The grant a call of the tool needs. It defaults to the full
    * grant. */
