@@ -7,6 +7,8 @@
 Without options, checks every source file under src/ and tests/ that the
 build directory compiles. With --changed-since REVISION, checks only the
 source files that differ from REVISION, including uncommitted changes.
+With --files PATH [PATH ...], checks only the named source files; the
+paths are relative to the project root or absolute.
 
 The build directory only needs to be configured, with unity builds off
 (-DZRYTHM_UNITY_BUILD=OFF). The checks, the checks that count as errors
@@ -124,6 +126,24 @@ def changed_sources(revision):
         "git ls-files",
     )
     return [ROOT / name for name in (tracked + untracked).split("\0") if name]
+
+
+def requested_source(name):
+    """Return the resolved path of a source named on the command line.
+
+    The path may be relative to the project root or absolute. Raise
+    CheckError when the file does not exist or is not a C or C++ source
+    under src/ or tests/.
+    """
+    path = Path(name)
+    if not path.is_absolute():
+        path = ROOT / path
+    if not path.is_file():
+        raise CheckError(f"{name} does not exist")
+    path = path.resolve()
+    if not is_source(path):
+        raise CheckError(f"{name} is not a C or C++ source under {' or '.join(SOURCE_DIRS)}")
+    return path
 
 
 def code_generating_targets(build_dir, sources):
@@ -245,10 +265,17 @@ def main(argv=None):
         default=BUILD_DIR,
         help="build directory that holds compile_commands.json (default: conanbuild/Debug)",
     )
-    parser.add_argument(
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument(
         "--changed-since",
         metavar="REVISION",
         help="check only the sources that differ from REVISION",
+    )
+    selection.add_argument(
+        "--files",
+        nargs="+",
+        metavar="PATH",
+        help="check only these source files (paths relative to the project root or absolute)",
     )
     parser.add_argument(
         "-j",
@@ -272,6 +299,13 @@ def main(argv=None):
                 if is_source(path) and path not in sources:
                     print(f"Not compiled by this build, so not checked: {path.relative_to(ROOT)}")
             sources = [source for source in sources if source in changed]
+        elif args.files:
+            wanted = [requested_source(name) for name in args.files]
+            for path in wanted:
+                if path not in sources:
+                    print(f"Not compiled by this build, so not checked: {path.relative_to(ROOT)}")
+            wanted_set = set(wanted)
+            sources = [source for source in sources if source in wanted_set]
         if not sources:
             print("No source files to check.")
             return 0

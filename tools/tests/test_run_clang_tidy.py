@@ -400,3 +400,52 @@ def test_main_changed_since_passes_when_no_source_changed(project, capsys):
 
     assert main(["-p", str(build_dir), "--changed-since", base, "--dry-run"]) == 0
     assert capsys.readouterr().out.splitlines() == ["No source files to check."]
+
+
+def test_main_files_checks_only_the_named_sources(project, capsys):
+    root, build_dir = project
+    (root / "src").mkdir()
+    for name in ("a.cpp", "b.cpp"):
+        (root / "src" / name).write_text("x\n")
+    write_database(
+        build_dir, [(root / "src" / "a.cpp", ""), (root / "src" / "b.cpp", "")]
+    )
+
+    assert main(["-p", str(build_dir), "--files", "src/b.cpp", "--dry-run"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["Checking 1 source files", "src/b.cpp"]
+
+
+def test_main_files_accepts_an_absolute_path(project, capsys):
+    root, build_dir = project
+    source = root / "src" / "a.cpp"
+    write_database(build_dir, [(source, "")])
+    source.parent.mkdir()
+    source.write_text("x\n")
+
+    assert main(["-p", str(build_dir), "--files", str(source), "--dry-run"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["Checking 1 source files", "src/a.cpp"]
+
+
+def test_main_files_refuses_a_missing_or_non_source_path(project, capsys):
+    root, build_dir = project
+    write_database(build_dir, [(root / "src" / "a.cpp", "")])
+    (root / "README.md").write_text("x\n")
+
+    assert main(["-p", str(build_dir), "--files", "src/missing.cpp", "--dry-run"]) == 2
+    assert "does not exist" in capsys.readouterr().err
+    assert main(["-p", str(build_dir), "--files", "README.md", "--dry-run"]) == 2
+    assert "not a C or C++ source" in capsys.readouterr().err
+
+
+def test_main_files_notes_a_source_the_build_does_not_compile(project, capsys):
+    root, build_dir = project
+    write_database(build_dir, [(root / "src" / "a.cpp", "")])
+    unbuilt = root / "src" / "unbuilt.cpp"
+    unbuilt.parent.mkdir()
+    unbuilt.write_text("x\n")
+
+    assert main(["-p", str(build_dir), "--files", "src/unbuilt.cpp", "--dry-run"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Not compiled by this build, so not checked: src/unbuilt.cpp",
+        "No source files to check.",
+    ]
