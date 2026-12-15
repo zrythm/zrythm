@@ -3206,7 +3206,12 @@ std::string
 Vst3Plugin::save_state_impl () const
 {
   if (!pimpl_ || pimpl_->component_ == nullptr || pimpl_->controller_ == nullptr)
-    return {};
+    {
+      // Not instantiated: keep any pending state instead of dropping it
+      if (state_to_apply_.has_value ())
+        return utils::to_std_string (state_to_apply_->toBase64 ());
+      return {};
+    }
 
   // Standard .vstpreset container: header + component state + controller
   // state + chunk list

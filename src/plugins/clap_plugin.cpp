@@ -3654,6 +3654,14 @@ ClapPlugin::save_state_to_byte_array () const
 std::string
 ClapPlugin::save_state_impl () const
 {
+  if (!pimpl_ || !pimpl_->plugin_ || !pimpl_->plugin_->canUseState ())
+    {
+      // Not instantiated (or no state support): keep any pending state
+      // instead of dropping it
+      if (state_to_apply_.has_value ())
+        return zrythm::utils::to_std_string (state_to_apply_->toBase64 ());
+      return {};
+    }
   auto data = save_state_to_byte_array ();
   return zrythm::utils::to_std_string (data.toBase64 ());
 }

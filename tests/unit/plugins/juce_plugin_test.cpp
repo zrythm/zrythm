@@ -402,6 +402,18 @@ TEST_F (JucePluginTest, StateSavingLoading)
   from_json (json, *deserialized_plugin);
 }
 
+TEST_F (JucePluginTest, SavedStateIsKeptBeforeInstantiation)
+{
+  setupJucePlugin (false);
+
+  const std::string       text = "state saved before instantiation";
+  const juce::MemoryBlock state_data (text.data (), text.size ());
+  const auto saved_state = state_data.toBase64Encoding ().toStdString ();
+
+  ASSERT_TRUE (plugin_->load_state (saved_state));
+  EXPECT_EQ (plugin_->save_state (), saved_state);
+}
+
 TEST_F (JucePluginTest, HasNativeUiFalseBeforeInstantiation)
 {
   createTestConfiguration ();

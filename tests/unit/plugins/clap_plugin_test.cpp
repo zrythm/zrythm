@@ -1398,6 +1398,20 @@ TEST_F (ClapPluginTest, ThreadPoolConcurrentInstancesDoNotInterfere)
     }
 }
 
+TEST_F (ClapPluginTest, SavedStateIsKeptBeforeInstantiation)
+{
+  auto window_state =
+    std::make_shared<test_helpers::MockPluginHostWindowState> ();
+  auto plugin = std::make_unique<ClapPlugin> (
+    *registry_,
+    test_helpers::make_mock_plugin_host_window_factory (window_state));
+  const auto saved_state =
+    QByteArray ("state saved before instantiation").toBase64 ().toStdString ();
+
+  ASSERT_TRUE (plugin->load_state (saved_state));
+  EXPECT_EQ (plugin->save_state (), saved_state);
+}
+
 INSTANTIATE_TEST_SUITE_P (
   NoteDialects,
   ClapPluginTest,

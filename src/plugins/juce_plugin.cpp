@@ -655,7 +655,12 @@ std::string
 JucePlugin::save_state_impl () const
 {
   if (!juce_plugin_)
-    return {};
+    {
+      // Not instantiated: keep any pending state instead of dropping it
+      if (state_to_apply_.has_value ())
+        return state_to_apply_->toBase64Encoding ().toStdString ();
+      return {};
+    }
 
   juce::MemoryBlock state_data;
   juce_plugin_->getStateInformation (state_data);

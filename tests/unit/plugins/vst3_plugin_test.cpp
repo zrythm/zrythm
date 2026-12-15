@@ -740,6 +740,20 @@ TEST_F (Vst3PluginTest, StateSaveLoadRoundtrip)
   plugin2->release_resources ();
 }
 
+TEST_F (Vst3PluginTest, SavedStateIsKeptBeforeInstantiation)
+{
+  auto window_state =
+    std::make_shared<test_helpers::MockPluginHostWindowState> ();
+  auto plugin = std::make_unique<Vst3Plugin> (
+    *registry_,
+    test_helpers::make_mock_plugin_host_window_factory (window_state));
+  const auto saved_state =
+    QByteArray ("state saved before instantiation").toBase64 ().toStdString ();
+
+  ASSERT_TRUE (plugin->load_state (saved_state));
+  EXPECT_EQ (plugin->save_state (), saved_state);
+}
+
 TEST_F (Vst3PluginTest, LatencyIsQueriedOnPrepare)
 {
   ASSERT_NO_FATAL_FAILURE (load_test_plugin ("Test Latency"));
