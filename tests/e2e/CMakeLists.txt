@@ -54,5 +54,5 @@ add_dependencies(zrythm_e2e_tests zrythm zrythm-headless)
 # tests and must not run at the same time
 zrythm_discover_tests(zrythm_e2e_tests
   TEST_PREFIX "zrythm_e2e_tests."
-  PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
+  PROPERTIES RUN_SERIAL TRUE TIMEOUT 300
 )

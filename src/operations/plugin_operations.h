@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "plugins/plugin_catalog.h"
 #include "plugins/plugin_descriptor.h"
 #include "plugins/plugin_protocol.h"
 #include "utils/hash.h"
