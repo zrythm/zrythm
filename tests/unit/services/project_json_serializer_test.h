@@ -10,6 +10,7 @@
 #include <string>
 #include <utility>
 
+#include "plugins/plugin_catalog.h"
 #include "services/project_serialization.h"
 #include "structure/project/project.h"
 #include "structure/project/project_ui_state.h"
@@ -194,6 +195,7 @@ protected:
     juce::AudioSampleBuffer normal_sample (2, 512);
     metronome = utils::make_qobject_unique<dsp::Metronome> (
       registry_, emphasis_sample, normal_sample, true, 1.0f, nullptr);
+    plugin_catalog = std::make_unique<plugins::discovery::PluginCatalog> ();
   }
 
   void TearDown () override
@@ -219,7 +221,8 @@ protected:
 
     auto project = std::make_unique<structure::project::Project> (
       *app_settings, path_provider, *hw_interface, midi_interface_,
-      plugin_format_manager, window_factory, *metronome, *monitor_fader);
+      plugin_format_manager, window_factory, *metronome, *monitor_fader,
+      *plugin_catalog);
 
     project->install_recording_callback (
       [] (
@@ -278,16 +281,17 @@ protected:
   static constexpr utils::Version TEST_APP_VERSION{ 2, 0, {} };
   static constexpr utils::Version TEST_APP_VERSION_WITH_PATCH{ 2, 0, 1 };
 
-  std::unique_ptr<QTemporaryDir>                  temp_dir_obj;
-  std::filesystem::path                           project_dir;
-  std::unique_ptr<dsp::IHardwareAudioInterface>   hw_interface;
-  test_helpers::MockHardwareMidiInterface         midi_interface_;
-  std::shared_ptr<juce::AudioPluginFormatManager> plugin_format_manager;
-  test_helpers::MockSettingsBackend *             mock_backend_ptr{};
-  std::unique_ptr<utils::AppSettings>             app_settings;
-  utils::ObjectRegistry                           registry_;
-  utils::QObjectUniquePtr<dsp::Fader>             monitor_fader;
-  utils::QObjectUniquePtr<dsp::Metronome>         metronome;
+  std::unique_ptr<QTemporaryDir>                     temp_dir_obj;
+  std::filesystem::path                              project_dir;
+  std::unique_ptr<dsp::IHardwareAudioInterface>      hw_interface;
+  test_helpers::MockHardwareMidiInterface            midi_interface_;
+  std::shared_ptr<juce::AudioPluginFormatManager>    plugin_format_manager;
+  test_helpers::MockSettingsBackend *                mock_backend_ptr{};
+  std::unique_ptr<utils::AppSettings>                app_settings;
+  utils::ObjectRegistry                              registry_;
+  std::unique_ptr<plugins::discovery::PluginCatalog> plugin_catalog;
+  utils::QObjectUniquePtr<dsp::Fader>                monitor_fader;
+  utils::QObjectUniquePtr<dsp::Metronome>            metronome;
   utils::QObjectUniquePtr<structure::project::ProjectUiState> ui_state;
   utils::QObjectUniquePtr<undo::UndoStack>                    undo_stack;
 };

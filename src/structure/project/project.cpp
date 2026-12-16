@@ -45,6 +45,7 @@ Project::Project (
   plugins::PluginHostWindowFactory                plugin_host_window_provider,
   dsp::Metronome                                 &metronome,
   dsp::Fader                                     &monitor_fader,
+  plugins::discovery::PluginCatalog              &plugin_catalog,
   std::shared_ptr<plugins::Lv2World>              lv2_world,
   QObject *                                       parent)
     : QObject (parent), app_settings_ (app_settings),
@@ -143,6 +144,7 @@ Project::Project (
         utils::make_qobject_unique<plugins::PluginFactory> (
           plugins::PluginFactory::CommonFactoryDependencies{
             .registry = project_registry_,
+            .plugin_catalog = plugin_catalog,
             .create_plugin_instance_async_func_ =
               [plugin_format_manager] (
                 const juce::PluginDescription &description,

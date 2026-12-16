@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <cassert>
 #include <functional>
 #include <map>
 #include <memory>
@@ -32,6 +33,11 @@ class AudioProcessLoadMeasurer;
 
 namespace zrythm::plugins
 {
+
+namespace discovery
+{
+class PluginCatalog;
+}
 
 /**
  * @brief Handlers for plugin requests towards the host.
@@ -83,6 +89,15 @@ struct PluginHostMainThreadCallbacks
  * is deserialized first and stored in a temporary member (e.g.,
  * `state_to_apply_`), then applied after the plugin instance is fully
  * initialized. No filesystem paths or state directories are involved.
+ *
+ * ## Plugin Identity
+ *
+ * The project file stores the identity of a plugin: its protocol and the
+ * identifier its format gives it. from_json() resolves the identity through
+ * the catalog set with @ref set_plugin_catalog and takes the descriptor from
+ * there. A plugin missing from the catalog keeps its saved identity, name
+ * and state; its instantiation is marked as failed and reported through @ref
+ * instantiationFinished.
  */
 class Plugin : public dsp::ProcessorBase
 {
@@ -406,17 +421,29 @@ public:
 
   // ============================================================================
 
+  /**
+   * @brief Returns the descriptor of the installed plugin.
+   *
+   * @pre configuration()->descriptor() is non-null.
+   */
   PluginDescriptor &get_descriptor () const
   {
+    assert (configuration () != nullptr && configuration ()->descr_ != nullptr);
     return *configuration ()->descr_;
   }
-  utils::Utf8String get_name () const
-  {
-    return configuration ()->descr_->name_;
-  }
+
+  /**
+   * @brief Display name of the plugin.
+   *
+   * The name of the installed descriptor, or the name saved with the project
+   * when the plugin is not installed.
+   */
+  utils::Utf8String get_name () const { return configuration ()->get_name (); }
+
+  /** @brief Protocol of the plugin. */
   Protocol::ProtocolType get_protocol () const
   {
-    return configuration ()->descr_->protocol_;
+    return configuration ()->identity ().protocol_;
   }
 
   /**
@@ -432,6 +459,17 @@ public:
    * reinitialize the underlying plugin instance.
    */
   void set_configuration (const PluginConfiguration &setting);
+
+  /**
+   * @brief Sets the catalog that resolves the saved identity to the
+   * descriptor of the installed plugin when the plugin is deserialized.
+   *
+   * @pre Must be called before from_json().
+   */
+  void set_plugin_catalog (discovery::PluginCatalog &catalog)
+  {
+    plugin_catalog_ = &catalog;
+  }
 
   // ============================================================================
   // IProcessable Interface
@@ -774,7 +812,6 @@ private:
   static constexpr auto kConfigurationKey = "configuration"sv;
   static constexpr auto kPresetKey = "preset"sv;
   static constexpr auto kPresetDirtyKey = "presetDirty"sv;
-  static constexpr auto kProtocolKey = "protocol"sv;
   static constexpr auto kVisibleKey = "visible"sv;
 
   /** Unique IDs of the Zrythm-provided bypass/gain parameters. */
@@ -952,8 +989,12 @@ protected:
   // ============================================================================
 
 private:
-  /** Setting this plugin was instantiated with. */
+  /** The configuration of this plugin. */
   std::unique_ptr<PluginConfiguration> configuration_;
+
+  /** Catalog used to resolve the configuration identity during
+   * deserialization. */
+  discovery::PluginCatalog * plugin_catalog_{};
 
   /**
    * @brief Currently selected preset, if any.

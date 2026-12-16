@@ -126,7 +126,7 @@ TEST (SchemaEnumLists, CommonSchemaListsReflectedEnumeratorNames)
   check_enum_list<dsp::PortType> (
     schema, file, "/definitions/channelSend/allOf/1/properties/signalType");
   check_enum_list<plugins::Protocol::ProtocolType> (
-    schema, file, "/definitions/plugin/allOf/1/properties/protocol");
+    schema, file, "/definitions/pluginIdentity/properties/protocol");
   check_enum_list<dsp::ParameterRange::Type> (
     schema, file, "/definitions/parameterRange/properties/type");
   check_enum_list<dsp::Timebase> (

@@ -35,6 +35,11 @@ namespace zrythm::plugins
 class Lv2World;
 }
 
+namespace zrythm::plugins::discovery
+{
+class PluginCatalog;
+}
+
 namespace zrythm::utils
 {
 class AppSettings;
@@ -113,6 +118,7 @@ public:
     plugins::PluginHostWindowFactory                plugin_host_window_provider,
     dsp::Metronome                                 &metronome,
     dsp::Fader                                     &monitor_fader,
+    plugins::discovery::PluginCatalog              &plugin_catalog,
     std::shared_ptr<plugins::Lv2World>              lv2_world = nullptr,
     QObject *                                       parent = nullptr);
   ~Project () override;

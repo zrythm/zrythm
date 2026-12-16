@@ -3,6 +3,7 @@
 
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
+#include "plugins/plugin_catalog.h"
 #include "plugins/plugin_configuration.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
@@ -57,6 +58,9 @@ protected:
   void SetUp () override
   {
     registry_ = std::make_unique<utils::ObjectRegistry> ();
+    plugin_catalog_ = std::make_unique<discovery::PluginCatalog> ();
+    plugin_catalog_->add_descriptor (
+      Modulator::make_descriptor (MacroEngine::kDescriptorId));
     plugin_ = std::make_unique<Modulator> (*registry_);
     plugin_->set_configuration (*macro_configuration ());
 
@@ -86,6 +90,7 @@ protected:
     mod_source_->release_resources ();
     plugin_.reset ();
     mod_source_ref_.reset ();
+    plugin_catalog_.reset ();
     registry_.reset ();
   }
 
@@ -113,6 +118,7 @@ protected:
   }
 
   std::unique_ptr<utils::ObjectRegistry>                registry_;
+  std::unique_ptr<discovery::PluginCatalog>             plugin_catalog_;
   std::unique_ptr<Modulator>                            plugin_;
   dsp::CVPort *                                         cv_in_{};
   dsp::CVPort *                                         cv_out_{};
@@ -214,6 +220,7 @@ TEST_F (ModulatorMacroTest, BasePluginSerializationRestoresMacro)
   to_json (json, static_cast<const Plugin &> (*plugin_));
 
   auto restored = std::make_unique<Modulator> (*registry_);
+  restored->set_plugin_catalog (*plugin_catalog_);
   from_json (json, static_cast<Plugin &> (*restored));
 
   EXPECT_EQ (restored->get_uuid (), plugin_->get_uuid ());
@@ -248,6 +255,7 @@ TEST_F (ModulatorMacroTest, LayoutMismatchOnRestoreLeavesModulatorInert)
   json["parameters"] = nlohmann::json::array ();
 
   auto restored = std::make_unique<Modulator> (*registry_);
+  restored->set_plugin_catalog (*plugin_catalog_);
   from_json (json, static_cast<Plugin &> (*restored));
 
   restored->prepare_for_processing (nullptr, kSampleRate, kBlockLength);

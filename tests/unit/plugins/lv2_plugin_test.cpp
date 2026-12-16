@@ -16,11 +16,13 @@
 #include "plugins/lv2_plugin.h"
 #include "plugins/lv2_plugin_format.h"
 #include "plugins/lv2_world.h"
+#include "plugins/plugin_catalog.h"
 #include "plugins/plugin_configuration.h"
 #include "plugins/plugin_descriptor.h"
 #include "plugins/plugin_library.h"
 #include "utils/audio.h"
 #include "utils/base64.h"
+#include "utils/icloneable.h"
 #include "utils/object_registry.h"
 #include "utils/serialization.h"
 #include "utils/zip_utils.h"
@@ -73,6 +75,7 @@ protected:
       *dispatcher_context_, std::chrono::milliseconds{ 10 });
     world_ =
       std::make_shared<Lv2World> (Lv2PluginFormat::get_spec_bundles_dir ());
+    plugin_catalog_ = std::make_unique<discovery::PluginCatalog> ();
   }
 
   void TearDown () override
@@ -112,6 +115,8 @@ protected:
       << "Bundle has no plugin index " << plugin_index;
 
     auto config = std::make_unique<PluginConfiguration> ();
+    plugin_catalog_->add_descriptor (
+      utils::clone_unique (*(*scan_result)[plugin_index]));
     config->descr_ = std::move ((*scan_result)[plugin_index]);
     ASSERT_NE (config->descr_, nullptr);
 
@@ -372,6 +377,7 @@ protected:
   std::unique_ptr<QObject>                                 dispatcher_context_;
   std::unique_ptr<utils::MainThreadClosureDispatcher>      main_dispatcher_;
   std::shared_ptr<Lv2World>                                world_;
+  std::unique_ptr<discovery::PluginCatalog>                plugin_catalog_;
   std::unique_ptr<Lv2Plugin>                               plugin_;
   std::shared_ptr<test_helpers::MockPluginHostWindowState> window_state_;
 };
@@ -1759,6 +1765,7 @@ TEST_F (Lv2PluginTest, DeserializationKeepsMidiAndCvPortCount)
     *registry_, world_, std::function<units::sample_rate_t ()>{},
     std::function<units::sample_u32_t ()>{},
     test_helpers::make_mock_plugin_host_window_factory (window_state_));
+  deserialized->set_plugin_catalog (*plugin_catalog_);
   from_json (json, *deserialized);
 
   EXPECT_EQ (count_midi_in (*deserialized), 1);

@@ -175,8 +175,19 @@ PluginOperator::attach_paste (
           continue;
         }
 
-      const auto group_type = plugins::PluginGroup::group_type_for_descriptor (
-        plugin->get_descriptor ());
+      const auto * descriptor = plugin->configuration ()->descriptor ();
+      if (descriptor == nullptr)
+        {
+          z_warning ("Cannot paste: plugin {} is not installed", root_id);
+          paste_refused = true;
+          refusal_reason = QObject::tr (
+            "A plugin in the clipboard is not installed; scan for plugins "
+            "and paste again");
+          break;
+        }
+
+      const auto group_type =
+        plugins::PluginGroup::group_type_for_descriptor (*descriptor);
       if (group_type != target_group->type ())
         {
           z_warning (

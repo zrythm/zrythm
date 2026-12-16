@@ -16,6 +16,7 @@
 #include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/tick_types.h"
 #include "dsp/timebase.h"
+#include "plugins/plugin_catalog.h"
 #include "plugins/plugin_factory.h"
 #include "services/clipboard.h"
 #include "structure/arrangement/arranger_object_all.h"
@@ -133,6 +134,7 @@ struct ClipboardProjectHost
     plugin_factory_ = std::make_unique<
       plugins::PluginFactory> (plugins::PluginFactory::CommonFactoryDependencies{
       .registry = registry_,
+      .plugin_catalog = plugin_catalog_,
       .create_plugin_instance_async_func_ =
         [] (
           const juce::PluginDescription &, double, int,
@@ -302,6 +304,7 @@ struct ClipboardProjectHost
   structure::project::PortConnectionsManager       port_connections_manager_;
   test_helpers::ArrangerObjectParts                arranger_parts_;
   std::unique_ptr<structure::tracks::TrackFactory> track_factory_;
+  plugins::discovery::PluginCatalog                plugin_catalog_;
   std::unique_ptr<plugins::PluginFactory>          plugin_factory_;
   std::unique_ptr<undo::UndoStack>                 undo_stack_;
   OperationRegistry                                operation_registry_;

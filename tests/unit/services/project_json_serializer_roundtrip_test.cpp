@@ -5,6 +5,7 @@
 #include "plugins/faust/faust_plugin.h"
 #include "project_json_serializer_test.h"
 #include "structure/tracks/channel.h"
+#include "utils/icloneable.h"
 #include "utils/registry_utils.h"
 
 namespace zrythm::services
@@ -285,6 +286,8 @@ TEST_F (ProjectSerializationTest, RoundTrip_WithPlugin)
   auto descriptor = std::make_unique<plugins::PluginDescriptor> ();
   descriptor->name_ = u8"Test EQ Plugin";
   descriptor->protocol_ = plugins::Protocol::ProtocolType::CLAP;
+  descriptor->unique_id_ = u8"org.example.test-eq";
+  plugin_catalog->add_descriptor (utils::clone_unique (*descriptor));
 
   plugins::PluginConfiguration config;
   config.descr_ = std::move (descriptor);
@@ -307,8 +310,14 @@ TEST_F (ProjectSerializationTest, RoundTrip_WithPlugin)
   // Verify plugin is in the registry with correct structure
   auto &plugins1 = j1["projectData"]["registry"]["plugins"];
   EXPECT_EQ (plugins1.size (), 1);
-  EXPECT_TRUE (plugins1[0].contains ("protocol"));
+  EXPECT_FALSE (plugins1[0].contains ("protocol"));
   EXPECT_TRUE (plugins1[0].contains ("configuration"));
+  EXPECT_EQ (
+    plugins1[0].at ("configuration").at ("identity").at ("protocol"), "CLAP");
+  EXPECT_EQ (
+    plugins1[0].at ("configuration").at ("identity").at ("uniqueId"),
+    "org.example.test-eq");
+  EXPECT_EQ (plugins1[0].at ("configuration").at ("name"), "Test EQ Plugin");
 
   // Deserialize into new project
   auto deserialized_project = create_minimal_project ();

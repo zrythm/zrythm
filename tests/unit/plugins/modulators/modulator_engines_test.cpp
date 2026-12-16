@@ -13,6 +13,7 @@
 #include "plugins/modulators/engines/math_engine.h"
 #include "plugins/modulators/engines/midi_to_cv_engine.h"
 #include "plugins/modulators/modulator.h"
+#include "plugins/plugin_catalog.h"
 #include "plugins/plugin_configuration.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
@@ -60,6 +61,7 @@ protected:
   void SetUp () override
   {
     registry_ = std::make_unique<utils::ObjectRegistry> ();
+    plugin_catalog_ = std::make_unique<discovery::PluginCatalog> ();
     transport_ = std::make_unique<dsp::graph_test::MockTransport> ();
     tempo_map_ = std::make_unique<dsp::TempoMap> (kSampleRate);
   }
@@ -73,6 +75,7 @@ protected:
     midi_source_ = nullptr;
     midi_source_ref_.reset ();
     sources_.clear ();
+    plugin_catalog_.reset ();
     registry_.reset ();
   }
 
@@ -81,6 +84,7 @@ protected:
   void load_engine (std::string_view descriptor_id)
   {
     plugin_ = std::make_unique<Modulator> (*registry_);
+    plugin_catalog_->add_descriptor (Modulator::make_descriptor (descriptor_id));
     plugin_->set_configuration (*PluginConfiguration::create_new_for_descriptor (
       *Modulator::make_descriptor (descriptor_id)));
     plugin_->prepare_for_processing (nullptr, kSampleRate, kBlockLength);
@@ -145,6 +149,7 @@ protected:
   }
 
   std::unique_ptr<utils::ObjectRegistry>                  registry_;
+  std::unique_ptr<discovery::PluginCatalog>               plugin_catalog_;
   std::unique_ptr<Modulator>                              plugin_;
   std::unique_ptr<dsp::graph_test::MockTransport>         transport_;
   std::unique_ptr<dsp::TempoMap>                          tempo_map_;
@@ -549,6 +554,7 @@ TEST_F (ModulatorEnginesTest, BasePluginSerializationRestoresEngine)
   to_json (json, static_cast<const Plugin &> (*plugin_));
 
   auto restored = std::make_unique<Modulator> (*registry_);
+  restored->set_plugin_catalog (*plugin_catalog_);
   from_json (json, static_cast<Plugin &> (*restored));
   restored->prepare_for_processing (nullptr, kSampleRate, kBlockLength);
 

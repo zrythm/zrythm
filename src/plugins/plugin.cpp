@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: © 2018-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 #include <algorithm>
+#include <cassert>
 #include <limits>
 #include <optional>
 
 #include "plugins/plugin.h"
+#include "plugins/plugin_catalog.h"
 #include "utils/enum_utils.h"
 #include "utils/exceptions.h"
 #include "utils/logger.h"
@@ -300,6 +302,22 @@ Plugin::set_configuration (const PluginConfiguration &setting)
   configuration_ = utils::clone_unique (setting);
   const auto &descr = configuration_->descr_;
 
+  if (descr == nullptr)
+    {
+      // The handlers of configurationChanged instantiate the plugin from
+      // the descriptor, so the signal is emitted for installed plugins only
+      instantiation_failed_ = true;
+      set_name (get_name ());
+      const auto error = QObject::tr (
+        "Plugin is not installed; scan for plugins and reopen the project");
+      z_warning (
+        "Plugin '{}' ({}) is not installed; scan for plugins and reopen the "
+        "project",
+        get_name (), ENUM_NAME (get_protocol ()));
+      Q_EMIT instantiationFinished (false, error);
+      return;
+    }
+
   z_debug (
     "setting setting for plugin: {} ({})", descr->name_,
     ENUM_NAME (descr->protocol_));
@@ -592,7 +610,6 @@ to_json (nlohmann::json &j, const Plugin &p)
     {
       j[Plugin::kPresetDirtyKey] = true;
     }
-  j[Plugin::kProtocolKey] = p.get_protocol ();
   j[Plugin::kVisibleKey] = p.visible_;
 }
 
@@ -602,6 +619,11 @@ from_json (const nlohmann::json &j, Plugin &p)
   from_json (j, static_cast<Plugin::UuidIdentifiableObject &> (p));
   from_json (j, static_cast<dsp::ProcessorBase &> (p));
   j.at (Plugin::kConfigurationKey).get_to (p.configuration_);
+  // The project file stores the identity; the catalog supplies the
+  // descriptor of the installed plugin, or null when it is not installed
+  assert (p.plugin_catalog_ != nullptr);
+  p.configuration_->descr_ =
+    p.plugin_catalog_->descriptor_for_identity (p.configuration_->identity ());
   p.selected_preset_id_.reset ();
   p.preset_dirty_ = false;
   if (j.contains (Plugin::kPresetKey))

@@ -32,12 +32,7 @@ namespace zrythm::bootstrap
 class ActiveSessionManagerTest : public test_helpers::ProjectTestFixture
 {
 protected:
-  void SetUp () override
-  {
-    ProjectTestFixture::SetUp ();
-    plugin_catalog_ =
-      utils::make_qobject_unique<plugins::discovery::PluginCatalog> ();
-  }
+  void SetUp () override { ProjectTestFixture::SetUp (); }
 
   /** Creates a manager whose sessions are built from the fixture. */
   utils::QObjectUniquePtr<ActiveSessionManager> make_manager ()
@@ -137,9 +132,8 @@ protected:
    */
   std::function<void ()> on_session_built_;
 
-  int                                                        prepare_count_{};
-  services::Clipboard                                        clipboard_;
-  utils::QObjectUniquePtr<plugins::discovery::PluginCatalog> plugin_catalog_;
+  int                 prepare_count_{};
+  services::Clipboard clipboard_;
 };
 
 // A creation that starts saves the project, makes it the active

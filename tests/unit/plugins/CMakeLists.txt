@@ -16,8 +16,9 @@ add_executable(zrythm_plugins_unit_tests
   modulators/modulator_engines_test.cpp
   modulators/modulator_macro_test.cpp
   plugin_test.cpp
-  plugin_descriptor_test.cpp
   plugin_catalog_test.cpp
+  plugin_configuration_test.cpp
+  plugin_descriptor_test.cpp
   plugin_factory_test.cpp
   plugin_group_test.cpp
   plugin_host_window_test.cpp

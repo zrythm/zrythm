@@ -12,7 +12,12 @@ namespace zrythm::plugins
 void
 PluginConfiguration::copy_fields_from (const PluginConfiguration &other)
 {
-  descr_ = utils::clone_unique (*other.descr_);
+  if (other.descr_ != nullptr)
+    descr_ = utils::clone_unique (*other.descr_);
+  else
+    descr_.reset ();
+  identity_ = other.identity_;
+  name_ = other.name_;
   hosting_type_ = other.hosting_type_;
   force_generic_ui_ = other.force_generic_ui_;
 }
@@ -32,6 +37,8 @@ PluginConfiguration::create_new_for_descriptor (
 {
   auto ret = std::make_unique<PluginConfiguration> ();
   ret->descr_ = utils::clone_unique (descr);
+  ret->identity_ = descr.identity ();
+  ret->name_ = descr.name_;
   ret->validate ();
   return ret;
 }
@@ -40,7 +47,7 @@ void
 PluginConfiguration::validate ()
 {
   /* if no custom UI, force generic */
-  if (!descr_->has_custom_ui_)
+  if (descr_ != nullptr && !descr_->has_custom_ui_)
     {
       force_generic_ui_ = true;
     }
@@ -50,7 +57,8 @@ void
 to_json (nlohmann::json &j, const PluginConfiguration &p)
 {
   j = nlohmann::json{
-    { PluginConfiguration::kDescriptorKey,     p.descr_            },
+    { PluginConfiguration::kIdentityKey,       p.identity ()       },
+    { PluginConfiguration::kNameKey,           p.get_name ()       },
     { PluginConfiguration::kForceGenericUIKey, p.force_generic_ui_ },
   };
 }
@@ -58,8 +66,9 @@ to_json (nlohmann::json &j, const PluginConfiguration &p)
 void
 from_json (const nlohmann::json &j, PluginConfiguration &p)
 {
-  p.descr_ = std::make_unique<zrythm::plugins::PluginDescriptor> ();
-  j.at (PluginConfiguration::kDescriptorKey).get_to (*p.descr_);
-  j.at (PluginConfiguration::kForceGenericUIKey).get_to (p.force_generic_ui_);
+  p.descr_.reset ();
+  j.at (PluginConfiguration::kIdentityKey).get_to (p.identity_);
+  j.at (PluginConfiguration::kNameKey).get_to (p.name_);
+  p.force_generic_ui_ = j.value (PluginConfiguration::kForceGenericUIKey, false);
 }
 }

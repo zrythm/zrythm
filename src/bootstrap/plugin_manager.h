@@ -187,9 +187,6 @@ private:
 
   std::unique_ptr<::zrythm::plugins::PluginScanManager> scanner_;
 
-  /** Whether known_plugins.json has already been loaded into the catalog. */
-  bool known_plugins_loaded_{ false };
-
   /** Number of newly scanned (newly cached) plugins. */
   int num_new_plugins_{};
 };

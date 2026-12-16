@@ -4,7 +4,10 @@
 #include <limits>
 
 #include "plugins/plugin.h"
+#include "plugins/plugin_catalog.h"
+#include "plugins/plugin_identity.h"
 #include "utils/exceptions.h"
+#include "utils/icloneable.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 
@@ -148,6 +151,7 @@ protected:
   void SetUp () override
   {
     registry_ = std::make_unique<utils::ObjectRegistry> ();
+    plugin_catalog_ = std::make_unique<discovery::PluginCatalog> ();
 
     plugin_ = std::make_unique<TestPlugin> (*registry_);
 
@@ -164,7 +168,8 @@ protected:
       }
   }
 
-  std::unique_ptr<utils::ObjectRegistry> registry_;
+  std::unique_ptr<utils::ObjectRegistry>    registry_;
+  std::unique_ptr<discovery::PluginCatalog> plugin_catalog_;
   units::sample_rate_t        sample_rate_{ units::sample_rate (48000) };
   units::sample_u32_t         max_block_length_{ units::samples (1024) };
   std::unique_ptr<TestPlugin> plugin_;
@@ -642,6 +647,7 @@ TEST_F (PluginTest, JsonSerializationRoundtrip)
 
   // Create new plugin from JSON
   TestPlugin deserialized (*registry_);
+  deserialized.set_plugin_catalog (*plugin_catalog_);
   from_json (j, deserialized);
 
   // Verify state
@@ -653,6 +659,87 @@ TEST_F (PluginTest, JsonSerializationRoundtrip)
   EXPECT_EQ (
     deserialized.gainParameter ()->get_uuid (),
     plugin_->gainParameter ()->get_uuid ());
+}
+
+TEST_F (PluginTest, JsonDeserializationResolvesIdentityThroughCatalog)
+{
+  auto installed = std::make_unique<PluginDescriptor> ();
+  installed->name_ = u8"Installed Plugin";
+  installed->protocol_ = Protocol::ProtocolType::VST3;
+  installed->unique_id_ = u8"test.resolved";
+  installed->path_or_id_ = utils::Utf8String (u8"/opt/plugins/Resolved.vst3");
+  installed->category_ = PluginCategory::Delay;
+  installed->category_str_ = u8"Delay";
+  plugin_catalog_->add_descriptor (utils::clone_unique (*installed));
+
+  auto saved_descriptor = std::make_unique<PluginDescriptor> ();
+  saved_descriptor->name_ = u8"Saved Name";
+  saved_descriptor->protocol_ = Protocol::ProtocolType::VST3;
+  saved_descriptor->unique_id_ = u8"test.resolved";
+  PluginConfiguration config;
+  config.descr_ = std::move (saved_descriptor);
+  plugin_->set_configuration (config);
+
+  nlohmann::json j = *plugin_;
+  EXPECT_EQ (j.at ("configuration").at ("name"), "Saved Name");
+
+  TestPlugin deserialized (*registry_);
+  deserialized.set_plugin_catalog (*plugin_catalog_);
+  from_json (j, deserialized);
+
+  ASSERT_NE (deserialized.configuration ()->descriptor (), nullptr);
+  EXPECT_EQ (
+    deserialized.configuration ()->identity (),
+    (PluginIdentity{
+      .protocol_ = Protocol::ProtocolType::VST3,
+      .unique_id_ = u8"test.resolved",
+    }));
+  EXPECT_EQ (deserialized.get_name (), u8"Installed Plugin");
+  EXPECT_EQ (
+    deserialized.configuration ()->name (), QStringLiteral ("Installed Plugin"));
+  EXPECT_EQ (
+    deserialized.configuration ()->category (), QStringLiteral ("Delay"));
+  EXPECT_EQ (
+    deserialized.configuration ()->descriptor ()->source_identifier (),
+    u8"/opt/plugins/Resolved.vst3");
+}
+
+TEST_F (PluginTest, MissingPluginFromJsonIsReportedAndKeepsSavedIdentity)
+{
+  auto descriptor = std::make_unique<PluginDescriptor> ();
+  descriptor->name_ = u8"Missing Plugin";
+  descriptor->protocol_ = Protocol::ProtocolType::CLAP;
+  descriptor->unique_id_ = u8"org.example.missing";
+  PluginConfiguration config;
+  config.descr_ = std::move (descriptor);
+  plugin_->set_configuration (config);
+
+  nlohmann::json j = *plugin_;
+  TestPlugin     deserialized (*registry_);
+  deserialized.set_plugin_catalog (*plugin_catalog_);
+  from_json (j, deserialized);
+
+  EXPECT_EQ (
+    deserialized.instantiationStatus (), Plugin::InstantiationStatus::Failed);
+  EXPECT_FALSE (deserialized.instantiationError ().isEmpty ());
+  EXPECT_EQ (deserialized.get_name (), u8"Missing Plugin");
+  EXPECT_EQ (deserialized.get_protocol (), Protocol::ProtocolType::CLAP);
+  EXPECT_EQ (deserialized.configuration ()->descriptor (), nullptr);
+  EXPECT_EQ (
+    deserialized.configuration ()->identity (),
+    (PluginIdentity{
+      .protocol_ = Protocol::ProtocolType::CLAP,
+      .unique_id_ = u8"org.example.missing",
+    }));
+
+  const nlohmann::json resaved = deserialized;
+  const auto          &configuration = resaved.at ("configuration");
+  EXPECT_EQ (configuration.at ("identity").at ("protocol"), "CLAP");
+  EXPECT_EQ (
+    configuration.at ("identity").at ("uniqueId"), "org.example.missing");
+  EXPECT_EQ (configuration.at ("name"), "Missing Plugin");
+  EXPECT_FALSE (configuration.contains ("descriptor"));
+  EXPECT_FALSE (resaved.contains ("protocol"));
 }
 
 TEST_F (PluginTest, PresetDirtyAndStringKeySerializationRoundtrip)
@@ -671,6 +758,7 @@ TEST_F (PluginTest, PresetDirtyAndStringKeySerializationRoundtrip)
   nlohmann::json j = *plugin_;
 
   TestPlugin deserialized (*registry_);
+  deserialized.set_plugin_catalog (*plugin_catalog_);
   from_json (j, deserialized);
 
   EXPECT_EQ (deserialized.presetIndex (), 6);
@@ -690,6 +778,7 @@ TEST_F (PluginTest, OutOfRangePresetIndexInJsonIsRefused)
   j["preset"] = std::numeric_limits<int64_t>::max ();
 
   TestPlugin deserialized (*registry_);
+  deserialized.set_plugin_catalog (*plugin_catalog_);
   EXPECT_THROW (from_json (j, deserialized), utils::ZrythmException);
 }
 
@@ -707,6 +796,7 @@ TEST_F (PluginTest, PresetDirtyWithoutSelectionInJsonIsDiscarded)
   j["presetDirty"] = true;
 
   TestPlugin deserialized (*registry_);
+  deserialized.set_plugin_catalog (*plugin_catalog_);
   from_json (j, deserialized);
 
   // Dirty state requires a selection; a file without one must not load as
@@ -728,6 +818,7 @@ TEST_F (PluginTest, NegativePresetIndexInJsonIsRefused)
   j["preset"] = -5;
 
   TestPlugin deserialized (*registry_);
+  deserialized.set_plugin_catalog (*plugin_catalog_);
   EXPECT_THROW (from_json (j, deserialized), utils::ZrythmException);
 }
 
@@ -748,6 +839,7 @@ TEST_F (PluginTest, NonIntNonStringPresetInJsonIsRefused)
     {
       j["preset"] = bad_value;
       TestPlugin deserialized (*registry_);
+      deserialized.set_plugin_catalog (*plugin_catalog_);
       EXPECT_THROW (from_json (j, deserialized), utils::ZrythmException)
         << "preset value should be refused: " << bad_value.dump ();
     }
@@ -767,6 +859,7 @@ TEST_F (PluginTest, NonBoolPresetDirtyInJsonIsRefused)
   j["presetDirty"] = 1;
 
   TestPlugin deserialized (*registry_);
+  deserialized.set_plugin_catalog (*plugin_catalog_);
   EXPECT_THROW (from_json (j, deserialized), utils::ZrythmException);
 }
 

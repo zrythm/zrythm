@@ -27,7 +27,7 @@ Window {
   height: 480
   minimumHeight: 160
   minimumWidth: 280
-  title: root.plugin ? root.plugin.configuration.descriptor.name : ""
+  title: root.plugin ? root.plugin.configuration.name : ""
   width: 420
 
   onClosing: {

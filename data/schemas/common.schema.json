@@ -730,15 +730,59 @@
         }
       ]
     },
+    "pluginIdentity": {
+      "$comment": "Identifies a plugin independently of where it is installed",
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "description": "ProtocolType enumerator name (Internal, LV2, DSSI, LADSPA, VST, VST3, AudioUnit, SFZ, SF2, CLAP, JSFX)",
+          "type": "string",
+          "enum": [
+            "Internal",
+            "LV2",
+            "DSSI",
+            "LADSPA",
+            "VST",
+            "VST3",
+            "AudioUnit",
+            "SFZ",
+            "SF2",
+            "CLAP",
+            "JSFX"
+          ]
+        },
+        "uniqueId": {
+          "description": "Identifier the plugin format gives the plugin: the LV2 URI, the VST3 class ID, the CLAP id, the key of a bundled plugin, or the JUCE identifier of the other formats as a decimal string",
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol",
+        "uniqueId"
+      ],
+      "additionalProperties": false
+    },
     "pluginConfiguration": {
       "$comment": "Plugin configuration",
       "type": "object",
       "properties": {
-        "forceGenericUi": {
+        "identity": {
+          "$ref": "#/definitions/pluginIdentity"
+        },
+        "name": {
+          "description": "Last known display name of the plugin",
+          "type": "string"
+        },
+        "forceGenericUI": {
+          "description": "Whether to force the generic UI; false when absent",
           "type": "boolean"
         }
       },
-      "unevaluatedProperties": false
+      "required": [
+        "identity",
+        "name"
+      ],
+      "additionalProperties": false
     },
     "plugin": {
       "allOf": [
@@ -755,23 +799,6 @@
               "minimum": 0,
               "maximum": 5,
               "description": "Index in PluginVariant (JucePlugin, ClapPlugin, Vst3Plugin, FaustPlugin, Lv2Plugin, Modulator)"
-            },
-            "protocol": {
-              "description": "ProtocolType enumerator name (Internal, LV2, DSSI, LADSPA, VST, VST3, AudioUnit, SFZ, SF2, CLAP, JSFX)",
-              "type": "string",
-              "enum": [
-                "Internal",
-                "LV2",
-                "DSSI",
-                "LADSPA",
-                "VST",
-                "VST3",
-                "AudioUnit",
-                "SFZ",
-                "SF2",
-                "CLAP",
-                "JSFX"
-              ]
             },
             "configuration": {
               "$ref": "#/definitions/pluginConfiguration"
@@ -800,7 +827,6 @@
           "required": [
             "id",
             "variantType",
-            "protocol",
             "configuration"
           ]
         }

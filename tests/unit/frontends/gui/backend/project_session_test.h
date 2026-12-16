@@ -37,8 +37,6 @@ protected:
     ProjectTestFixture::SetUp ();
     clipboard_ = utils::make_qobject_unique<services::Clipboard> ();
     center_ = utils::make_qobject_unique<NotificationCenter> ();
-    plugin_catalog_ =
-      utils::make_qobject_unique<plugins::discovery::PluginCatalog> ();
   }
 
   /**
@@ -69,10 +67,9 @@ protected:
   }
 
   // outlive every session a test creates
-  utils::ObjectRegistry                                      app_registry_;
-  utils::QObjectUniquePtr<services::Clipboard>               clipboard_;
-  utils::QObjectUniquePtr<NotificationCenter>                center_;
-  utils::QObjectUniquePtr<plugins::discovery::PluginCatalog> plugin_catalog_;
+  utils::ObjectRegistry                        app_registry_;
+  utils::QObjectUniquePtr<services::Clipboard> clipboard_;
+  utils::QObjectUniquePtr<NotificationCenter>  center_;
 };
 
 } // namespace zrythm::frontends::gui

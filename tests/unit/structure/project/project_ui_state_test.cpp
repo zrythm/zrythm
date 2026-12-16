@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include "plugins/plugin_catalog.h"
 #include "structure/project/project.h"
 #include "structure/project/project_ui_state.h"
 #include "structure/tracks/track.h"
@@ -58,6 +59,7 @@ protected:
     juce::AudioSampleBuffer normal_sample (2, 512);
     metronome = utils::make_qobject_unique<dsp::Metronome> (
       *registry_, emphasis_sample, normal_sample, true, 1.0f, nullptr);
+    plugin_catalog = std::make_unique<plugins::discovery::PluginCatalog> ();
   }
 
   void TearDown () override
@@ -85,7 +87,8 @@ protected:
 
     auto proj = std::make_unique<Project> (
       *app_settings, path_provider, *hw_interface, midi_interface_,
-      plugin_format_manager, window_factory, *metronome, *monitor_fader);
+      plugin_format_manager, window_factory, *metronome, *monitor_fader,
+      *plugin_catalog);
     proj->install_recording_callback (
       [] (
         const tracks::Track::Uuid &, units::sample_t, const dsp::ITransport &,
@@ -104,18 +107,19 @@ protected:
     return tracks.empty () ? nullptr : tracks.front ().get ();
   }
 
-  std::unique_ptr<QTemporaryDir>                  temp_dir_obj;
-  std::filesystem::path                           project_dir;
-  std::unique_ptr<dsp::IHardwareAudioInterface>   hw_interface;
-  test_helpers::MockHardwareMidiInterface         midi_interface_;
-  std::shared_ptr<juce::AudioPluginFormatManager> plugin_format_manager;
-  test_helpers::MockSettingsBackend *             mock_backend_ptr{};
-  std::unique_ptr<utils::AppSettings>             app_settings;
-  std::unique_ptr<utils::ObjectRegistry>          registry_;
-  utils::QObjectUniquePtr<dsp::Fader>             monitor_fader;
-  utils::QObjectUniquePtr<dsp::Metronome>         metronome;
-  std::unique_ptr<Project>                        project;
-  utils::QObjectUniquePtr<ProjectUiState>         ui_state;
+  std::unique_ptr<QTemporaryDir>                     temp_dir_obj;
+  std::filesystem::path                              project_dir;
+  std::unique_ptr<dsp::IHardwareAudioInterface>      hw_interface;
+  test_helpers::MockHardwareMidiInterface            midi_interface_;
+  std::shared_ptr<juce::AudioPluginFormatManager>    plugin_format_manager;
+  test_helpers::MockSettingsBackend *                mock_backend_ptr{};
+  std::unique_ptr<utils::AppSettings>                app_settings;
+  std::unique_ptr<utils::ObjectRegistry>             registry_;
+  utils::QObjectUniquePtr<dsp::Fader>                monitor_fader;
+  utils::QObjectUniquePtr<dsp::Metronome>            metronome;
+  std::unique_ptr<plugins::discovery::PluginCatalog> plugin_catalog;
+  std::unique_ptr<Project>                           project;
+  utils::QObjectUniquePtr<ProjectUiState>            ui_state;
 };
 
 TEST_F (ProjectUiStateTest, Construction)

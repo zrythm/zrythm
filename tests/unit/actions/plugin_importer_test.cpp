@@ -4,6 +4,7 @@
 #include "actions/plugin_importer.h"
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
+#include "plugins/plugin_catalog.h"
 #include "plugins/plugin_configuration.h"
 #include "plugins/plugin_descriptor.h"
 #include "plugins/plugin_factory.h"
@@ -165,6 +166,7 @@ protected:
   {
     auto factory_deps = plugins::PluginFactory::CommonFactoryDependencies{
       .registry = registry_,
+      .plugin_catalog = plugin_catalog_,
       .create_plugin_instance_async_func_ = create_mock_async_func (),
       .sample_rate_provider_ = [this] () { return sample_rate_; },
       .buffer_size_provider_ = [this] () { return buffer_size_; },
@@ -176,6 +178,7 @@ protected:
   }
 
   utils::ObjectRegistry              registry_;
+  plugins::discovery::PluginCatalog  plugin_catalog_;
   QObject                            dispatcher_context_;
   utils::MainThreadClosureDispatcher main_dispatcher_{
     dispatcher_context_, std::chrono::milliseconds{ 10 }

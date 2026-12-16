@@ -18,6 +18,7 @@
 #include "frontends/gui/backend/x11_plugin_host_window.h"
 #include "frontends/gui/backend/zrythm_application.h"
 #include "plugins/plugin.h"
+#include "plugins/plugin_protocol.h"
 #include "structure/project/project_directory.h"
 #include "structure/tracks/track.h"
 #include "structure/tracks/tracklist.h"
@@ -306,14 +307,20 @@ ProjectManager::create_window_for_plugin (plugins::Plugin &plugin) const
       ? active_session->project ()->tracklist ()->get_track_for_plugin (
           plugin.get_uuid ())
       : std::optional<structure::tracks::TrackUuidReference>{};
+  const auto * configuration = plugin.configuration ();
+  const auto   format =
+    configuration->descriptor () != nullptr
+      ? configuration->descriptor ()->format ()
+      : utils::Utf8String::from_utf8_encoded_string (
+          plugins::Protocol::to_string (configuration->identity ().protocol_))
+          .to_qstring ();
   const auto title = utils::Utf8String::from_utf8_encoded_string (
     fmt::format (
       "{} - {} [{}]",
       track_ref.has_value ()
         ? track_ref->get ()->name ()
         : QObject::tr ("<no track>"),
-      plugin.get_node_name (),
-      plugin.configuration ()->descriptor ()->format ()));
+      plugin.get_node_name (), format));
   // Plugin editors need X11 windows. Under Wayland sessions Qt would create
   // Wayland surfaces, so use a raw X11 window (via XWayland); everywhere else
   // Qt's platform matches the plugin windowing system (xcb, Win32, Cocoa)
@@ -350,6 +357,7 @@ ProjectManager::make_session (const std::filesystem::path &project_dir)
       return create_window_for_plugin (plugin);
     },
     *zapp->controlRoom ()->metronome (), *zapp->controlRoom ()->monitorFader (),
+    *zapp->pluginManager ()->getPluginDescriptors (),
     zapp->pluginManager ()->get_lv2_world ());
   return utils::make_qobject_unique<ProjectSession> (
     app_settings_, *clipboard_, zapp->appScope ().registry (), std::move (prj),

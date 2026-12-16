@@ -9,6 +9,7 @@
 #include "dsp/graph.h"
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
+#include "plugins/plugin_catalog.h"
 #include "plugins/plugin_configuration.h"
 #include "structure/project/project.h"
 #include "structure/project/project_graph_builder.h"
@@ -66,6 +67,7 @@ protected:
     juce::AudioSampleBuffer normal_sample (2, 512);
     metronome_ = utils::make_qobject_unique<dsp::Metronome> (
       *registry_, emphasis_sample, normal_sample, true, 1.0f, nullptr);
+    plugin_catalog_ = std::make_unique<plugins::discovery::PluginCatalog> ();
   }
 
   void TearDown () override
@@ -91,7 +93,8 @@ protected:
 
     auto project = std::make_unique<Project> (
       *app_settings_, path_provider, *hw_interface_, midi_interface_,
-      plugin_format_manager_, window_factory, *metronome_, *monitor_fader_);
+      plugin_format_manager_, window_factory, *metronome_, *monitor_fader_,
+      *plugin_catalog_);
     project->install_recording_callback (
       [] (
         const tracks::Track::Uuid &, units::sample_t, const dsp::ITransport &,
@@ -177,16 +180,17 @@ protected:
     });
   }
 
-  std::unique_ptr<QTemporaryDir>                  temp_dir_obj_;
-  std::filesystem::path                           project_dir_;
-  std::unique_ptr<dsp::IHardwareAudioInterface>   hw_interface_;
-  test_helpers::MockHardwareMidiInterface         midi_interface_;
-  std::shared_ptr<juce::AudioPluginFormatManager> plugin_format_manager_;
-  test_helpers::MockSettingsBackend *             mock_backend_ptr_{};
-  std::unique_ptr<utils::AppSettings>             app_settings_;
-  std::unique_ptr<utils::ObjectRegistry>          registry_;
-  utils::QObjectUniquePtr<dsp::Fader>             monitor_fader_;
-  utils::QObjectUniquePtr<dsp::Metronome>         metronome_;
+  std::unique_ptr<QTemporaryDir>                     temp_dir_obj_;
+  std::filesystem::path                              project_dir_;
+  std::unique_ptr<dsp::IHardwareAudioInterface>      hw_interface_;
+  test_helpers::MockHardwareMidiInterface            midi_interface_;
+  std::shared_ptr<juce::AudioPluginFormatManager>    plugin_format_manager_;
+  test_helpers::MockSettingsBackend *                mock_backend_ptr_{};
+  std::unique_ptr<utils::AppSettings>                app_settings_;
+  std::unique_ptr<utils::ObjectRegistry>             registry_;
+  utils::QObjectUniquePtr<dsp::Fader>                monitor_fader_;
+  utils::QObjectUniquePtr<dsp::Metronome>            metronome_;
+  std::unique_ptr<plugins::discovery::PluginCatalog> plugin_catalog_;
 };
 
 TEST_F (ProjectGraphBuilderTest, DefaultTracksGraphIsValid)

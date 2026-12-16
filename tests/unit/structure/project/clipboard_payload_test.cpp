@@ -7,6 +7,7 @@
 #include "dsp/file_audio_source.h"
 #include "dsp/parameter.h"
 #include "plugins/faust/faust_plugin.h"
+#include "plugins/plugin_catalog.h"
 #include "plugins/plugin_configuration.h"
 #include "plugins/plugin_descriptor.h"
 #include "plugins/plugin_factory.h"
@@ -42,6 +43,7 @@
 #include "utils/app_settings.h"
 #include "utils/compression.h"
 #include "utils/exceptions.h"
+#include "utils/icloneable.h"
 #include "utils/registry_utils.h"
 #include "utils/serialization.h"
 
@@ -80,6 +82,7 @@ protected:
     };
     arranger_factory_ = make_arranger_factory (source_registry_);
     target_arranger_factory_ = make_arranger_factory (target_registry_);
+    plugin_catalog_ = std::make_unique<plugins::discovery::PluginCatalog> ();
 
     // Factories needed for payload imports (one set per registry)
     const auto make_track_factory = [this] (utils::IObjectRegistry &reg) {
@@ -97,6 +100,7 @@ protected:
       return std::make_unique<
         plugins::PluginFactory> (plugins::PluginFactory::CommonFactoryDependencies{
         .registry = reg,
+        .plugin_catalog = *plugin_catalog_,
         .create_plugin_instance_async_func_ =
           [] (
             const juce::PluginDescription &, double, int,
@@ -170,6 +174,7 @@ protected:
   std::unique_ptr<plugins::PluginFactory>             plugin_factory_;
   std::unique_ptr<structure::tracks::TrackFactory>    target_track_factory_;
   std::unique_ptr<plugins::PluginFactory>             target_plugin_factory_;
+  std::unique_ptr<plugins::discovery::PluginCatalog>  plugin_catalog_;
 
   QObject                            dispatcher_context_;
   utils::MainThreadClosureDispatcher main_dispatcher_{
@@ -1267,6 +1272,7 @@ protected:
     auto descr = std::make_unique<plugins::PluginDescriptor> ();
     descr->name_ = u8"Closure Test Plugin";
     descr->protocol_ = plugins::Protocol::ProtocolType::Internal;
+    plugin_catalog_->add_descriptor (utils::clone_unique (*descr));
     auto config = std::make_unique<plugins::PluginConfiguration> ();
     config->descr_ = std::move (descr);
     plugin_ref.get ()->set_configuration (*config);

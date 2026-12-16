@@ -7,11 +7,13 @@
 #include <vector>
 
 #include "dsp/midi_event.h"
+#include "plugins/plugin_catalog.h"
 #include "plugins/plugin_configuration.h"
 #include "plugins/plugin_descriptor.h"
 #include "plugins/vst3_plugin.h"
 #include "plugins/vst3_plugin_format.h"
 #include "utils/audio.h"
+#include "utils/icloneable.h"
 #include "utils/object_registry.h"
 #include "utils/views.h"
 
@@ -95,6 +97,7 @@ protected:
     dispatcher_context_ = std::make_unique<QObject> ();
     main_dispatcher_ = std::make_unique<utils::MainThreadClosureDispatcher> (
       *dispatcher_context_, std::chrono::milliseconds{ 10 });
+    plugin_catalog_ = std::make_unique<discovery::PluginCatalog> ();
   }
 
   void TearDown () override
@@ -116,6 +119,7 @@ protected:
       << "Test VST3 plugin '" << name << "' not found";
 
     auto config = std::make_unique<PluginConfiguration> ();
+    plugin_catalog_->add_descriptor (utils::clone_unique (*descriptor));
     config->descr_ = std::move (descriptor);
     ASSERT_NE (config->descr_, nullptr);
 
@@ -201,6 +205,7 @@ protected:
   std::unique_ptr<dsp::TempoMap>                           tempo_map_;
   std::unique_ptr<QObject>                                 dispatcher_context_;
   std::unique_ptr<utils::MainThreadClosureDispatcher>      main_dispatcher_;
+  std::unique_ptr<discovery::PluginCatalog>                plugin_catalog_;
   std::unique_ptr<Vst3Plugin>                              plugin_;
   std::shared_ptr<test_helpers::MockPluginHostWindowState> window_state_;
   int paused_processing_calls_ = 0;
@@ -1655,6 +1660,7 @@ TEST_F (Vst3PluginTest, PresetSelectionSurvivesJsonRoundtrip)
     *registry_,
     test_helpers::make_mock_plugin_host_window_factory (window_state2));
   plugin2->set_main_thread_services (*main_dispatcher_, {});
+  plugin2->set_plugin_catalog (*plugin_catalog_);
   from_json (j, *plugin2);
   ASSERT_FALSE (plugin2->get_all_output_ports ().empty ());
 

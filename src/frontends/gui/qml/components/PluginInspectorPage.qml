@@ -39,7 +39,7 @@ ScrollView {
 
         Label {
           Layout.fillWidth: true
-          text: root.plugin.configuration.descriptor.name
+          text: root.plugin.configuration.name
           wrapMode: Text.Wrap
         }
 
@@ -49,7 +49,7 @@ ScrollView {
 
         Label {
           Layout.fillWidth: true
-          text: root.plugin.configuration.descriptor.category
+          text: root.plugin.configuration.category
         }
 
         Label {

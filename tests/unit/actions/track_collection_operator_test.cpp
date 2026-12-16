@@ -5,6 +5,7 @@
 #include "dsp/file_audio_source.h"
 #include "plugins/faust/faust_plugin.h"
 #include "plugins/juce_plugin.h"
+#include "plugins/plugin_catalog.h"
 #include "plugins/plugin_configuration.h"
 #include "plugins/plugin_descriptor.h"
 #include "plugins/plugin_factory.h"
@@ -19,6 +20,7 @@
 #include "structure/tracks/track_routing.h"
 #include "undo/undo_stack.h"
 #include "utils/audio.h"
+#include "utils/icloneable.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 
@@ -935,6 +937,7 @@ protected:
     plugin_factory_ = std::make_unique<
       plugins::PluginFactory> (plugins::PluginFactory::CommonFactoryDependencies{
       .registry = registry_,
+      .plugin_catalog = plugin_catalog_,
       .create_plugin_instance_async_func_ =
         [] (
           const juce::PluginDescription &, double, int,
@@ -1006,6 +1009,7 @@ protected:
 
   // Declared before the operators so destruction (reverse order) destroys
   // them while the registry and clipboard they reference still exist
+  plugins::discovery::PluginCatalog   plugin_catalog_;
   structure::project::ProjectRegistry registry_;
   services::Clipboard                 clipboard_;
   structure::tracks::TrackRouting     track_routing_{ registry_ };
@@ -1882,6 +1886,7 @@ TEST_F (
   auto descr = std::make_unique<plugins::PluginDescriptor> ();
   descr->name_ = u8"Test Fail Plugin";
   descr->protocol_ = plugins::Protocol::ProtocolType::VST3;
+  plugin_catalog_.add_descriptor (utils::clone_unique (*descr));
   auto config = std::make_unique<plugins::PluginConfiguration> ();
   config->descr_ = std::move (descr);
   plugin->set_configuration (*config);
@@ -1921,6 +1926,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, PasteSucceedsWithInstantiatedPlugi
   auto descr = std::make_unique<plugins::PluginDescriptor> ();
   descr->name_ = u8"Test Pass-Through Plugin";
   descr->protocol_ = plugins::Protocol::ProtocolType::Internal;
+  plugin_catalog_.add_descriptor (utils::clone_unique (*descr));
   auto config = std::make_unique<plugins::PluginConfiguration> ();
   config->descr_ = std::move (descr);
   plugin_ref.get ()->set_configuration (*config);

@@ -11,8 +11,10 @@
 #include <vector>
 
 #include "bootstrap/plugin_manager.h"
+#include "plugins/plugin_catalog.h"
 #include "plugins/plugin_descriptor.h"
 #include "plugins/plugin_format_utils.h"
+#include "plugins/plugin_identity.h"
 #include "plugins/plugin_protocol.h"
 #include "plugins/plugin_scan_manager.h"
 #include "plugins/plugin_scan_protocol.h"
@@ -110,6 +112,30 @@ protected:
     };
   }
 
+  std::unique_ptr<plugins::PluginDescriptor> make_cached_descriptor () const
+  {
+    auto descriptor = std::make_unique<plugins::PluginDescriptor> ();
+    descriptor->name_ = u8"Known VST3";
+    descriptor->protocol_ = plugins::Protocol::ProtocolType::VST3;
+    descriptor->path_or_id_ = plugin_path_;
+    descriptor->unique_id_ = u8"555";
+    descriptor->last_info_update_time_ms_ = 1000;
+    return descriptor;
+  }
+
+  void write_known_plugins_cache (
+    std::unique_ptr<plugins::PluginDescriptor> descriptor) const
+  {
+    plugins::discovery::PluginCatalog cache;
+    cache.add_descriptor (std::move (descriptor));
+    const auto cache_path =
+      user_dirs_.plugin_scan_cache_dir () / u8"known_plugins.json";
+    utils::io::mkdir (cache_path.parent_path ());
+    utils::io::set_file_contents (
+      cache_path,
+      utils::Utf8String::from_utf8_encoded_string (cache.serialize ().dump ()));
+  }
+
   std::unique_ptr<QTemporaryDir> tmp_dir_;
   utils::UserDirectories         user_dirs_;
   TestingDirectoryManager        dir_manager_;
@@ -136,6 +162,47 @@ TEST_F (PluginManagerTest, RepeatBeginScanEmitsScanFinishedOncePerScan)
   manager.beginScan ();
   ASSERT_TRUE (finished_spy.wait (5000));
   EXPECT_EQ (finished_spy.size (), 1);
+}
+
+TEST_F (PluginManagerTest, LoadsKnownPluginsBeforeAnyScan)
+{
+  write_known_plugins_cache (make_cached_descriptor ());
+  auto          scanner = std::make_unique<FakePluginScanner> ();
+  const auto *  scanner_ptr = scanner.get ();
+  PluginManager manager (
+    make_paths_provider (), user_dirs_, dir_manager_, std::move (scanner));
+
+  const plugins::PluginIdentity identity{
+    .protocol_ = plugins::Protocol::ProtocolType::VST3,
+    .unique_id_ = u8"555",
+  };
+  EXPECT_NE (
+    manager.getPluginDescriptors ()->descriptor_for_identity (identity),
+    nullptr);
+  EXPECT_EQ (scanner_ptr->call_count, 0);
+}
+
+TEST_F (PluginManagerTest, SkipScanStillLoadsKnownPlugins)
+{
+  write_known_plugins_cache (make_cached_descriptor ());
+  qputenv ("ZRYTHM_SKIP_PLUGIN_SCAN", "1");
+  auto          scanner = std::make_unique<FakePluginScanner> ();
+  const auto *  scanner_ptr = scanner.get ();
+  PluginManager manager (
+    make_paths_provider (), user_dirs_, dir_manager_, std::move (scanner));
+
+  const plugins::PluginIdentity identity{
+    .protocol_ = plugins::Protocol::ProtocolType::VST3,
+    .unique_id_ = u8"555",
+  };
+  EXPECT_NE (
+    manager.getPluginDescriptors ()->descriptor_for_identity (identity),
+    nullptr);
+
+  QSignalSpy finished_spy (&manager, &PluginManager::scanFinished);
+  manager.beginScan ();
+  EXPECT_EQ (finished_spy.size (), 1);
+  EXPECT_EQ (scanner_ptr->call_count, 0);
 }
 
 TEST_F (PluginManagerTest, RescanAllClearsPersistedBlacklistAndUpdatesCache)

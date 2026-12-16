@@ -13,6 +13,11 @@
 namespace zrythm::plugins
 {
 
+namespace discovery
+{
+class PluginCatalog;
+}
+
 /**
  * @brief Factory for plugins.
  *
@@ -50,7 +55,8 @@ public:
 
   struct CommonFactoryDependencies
   {
-    utils::IObjectRegistry &registry;
+    utils::IObjectRegistry   &registry;
+    discovery::PluginCatalog &plugin_catalog;
     plugins::JucePlugin::CreatePluginInstanceAsyncFunc
                                            create_plugin_instance_async_func_;
     std::function<units::sample_rate_t ()> sample_rate_provider_;
@@ -137,6 +143,8 @@ private:
           }
       }();
 
+      obj_ref.template get_object_as<PluginT> ()->set_plugin_catalog (
+        dependencies_.plugin_catalog);
       obj_ref.template get_object_as<PluginT> ()->set_main_thread_services (
         dependencies_.main_thread_dispatcher_,
         dependencies_.main_thread_callbacks_);
@@ -220,6 +228,7 @@ public:
             dependencies_.buffer_size_provider_);
         }
     }();
+    obj->set_plugin_catalog (dependencies_.plugin_catalog);
     obj->set_main_thread_services (
       dependencies_.main_thread_dispatcher_,
       dependencies_.main_thread_callbacks_);

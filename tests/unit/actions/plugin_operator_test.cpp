@@ -5,6 +5,8 @@
 #include "plugins/faust/faust_plugin.h"
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
+#include "plugins/plugin.h"
+#include "plugins/plugin_catalog.h"
 #include "plugins/plugin_configuration.h"
 #include "plugins/plugin_descriptor.h"
 #include "plugins/plugin_factory.h"
@@ -18,8 +20,10 @@
 #include "structure/tracks/track_factory.h"
 #include "undo/undo_stack.h"
 #include "utils/app_settings.h"
+#include "utils/icloneable.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
+#include "utils/utf8_string.h"
 
 #include <QSignalSpy>
 
@@ -83,6 +87,7 @@ protected:
     plugin_factory_ = std::make_unique<
       plugins::PluginFactory> (plugins::PluginFactory::CommonFactoryDependencies{
       .registry = registry_,
+      .plugin_catalog = plugin_catalog_,
       .create_plugin_instance_async_func_ =
         [] (
           const juce::PluginDescription &, double, int,
@@ -141,6 +146,11 @@ protected:
         : (is_midi_modifier
              ? plugins::PluginCategory::Midi
              : plugins::PluginCategory::Reverb);
+    descriptor->unique_id_ = utils::Utf8String::from_utf8_encoded_string (
+      is_instrument
+        ? "test.instrument"
+        : (is_midi_modifier ? "test.midi" : "test.audio"));
+    plugin_catalog_.add_descriptor (utils::clone_unique (*descriptor));
 
     auto config = std::make_unique<plugins::PluginConfiguration> ();
     config->descr_ = std::move (descriptor);
@@ -177,6 +187,7 @@ protected:
   std::unique_ptr<structure::arrangement::ArrangerObjectFactory>
                                                    arranger_object_factory_;
   std::unique_ptr<structure::tracks::TrackFactory> track_factory_for_paste_;
+  plugins::discovery::PluginCatalog                plugin_catalog_;
   std::unique_ptr<plugins::PluginFactory>          plugin_factory_;
   QObject                                          dispatcher_context_;
   utils::MainThreadClosureDispatcher               main_dispatcher_{
@@ -689,6 +700,30 @@ TEST_F (PluginOperatorTest, PasteRefusesCategoryMismatch)
   EXPECT_EQ (target_group_->rowCount (), 0);
   EXPECT_EQ (undo_stack_->count (), 0);
   EXPECT_EQ (refusal_spy.count (), 1);
+}
+
+TEST_F (PluginOperatorTest, PasteRefusesPluginThatIsNotInstalled)
+{
+  auto   plugin_ref = create_configured_plugin (false, false);
+  auto * plugin = plugin_ref.get ();
+  source_group_->append_plugin (
+    plugins::PluginUuidReference (plugin->get_uuid (), registry_));
+  ASSERT_TRUE (plugin_operator_->copyPlugins ({ plugin }));
+
+  // With an empty catalog the imported copy has no installed descriptor
+  plugin_catalog_.clear ();
+  const auto plugins_before = registry_.count_matching<plugins::Plugin> ();
+
+  QSignalSpy refusal_spy (
+    plugin_operator_.get (), &PluginOperator::operationRefused);
+  const auto pasted = plugin_operator_->pastePlugins (target_group_.get ());
+  EXPECT_TRUE (pasted.isEmpty ());
+  EXPECT_EQ (target_group_->rowCount (), 0);
+  EXPECT_EQ (undo_stack_->count (), 0);
+  EXPECT_EQ (registry_.count_matching<plugins::Plugin> (), plugins_before);
+  ASSERT_EQ (refusal_spy.count (), 1);
+  EXPECT_TRUE (refusal_spy.takeFirst ().at (0).toString ().contains (
+    QStringLiteral ("not installed")));
 }
 
 TEST_F (PluginOperatorTest, PasteInstrumentIntoInstrumentGroup)

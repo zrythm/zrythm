@@ -278,7 +278,7 @@ HeadlessHost::make_session (const std::filesystem::path &project_dir)
       return nullptr;
     },
     *core.control_room ().metronome (), *core.control_room ().monitorFader (),
-    plugin_manager.get_lv2_world ());
+    *plugin_manager.getPluginDescriptors (), plugin_manager.get_lv2_world ());
   // The host records nothing
   project->install_recording_callback (
     [] (

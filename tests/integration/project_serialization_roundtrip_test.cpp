@@ -21,6 +21,7 @@
 #include "services/project_serialization.h"
 #include "structure/project/project_path_provider.h"
 #include "structure/project/project_ui_state.h"
+#include "utils/icloneable.h"
 #include "utils/qt.h"
 
 #include <QSignalSpy>
@@ -221,6 +222,8 @@ protected:
          post_load_verifier = nullptr,
     bool import_to_global_modulator_rack = false)
   {
+    plugin_catalog_->add_descriptor (utils::clone_unique (descriptor));
+
     // === Step 1: Create project and import plugin via PluginImporter ===
     auto original_bundle = std::make_unique<ProjectBundle> ();
     original_bundle->project = create_minimal_project ();
@@ -762,6 +765,7 @@ TEST_F (
     test_helpers::find_test_clap_plugin_by_name (kTargetPluginName);
   ASSERT_NE (descriptor, nullptr)
     << "Bundled CLAP plugin '" << kTargetPluginName << "' not found";
+  plugin_catalog_->add_descriptor (utils::clone_unique (*descriptor));
 
   // === Step 1: Create project, set Level to 0.75, save ===
   auto bundle = std::make_unique<ProjectBundle> ();
@@ -1001,6 +1005,7 @@ TEST_P (ProjectPluginUiRestoreTest, LoadWithVisibleUiRestoresEditorDeferred)
     descriptor = test_helpers::find_test_vst3_plugin_by_name (plugin_name);
   ASSERT_NE (descriptor, nullptr)
     << "Test GUI plugin '" << plugin_name << "' not found";
+  plugin_catalog_->add_descriptor (utils::clone_unique (*descriptor));
 
   // === Step 1: Create a project with the plugin's editor shown ===
   auto original_window_state =

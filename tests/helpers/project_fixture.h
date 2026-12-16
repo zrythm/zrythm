@@ -4,6 +4,7 @@
 #pragma once
 
 #include "dsp/dummy_hardware_audio_interface.h"
+#include "plugins/plugin_catalog.h"
 #include "structure/project/project.h"
 #include "utils/app_settings.h"
 #include "utils/io_utils.h"
@@ -54,6 +55,9 @@ protected:
     juce::AudioSampleBuffer normal_sample (2, 512);
     metronome_ = utils::make_qobject_unique<dsp::Metronome> (
       *registry_, emphasis_sample, normal_sample, true, 1.0f, nullptr);
+
+    plugin_catalog_ =
+      utils::make_qobject_unique<plugins::discovery::PluginCatalog> ();
   }
 
   void TearDown () override
@@ -110,7 +114,7 @@ protected:
     auto project = std::make_unique<Project> (
       *app_settings_, path_provider, *hw_interface_, midi_interface_,
       plugin_format_manager_, std::move (window_factory), *metronome_,
-      *monitor_fader_);
+      *monitor_fader_, *plugin_catalog_);
     if (install_recording_callback)
       {
         project->install_recording_callback (std::move (recording_callback));
@@ -149,6 +153,7 @@ protected:
   std::unique_ptr<utils::ObjectRegistry>            registry_;
   utils::QObjectUniquePtr<dsp::Fader>               monitor_fader_;
   utils::QObjectUniquePtr<dsp::Metronome>           metronome_;
+  utils::QObjectUniquePtr<plugins::discovery::PluginCatalog> plugin_catalog_;
 };
 
 } // namespace zrythm::test_helpers

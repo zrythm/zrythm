@@ -11,6 +11,7 @@
 #include "plugins/lv2_world.h"
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
+#include "plugins/plugin_catalog.h"
 #include "plugins/plugin_configuration.h"
 #include "plugins/plugin_descriptor.h"
 #include "plugins/plugin_factory.h"
@@ -40,12 +41,14 @@ protected:
     dispatcher_context_ = std::make_unique<QObject> ();
     main_dispatcher_ = std::make_unique<utils::MainThreadClosureDispatcher> (
       *dispatcher_context_, std::chrono::milliseconds{ 10 });
+    plugin_catalog_ = std::make_unique<discovery::PluginCatalog> ();
     factory_ = create_factory ();
   }
 
   void TearDown () override
   {
     factory_.reset ();
+    plugin_catalog_.reset ();
     main_dispatcher_.reset ();
     dispatcher_context_.reset ();
     registry_.reset ();
@@ -102,6 +105,7 @@ protected:
   {
     auto factory_deps = PluginFactory::CommonFactoryDependencies{
       .registry = *registry_,
+      .plugin_catalog = *plugin_catalog_,
       .create_plugin_instance_async_func_ = create_mock_async_func (),
       .sample_rate_provider_ = [this] () { return sample_rate_; },
       .buffer_size_provider_ = [this] () { return buffer_size_; },
@@ -115,6 +119,7 @@ protected:
   std::unique_ptr<utils::ObjectRegistry>              registry_;
   std::unique_ptr<QObject>                            dispatcher_context_;
   std::unique_ptr<utils::MainThreadClosureDispatcher> main_dispatcher_;
+  std::unique_ptr<discovery::PluginCatalog>           plugin_catalog_;
   std::unique_ptr<PluginFactory>                      factory_;
 
   units::sample_rate_t sample_rate_{ units::sample_rate (48000) };
@@ -402,6 +407,7 @@ TEST_F (PluginFactoryTest, Lv2LoadFailureReachesInstantiationHandler)
 {
   auto factory_deps = PluginFactory::CommonFactoryDependencies{
     .registry = *registry_,
+    .plugin_catalog = *plugin_catalog_,
     .create_plugin_instance_async_func_ = create_mock_async_func (),
     .sample_rate_provider_ = [this] () { return sample_rate_; },
     .buffer_size_provider_ = [this] () { return buffer_size_; },
@@ -443,6 +449,7 @@ TEST_F (PluginFactoryTest, SampleRateAndBufferSizeProviders)
 
   auto factory_deps = PluginFactory::CommonFactoryDependencies{
     .registry = *registry_,
+    .plugin_catalog = *plugin_catalog_,
     .create_plugin_instance_async_func_ = create_mock_async_func (),
     .sample_rate_provider_ =
       [custom_sample_rate] () { return custom_sample_rate; },
@@ -513,6 +520,7 @@ TEST_F (PluginFactoryTest, MainThreadServicesAreWiredByBuilder)
 
   auto factory_deps = PluginFactory::CommonFactoryDependencies{
     .registry = *registry_,
+    .plugin_catalog = *plugin_catalog_,
     .create_plugin_instance_async_func_ = create_mock_async_func (),
     .sample_rate_provider_ = [this] () { return sample_rate_; },
     .buffer_size_provider_ = [this] () { return buffer_size_; },
@@ -550,6 +558,7 @@ TEST_F (PluginFactoryTest, LatencyNotifyFromOtherThreadIsPosted)
 
   auto factory_deps = PluginFactory::CommonFactoryDependencies{
     .registry = *registry_,
+    .plugin_catalog = *plugin_catalog_,
     .create_plugin_instance_async_func_ = create_mock_async_func (),
     .sample_rate_provider_ = [this] () { return sample_rate_; },
     .buffer_size_provider_ = [this] () { return buffer_size_; },

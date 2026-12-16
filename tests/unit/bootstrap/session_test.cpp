@@ -58,8 +58,6 @@ protected:
   {
     ProjectTestFixture::SetUp ();
     script_service_ = std::make_unique<frontends::scripting::ScriptService> ();
-    plugin_catalog_ =
-      utils::make_qobject_unique<plugins::discovery::PluginCatalog> ();
     // The settings decide whether the MCP endpoint starts
     qunsetenv ("ZRYTHM_MCP_TOKEN");
     qunsetenv ("ZRYTHM_MCP_PORT");
@@ -225,9 +223,8 @@ protected:
   test_helpers::ScopedEnvVar token_guard_{ "ZRYTHM_MCP_TOKEN" };
   test_helpers::ScopedEnvVar port_guard_{ "ZRYTHM_MCP_PORT" };
   // declared before any session so that they outlive it
-  utils::ObjectRegistry                                      app_registry_;
-  services::Clipboard                                        clipboard_;
-  utils::QObjectUniquePtr<plugins::discovery::PluginCatalog> plugin_catalog_;
+  utils::ObjectRegistry              app_registry_;
+  services::Clipboard                clipboard_;
   int                                quit_request_count_{};
   std::vector<std::string>           status_messages_;
   std::vector<operations::ObjectRef> selected_;

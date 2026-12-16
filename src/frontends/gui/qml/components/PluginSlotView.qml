@@ -416,9 +416,9 @@ Control {
       text: {
         if (root.plugin) {
           if (root.plugin.instantiationStatus === Plugin.Failed) {
-            return "(!) " + root.plugin.configuration.descriptor.name;
+            return "(!) " + root.plugin.configuration.name;
           } else {
-            return root.plugin.configuration.descriptor.name;
+            return root.plugin.configuration.name;
           }
         } else {
           return "";
@@ -428,6 +428,6 @@ Control {
   }
 
   ToolTip {
-    text: root.plugin ? root.plugin.configuration.descriptor.name : ""
+    text: root.plugin ? root.plugin.configuration.name : ""
   }
 }

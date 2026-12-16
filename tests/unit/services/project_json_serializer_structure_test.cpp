@@ -334,10 +334,7 @@ TEST_F (ProjectSerializationTest, SerializeProject_PluginRegistryStructure)
     {
       EXPECT_TRUE (plugin.contains ("id"));
       assert_valid_uuid (plugin["id"].get<std::string> ());
-      EXPECT_TRUE (plugin.contains ("protocol"));
-      EXPECT_TRUE (plugin["protocol"].is_string ());
-      const auto protocol = plugin["protocol"].get<std::string> ();
-      EXPECT_FALSE (protocol.empty ());
+      EXPECT_FALSE (plugin.contains ("protocol"));
       EXPECT_TRUE (plugin.contains ("inputPorts"));
       EXPECT_TRUE (plugin["inputPorts"].is_array ());
       EXPECT_TRUE (plugin.contains ("outputPorts"));
@@ -345,6 +342,10 @@ TEST_F (ProjectSerializationTest, SerializeProject_PluginRegistryStructure)
       EXPECT_TRUE (plugin.contains ("parameters"));
       EXPECT_TRUE (plugin["parameters"].is_array ());
       EXPECT_TRUE (plugin.contains ("configuration"));
+      const auto &configuration = plugin["configuration"];
+      EXPECT_TRUE (configuration.contains ("identity"));
+      EXPECT_TRUE (configuration.contains ("name"));
+      EXPECT_TRUE (configuration.contains ("forceGenericUI"));
     }
 }
 

@@ -88,7 +88,7 @@ PluginManager::PluginManager (
     scanner_.get (), &::zrythm::plugins::PluginScanManager::scanningFinished,
     this, &PluginManager::onScannerScanFinished);
 
-  add_internal_plugins_to_catalog ();
+  deserialize_known_plugins ();
 }
 
 void
@@ -225,12 +225,6 @@ PluginManager::beginScan ()
       return;
     }
 
-  if (!known_plugins_loaded_)
-    {
-      deserialize_known_plugins ();
-      known_plugins_loaded_ = true;
-    }
-
   scanner_->beginScan ();
 }
 
@@ -241,12 +235,6 @@ PluginManager::rescanAll ()
     {
       Q_EMIT scanFinished ();
       return;
-    }
-
-  if (!known_plugins_loaded_)
-    {
-      deserialize_known_plugins ();
-      known_plugins_loaded_ = true;
     }
 
   scanner_->beginFullRescan ();

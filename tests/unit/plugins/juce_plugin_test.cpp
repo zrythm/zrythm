@@ -3,11 +3,14 @@
 
 #include <algorithm>
 #include <numbers>
+#include <string>
 
 #include "dsp/processor_base.h"
 #include "plugins/juce_plugin.h"
+#include "plugins/plugin_catalog.h"
 #include "plugins/plugin_configuration.h"
 #include "plugins/plugin_descriptor.h"
+#include "utils/icloneable.h"
 #include "utils/object_registry.h"
 #include "utils/qt.h"
 #include "utils/serialization.h"
@@ -64,6 +67,7 @@ protected:
   void SetUp () override
   {
     registry_ = std::make_unique<utils::ObjectRegistry> ();
+    plugin_catalog_ = std::make_unique<discovery::PluginCatalog> ();
 
     sample_rate_ = units::sample_rate (48000);
     buffer_size_ = units::samples (1024);
@@ -86,6 +90,7 @@ protected:
     descriptor_ = std::make_unique<PluginDescriptor> ();
     descriptor_->name_ = u8"Test JUCE Plugin";
     descriptor_->protocol_ = Protocol::ProtocolType::VST3;
+    plugin_catalog_->add_descriptor (utils::clone_unique (*descriptor_));
   }
 
   void createTestConfiguration ()
@@ -144,12 +149,13 @@ protected:
       });
   }
 
-  std::unique_ptr<utils::ObjectRegistry>   registry_;
-  std::unique_ptr<JucePlugin>              plugin_;
-  std::unique_ptr<PluginDescriptor>        descriptor_;
-  std::unique_ptr<PluginConfiguration>     config_;
-  std::unique_ptr<MockAudioPluginInstance> mock_plugin_;
-  units::sample_rate_t                     sample_rate_{};
+  std::unique_ptr<utils::ObjectRegistry>    registry_;
+  std::unique_ptr<discovery::PluginCatalog> plugin_catalog_;
+  std::unique_ptr<JucePlugin>               plugin_;
+  std::unique_ptr<PluginDescriptor>         descriptor_;
+  std::unique_ptr<PluginConfiguration>      config_;
+  std::unique_ptr<MockAudioPluginInstance>  mock_plugin_;
+  units::sample_rate_t                      sample_rate_{};
   units::sample_u32_t buffer_size_{ units::samples (1024) };
   std::unique_ptr<dsp::graph_test::MockTransport> mock_transport_;
   std::unique_ptr<dsp::TempoMap>                  tempo_map_;
@@ -396,6 +402,7 @@ TEST_F (JucePluginTest, StateSavingLoading)
         std::unique_ptr<juce::AudioPluginInstance>, const juce::String &)>
         callback) { callback (std::move (mock), ""); },
     [this] () { return sample_rate_; }, [this] () { return buffer_size_; });
+  deserialized_plugin->set_plugin_catalog (*plugin_catalog_);
 
   // Deserialize - this should decode the base64 state and call
   // setStateInformation
@@ -822,6 +829,7 @@ TEST_F (JucePluginTest, SerializationPreservesState)
       callback (std::move (mock), "");
     },
     [this] () { return sample_rate_; }, [this] () { return buffer_size_; });
+  deserialized_plugin->set_plugin_catalog (*plugin_catalog_);
 
   bool deserialized_plugin_instantiation_finished = false;
   QObject::connect (
@@ -973,6 +981,7 @@ TEST_F (JucePluginTest, JuceParameterStateSerialization)
         std::unique_ptr<juce::AudioPluginInstance>, const juce::String &)>
         callback) { callback (std::move (mock), ""); },
     [this] () { return sample_rate_; }, [this] () { return buffer_size_; });
+  deserialized_plugin->set_plugin_catalog (*plugin_catalog_);
 
   bool deserialized_plugin_instantiation_finished = false;
   QObject::connect (
@@ -1242,6 +1251,48 @@ TEST_F (JucePluginTest, AudioSignalSplitCycles)
       EXPECT_NEAR (stereo_out->buffers ()->getSample (0, i), 0.f, 1e-6f);
       EXPECT_NEAR (stereo_out->buffers ()->getSample (1, i), 0.f, 1e-6f);
     }
+}
+
+TEST_F (JucePluginTest, MissingPluginFromJsonKeepsSavedState)
+{
+  createTestConfiguration ();
+  auto source = std::make_unique<JucePlugin> (
+    *registry_,
+    [] (
+      const juce::PluginDescription &, double, int,
+      std::function<void (
+        std::unique_ptr<juce::AudioPluginInstance>, const juce::String &)>
+        callback) { callback (nullptr, "Plugin not found"); },
+    [this] () { return sample_rate_; }, [this] () { return buffer_size_; });
+  source->set_configuration (*config_);
+
+  const std::string       state_text ("saved state data");
+  const juce::MemoryBlock state_data (state_text.data (), state_text.size ());
+  const auto              state = state_data.toBase64Encoding ().toStdString ();
+  ASSERT_TRUE (source->load_state (state));
+
+  nlohmann::json json;
+  to_json (json, *source);
+  ASSERT_EQ (json.at ("state"), state);
+
+  plugin_catalog_->clear ();
+  auto deserialized = std::make_unique<JucePlugin> (
+    *registry_,
+    [] (
+      const juce::PluginDescription &, double, int,
+      std::function<void (
+        std::unique_ptr<juce::AudioPluginInstance>, const juce::String &)>
+        callback) { callback (nullptr, "Plugin not found"); },
+    [this] () { return sample_rate_; }, [this] () { return buffer_size_; });
+  deserialized->set_plugin_catalog (*plugin_catalog_);
+  from_json (json, *deserialized);
+
+  EXPECT_EQ (
+    deserialized->instantiationStatus (), Plugin::InstantiationStatus::Failed);
+  EXPECT_FALSE (deserialized->instantiationError ().isEmpty ());
+  EXPECT_EQ (deserialized->get_name (), u8"Test JUCE Plugin");
+  EXPECT_EQ (deserialized->configuration ()->descriptor (), nullptr);
+  EXPECT_EQ (deserialized->save_state (), state);
 }
 
 } // namespace zrythm::plugins
