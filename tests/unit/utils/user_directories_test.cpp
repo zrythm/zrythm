@@ -363,11 +363,7 @@ TEST_F (UserDirectoriesTest, DefaultLocationsComeFromTheOperatingSystem)
     Utf8String::from_qstring (
       QStandardPaths::writableLocation (QStandardPaths::CacheLocation))
       .to_path ());
-  EXPECT_EQ (
-    directories.plugin_scan_cache_dir (),
-    Utf8String::from_qstring (
-      QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation))
-      .to_path ());
+  EXPECT_EQ (directories.plugin_scan_cache_dir (), directories.cache_dir ());
   EXPECT_EQ (
     directories.default_new_project_dir (),
     Utf8String::from_qstring (

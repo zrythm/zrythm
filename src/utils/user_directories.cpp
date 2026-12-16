@@ -198,13 +198,7 @@ UserDirectories::cache_dir () const
 std::filesystem::path
 UserDirectories::plugin_scan_cache_dir () const
 {
-  if (is_private ())
-    {
-      return cache_dir ();
-    }
-  return Utf8String::
-    from_qstring (application_location (QStandardPaths::AppLocalDataLocation))
-      .to_path ();
+  return cache_dir ();
 }
 
 std::filesystem::path
