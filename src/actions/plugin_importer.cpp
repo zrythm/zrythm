@@ -1,27 +1,69 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include "utils/format_qt.h"
+#include <memory>
+#include <optional>
+#include <utility>
 
 #include "actions/plugin_importer.h"
-#include "commands/add_plugin_command.h"
-#include "plugins/plugin_group.h"
+#include "structure/tracks/channel.h"
+#include "structure/tracks/track_collection.h"
+#include "utils/logger.h"
+#include "utils/utf8_string.h"
 
-#include <QTimer>
+#include <QMetaObject>
+
+#include "operations/job.h"
+#include "operations/operation_dispatcher.h"
+#include "operations/plugin_operations.h"
 
 namespace zrythm::actions
 {
 
+namespace
+{
+
+/**
+ * The track that owns @p group, or no value when @p group is the rack
+ * of the modulators that belong to no track.
+ */
+std::optional<structure::tracks::Track *>
+owning_track_of (
+  const plugins::PluginGroup               &group,
+  const structure::tracks::TrackCollection &tracks)
+{
+  for (const auto &track_ref : tracks.tracks ())
+    {
+      auto *       track = track_ref.get ();
+      const auto * channel = track->channel ();
+      if (
+        track->modulators () == &group
+        || (channel != nullptr
+            && (channel->instruments () == &group
+                || channel->midiFx () == &group
+                || channel->inserts () == &group)))
+        {
+          return track;
+        }
+    }
+  return std::nullopt;
+}
+
+/** The message of @p report, which is not an applied report. */
+QString
+message_of (const operations::OperationReport &report)
+{
+  return utils::Utf8String::from_utf8_encoded_string (report.message)
+    .to_qstring ();
+}
+
+} // namespace
+
 PluginImporter::PluginImporter (
-  undo::UndoStack        &undo_stack,
-  plugins::PluginFactory &plugin_factory,
-  const TrackCreator     &track_creator,
-  plugins::PluginGroup   &global_modulators,
-  PluginImportedHandler   instantiation_finished_handler,
-  QObject *               parent)
-    : QObject (parent), undo_stack_ (undo_stack),
-      plugin_factory_ (plugin_factory), track_creator_ (track_creator),
-      global_modulators_ (global_modulators),
+  operations::OperationDispatcher &operation_dispatcher,
+  PluginImportedHandler            instantiation_finished_handler,
+  QObject *                        parent)
+    : QObject (parent), operation_dispatcher_ (operation_dispatcher),
       instantiation_finished_handler_ (std::move (instantiation_finished_handler))
 {
 }
@@ -39,8 +81,30 @@ PluginImporter::importPluginToGroup (
   plugins::PluginGroup *            group,
   int                               index)
 {
+  if (group == nullptr)
+    {
+      z_warning ("Cannot import a plugin into no plugin group");
+      return;
+    }
+  const auto owner = owning_track_of (
+    *group, operation_dispatcher_.environment ().track_collection ());
+  // plugin.add gives a plugin without a track a new track, unless it is
+  // a modulator; the rack of the modulators that belong to no track is
+  // the group that no track owns
+  if (
+    !owner.has_value () && descriptor != nullptr && !descriptor->isModulator ())
+    {
+      const auto reason = utils::Utf8String::from_utf8_encoded_string (
+        "the rack of the modulators that belong to no track holds "
+        "modulators only");
+      z_warning (
+        "Plugin '{}' could not be added: {}",
+        utils::Utf8String::from_qstring (descriptor->name ()), reason);
+      Q_EMIT instantiationFailed (descriptor->name (), reason.to_qstring ());
+      return;
+    }
   import (
-    descriptor, group, index >= 0 ? std::optional<int> (index) : std::nullopt);
+    descriptor, owner, index >= 0 ? std::optional<int> (index) : std::nullopt);
 }
 
 void
@@ -48,166 +112,121 @@ PluginImporter::importPluginToTrack (
   const plugins::PluginDescriptor * descriptor,
   structure::tracks::Track *        track)
 {
-  import (descriptor, track, std::nullopt);
+  import (
+    descriptor,
+    track != nullptr
+      ? std::optional<structure::tracks::Track *> (track)
+      : std::nullopt,
+    std::nullopt);
 }
 
 void
 PluginImporter::import (
-  const plugins::PluginDescriptor * descriptor,
-  std::optional<std::variant<plugins::PluginGroup *, structure::tracks::Track *>>
-                     track_or_group,
-  std::optional<int> index)
+  const plugins::PluginDescriptor *         descriptor,
+  std::optional<structure::tracks::Track *> track,
+  std::optional<int>                        index)
 {
   if (descriptor == nullptr)
     {
-      z_warning ("Cannot import null plugin descriptor");
+      z_warning ("Cannot import a plugin without a descriptor");
+      return;
+    }
+  const auto                            plugin_name = descriptor->name ();
+  const operations::PluginDescriptorRef requested{
+    .identity = descriptor->identity (),
+    .path_or_id = descriptor->source_identifier ()
+  };
+  const auto report = operation_dispatcher_.invoke (
+    operations::plugin_add_operation (), requested, track, index);
+  report_when_ended (report, plugin_name);
+}
+
+void
+PluginImporter::report_when_ended (
+  const operations::OperationReport &report,
+  const QString                     &plugin_name)
+{
+  if (!report.job.has_value ())
+    {
+      report_end (report, plugin_name);
       return;
     }
 
-  z_debug ("Importing plugin: {}", descriptor->name ());
+  // The plugin joins its group when its job ends. The lambda holds the
+  // handle of its own connection and disconnects itself at that point.
+  auto      &jobs = operation_dispatcher_.environment ().jobs ();
+  const auto job_id =
+    utils::Utf8String::from_utf8_encoded_string (report.job->id).to_qstring ();
+  const auto connection = std::make_shared<QMetaObject::Connection> ();
+  *connection = connect (
+    &jobs, &operations::JobTracker::jobChanged, this,
+    [this, &jobs, job_id, plugin_name, connection] (const QString &id) {
+      if (id != job_id)
+        {
+          return;
+        }
+      const auto id_text = utils::Utf8String::from_qstring (id);
+      const auto job = jobs.find (id_text.view ());
+      if (!job.has_value () || !job->ended ())
+        {
+          return;
+        }
+      QObject::disconnect (*connection);
+      const auto ended = jobs.report_of (id_text.view ());
+      if (!ended.has_value ())
+        {
+          return;
+        }
+      report_end (*ended, plugin_name);
+    });
+}
 
-  // Refuse track targets that have no matching plugin group (e.g. an
-  // instrument on an audio track, or any channel plugin on a channel-less
-  // track like the marker track) before instantiating anything
-  const auto * track_target =
-    track_or_group.has_value ()
-      ? std::get_if<structure::tracks::Track *> (&track_or_group.value ())
-      : nullptr;
-  if (
-    track_target != nullptr && *track_target != nullptr
-    && !(*track_target)->canHostPlugin (descriptor))
+void
+PluginImporter::report_end (
+  const operations::OperationReport &report,
+  const QString                     &plugin_name)
+{
+  if (!report.applied ())
     {
       z_warning (
-        "Cannot import plugin {} into track {}: the track has no plugin "
-        "group matching the plugin category",
-        descriptor->name (), (*track_target)->get_name ());
+        "Plugin '{}' could not be added: {}",
+        utils::Utf8String::from_qstring (plugin_name),
+        utils::Utf8String::from_utf8_encoded_string (report.message));
+      Q_EMIT instantiationFailed (plugin_name, message_of (report));
       return;
     }
+  if (!report.result.is_object () || !report.result.contains ("plugin"))
+    {
+      z_warning (
+        "plugin.add returned no plugin for '{}'",
+        utils::Utf8String::from_qstring (plugin_name));
+      return;
+    }
+  plugin_added (
+    utils::Utf8String::from_utf8_encoded_string (
+      report.result.at ("plugin").get<std::string> ())
+      .to_qstring ());
+}
 
-  // Create plugin configuration from descriptor
-  auto config =
-    plugins::PluginConfiguration::create_new_for_descriptor (*descriptor);
-
-  // Create plugin instance using the plugin factory
-  // Note that we don't actually do anything meaningful until the plugin is
-  // instantiated
-  plugin_factory_.create_plugin_from_setting (
-    *config,
-    plugins::PluginFactory::InstantiationFinishOptions{
-      .handler_ =
-        [this, track_or_group, index] (
-          plugins::PluginUuidReference inner_plugin_ref, bool successful,
-          const QString &error) {
-          const auto * descr =
-            inner_plugin_ref.get ()->configuration ()->descriptor ();
-          if (!successful)
-            {
-              z_warning (
-                "Failed to instantiate plugin {}: {}", descr->name (),
-                error.toStdString ());
-              Q_EMIT instantiationFailed (descr->name (), error);
-
-              // Keep the plugin alive until the ongoing instantiationFinished
-              // emission completes: the factory's single-shot connection
-              // releases its own reference during emission, and the plugin is
-              // deleted once the last reference is released
-              QTimer::singleShot (0, this, [inner_plugin_ref] () { });
-              return;
-            }
-          z_debug ("Plugin instance ready. Importing {}", descr->name ());
-
-          {
-            // End the macro before the handler below runs: handlers must not
-            // have any undo commands they push folded into the import macro
-            undo::UndoStack::ScopedMacro macro (
-              undo_stack_, QObject::tr ("Import %1").arg (descr->name ()));
-
-            // Determine target group
-            auto * plugin_group = [&] () -> plugins::PluginGroup * {
-              structure::tracks::Track * track = nullptr;
-
-              if (track_or_group.has_value ())
-                {
-                  if (
-                    std::holds_alternative<plugins::PluginGroup *> (
-                      track_or_group.value ()))
-                    {
-                      return std::get<plugins::PluginGroup *> (
-                        track_or_group.value ());
-                    }
-                  if (
-                    std::holds_alternative<structure::tracks::Track *> (
-                      track_or_group.value ()))
-                    {
-                      track = std::get<structure::tracks::Track *> (
-                        track_or_group.value ());
-                    }
-                }
-
-              // Pick the plugin slot matching the descriptor's category,
-              // creating a track of a matching type when no target was
-              // given
-              const auto group_type =
-                plugins::PluginGroup::group_type_for_descriptor (*descr);
-              switch (group_type)
-                {
-                case plugins::PluginGroup::DeviceGroupType::Instrument:
-                  {
-                    auto * t =
-                      track != nullptr
-                        ? track
-                        : track_creator_
-                            .addEmptyTrackFromType (
-                              structure::tracks::Track::Type::Instrument)
-                            .value<structure::tracks::InstrumentTrack *> ();
-                    return t->channel ()->instruments ();
-                  }
-                case plugins::PluginGroup::DeviceGroupType::MIDI:
-                  {
-                    auto * t =
-                      track != nullptr
-                        ? track
-                        : track_creator_
-                            .addEmptyTrackFromType (
-                              structure::tracks::Track::Type::MidiBus)
-                            .value<structure::tracks::MidiBusTrack *> ();
-                    return t->channel ()->midiFx ();
-                  }
-                case plugins::PluginGroup::DeviceGroupType::CV:
-                  {
-                    // Modulators belong to the given track's rack, or
-                    // the project's global rack when no target was
-                    // given
-                    if (track != nullptr)
-                      return track->modulators ();
-                    return &global_modulators_;
-                  }
-                default:
-                  {
-                    auto * t =
-                      track != nullptr
-                        ? track
-                        : track_creator_
-                            .addEmptyTrackFromType (
-                              structure::tracks::Track::Type::AudioBus)
-                            .value<structure::tracks::AudioBusTrack *> ();
-                    return t->channel ()->inserts ();
-                  }
-                }
-            }();
-
-            // Add plugin to the group using AddPluginCommand
-            if (plugin_group != nullptr)
-              {
-                undo_stack_.push (
-                  std::make_unique<commands::AddPluginCommand> (
-                    *plugin_group, inner_plugin_ref, index));
-              }
-          }
-
-          instantiation_finished_handler_ (inner_plugin_ref);
-        },
-      .handler_context_ = this });
+void
+PluginImporter::plugin_added (const QString &plugin_uuid)
+{
+  if (!instantiation_finished_handler_)
+    {
+      return;
+    }
+  auto  &registry = operation_dispatcher_.environment ().object_registry ();
+  auto * plugin = qobject_cast<plugins::Plugin *> (
+    registry.find_by_raw_uuid (QUuid (plugin_uuid)));
+  if (plugin == nullptr)
+    {
+      z_warning (
+        "The added plugin with UUID {} is not registered",
+        utils::Utf8String::from_qstring (plugin_uuid));
+      return;
+    }
+  instantiation_finished_handler_ (
+    plugins::PluginUuidReference{ plugin->get_uuid (), registry });
 }
 
 } // namespace zrythm::actions

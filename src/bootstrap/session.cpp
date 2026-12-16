@@ -298,8 +298,10 @@ public:
               [this] () -> QString {
                 return project_->project_id ().toString (QUuid::WithoutBraces);
               }),
-            operations::
-              PluginSupport (plugin_catalog, project_->pluginFactory ()))),
+            operations::PluginSupport (
+              plugin_catalog,
+              project_->pluginFactory (),
+              *project_->modulators ()))),
         operation_registry_ (std::make_unique<operations::OperationRegistry> ()),
         operation_dispatcher_ (
           utils::make_qobject_unique<operations::OperationDispatcher> (

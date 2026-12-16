@@ -414,7 +414,7 @@
         }
       ],
       "requires_expected_revision": false,
-      "summary": "Describe a track: its lanes, its clip slots, its automation tracks and the objects it owns"
+      "summary": "Describe a track: its lanes, its clip slots, its automation tracks, its plugins and the objects it owns"
     },
     {
       "id": "marker.add",
@@ -3245,6 +3245,77 @@
       ],
       "requires_expected_revision": false,
       "summary": "List the plugins installed on this system"
+    },
+    {
+      "id": "plugin.add",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "descriptor",
+          "required": true,
+          "schema": {
+            "additionalProperties": false,
+            "description": "The plugin to add: its format and its identifier, as plugin.list reports them",
+            "properties": {
+              "path_or_id": {
+                "description": "Where the copy to use is installed; the first installed copy is taken when absent",
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "protocol": {
+                "description": "The plugin format",
+                "enum": [
+                  "Internal",
+                  "LV2",
+                  "DSSI",
+                  "LADSPA",
+                  "VST",
+                  "VST3",
+                  "AudioUnit",
+                  "SFZ",
+                  "SF2",
+                  "CLAP",
+                  "JSFX"
+                ],
+                "type": "string"
+              },
+              "unique_id": {
+                "description": "The identifier the format gives the plugin, such as an LV2 URI or a CLAP id",
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "protocol",
+              "unique_id"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "track",
+          "required": false,
+          "schema": {
+            "description": "UUID of the track to add the plugin to; absent adds the plugin to a new track",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "index",
+          "required": false,
+          "schema": {
+            "description": "Position of the plugin in its group, counting from 0; absent puts it at the end",
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Add an installed plugin to a track, or to a new track of the type it needs"
     },
     {
       "id": "history.undo",

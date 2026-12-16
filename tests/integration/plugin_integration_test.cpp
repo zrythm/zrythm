@@ -15,18 +15,19 @@
 #include "utils/format_qt.h"
 
 #include "actions/plugin_importer.h"
-#include "actions/track_creator.h"
 #include "dsp/midi_event.h"
 #include "plugins/plugin.h"
 #include "plugins/plugin_descriptor.h"
 #include "undo/undo_stack.h"
 #include "utils/audio.h"
+#include "utils/icloneable.h"
 #include "utils/midi.h"
 
 #include <QTest>
 
 #include "helpers/project_fixture.h"
 #include "helpers/test_plugin_finder.h"
+#include "helpers/test_project_operations.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -70,6 +71,7 @@ class PluginIntegrationTestBase
         tracked_plugin_->release_resources ();
       }
     tracked_plugin_ = nullptr;
+    owned_operations_.reset ();
     owned_undo_stack_.reset ();
     owned_project_.reset ();
   }
@@ -166,6 +168,12 @@ protected:
     EXPECT_NE (descriptor, nullptr)
       << "Test " << format_str << " plugin '" << param.plugin_name
       << "' not found";
+    if (descriptor == nullptr)
+      {
+        return nullptr;
+      }
+    // plugin.add finds the plugin in the catalog of the session
+    plugin_catalog_->add_descriptor (utils::clone_unique (*descriptor));
 
     auto project = create_minimal_project ();
     EXPECT_NE (project, nullptr);
@@ -183,17 +191,13 @@ protected:
       instantiation_finished = true;
     };
 
-    auto * tracklist = project->tracklist ();
-    auto   track_creator = std::make_unique<actions::TrackCreator> (
-      *undo_stack, *project->track_factory_, *tracklist->collection (),
-      *tracklist->trackRouting (), *tracklist->singletonTracks (),
-      project.get ());
-
+    auto project_operations =
+      std::make_unique<test_helpers::TestProjectOperations> (
+        *project, *undo_stack, *plugin_catalog_);
     auto importer = std::make_unique<actions::PluginImporter> (
-      *undo_stack, *project->plugin_factory_, *track_creator,
-      *project->modulators (), std::move (handler), project.get ());
+      project_operations->dispatcher (), std::move (handler), project.get ());
 
-    importer->importPluginToNewTrack (&(*descriptor));
+    importer->importPluginToNewTrack (descriptor.get ());
 
     EXPECT_TRUE (QTest::qWaitFor ([&] () { return instantiation_finished; }));
 
@@ -212,14 +216,16 @@ protected:
 
     owned_project_ = std::move (project);
     owned_undo_stack_ = std::move (undo_stack);
+    owned_operations_ = std::move (project_operations);
     tracked_plugin_ = plugin;
 
     return plugin;
   }
 
-  std::unique_ptr<structure::project::Project> owned_project_;
-  utils::QObjectUniquePtr<undo::UndoStack>     owned_undo_stack_;
-  plugins::Plugin *                            tracked_plugin_ = nullptr;
+  std::unique_ptr<structure::project::Project>         owned_project_;
+  utils::QObjectUniquePtr<undo::UndoStack>             owned_undo_stack_;
+  std::unique_ptr<test_helpers::TestProjectOperations> owned_operations_;
+  plugins::Plugin * tracked_plugin_ = nullptr;
 };
 
 // ============================================================================
@@ -314,23 +320,21 @@ TEST_P (PluginInstrumentTest, SaveLoadRoundtripProducesSound)
         juce::String::fromUTF8 (GetParam ().plugin_name.data ()));
     }
   ASSERT_NE (descriptor, nullptr);
+  // plugin.add finds the plugin in the catalog of the session
+  plugin_catalog_->add_descriptor (utils::clone_unique (*descriptor));
 
   bool instantiation_finished = false;
   auto handler = [&instantiation_finished] (plugins::PluginUuidReference) {
     instantiation_finished = true;
   };
 
-  auto * tracklist = project2->tracklist ();
-  auto   track_creator = std::make_unique<actions::TrackCreator> (
-    *undo_stack2, *project2->track_factory_, *tracklist->collection (),
-    *tracklist->trackRouting (), *tracklist->singletonTracks (),
-    project2.get ());
-
+  auto project2_operations =
+    std::make_unique<test_helpers::TestProjectOperations> (
+      *project2, *undo_stack2, *plugin_catalog_);
   auto importer = std::make_unique<actions::PluginImporter> (
-    *undo_stack2, *project2->plugin_factory_, *track_creator,
-    *project2->modulators (), std::move (handler), project2.get ());
+    project2_operations->dispatcher (), std::move (handler), project2.get ());
 
-  importer->importPluginToNewTrack (&(*descriptor));
+  importer->importPluginToNewTrack (descriptor.get ());
 
   ASSERT_TRUE (QTest::qWaitFor ([&] () { return instantiation_finished; }));
 

@@ -61,7 +61,10 @@ JobTracker::find (std::string_view id) const
 }
 
 void
-JobTracker::end_job (const std::string &id, const utils::FutureOutcome &outcome)
+JobTracker::end_job (
+  const std::string                             &id,
+  const utils::FutureOutcome                    &outcome,
+  const std::function<void (OperationReport &)> &complete)
 {
   auto * entry = entry_of (id);
   // a job ends once, and the tracker holds it until then
@@ -69,7 +72,19 @@ JobTracker::end_job (const std::string &id, const utils::FutureOutcome &outcome)
   switch (outcome.end)
     {
     case utils::FutureEnd::Succeeded:
-      entry->job.state = JobState::Succeeded;
+      if (complete)
+        {
+          complete (entry->started);
+        }
+      if (complete && entry->started.failed ())
+        {
+          entry->job.state = JobState::Failed;
+          entry->job.error = entry->started.message;
+        }
+      else
+        {
+          entry->job.state = JobState::Succeeded;
+        }
       break;
     case utils::FutureEnd::Failed:
       entry->job.state = JobState::Failed;
@@ -100,7 +115,7 @@ JobTracker::drop_ended_jobs_over_the_limit ()
 }
 
 std::string
-JobTracker::new_job_id () const
+JobTracker::new_job_id ()
 {
   return fmt::format ("{}", QUuid::createUuid ());
 }

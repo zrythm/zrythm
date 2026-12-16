@@ -27,6 +27,7 @@
 #include "dsp/parameter.h"
 #include "dsp/port.h"
 #include "dsp/tick_types.h"
+#include "plugins/plugin_identity.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/automation_function.h"
@@ -2928,6 +2929,130 @@ public:
 private:
   explicit ContentTickRangeParam (ContentTickRange range) : range_ (range) { }
   ContentTickRange range_;
+};
+
+/** Longest identifier and install location a plugin argument takes, in bytes. */
+inline constexpr std::size_t kMaxPluginIdentifierBytes = 4096;
+
+/**
+ * An installed plugin as an argument names it: the identity plugin.list
+ * reports, and where the copy to use is installed when the plugin is
+ * installed in more than one place.
+ */
+struct PluginDescriptorRef
+{
+  plugins::PluginIdentity identity;
+
+  /**
+   * Where the copy to use is installed, as plugin.list reports it. An
+   * empty location takes the first installed copy in catalog order.
+   */
+  utils::Utf8String path_or_id;
+};
+
+/**
+ * A required parameter naming an installed plugin by the fields
+ * plugin.list reports: its format and the identifier the format gives
+ * it, and optionally where the copy to use is installed.
+ */
+class PluginDescriptorParam
+{
+public:
+  using ValueType = PluginDescriptorRef;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    auto protocol = EnumParam<plugins::Protocol::ProtocolType>::describe ();
+    protocol["description"] = "The plugin format";
+    auto unique_id = StringParam<1, kMaxPluginIdentifierBytes>::describe ();
+    unique_id["description"] =
+      "The identifier the format gives the plugin, such as an LV2 URI "
+      "or a CLAP id";
+    auto path_or_id = StringParam<1, kMaxPluginIdentifierBytes>::describe ();
+    path_or_id["description"] =
+      "Where the copy to use is installed; the first installed copy is "
+      "taken when absent";
+    const detail::ObjectField fields[]{
+      { "protocol", std::move (protocol) },
+      { "unique_id", std::move (unique_id) },
+      { "path_or_id", std::move (path_or_id), false },
+    };
+    auto schema = detail::object_schema (fields);
+    schema["additionalProperties"] = false;
+    return schema;
+  }
+
+  static std::expected<PluginDescriptorParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &env)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            .kind = utils::RefusalKind::MissingParameter,
+            .reason = "this parameter is required" });
+      }
+    if (!value.is_object ())
+      {
+        return std::unexpected (
+          Refusal{
+            .kind = utils::RefusalKind::InvalidParameter,
+            .reason = "expected an object with protocol and unique_id" });
+      }
+    if (
+      const auto refusal = detail::reject_unknown_fields (
+        value,
+        std::array<std::string_view, 3>{ "protocol", "unique_id", "path_or_id" }))
+      {
+        return std::unexpected (*refusal);
+      }
+    detail::ObjectReader read{ value, env };
+    const auto           protocol =
+      read.read<EnumParam<plugins::Protocol::ProtocolType>> ("protocol");
+    const auto unique_id =
+      read.read<StringParam<1, kMaxPluginIdentifierBytes>> ("unique_id");
+    const auto path_or_id = read.read<
+      OptionalParam<StringParam<1, kMaxPluginIdentifierBytes>>> ("path_or_id");
+    if (const auto refusal = read.failure ())
+      {
+        return std::unexpected (*refusal);
+      }
+    return from_value (
+      PluginDescriptorRef{
+        .identity =
+          plugins::PluginIdentity{
+                                  .protocol_ = protocol,
+                                  .unique_id_ = unique_id,
+                                  },
+        .path_or_id = path_or_id.value_or (utils::Utf8String{                     }
+          )
+    });
+  }
+
+  /** Validates a value directly. An empty identifier is refused. */
+  static std::expected<PluginDescriptorParam, Refusal>
+  from_value (PluginDescriptorRef ref)
+  {
+    if (ref.identity.unique_id_.empty ())
+      {
+        return std::unexpected (
+          Refusal{
+            .kind = utils::RefusalKind::InvalidParameter,
+            .reason = "the identifier of the plugin is empty" });
+      }
+    return PluginDescriptorParam{ std::move (ref) };
+  }
+
+  const PluginDescriptorRef &value () const { return ref_; }
+
+private:
+  explicit PluginDescriptorParam (PluginDescriptorRef ref)
+      : ref_ (std::move (ref))
+  {
+  }
+  PluginDescriptorRef ref_;
 };
 
 /** The most chord objects one call takes. */

@@ -418,8 +418,7 @@ private:
 
   /**
    * Fills the report with what the invocation did to the history and
-   * the asynchronous work it started, and turns failed pushes into an
-   * error report.
+   * the asynchronous work it started.
    */
   OperationReport finish_invocation (
     OperationContext     &ctx,
@@ -427,35 +426,10 @@ private:
     std::uint64_t         revision_before,
     OperationReport       report) const
   {
-    report.command_texts = ctx.take_command_texts ();
-    report.affected_objects = ctx.take_affected_objects ();
-    report.revision_before = revision_before;
-    report.revision_after = env.undo_stack ().revision ();
-    // a refusal promises the project is unchanged, so a handler that
-    // pushed a command and then refused is a bug
-    assert (
-      report.status != OperationStatus::Refused
-      || report.revision_after == report.revision_before);
-    // a push the stack refused never ran, so an applied report would
-    // claim changes that did not happen
-    if (
-      report.status == OperationStatus::Applied && ctx.failed_push_count () > 0)
-      {
-        report.status = OperationStatus::Error;
-        report.message = fmt::format (
-          "the undo stack refused {} of the pushed commands; those "
-          "commands were not applied, and command_texts lists the ones "
-          "that ran",
-          ctx.failed_push_count ());
-        report.result = nullptr;
-        // nothing ran, so no object changed
-        if (report.command_texts.empty ())
-          {
-            report.affected_objects.clear ();
-          }
-      }
-    ctx.attach_started_job (env.jobs (), report);
-    return report;
+    auto final =
+      detail::finalize_report (ctx, env, revision_before, std::move (report));
+    ctx.attach_started_job (env.jobs (), final);
+    return final;
   }
 
   OperationKind                    kind_;

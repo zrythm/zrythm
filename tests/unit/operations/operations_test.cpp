@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <filesystem>
@@ -17,6 +18,7 @@
 #include <vector>
 
 #include "commands/add_track_command.h"
+#include "commands/rename_track_command.h"
 #include "dsp/audio_pool.h"
 #include "dsp/content_time_warp.h"
 #include "dsp/cv_port.h"
@@ -26,8 +28,11 @@
 #include "dsp/tick_types.h"
 #include "dsp/timebase.h"
 #include "dsp/transport.h"
+#include "plugins/plugin.h"
 #include "plugins/plugin_catalog.h"
 #include "plugins/plugin_descriptor.h"
+#include "plugins/plugin_factory.h"
+#include "plugins/plugin_group.h"
 #include "plugins/plugin_protocol.h"
 #include "structure/project/port_connections_manager.h"
 #include "structure/project/project_directory.h"
@@ -52,6 +57,7 @@
 #include "utils/composite_object_registry.h"
 #include "utils/io_utils.h"
 #include "utils/logger.h"
+#include "utils/main_thread_dispatcher.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 #include "utils/units.h"
@@ -66,10 +72,12 @@
 
 #include "helpers/arranger_object_parts.h"
 #include "helpers/job_helpers.h"
+#include "helpers/mock_plugin_host_window.h"
 #include "helpers/ramp_audio_source.h"
 #include "helpers/scoped_qcoreapplication.h"
 #include "helpers/scoped_working_directory.h"
 #include "helpers/sidechain_test_plugin.h"
+#include "helpers/test_plugin_factory.h"
 
 #include "operations/arranger_object_operations.h"
 #include "operations/arranger_object_queries.h"
@@ -88,6 +96,7 @@
 #include "operations/track_operations.h"
 #include "operations_test_helpers.h"
 #include <gtest/gtest.h>
+#include <juce_audio_processors/juce_audio_processors.h>
 #include <nlohmann/json.hpp>
 
 namespace zrythm::operations
@@ -378,6 +387,19 @@ protected:
     structure::tracks::SingletonTracks * singletons = nullptr,
     bool                                 with_plugin_catalog = true)
   {
+    return make_environment_with (
+      transport, std::move (hooks), singletons,
+      with_plugin_catalog ? PluginSupport{ *plugin_catalog_ } : PluginSupport{});
+  }
+
+  /** An environment over the parts of this fixture with @p plugins as
+   * its plugin support. */
+  std::unique_ptr<OperationEnvironment> make_environment_with (
+    dsp::Transport *                     transport,
+    SessionHooks                         hooks,
+    structure::tracks::SingletonTracks * singletons,
+    PluginSupport                        plugins)
+  {
     return std::make_unique<OperationEnvironment> (
       composite_registry_, registry_, *undo_stack_, *track_collection_,
       *track_factory_, *track_routing_, *channel_send_routing_,
@@ -385,8 +407,39 @@ protected:
       *port_connections_manager_, arranger_parts_->arranger_object_factory (),
       arranger_parts_->tempo_object_manager (), tempo_map_wrapper_,
       arranger_parts_->scenes (), transport, std::move (hooks),
-      ClipboardSupport{},
-      with_plugin_catalog ? PluginSupport{ *plugin_catalog_ } : PluginSupport{});
+      ClipboardSupport{}, std::move (plugins));
+  }
+
+  /**
+   * Replaces the environment with one that instantiates plugins: it
+   * reaches a plugin factory and the rack of the modulators that belong
+   * to no track. The factory keeps the creation of a plugin that a JUCE
+   * format hosts pending until the test ends it.
+   */
+  void use_plugin_factory ()
+  {
+    global_modulators_ = std::make_unique<plugins::PluginGroup> (
+      registry_, plugins::PluginGroup::DeviceGroupType::CV,
+      plugins::PluginGroup::ProcessingTypeHint::Custom);
+    plugin_factory_ = std::make_unique<test_helpers::TestPluginFactory> (
+      registry_, *plugin_catalog_, main_dispatcher_,
+      test_helpers::make_mock_plugin_host_window_factory (
+        std::make_shared<test_helpers::MockPluginHostWindowState> ()));
+    environment_ = make_environment_with (
+      nullptr, SessionHooks{}, nullptr,
+      PluginSupport{ *plugin_catalog_, *plugin_factory_, *global_modulators_ });
+  }
+
+  /** Adds an audio bus through track.add and returns its UUID string. */
+  std::string add_audio_bus ()
+  {
+    const auto report = dispatch (
+      {
+        "track", "add"
+    },
+      { { "type", "AudioBus" } });
+    EXPECT_TRUE (report.applied ()) << report.message;
+    return report.result.at ("track").get<std::string> ();
   }
 
   /**
@@ -432,6 +485,15 @@ protected:
   /** The plugins installed in the session of the fixture; a test adds
    * the ones it needs. */
   utils::QObjectUniquePtr<plugins::discovery::PluginCatalog> plugin_catalog_;
+
+  QObject                            dispatcher_context_;
+  utils::MainThreadClosureDispatcher main_dispatcher_{
+    dispatcher_context_, std::chrono::milliseconds{ 10 }
+  };
+  /** The rack of the modulators that belong to no track. */
+  std::unique_ptr<plugins::PluginGroup> global_modulators_;
+  /** The factory of the environment use_plugin_factory() makes. */
+  std::unique_ptr<test_helpers::TestPluginFactory> plugin_factory_;
 
   /** The transport settings of the fixture; a test sets them before a call. */
   int  metronome_countin_bars_ = 0;
@@ -555,6 +617,7 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "parameter",  "set_value"                 },
     { "parameter",  "set_value_live"            },
     { "plugin",     "list"                      },
+    { "plugin",     "add"                       },
     { "history",    "undo"                      },
     { "history",    "redo"                      },
     { "app",        "log"                       },
@@ -3025,6 +3088,272 @@ TEST_F (OperationsTest, AJobIsAttachedToTheErrorReportOfRefusedPushes)
   ASSERT_TRUE (started.has_value ());
   EXPECT_TRUE (started->failed ());
   EXPECT_EQ (started->job->state, JobState::Running);
+}
+
+namespace
+{
+
+/** The id of the operation the job completion tests register. */
+constexpr OperationId kAddAndBounceId{ "track", "add_and_bounce" };
+
+/**
+ * Registers an operation that adds a track, starts the work of @p
+ * work, and renames the track when the work ended without an error.
+ */
+void
+register_add_and_bounce (OperationRegistry &registry, QFuture<QString> work)
+{
+  registry.register_operation (Operation (TypedOperation (
+    OperationKind::Edit, kAddAndBounceId, "Add a track and start a bounce",
+    std::array<ParamSpec, 0>{},
+    [work = std::move (work)] (OperationContext &ctx) -> OperationReport {
+      auto &env = ctx.environment ();
+      auto  track_ref = env.track_factory ().create_empty_track (
+        structure::tracks::Track::Type::Audio);
+      EXPECT_TRUE (ctx.push_command (
+        std::make_unique<commands::AddEmptyTrackCommand> (
+          env.track_collection (), track_ref)));
+      const auto track_uuid = uuid_to_string (*track_ref.get ());
+      ctx.note_affected (track_uuid, "track");
+      return ctx.job_started (
+        work,
+        nlohmann::json{
+          { "track", track_uuid }
+      },
+        [track_ref, track_uuid] (OperationContext &completion) {
+          EXPECT_TRUE (completion.push_command (
+            std::make_unique<commands::RenameTrackCommand> (
+              *track_ref.get (), "Bounced")));
+          completion.note_affected (track_uuid, "track");
+          return completion.applied (
+            nlohmann::json{
+              { "track",   track_uuid },
+              { "bounced", true       }
+          });
+        });
+    })));
+}
+
+} // namespace
+
+// A handler whose work ends with an edit puts the edit in the
+// completion of its job: while the work runs nothing of the edit
+// happened, and when it ended the commands and the objects of the
+// completion are in the report of the job and its result replaced the
+// one the handler returned
+TEST_F (OperationsTest, AJobCompletionAddsItsEditToTheReportOfTheJob)
+{
+  QPromise<QString> promise;
+  promise.start ();
+  register_add_and_bounce (operation_registry_, promise.future ());
+  const auto undo_count = undo_stack_->count ();
+
+  const auto report = dispatch (kAddAndBounceId);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+  EXPECT_EQ (report.job->kind, "track.add_and_bounce");
+  EXPECT_EQ (report.job->state, JobState::Running);
+  ASSERT_EQ (report.command_texts.size (), 1);
+  ASSERT_EQ (report.affected_objects.size (), 1);
+  EXPECT_FALSE (report.result.contains ("bounced"));
+  const auto track_uuid = report.result.at ("track").get<std::string> ();
+  auto *     track = environment_->find_track (*parse_uuid (track_uuid));
+  ASSERT_NE (track, nullptr);
+  EXPECT_NE (track->name (), QString ("Bounced"));
+
+  promise.addResult (QStringLiteral ("bounced"));
+  promise.finish ();
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (environment_->jobs (), report.job->id));
+
+  const auto job = environment_->jobs ().find (report.job->id);
+  ASSERT_TRUE (job.has_value ());
+  EXPECT_EQ (job->state, JobState::Succeeded);
+  EXPECT_EQ (track->name (), QString ("Bounced"));
+  const auto ended = environment_->jobs ().report_of (report.job->id);
+  ASSERT_TRUE (ended.has_value ());
+  EXPECT_TRUE (ended->applied ());
+  EXPECT_EQ (
+    ended->result,
+    (nlohmann::json{
+      { "track",   track_uuid },
+      { "bounced", true       }
+  }));
+  ASSERT_EQ (ended->command_texts.size (), 2);
+  EXPECT_EQ (ended->command_texts.back (), "Rename Track");
+  ASSERT_EQ (ended->affected_objects.size (), 2);
+  EXPECT_EQ (ended->revision_before, report.revision_before);
+  EXPECT_EQ (ended->revision_after, undo_stack_->revision ());
+  EXPECT_GT (ended->revision_after, report.revision_after);
+  // the edit of the completion is an undo step of its own
+  EXPECT_EQ (undo_stack_->count (), undo_count + 2);
+}
+
+// The completion runs in the call when the work ended before the
+// handler returned, so the edit is in the report of the call and the
+// report carries no job
+TEST_F (OperationsTest, AJobCompletionRunsInTheCallWhenTheWorkAlreadyEnded)
+{
+  QPromise<QString> promise;
+  promise.start ();
+  promise.addResult (QStringLiteral ("bounced"));
+  promise.finish ();
+  register_add_and_bounce (operation_registry_, promise.future ());
+  const auto undo_count = undo_stack_->count ();
+
+  const auto report = dispatch (kAddAndBounceId);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_FALSE (report.job.has_value ());
+  ASSERT_TRUE (report.result.contains ("track"));
+  EXPECT_TRUE (report.result.at ("bounced").get<bool> ());
+  ASSERT_EQ (report.command_texts.size (), 2);
+  EXPECT_EQ (report.command_texts.back (), "Rename Track");
+  EXPECT_EQ (report.affected_objects.size (), 2);
+  EXPECT_EQ (undo_stack_->count (), undo_count + 2);
+  EXPECT_EQ (environment_->jobs ().job_count (), 0u);
+}
+
+// A completion that reports an error fails the job with the message of
+// the error, and the report of the job is an error report
+TEST_F (OperationsTest, AJobCompletionThatReportsAnErrorFailsTheJob)
+{
+  QPromise<QString> promise;
+  promise.start ();
+  const OperationId id{ "plugin", "add_failing" };
+  operation_registry_.register_operation (Operation (TypedOperation (
+    OperationKind::Edit, id, "Add a plugin that fails to instantiate",
+    std::array<ParamSpec, 0>{},
+    [work = promise.future ()] (OperationContext &ctx) -> OperationReport {
+      return ctx.job_started (
+        work,
+        nlohmann::json{
+          { "plugin", "7c0d3f4e" }
+      },
+        [] (OperationContext &completion) {
+          return completion.error (
+            "the plugin 'Broken' failed to instantiate: no such module");
+        });
+    })));
+
+  const auto report = dispatch (id);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+
+  promise.addResult (QStringLiteral (""));
+  promise.finish ();
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (environment_->jobs (), report.job->id));
+
+  const auto job = environment_->jobs ().find (report.job->id);
+  ASSERT_TRUE (job.has_value ());
+  EXPECT_EQ (job->state, JobState::Failed);
+  EXPECT_EQ (
+    job->error, "the plugin 'Broken' failed to instantiate: no such module");
+  const auto ended = environment_->jobs ().report_of (report.job->id);
+  ASSERT_TRUE (ended.has_value ());
+  EXPECT_TRUE (ended->failed ());
+  EXPECT_EQ (
+    ended->message, "the plugin 'Broken' failed to instantiate: no such module");
+  EXPECT_TRUE (ended->result.is_null ());
+}
+
+// A completion whose stack refused a command gives an error report, so
+// the job ends failed with the message of that report
+TEST_F (OperationsTest, AJobCompletionWithARefusedPushFailsTheJob)
+{
+  QPromise<QString> promise;
+  promise.start ();
+  const OperationId id{ "track", "add_later" };
+  operation_registry_.register_operation (Operation (TypedOperation (
+    OperationKind::Edit, id, "Add a track when the work ended",
+    std::array<ParamSpec, 0>{},
+    [work = promise.future ()] (OperationContext &ctx) -> OperationReport {
+      return ctx.job_started (work, nullptr, [] (OperationContext &completion) {
+        auto &env = completion.environment ();
+        auto  track_ref = env.track_factory ().create_empty_track (
+          structure::tracks::Track::Type::Audio);
+        EXPECT_FALSE (completion.push_command (
+          std::make_unique<commands::AddEmptyTrackCommand> (
+            env.track_collection (), track_ref)));
+        return completion.applied ();
+      });
+    })));
+  // the stack refuses the command of the completion
+  drop_push_requests_from_ = 1;
+  const auto track_count = track_collection_->track_count ();
+
+  const auto report = dispatch (id);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+
+  promise.finish ();
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (environment_->jobs (), report.job->id));
+
+  const auto job = environment_->jobs ().find (report.job->id);
+  ASSERT_TRUE (job.has_value ());
+  EXPECT_EQ (job->state, JobState::Failed);
+  EXPECT_NE (job->error.find ("refused 1"), std::string::npos);
+  const auto ended = environment_->jobs ().report_of (report.job->id);
+  ASSERT_TRUE (ended.has_value ());
+  EXPECT_TRUE (ended->failed ());
+  EXPECT_TRUE (ended->result.is_null ());
+  EXPECT_EQ (track_collection_->track_count (), track_count);
+}
+
+// A completion that pushed a command before it reported an error
+// leaves the command and the revision after it in the report of the
+// failed job
+TEST_F (OperationsTest, AJobCompletionThatFailsAfterAPushKeepsWhatRanInTheReport)
+{
+  QPromise<QString> promise;
+  promise.start ();
+  const OperationId id{ "track", "rename_then_fail" };
+  operation_registry_.register_operation (Operation (TypedOperation (
+    OperationKind::Edit, id, "Rename a track, then fail when the work ended",
+    std::array<ParamSpec, 0>{},
+    [work = promise.future ()] (OperationContext &ctx) -> OperationReport {
+      auto &env = ctx.environment ();
+      auto  track_ref = env.track_factory ().create_empty_track (
+        structure::tracks::Track::Type::Audio);
+      EXPECT_TRUE (ctx.push_command (
+        std::make_unique<commands::AddEmptyTrackCommand> (
+          env.track_collection (), track_ref)));
+      return ctx.job_started (
+        work, nullptr, [track_ref] (OperationContext &completion) {
+          EXPECT_TRUE (completion.push_command (
+            std::make_unique<commands::RenameTrackCommand> (
+              *track_ref.get (), "Renamed")));
+          return completion.error ("the step after the rename failed");
+        });
+    })));
+  const auto undo_count = undo_stack_->count ();
+
+  const auto report = dispatch (id);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+  const auto commands_of_the_call = report.command_texts;
+
+  promise.finish ();
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (environment_->jobs (), report.job->id));
+
+  const auto job = environment_->jobs ().find (report.job->id);
+  ASSERT_TRUE (job.has_value ());
+  EXPECT_EQ (job->state, JobState::Failed);
+  EXPECT_EQ (job->error, "the step after the rename failed");
+  const auto ended = environment_->jobs ().report_of (report.job->id);
+  ASSERT_TRUE (ended.has_value ());
+  ASSERT_TRUE (ended->failed ());
+  EXPECT_TRUE (ended->result.is_null ());
+  // the command of the handler and the command of the completion ran
+  auto ran = commands_of_the_call;
+  ran.emplace_back ("Rename Track");
+  EXPECT_EQ (ended->command_texts, ran);
+  EXPECT_EQ (ended->revision_before, report.revision_before);
+  EXPECT_EQ (ended->revision_after, undo_stack_->revision ());
+  EXPECT_GT (ended->revision_after, report.revision_after);
+  EXPECT_EQ (undo_stack_->count (), undo_count + 2);
 }
 
 // job.get refuses an id that is not a UUID, a missing id and an id
@@ -9753,6 +10082,46 @@ TEST_F (OperationsTest, PluginListDescribesEachPluginWithItsIdentityAndLocation)
   EXPECT_EQ (report.result.at ("total_count"), 2);
 }
 
+// A plugin without an install location has no path_or_id in its
+// entry, and the fields each entry carries are accepted by plugin.add
+TEST_F (OperationsTest, PluginListLeavesOutTheLocationOfAPluginThatHasNone)
+{
+  use_plugin_factory ();
+  add_plugin_descriptor (*plugin_catalog_, bundled_plugin ("test.here"), "Here");
+  add_plugin_descriptor (
+    *plugin_catalog_,
+    PluginEntry{
+      .protocol = plugins::Protocol::ProtocolType::Internal,
+      .path_or_id = "",
+      .unique_id = "test.nowhere" },
+    "Nowhere");
+
+  const auto listed = dispatch ({ "plugin", "list" });
+  ASSERT_TRUE (listed.applied ()) << listed.message;
+  const auto &items = listed.result.at ("items");
+  ASSERT_EQ (items.size (), 2u);
+  EXPECT_EQ (items.at (0).at ("path_or_id"), "test.here");
+  EXPECT_FALSE (items.at (1).contains ("path_or_id"));
+
+  for (const auto &item : items)
+    {
+      auto descriptor = nlohmann::json::object ();
+      for (const auto * field : { "protocol", "unique_id", "path_or_id" })
+        {
+          if (item.contains (field))
+            {
+              descriptor[field] = item.at (field);
+            }
+        }
+      const auto added = dispatch (
+        {
+          "plugin", "add"
+      },
+        { { "descriptor", std::move (descriptor) } });
+      EXPECT_TRUE (added.applied ()) << added.message;
+    }
+}
+
 // The identifier of each format is given as the format spells it: an
 // LV2 URI and a CLAP id
 TEST_F (OperationsTest, PluginListGivesTheIdentifierOfEachFormatVerbatim)
@@ -10039,6 +10408,750 @@ TEST_F (OperationsTest, PluginListRefusesABadCursorAndALimitOutOfRange)
     nlohmann::json{ { "limit", 0 } });
   ASSERT_TRUE (report.refused ()) << report.message;
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+}
+
+// ============================================================================
+// plugin.add
+// ============================================================================
+
+namespace
+{
+
+/** The category a plugin of the plugin.add tests belongs to. */
+enum class PluginKind
+{
+  Effect,
+  Midi,
+  Modulator,
+  Instrument,
+};
+
+/**
+ * Adds a bundled plugin of the kind @p kind, the key @p key and the
+ * name @p name to @p catalog, installed at @p location when one is
+ * given, and returns its descriptor. The factory of the fixture
+ * instantiates it as a pass-through.
+ */
+const plugins::PluginDescriptor &
+install_plugin (
+  plugins::discovery::PluginCatalog &catalog,
+  PluginKind                         kind,
+  std::string                        key,
+  std::string                        name = {},
+  std::string_view                   location = {})
+{
+  auto descriptor = std::make_unique<plugins::PluginDescriptor> ();
+  descriptor->name_ =
+    utils::Utf8String::from_utf8_encoded_string (name.empty () ? key : name);
+  descriptor->protocol_ = plugins::Protocol::ProtocolType::Internal;
+  if (!location.empty ())
+    {
+      descriptor->path_or_id_ =
+        utils::Utf8String::from_utf8_encoded_string (location).to_path ();
+    }
+  descriptor->unique_id_ = utils::Utf8String::from_utf8_encoded_string (key);
+  descriptor->num_audio_ins_ = kind == PluginKind::Instrument ? 0 : 2;
+  descriptor->num_audio_outs_ = 2;
+  descriptor->num_midi_ins_ = 1;
+  switch (kind)
+    {
+    case PluginKind::Effect:
+      break;
+    case PluginKind::Midi:
+      descriptor->num_midi_outs_ = 1;
+      break;
+    case PluginKind::Modulator:
+      descriptor->num_cv_outs_ = 1;
+      break;
+    case PluginKind::Instrument:
+      descriptor->category_ = plugins::PluginCategory::Instrument;
+      break;
+    }
+  const auto &added = *descriptor;
+  catalog.add_descriptor (std::move (descriptor));
+  return added;
+}
+
+/**
+ * The arguments of plugin.add for the bundled plugin with the key @p
+ * key, installed at @p location when one is given, with @p extra
+ * arguments.
+ */
+nlohmann::json
+plugin_add_args (
+  std::string                key,
+  std::optional<std::string> location = std::nullopt,
+  nlohmann::json             extra = nlohmann::json::object ())
+{
+  auto descriptor = nlohmann::json{
+    { "protocol",  "Internal"      },
+    { "unique_id", std::move (key) }
+  };
+  if (location.has_value ())
+    {
+      descriptor["path_or_id"] = std::move (*location);
+    }
+  auto args = nlohmann::json{
+    { "descriptor", std::move (descriptor) }
+  };
+  args.update (std::move (extra));
+  return args;
+}
+
+/**
+ * The arguments of plugin.add for the LADSPA plugin named @p name,
+ * which TestPluginFactory::add_ladspa_plugin() installs, with @p extra
+ * arguments.
+ */
+nlohmann::json
+ladspa_plugin_add_args (
+  std::string    name,
+  nlohmann::json extra = nlohmann::json::object ())
+{
+  auto args = nlohmann::json{
+    { "descriptor",
+     { { "protocol", "LADSPA" },
+        { "unique_id", "9123" },
+        { "path_or_id", "/plugins/" + name } } }
+  };
+  args.update (std::move (extra));
+  return args;
+}
+
+/** The plugin with the UUID string @p uuid, as reports carry it. */
+plugins::Plugin *
+plugin_with_uuid (const utils::IObjectRegistry &registry, std::string_view uuid)
+{
+  return qobject_cast<plugins::Plugin *> (
+    registry.find_by_raw_uuid (*parse_uuid (uuid)));
+}
+
+/** The UUIDs of the plugins of @p group, in group order. */
+std::vector<std::string>
+plugin_uuids_of (const plugins::PluginGroup &group)
+{
+  return group.get_plugins (false)
+         | std::views::transform ([] (const auto &plugin_ref) {
+             return uuid_to_string (*plugin_ref.get ());
+           })
+         | std::ranges::to<std::vector> ();
+}
+
+/** The names of the plugins of @p group, in group order. */
+std::vector<std::string>
+plugin_names_in (const plugins::PluginGroup &group)
+{
+  return group.get_plugins (false)
+         | std::views::transform ([] (const auto &plugin_ref) {
+             return std::string (plugin_ref.get ()->get_name ().view ());
+           })
+         | std::ranges::to<std::vector> ();
+}
+
+/** The group of @p track that @p name names in the results. */
+plugins::PluginGroup *
+group_named (structure::tracks::Track &track, std::string_view name)
+{
+  if (name == "modulators")
+    {
+      return track.modulators ();
+    }
+  auto * channel = track.channel ();
+  if (name == "instruments")
+    {
+      return channel->instruments ();
+    }
+  if (name == "midi_fx")
+    {
+      return channel->midiFx ();
+    }
+  return channel->inserts ();
+}
+
+} // namespace
+// A session that has no plugin factory refuses with Unavailable
+TEST_F (OperationsTest, PluginAddRefusesWithoutAPluginFactory)
+{
+  install_plugin (*plugin_catalog_, PluginKind::Effect, "test.effect");
+
+  const auto report =
+    dispatch ({ "plugin", "add" }, plugin_add_args ("test.effect"));
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+}
+
+// The plugin is named by an object with its format and identifier: a
+// field that is missing, a field that is not known, a format that does
+// not exist and an identifier out of its bounds are refused, and
+// nothing is instantiated
+TEST_F (OperationsTest, PluginAddRefusesAMalformedDescriptor)
+{
+  use_plugin_factory ();
+  const auto dispatch_descriptor = [&] (nlohmann::json descriptor) {
+    return dispatch (
+      {
+        "plugin", "add"
+    },
+      nlohmann::json{ { "descriptor", std::move (descriptor) } });
+  };
+
+  auto report = dispatch_descriptor (
+    {
+      { "protocol", "Internal" }
+  });
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::MissingParameter);
+  EXPECT_NE (report.message.find ("'unique_id'"), std::string::npos);
+
+  report = dispatch_descriptor (
+    {
+      { "protocol",  "Internal"    },
+      { "unique_id", "test.effect" },
+      { "name",      "x"           }
+  });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (report.message.find ("unknown field 'name'"), std::string::npos);
+
+  report = dispatch_descriptor (
+    {
+      { "protocol",  "Rust"        },
+      { "unique_id", "test.effect" }
+  });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  report = dispatch_descriptor ("test.effect");
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  report = dispatch_descriptor (
+    {
+      { "protocol",  "Internal" },
+      { "unique_id", ""         }
+  });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  report = dispatch_descriptor (
+    {
+      { "protocol", "Internal" },
+      { "unique_id", std::string (kMaxPluginIdentifierBytes + 1, 'x') }
+  });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  EXPECT_EQ (environment_->jobs ().job_count (), 0u);
+  EXPECT_EQ (undo_stack_->count (), 0);
+}
+
+// A plugin that is not installed is refused with NotFound, also when
+// the location given is one where no copy of it is installed
+TEST_F (OperationsTest, PluginAddRefusesAPluginThatIsNotInstalled)
+{
+  use_plugin_factory ();
+
+  auto report = dispatch ({ "plugin", "add" }, plugin_add_args ("test.missing"));
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
+  EXPECT_NE (
+    report.message.find (
+      "no installed Internal plugin has the identifier 'test.missing'"),
+    std::string::npos);
+
+  install_plugin (*plugin_catalog_, PluginKind::Effect, "test.effect");
+  report = dispatch (
+    { "plugin", "add" }, plugin_add_args ("test.effect", "/elsewhere/test.so"));
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
+  EXPECT_NE (
+    report.message.find ("is installed at '/elsewhere/test.so'"),
+    std::string::npos);
+}
+
+// A plugin installed in more than one place is added from the first
+// copy in catalog order, or from the copy at the location given
+TEST_F (OperationsTest, PluginAddTakesTheCopyAtTheLocationItIsGiven)
+{
+  use_plugin_factory ();
+  install_plugin (
+    *plugin_catalog_, PluginKind::Effect, "test.twice", "First Copy", "/first");
+  install_plugin (
+    *plugin_catalog_, PluginKind::Effect, "test.twice", "Second Copy",
+    "/second");
+
+  const auto first =
+    dispatch ({ "plugin", "add" }, plugin_add_args ("test.twice"));
+  ASSERT_TRUE (first.applied ()) << first.message;
+  auto * plugin = plugin_with_uuid (
+    registry_, first.result.at ("plugin").get<std::string> ());
+  ASSERT_NE (plugin, nullptr);
+  EXPECT_EQ (
+    plugin->get_name (),
+    utils::Utf8String::from_utf8_encoded_string ("First Copy"));
+
+  const auto second =
+    dispatch ({ "plugin", "add" }, plugin_add_args ("test.twice", "/second"));
+  ASSERT_TRUE (second.applied ()) << second.message;
+  plugin = plugin_with_uuid (
+    registry_, second.result.at ("plugin").get<std::string> ());
+  ASSERT_NE (plugin, nullptr);
+  EXPECT_EQ (
+    plugin->get_name (),
+    utils::Utf8String::from_utf8_encoded_string ("Second Copy"));
+}
+
+// Without a track, the plugin gets a new audio bus, the plugin is in
+// the inserts of the bus, and the track and the plugin are one undo
+// step
+TEST_F (OperationsTest, PluginAddWithoutATrackCreatesATrackAndAddsThePlugin)
+{
+  use_plugin_factory ();
+  install_plugin (*plugin_catalog_, PluginKind::Effect, "test.effect");
+  const auto track_count = track_collection_->track_count ();
+  const auto undo_count = undo_stack_->count ();
+
+  const auto report =
+    dispatch ({ "plugin", "add" }, plugin_add_args ("test.effect"));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  // a bundled plugin instantiates in the call, so there is no job
+  EXPECT_FALSE (report.job.has_value ());
+  const auto plugin_uuid = report.result.at ("plugin").get<std::string> ();
+  const auto track_uuid = report.result.at ("track").get<std::string> ();
+  EXPECT_EQ (report.result.at ("group"), "inserts");
+  EXPECT_EQ (track_collection_->track_count (), track_count + 1);
+  auto * track = environment_->find_track (*parse_uuid (track_uuid));
+  ASSERT_NE (track, nullptr);
+  EXPECT_EQ (track->type (), structure::tracks::Track::Type::AudioBus);
+  EXPECT_EQ (
+    plugin_uuids_of (*track->channel ()->inserts ()),
+    (std::vector<std::string>{ plugin_uuid }));
+  auto * plugin = plugin_with_uuid (registry_, plugin_uuid);
+  ASSERT_NE (plugin, nullptr);
+  EXPECT_EQ (
+    plugin->get_name (),
+    utils::Utf8String::from_utf8_encoded_string ("test.effect"));
+  EXPECT_EQ (
+    report.command_texts,
+    (std::vector<std::string>{ "Add Track", "Route Track", "Add Plugin" }));
+  ASSERT_EQ (report.affected_objects.size (), 2);
+  EXPECT_EQ (report.affected_objects[0].uuid, track_uuid);
+  EXPECT_EQ (report.affected_objects[0].kind, "track");
+  EXPECT_EQ (report.affected_objects[1].uuid, plugin_uuid);
+  EXPECT_EQ (report.affected_objects[1].kind, "plugin");
+  EXPECT_GT (report.revision_after, report.revision_before);
+  EXPECT_EQ (undo_stack_->count (), undo_count + 1);
+
+  // one undo removes the plugin and the track
+  ASSERT_TRUE (dispatch ({ "history", "undo" }).applied ());
+  EXPECT_EQ (track_collection_->track_count (), track_count);
+  EXPECT_FALSE (undo_stack_->canUndo ());
+}
+
+// Without a track, each kind of plugin gets a track of its type: an
+// instrument an instrument track, a MIDI modifier a MIDI bus and an
+// effect an audio bus, and the plugin is in the group of its category
+TEST_F (OperationsTest, PluginAddGivesEachKindOfPluginItsTrackAndGroup)
+{
+  use_plugin_factory ();
+  struct Expected
+  {
+    PluginKind                     kind;
+    const char *                   key;
+    structure::tracks::Track::Type type;
+    std::string_view               group;
+  };
+  for (
+    const auto &[kind, key, type, group] : std::array{
+      Expected{
+               PluginKind::Instrument, "test.instrument",
+               structure::tracks::Track::Type::Instrument,                                         "instruments" },
+      Expected{
+               PluginKind::Midi,       "test.midi",       structure::tracks::Track::Type::MidiBus,
+               "midi_fx"                                                                                         },
+      Expected{
+               PluginKind::Effect,     "test.effect",
+               structure::tracks::Track::Type::AudioBus,                                           "inserts"     },
+  })
+    {
+      install_plugin (*plugin_catalog_, kind, key);
+      const auto report = dispatch ({ "plugin", "add" }, plugin_add_args (key));
+      ASSERT_TRUE (report.applied ()) << report.message;
+      EXPECT_EQ (report.result.at ("group"), group);
+      auto * track = environment_->find_track (
+        *parse_uuid (report.result.at ("track").get<std::string> ()));
+      ASSERT_NE (track, nullptr);
+      EXPECT_EQ (track->type (), type);
+      EXPECT_EQ (
+        plugin_uuids_of (*group_named (*track, group)),
+        (std::vector<std::string>{
+          report.result.at ("plugin").get<std::string> () }));
+    }
+}
+
+// A modulator without a track goes to the rack of the modulators that
+// belong to no track, and the result carries no track
+TEST_F (OperationsTest, PluginAddPutsAModulatorWithoutATrackInTheRackOfNoTrack)
+{
+  use_plugin_factory ();
+  install_plugin (*plugin_catalog_, PluginKind::Modulator, "test.modulator");
+  const auto track_count = track_collection_->track_count ();
+
+  const auto report =
+    dispatch ({ "plugin", "add" }, plugin_add_args ("test.modulator"));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_TRUE (report.result.at ("track").is_null ());
+  EXPECT_EQ (report.result.at ("group"), "modulators");
+  EXPECT_EQ (track_collection_->track_count (), track_count);
+  EXPECT_EQ (
+    plugin_uuids_of (*global_modulators_),
+    (std::vector<std::string>{
+      report.result.at ("plugin").get<std::string> () }));
+  EXPECT_EQ (report.command_texts, (std::vector<std::string>{ "Add Plugin" }));
+}
+
+// A plugin added to a track goes to the end of the group of its
+// category, or to the position given; the end of the group is a valid
+// position and a position past it is refused
+TEST_F (OperationsTest, PluginAddToATrackPutsThePluginAtThePositionGiven)
+{
+  use_plugin_factory ();
+  for (const auto &key : std::array{ "a", "b", "c" })
+    {
+      install_plugin (*plugin_catalog_, PluginKind::Effect, key);
+    }
+  install_plugin (*plugin_catalog_, PluginKind::Modulator, "test.modulator");
+  const auto bus_uuid = add_audio_bus ();
+  auto *     track = environment_->find_track (*parse_uuid (bus_uuid));
+  ASSERT_NE (track, nullptr);
+  auto      &inserts = *track->channel ()->inserts ();
+  const auto add_to_bus = [&] (std::string key, std::optional<int> index) {
+    nlohmann::json extra{
+      { "track", bus_uuid }
+    };
+    if (index.has_value ())
+      {
+        extra["index"] = *index;
+      }
+    return dispatch (
+      { "plugin", "add" },
+      plugin_add_args (std::move (key), std::nullopt, std::move (extra)));
+  };
+
+  ASSERT_TRUE (add_to_bus ("c", std::nullopt).applied ());
+  ASSERT_TRUE (add_to_bus ("a", 0).applied ());
+  ASSERT_TRUE (add_to_bus ("b", 2).applied ());
+  EXPECT_EQ (plugin_names_in (inserts), plugin_names ({ "a", "c", "b" }));
+  // a modulator goes to the modulators of the track
+  ASSERT_TRUE (add_to_bus ("test.modulator", std::nullopt).applied ());
+  EXPECT_EQ (
+    plugin_names_in (*track->modulators ()),
+    plugin_names ({ "test.modulator" }));
+
+  const auto past_the_end = add_to_bus ("a", 4);
+  ASSERT_TRUE (past_the_end.refused ());
+  EXPECT_EQ (past_the_end.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_NE (
+    past_the_end.message.find ("index must be at most 3"), std::string::npos);
+  EXPECT_EQ (plugin_names_in (inserts), plugin_names ({ "a", "c", "b" }));
+}
+
+// A track that cannot host a plugin of the category of the plugin is
+// refused with Unsupported, and nothing is instantiated
+TEST_F (OperationsTest, PluginAddRefusesATrackThatCannotHostThePlugin)
+{
+  use_plugin_factory ();
+  install_plugin (*plugin_catalog_, PluginKind::Instrument, "test.instrument");
+  const auto bus_uuid = add_audio_bus ();
+  const auto undo_count = undo_stack_->count ();
+
+  const auto report = dispatch (
+    {
+      "plugin", "add"
+  },
+    plugin_add_args ("test.instrument", std::nullopt, { { "track", bus_uuid } }));
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unsupported);
+  EXPECT_NE (
+    report.message.find ("cannot host the plugin 'test.instrument'"),
+    std::string::npos);
+  EXPECT_EQ (undo_stack_->count (), undo_count);
+  EXPECT_EQ (environment_->jobs ().job_count (), 0u);
+}
+
+// An index with no track is refused unless it is 0, since the new
+// track has an empty group
+TEST_F (OperationsTest, PluginAddRefusesAnIndexForANewTrack)
+{
+  use_plugin_factory ();
+  install_plugin (*plugin_catalog_, PluginKind::Effect, "test.effect");
+
+  const auto refused = dispatch (
+    {
+      "plugin", "add"
+  },
+    plugin_add_args ("test.effect", std::nullopt, { { "index", 1 } }));
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_NE (refused.message.find ("index must be 0"), std::string::npos);
+
+  const auto applied = dispatch (
+    {
+      "plugin", "add"
+  },
+    plugin_add_args ("test.effect", std::nullopt, { { "index", 0 } }));
+  ASSERT_TRUE (applied.applied ()) << applied.message;
+}
+
+// A plugin that a JUCE format hosts joins its group when its
+// instantiation ended: the report carries the job with the UUID of the
+// plugin, and a plugin that failed to instantiate fails the job with
+// the error of the format and changes nothing
+TEST_F (OperationsTest, PluginAddOfAPluginThatInstantiatesLaterCarriesAJob)
+{
+  use_plugin_factory ();
+  plugin_factory_->add_ladspa_plugin ("test.slow");
+  const auto track_count = track_collection_->track_count ();
+
+  const auto report = dispatch (
+    {
+      "plugin", "add"
+  },
+    nlohmann::json{
+      { "descriptor", { { "protocol", "LADSPA" }, { "unique_id", "9123" } } } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+  EXPECT_EQ (report.job->kind, "plugin.add");
+  EXPECT_EQ (report.job->state, JobState::Running);
+  EXPECT_EQ (report.result.at ("group"), "inserts");
+  EXPECT_TRUE (report.result.at ("track").is_null ());
+  const auto plugin_uuid = report.result.at ("plugin").get<std::string> ();
+  EXPECT_NE (plugin_with_uuid (registry_, plugin_uuid), nullptr);
+  EXPECT_EQ (track_collection_->track_count (), track_count);
+  EXPECT_EQ (undo_stack_->count (), 0);
+  EXPECT_EQ (plugin_factory_->pending_count (), 1u);
+
+  plugin_factory_->fail_next ("the format could not load the plugin");
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (environment_->jobs (), report.job->id));
+
+  const auto job = environment_->jobs ().find (report.job->id);
+  ASSERT_TRUE (job.has_value ());
+  EXPECT_EQ (job->state, JobState::Failed);
+  EXPECT_EQ (
+    job->error,
+    "the plugin 'test.slow' failed to instantiate: the format could not load "
+    "the plugin");
+  const auto ended = environment_->jobs ().report_of (report.job->id);
+  ASSERT_TRUE (ended.has_value ());
+  EXPECT_TRUE (ended->failed ());
+  EXPECT_EQ (ended->message, job->error);
+  EXPECT_TRUE (ended->result.is_null ());
+  EXPECT_EQ (track_collection_->track_count (), track_count);
+  EXPECT_EQ (undo_stack_->count (), 0);
+}
+
+// A plugin that a JUCE format hosts gets its new track and joins its
+// group when its instantiation ended: the job succeeds, the report of
+// the job carries the edit, and one undo removes the plugin with its
+// track
+TEST_F (
+  OperationsTest,
+  PluginAddOfAPluginThatInstantiatesLaterJoinsItsNewTrackWhenTheJobEnded)
+{
+  use_plugin_factory ();
+  plugin_factory_->add_ladspa_plugin ("test.slow");
+  const auto track_count = track_collection_->track_count ();
+  const auto undo_count = undo_stack_->count ();
+
+  const auto report =
+    dispatch ({ "plugin", "add" }, ladspa_plugin_add_args ("test.slow"));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+  ASSERT_EQ (plugin_factory_->pending_count (), 1u);
+
+  plugin_factory_->finish_next ();
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (environment_->jobs (), report.job->id));
+
+  const auto job = environment_->jobs ().find (report.job->id);
+  ASSERT_TRUE (job.has_value ());
+  EXPECT_EQ (job->state, JobState::Succeeded);
+  const auto ended = environment_->jobs ().report_of (report.job->id);
+  ASSERT_TRUE (ended.has_value ());
+  ASSERT_TRUE (ended->applied ()) << ended->message;
+  const auto plugin_uuid = ended->result.at ("plugin").get<std::string> ();
+  EXPECT_EQ (report.result.at ("plugin").get<std::string> (), plugin_uuid);
+  EXPECT_EQ (ended->result.at ("group"), "inserts");
+  const auto track_uuid = ended->result.at ("track").get<std::string> ();
+  auto *     track = environment_->find_track (*parse_uuid (track_uuid));
+  ASSERT_NE (track, nullptr);
+  EXPECT_EQ (track->type (), structure::tracks::Track::Type::AudioBus);
+  EXPECT_EQ (
+    plugin_uuids_of (*track->channel ()->inserts ()),
+    (std::vector<std::string>{ plugin_uuid }));
+  EXPECT_EQ (
+    ended->command_texts,
+    (std::vector<std::string>{ "Add Track", "Route Track", "Add Plugin" }));
+  ASSERT_EQ (ended->affected_objects.size (), 2);
+  EXPECT_EQ (ended->affected_objects[0].uuid, track_uuid);
+  EXPECT_EQ (ended->affected_objects[0].kind, "track");
+  EXPECT_EQ (ended->affected_objects[1].uuid, plugin_uuid);
+  EXPECT_EQ (ended->affected_objects[1].kind, "plugin");
+  EXPECT_EQ (ended->revision_before, report.revision_before);
+  EXPECT_EQ (ended->revision_after, undo_stack_->revision ());
+  EXPECT_GT (ended->revision_after, report.revision_after);
+  EXPECT_EQ (undo_stack_->count (), undo_count + 1);
+
+  // one undo removes the plugin and the track
+  ASSERT_TRUE (dispatch ({ "history", "undo" }).applied ());
+  EXPECT_EQ (track_collection_->track_count (), track_count);
+}
+
+// A plugin that a JUCE format hosts joins the group of the track it
+// was given when its instantiation ended, and no track is created
+TEST_F (
+  OperationsTest,
+  PluginAddToATrackWhosePluginInstantiatesLaterJoinsTheTrackWhenTheJobEnded)
+{
+  use_plugin_factory ();
+  plugin_factory_->add_ladspa_plugin ("test.slow");
+  const auto bus_uuid = add_audio_bus ();
+  auto *     track = environment_->find_track (*parse_uuid (bus_uuid));
+  ASSERT_NE (track, nullptr);
+  const auto track_count = track_collection_->track_count ();
+
+  const auto report = dispatch (
+    {
+      "plugin", "add"
+  },
+    ladspa_plugin_add_args ("test.slow", { { "track", bus_uuid } }));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+  EXPECT_EQ (track->channel ()->inserts ()->rowCount (), 0);
+
+  plugin_factory_->finish_next ();
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (environment_->jobs (), report.job->id));
+
+  const auto job = environment_->jobs ().find (report.job->id);
+  ASSERT_TRUE (job.has_value ());
+  EXPECT_EQ (job->state, JobState::Succeeded);
+  const auto ended = environment_->jobs ().report_of (report.job->id);
+  ASSERT_TRUE (ended.has_value ());
+  ASSERT_TRUE (ended->applied ()) << ended->message;
+  EXPECT_EQ (ended->result.at ("track"), bus_uuid);
+  EXPECT_EQ (ended->result.at ("group"), "inserts");
+  EXPECT_EQ (
+    plugin_uuids_of (*track->channel ()->inserts ()),
+    (std::vector<std::string>{
+      ended->result.at ("plugin").get<std::string> () }));
+  EXPECT_EQ (track_collection_->track_count (), track_count);
+  EXPECT_EQ (ended->command_texts, (std::vector<std::string>{ "Add Plugin" }));
+}
+
+// The track a plugin was to join is gone when its instantiation
+// ended: the job fails with a message that says so, and nothing is
+// added
+TEST_F (
+  OperationsTest,
+  PluginAddWhoseTrackIsRemovedWhileThePluginInstantiatesFailsTheJob)
+{
+  use_plugin_factory ();
+  plugin_factory_->add_ladspa_plugin ("test.slow");
+  const auto bus_uuid = add_audio_bus ();
+  auto *     track = environment_->find_track (*parse_uuid (bus_uuid));
+  ASSERT_NE (track, nullptr);
+  const auto track_id = track->get_uuid ();
+  const auto undo_count = undo_stack_->count ();
+
+  const auto report = dispatch (
+    {
+      "plugin", "add"
+  },
+    ladspa_plugin_add_args ("test.slow", { { "track", bus_uuid } }));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+  track_collection_->remove_track (track_id);
+
+  plugin_factory_->finish_next ();
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (environment_->jobs (), report.job->id));
+
+  const auto job = environment_->jobs ().find (report.job->id);
+  ASSERT_TRUE (job.has_value ());
+  EXPECT_EQ (job->state, JobState::Failed);
+  EXPECT_EQ (
+    job->error,
+    "the track that was to hold the plugin 'test.slow' was removed while "
+    "the plugin instantiated");
+  const auto ended = environment_->jobs ().report_of (report.job->id);
+  ASSERT_TRUE (ended.has_value ());
+  EXPECT_TRUE (ended->failed ());
+  EXPECT_TRUE (ended->result.is_null ());
+  EXPECT_TRUE (ended->command_texts.empty ());
+  EXPECT_EQ (undo_stack_->count (), undo_count);
+}
+
+// track.get lists the plugins of each group of the track, each with
+// its UUID and its name
+TEST_F (OperationsTest, TrackGetListsThePluginsOfEachGroup)
+{
+  use_plugin_factory ();
+  install_plugin (*plugin_catalog_, PluginKind::Effect, "test.effect");
+  install_plugin (*plugin_catalog_, PluginKind::Modulator, "test.modulator");
+  const auto bus_uuid = add_audio_bus ();
+  const auto describe_bus = [&] {
+    return dispatch (
+      {
+        "track", "get"
+    },
+      { { "track", bus_uuid } });
+  };
+  auto described = describe_bus ();
+  ASSERT_TRUE (described.applied ()) << described.message;
+  EXPECT_EQ (
+    described.result.at ("plugins"),
+    (nlohmann::json{
+      { "instruments", nlohmann::json::array () },
+      { "midi_fx",     nlohmann::json::array () },
+      { "inserts",     nlohmann::json::array () },
+      { "modulators",  nlohmann::json::array () },
+  }));
+
+  const auto add_to_bus = [&] (std::string key) {
+    return dispatch (
+      {
+        "plugin", "add"
+    },
+      plugin_add_args (std::move (key), std::nullopt, { { "track", bus_uuid } }));
+  };
+  const auto effect = add_to_bus ("test.effect");
+  const auto modulator = add_to_bus ("test.modulator");
+  ASSERT_TRUE (effect.applied ()) << effect.message;
+  ASSERT_TRUE (modulator.applied ()) << modulator.message;
+
+  described = describe_bus ();
+  ASSERT_TRUE (described.applied ()) << described.message;
+  const auto &plugins = described.result.at ("plugins");
+  EXPECT_EQ (
+    plugins.at ("inserts"),
+    (nlohmann::json::array (
+      {
+        nlohmann::json{
+                       { "uuid", effect.result.at ("plugin") },
+                       { "name", "test.effect" } }
+  })));
+  EXPECT_EQ (
+    plugins.at ("modulators"),
+    (nlohmann::json::array (
+      {
+        nlohmann::json{
+                       { "uuid", modulator.result.at ("plugin") },
+                       { "name", "test.modulator" } }
+  })));
+  EXPECT_TRUE (plugins.at ("instruments").empty ());
+  EXPECT_TRUE (plugins.at ("midi_fx").empty ());
 }
 
 } // namespace zrythm::operations

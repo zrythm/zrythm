@@ -762,6 +762,26 @@ interface ZrythmPluginListArgs {
   cursor?: string;
 }
 
+/** The plugin to add: its format and its identifier, as plugin.list reports them */
+interface ZrythmPluginAddArgsDescriptor {
+  /** Where the copy to use is installed; the first installed copy is taken when absent */
+  path_or_id?: string;
+  /** The plugin format */
+  protocol: "Internal" | "LV2" | "DSSI" | "LADSPA" | "VST" | "VST3" | "AudioUnit" | "SFZ" | "SF2" | "CLAP" | "JSFX";
+  /** The identifier the format gives the plugin, such as an LV2 URI or a CLAP id */
+  unique_id: string;
+}
+
+/** The arguments of `plugin.add`. */
+interface ZrythmPluginAddArgs {
+  /** The plugin to add: its format and its identifier, as plugin.list reports them */
+  descriptor: ZrythmPluginAddArgsDescriptor;
+  /** UUID of the track to add the plugin to; absent adds the plugin to a new track */
+  track?: string;
+  /** Position of the plugin in its group, counting from 0; absent puts it at the end */
+  index?: number;
+}
+
 /** The arguments of `app.log`. */
 interface ZrythmAppLogArgs {
   /** Message to write */
@@ -965,6 +985,8 @@ declare const zrythm: {
   plugin: {
     /** List the plugins installed on this system. Kind: query. */
     list (args?: ZrythmPluginListArgs): ZrythmOperationReport;
+    /** Add an installed plugin to a track, or to a new track of the type it needs. Kind: edit. */
+    add (args: ZrythmPluginAddArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   port: {
@@ -1039,7 +1061,7 @@ declare const zrythm: {
     add (args: ZrythmTrackAddArgs, expectedRevision: number): ZrythmOperationReport;
     /** List the project's tracks. Kind: query. */
     list (args?: ZrythmTrackListArgs): ZrythmOperationReport;
-    /** Describe a track: its lanes, its clip slots, its automation tracks and the objects it owns. Kind: query. */
+    /** Describe a track: its lanes, its clip slots, its automation tracks, its plugins and the objects it owns. Kind: query. */
     get (args: ZrythmTrackGetArgs): ZrythmOperationReport;
   };
 

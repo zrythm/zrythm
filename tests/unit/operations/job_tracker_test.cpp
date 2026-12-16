@@ -220,6 +220,143 @@ TEST_F (JobTrackerTest, JobEndsCanceledWhenItsWorkIsCanceled)
   EXPECT_FALSE (job_to_json (*found).contains ("error"));
 }
 
+// A job whose completion adds to its report ends succeeded, and the
+// report of the job carries what the completion added; while the work
+// runs the report is the one the operation returned
+TEST_F (JobTrackerTest, JobWhoseCompletionAddsToItsReportEndsSucceeded)
+{
+  QPromise<QString> promise;
+  const auto        job = tracker_.start (
+    OperationId{ "plugin", "add" }, started_report (), running_work (promise),
+    [] (OperationReport &report) {
+      report.command_texts.push_back ("Add Plugin");
+      report.result = {
+        { "plugin", "7c0d3f4e" }
+      };
+      report.affected_objects.push_back (
+        ObjectRef{ .uuid = "7c0d3f4e", .kind = "plugin" });
+      report.revision_after = 8;
+    });
+  const auto running = tracker_.report_of (job.id);
+  ASSERT_TRUE (running.has_value ());
+  EXPECT_EQ (running->command_texts, started_report ().command_texts);
+  EXPECT_EQ (running->result, started_report ().result);
+  EXPECT_EQ (running->revision_after, 4);
+  EXPECT_TRUE (running->affected_objects.empty ());
+
+  succeed (promise);
+  ASSERT_TRUE (test_helpers::wait_for_job_end (tracker_, job.id));
+
+  const auto found = tracker_.find (job.id);
+  ASSERT_TRUE (found.has_value ());
+  EXPECT_EQ (found->state, JobState::Succeeded);
+  EXPECT_TRUE (found->error.empty ());
+  EXPECT_EQ (changed_ids_, (std::vector<std::string>{ job.id, job.id }));
+  const auto report = tracker_.report_of (job.id);
+  ASSERT_TRUE (report.has_value ());
+  EXPECT_TRUE (report->applied ());
+  EXPECT_TRUE (report->message.empty ());
+  EXPECT_EQ (
+    report->command_texts,
+    (std::vector<std::string>{ "Bounce Track", "Add Plugin" }));
+  EXPECT_EQ (report->result.at ("plugin"), "7c0d3f4e");
+  EXPECT_EQ (report->revision_after, 8);
+  ASSERT_EQ (report->affected_objects.size (), 1u);
+  EXPECT_EQ (report->affected_objects.front ().uuid, "7c0d3f4e");
+  EXPECT_EQ (report->affected_objects.front ().kind, "plugin");
+  EXPECT_EQ (report_to_json (*report).at ("job").at ("state"), "succeeded");
+}
+
+// A job whose completion leaves an error report ends failed with the
+// message of that report, and the report of the job is the error
+// report
+TEST_F (JobTrackerTest, JobWhoseCompletionReportsAnErrorEndsFailed)
+{
+  QPromise<QString> promise;
+  const auto        job = tracker_.start (
+    OperationId{ "plugin", "add" }, started_report (), running_work (promise),
+    [] (OperationReport &report) {
+      report.status = OperationStatus::Error;
+      report.message = "the plugin failed to instantiate: no such module";
+    });
+
+  succeed (promise);
+  ASSERT_TRUE (test_helpers::wait_for_job_end (tracker_, job.id));
+
+  const auto found = tracker_.find (job.id);
+  ASSERT_TRUE (found.has_value ());
+  EXPECT_EQ (found->state, JobState::Failed);
+  EXPECT_EQ (found->error, "the plugin failed to instantiate: no such module");
+  const auto report = tracker_.report_of (job.id);
+  ASSERT_TRUE (report.has_value ());
+  EXPECT_TRUE (report->failed ());
+  EXPECT_EQ (
+    report->message, "the plugin failed to instantiate: no such module");
+  const auto json = report_to_json (*report);
+  EXPECT_EQ (json.at ("status"), "error");
+  EXPECT_EQ (
+    json.at ("job").at ("error"),
+    "the plugin failed to instantiate: no such module");
+}
+
+// The completion does not run when the work fails; the job ends with
+// the error of the work
+TEST_F (JobTrackerTest, CompletionDoesNotRunWhenTheWorkFails)
+{
+  QPromise<QString> promise;
+  auto              completion_ran = false;
+  const auto        job = tracker_.start (
+    OperationId{ "plugin", "add" }, started_report (), running_work (promise),
+    [&completion_ran] (OperationReport &) { completion_ran = true; });
+
+  fail (promise, "the plugin format reported an error");
+  ASSERT_TRUE (test_helpers::wait_for_job_end (tracker_, job.id));
+
+  EXPECT_FALSE (completion_ran);
+  EXPECT_EQ (tracker_.find (job.id)->state, JobState::Failed);
+  EXPECT_EQ (
+    tracker_.report_of (job.id)->message, "the plugin format reported an error");
+}
+
+// The completion does not run when the work is canceled
+TEST_F (JobTrackerTest, CompletionDoesNotRunWhenTheWorkIsCanceled)
+{
+  QPromise<QString> promise;
+  auto              completion_ran = false;
+  const auto        job = tracker_.start (
+    OperationId{ "plugin", "add" }, started_report (), running_work (promise),
+    [&completion_ran] (OperationReport &) { completion_ran = true; });
+
+  cancel (promise);
+  ASSERT_TRUE (test_helpers::wait_for_job_end (tracker_, job.id));
+
+  EXPECT_FALSE (completion_ran);
+  EXPECT_EQ (tracker_.find (job.id)->state, JobState::Canceled);
+}
+
+// A job whose work ended before the job started runs its completion
+// when the job ends, on a later turn of the event loop
+TEST_F (JobTrackerTest, JobWhoseWorkEndedBeforeTheStartRunsItsCompletionAtItsEnd)
+{
+  auto       completion_ran = false;
+  const auto job = tracker_.start (
+    OperationId{ "plugin", "add" }, started_report (),
+    QtFuture::makeReadyValueFuture (QString ()),
+    [&completion_ran] (OperationReport &report) {
+      completion_ran = true;
+      report.command_texts.clear ();
+    });
+  EXPECT_FALSE (completion_ran);
+  EXPECT_EQ (
+    tracker_.report_of (job.id)->command_texts, started_report ().command_texts);
+
+  ASSERT_TRUE (test_helpers::wait_for_job_end (tracker_, job.id));
+
+  EXPECT_TRUE (completion_ran);
+  EXPECT_EQ (tracker_.find (job.id)->state, JobState::Succeeded);
+  EXPECT_TRUE (tracker_.report_of (job.id)->command_texts.empty ());
+}
+
 // A job whose work ended before the job started starts running, with
 // the start reported in the call, and ends on a later turn of the
 // event loop

@@ -227,6 +227,20 @@ PluginCatalog::descriptor_for_identity (const PluginIdentity &identity) const
   return utils::clone_unique (**it);
 }
 
+std::unique_ptr<PluginDescriptor>
+PluginCatalog::descriptor_for_identity_at (
+  const PluginIdentity    &identity,
+  const utils::Utf8String &path_or_id) const
+{
+  QReadLocker lock (&lock_);
+  const auto  it = std::ranges::find_if (
+    descriptors_, [&] (const std::unique_ptr<PluginDescriptor> &descriptor) {
+      return descriptor->identity () == identity
+             && descriptor->source_identifier () == path_or_id;
+    });
+  return it == descriptors_.end () ? nullptr : utils::clone_unique (**it);
+}
+
 bool
 PluginCatalog::same_metadata (
   const PluginDescriptor &a,

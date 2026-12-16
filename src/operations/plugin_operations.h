@@ -5,13 +5,17 @@
 
 #include <array>
 #include <cstdint>
+#include <expected>
+#include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
-#include "plugins/plugin_catalog.h"
 #include "plugins/plugin_descriptor.h"
+#include "plugins/plugin_group.h"
 #include "plugins/plugin_protocol.h"
 #include "utils/hash.h"
+#include "utils/refusal.h"
 #include "utils/utf8_string.h"
 #include "utils/views.h"
 
@@ -21,23 +25,33 @@
 #include "operations/param_types.h"
 #include <nlohmann/json.hpp>
 
+namespace zrythm::structure::tracks
+{
+class Track;
+}
+
 namespace zrythm::operations
 {
 
 /** The id of plugin.list. */
 inline constexpr OperationId kPluginListId{ "plugin", "list" };
 
+/** The id of plugin.add. */
+inline constexpr OperationId kPluginAddId{ "plugin", "add" };
+
 namespace detail
 {
 
-/** @p descriptor as the object plugin.list returns for it. */
+/**
+ * @p descriptor as the object plugin.list returns for it. It carries
+ * `path_or_id` when the descriptor has an install location.
+ */
 inline nlohmann::json
 describe_plugin_descriptor (const plugins::PluginDescriptor &descriptor)
 {
   const auto identity = descriptor.identity ();
-  return nlohmann::json{
+  auto       entry = nlohmann::json{
     { "protocol",         plugins::Protocol::to_string (identity.protocol_) },
-    { "path_or_id",       descriptor.source_identifier ().str ()            },
     { "unique_id",        identity.unique_id_.str ()                        },
     { "name",             descriptor.name_.str ()                           },
     { "author",           descriptor.author_.str ()                         },
@@ -47,7 +61,32 @@ describe_plugin_descriptor (const plugins::PluginDescriptor &descriptor)
     { "is_modulator",     descriptor.isModulator ()                         },
     { "is_effect",        descriptor.isEffect ()                            },
   };
+  const auto location = descriptor.source_identifier ();
+  if (!location.empty ())
+    {
+      entry["path_or_id"] = location.str ();
+    }
+  return entry;
 }
+
+/**
+ * The plugins of @p group in group order, each with its UUID and its
+ * name. A null @p group gives an empty list.
+ */
+[[nodiscard]] nlohmann::json
+describe_plugins (const plugins::PluginGroup * group);
+
+/**
+ * Adds the installed plugin @p requested names: to @p track at @p
+ * index, or to the target the category of the plugin picks when no
+ * track is given. plugin_add_operation() states the contract.
+ */
+[[nodiscard]] OperationReport
+add_plugin (
+  OperationContext                         &ctx,
+  const PluginDescriptorRef                &requested,
+  std::optional<structure::tracks::Track *> track,
+  std::optional<int>                        index);
 
 } // namespace detail
 
@@ -66,12 +105,13 @@ describe_plugin_descriptor (const plugins::PluginDescriptor &descriptor)
  *
  * Each summary carries the identity of the plugin: `protocol`, the
  * name of the plugin format, and `unique_id`, the identifier the
- * format gives the plugin, such as an LV2 URI or a CLAP id. It also
- * carries `path_or_id`, where this copy of the plugin is installed:
- * the path of the file or bundle, or the key of a plugin bundled with
- * Zrythm. The summary carries the name, author and category of the
- * plugin as well, and the flags that tell where it can be added.
- * Refuses with Unavailable in a session that has no plugin catalog.
+ * format gives the plugin, such as an LV2 URI or a CLAP id. When the
+ * plugin has an install location, the summary also carries it in
+ * `path_or_id`: the path of the file or bundle, or the key of a plugin
+ * bundled with Zrythm. The summary carries the name, author and
+ * category of the plugin as well, and the flags that tell where it can
+ * be added. Refuses with Unavailable in a session that has no plugin
+ * catalog.
  */
 inline const auto &
 plugin_list_operation ()
@@ -114,6 +154,60 @@ plugin_list_operation ()
         }
       return ctx.applied (page.finish (
         static_cast<std::uint64_t> (snapshot.descriptors.size ())));
+    });
+  return operation;
+}
+
+/**
+ * Adds an installed plugin to the project. Edit; takes the plugin as
+ * the fields plugin.list reports (its format, the identifier the
+ * format gives it, and optionally where the copy to use is installed),
+ * and optionally the track to add it to and the position it takes in
+ * the group of the track, counted from 0. Without a track, the
+ * operation creates a track of the type the plugin needs: an
+ * instrument track, a MIDI bus or an audio bus. A modulator without a
+ * track goes to the rack of the modulators that belong to no track,
+ * and `index` then is its position in that rack.
+ *
+ * The plugin joins its group when its instantiation ended. The report
+ * carries the instantiation as a job, and the result carries the UUID
+ * of the plugin in `plugin`, the UUID of its track in `track` (null in
+ * the rack of no track) and the name of its group in `group`. A plugin
+ * that fails to instantiate changes nothing and fails the job with the
+ * error of the plugin. When the instantiation ended before the
+ * operation returned, the plugin is in its group and the report
+ * carries no job.
+ *
+ * Refuses with Unavailable in a session that cannot instantiate
+ * plugins, with NotFound when no installed plugin matches, with
+ * Unsupported when the track cannot host a plugin of that category,
+ * and with OutOfRange when the position is past the end of the group.
+ */
+inline const auto &
+plugin_add_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, kPluginAddId,
+    "Add an installed plugin to a track, or to a new track of the type it "
+    "needs",
+    std::array<ParamSpec, 3>{
+      { { "descriptor",
+          "The plugin to add: its format and its identifier, as plugin.list "
+          "reports them" },
+       { "track",
+          "UUID of the track to add the plugin to; absent adds the plugin "
+          "to a new track" },
+       { "index",
+          "Position of the plugin in its group, counting from 0; absent puts "
+          "it at the end" } }
+  },
+    [] (
+      OperationContext &ctx, PluginDescriptorParam descriptor,
+      OptionalParam<TrackParam> track,
+      OptionalParam<BoundedIntParam<0, (std::numeric_limits<int>::max) ()>>
+        index) -> OperationReport {
+      return detail::add_plugin (
+        ctx, descriptor.value (), track.value (), index.value ());
     });
   return operation;
 }

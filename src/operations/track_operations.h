@@ -46,6 +46,23 @@ class SceneList;
 namespace zrythm::operations
 {
 
+namespace detail
+{
+/**
+ * Creates an empty track of @p type, with a unique name, and adds it to
+ * the project through @p ctx in one undo step. A track that outputs
+ * audio is routed to the master track.
+ *
+ * Returns the track; no value when the stack refused to add the track
+ * (the dispatcher then reports the refused push as an error, and the
+ * track no longer exists); or the refusal: Unsupported when the type is
+ * a singleton, and Unavailable when the session has no master track to
+ * route an audio track to.
+ */
+[[nodiscard]] std::expected<std::optional<structure::tracks::Track *>, Refusal>
+add_empty_track (OperationContext &ctx, structure::tracks::Track::Type type);
+} // namespace detail
+
 /**
  * Renames a track. Edit; takes the track and the new name (1 to 128
  * bytes).
@@ -626,63 +643,23 @@ track_add_operation ()
     std::array<ParamSpec, 1>{ { { "type", "Type of track to add" } } },
     [] (OperationContext &ctx, EnumParam<structure::tracks::Track::Type> type)
       -> OperationReport {
-      using Track = structure::tracks::Track;
-      if (!Track::type_is_deletable (type.value ()))
+      const auto added = detail::add_empty_track (ctx, type.value ());
+      if (!added.has_value ())
         {
-          return ctx.refused (
-            utils::RefusalKind::Unsupported,
-            fmt::format (
-              "track type '{}' is a singleton and cannot be added",
-              ENUM_NAME (type.value ())));
+          return ctx.refused (added.error ().kind, added.error ().reason);
         }
-      auto &env = ctx.environment ();
-      auto  track_ref = env.track_factory ().create_empty_track (type.value ());
-      track_ref.get ()->setName (
-        env.track_collection ()
-          .get_unique_name_for_track (
-            track_ref.id (), track_ref.get ()->get_name ())
-          .to_qstring ());
-      const auto track_uuid_string =
-        uuid_to_string (type_safe::get (track_ref.id ()));
-      const auto routes_to_master =
-        track_ref.get ()->output_signal_type () == dsp::PortType::Audio;
-      if (routes_to_master && env.singleton_tracks ().masterTrack () == nullptr)
+      if (!added->has_value ())
         {
-          return ctx.refused (
-            utils::RefusalKind::Unavailable,
-            "this session has no master track to route to");
-        }
-      bool added_track = false;
-      bool routed = true;
-      {
-        undo::UndoStack::ScopedMacro macro (
-          env.undo_stack (), QObject::tr ("Add Track"));
-        added_track = ctx.push_command (
-          std::make_unique<commands::AddEmptyTrackCommand> (
-            env.track_collection (), track_ref));
-        if (added_track && routes_to_master)
-          {
-            routed = ctx.push_command (
-              std::make_unique<commands::RouteTrackCommand> (
-                env.track_routing (), track_ref.id (),
-                env.singleton_tracks ().masterTrack ()->get_uuid ()));
-          }
-      }
-      if (added_track)
-        {
-          ctx.note_affected (track_uuid_string, "track");
-        }
-      if (!added_track || !routed)
-        {
+          // the dispatcher reports the refused push as an error
           return ctx.applied ();
         }
+      auto * track = **added;
       return ctx.applied (
         nlohmann::json{
-          { "track", track_uuid_string },
+          { "track", uuid_to_string (*track)                            },
           { "name",
            std::string (
-              utils::Utf8String::from_qstring (track_ref.get ()->name ())
-                .view ())              },
+              utils::Utf8String::from_qstring (track->name ()).view ()) },
       });
     });
   return operation;
@@ -759,17 +736,19 @@ describe_track (
  * and length in ticks of each clip), its clip slot in every scene (name of
  * the scene, UUID of the slot, and the UUID of the clip it holds or null),
  * its automation tracks (UUID, label, UUID of the parameter, and the
- * clips of the automation track) and the objects the track owns itself
- * (objects: the markers of a marker track, the chord clips and the
- * scale objects of a chord track). A track without lanes, clip slots,
- * automation tracks or objects has empty lists.
+ * clips of the automation track), the plugins of each of its groups
+ * (instruments, midi_fx, inserts and modulators: UUID and name of each
+ * plugin) and the objects the track owns itself (objects: the markers of
+ * a marker track, the chord clips and the scale objects of a chord
+ * track). A track without lanes, clip slots, automation tracks, plugins
+ * or objects has empty lists.
  */
 inline const auto &
 track_get_operation ()
 {
   static const auto operation = TypedOperation (
     OperationKind::Query, OperationId{ "track", "get" },
-    "Describe a track: its lanes, its clip slots, its automation tracks and the objects it owns",
+    "Describe a track: its lanes, its clip slots, its automation tracks, its plugins and the objects it owns",
     std::array<ParamSpec, 1>{ { { "track", "UUID of the track" } } },
     [] (OperationContext &ctx, TrackParam track) -> OperationReport {
       return ctx.applied (

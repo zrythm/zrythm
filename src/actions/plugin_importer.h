@@ -3,16 +3,30 @@
 
 #pragma once
 
-#include "actions/track_creator.h"
-#include "plugins/plugin_factory.h"
+#include <functional>
+#include <optional>
+
+#include "plugins/plugin.h"
+#include "plugins/plugin_descriptor.h"
+#include "plugins/plugin_group.h"
 #include "structure/tracks/track.h"
-#include "undo/undo_stack.h"
 
 #include <QObject>
+
+#include "operations/operation.h"
+
+namespace zrythm::operations
+{
+class OperationDispatcher;
+}
 
 namespace zrythm::actions
 {
 
+/**
+ * @brief Adds installed plugins to the project through the plugin.add
+ * operation and reports how each add ended.
+ */
 class PluginImporter : public QObject
 {
   Q_OBJECT
@@ -21,66 +35,96 @@ class PluginImporter : public QObject
 
 public:
   /**
-   * @brief Handler invoked when an imported plugin has been successfully
-   * instantiated and added to the project.
+   * @brief Handler invoked when an imported plugin has been instantiated
+   * and added to the project.
    */
   using PluginImportedHandler =
     std::function<void (plugins::PluginUuidReference)>;
 
   explicit PluginImporter (
-    undo::UndoStack        &undo_stack,
-    plugins::PluginFactory &plugin_factory,
-    const TrackCreator     &track_creator,
-    plugins::PluginGroup   &global_modulators,
-    PluginImportedHandler   instantiation_finished_handler,
-    QObject *               parent = nullptr);
+    operations::OperationDispatcher &operation_dispatcher,
+    PluginImportedHandler            instantiation_finished_handler,
+    QObject *                        parent = nullptr);
 
   /**
-   * @brief Imports a plugin instance from a descriptor.
+   * @brief Adds the plugin to a new track of the type it needs. A
+   * modulator is added to the rack of the modulators that belong to no
+   * track.
    *
    * @param descriptor The plugin descriptor to import.
    */
   Q_INVOKABLE void
   importPluginToNewTrack (const plugins::PluginDescriptor * descriptor);
 
+  /**
+   * @brief Adds the plugin to the track that owns @p group, in the
+   * group of the track that fits the category of the plugin, at @p
+   * index. The add is refused when that track has no such group. @p
+   * group can also be the rack of the modulators that belong to no
+   * track, which takes modulators only.
+   *
+   * @param descriptor The plugin descriptor to import.
+   * @param group A plugin group of the track to add the plugin to, or
+   * the rack of the modulators that belong to no track.
+   * @param index Position to insert at in the group (-1 = append).
+   */
   Q_INVOKABLE void importPluginToGroup (
     const plugins::PluginDescriptor * descriptor,
     plugins::PluginGroup *            group,
     int                               index = -1);
 
+  /**
+   * @brief Adds the plugin to the group of @p track that fits its
+   * category. A null @p track adds the plugin to a new track.
+   *
+   * @param descriptor The plugin descriptor to import.
+   * @param track The track to add the plugin to.
+   */
   Q_INVOKABLE void importPluginToTrack (
     const plugins::PluginDescriptor * descriptor,
     structure::tracks::Track *        track);
 
   /**
-   * @brief Emitted when a plugin requested via one of the import methods fails
-   * to instantiate.
+   * @brief Emitted when the add of a plugin was refused, when the plugin
+   * could not be created, or when it failed to instantiate.
    */
   Q_SIGNAL void
   instantiationFailed (const QString &pluginName, const QString &error);
 
 private:
   /**
-   * @brief Imports the plugin into the given plugin group, or a plugin group in
-   * the given track based on the plugin type, or creates a new track based on
-   * @p descriptor if @p track_or_group is empty.
-   *
-   * @param descriptor
-   * @param track_or_group
-   * @param index Position to insert at in the target group (-1 = append).
+   * @brief Adds @p descriptor through plugin.add, to @p track and @p
+   * index when they are given.
    */
   void import (
-    const plugins::PluginDescriptor * descriptor,
-    std::optional<std::variant<plugins::PluginGroup *, structure::tracks::Track *>>
-                       track_or_group,
-    std::optional<int> index = std::nullopt);
+    const plugins::PluginDescriptor *         descriptor,
+    std::optional<structure::tracks::Track *> track,
+    std::optional<int>                        index);
+
+  /**
+   * @brief Reports the end of the add that returned @p report: in the
+   * call when the report has no job, and when the job of the report
+   * ended otherwise.
+   */
+  void report_when_ended (
+    const operations::OperationReport &report,
+    const QString                     &plugin_name);
+
+  /**
+   * @brief Reports the end of an add whose final report is @p report:
+   * through the imported handler when the add applied, and through
+   * instantiationFailed when it did not.
+   */
+  void report_end (
+    const operations::OperationReport &report,
+    const QString                     &plugin_name);
+
+  /** Passes the plugin with the UUID @p plugin_uuid to the imported handler. */
+  void plugin_added (const QString &plugin_uuid);
 
 private:
-  undo::UndoStack        &undo_stack_;
-  plugins::PluginFactory &plugin_factory_;
-  const TrackCreator     &track_creator_;
-  plugins::PluginGroup   &global_modulators_;
-  PluginImportedHandler   instantiation_finished_handler_;
+  operations::OperationDispatcher &operation_dispatcher_;
+  PluginImportedHandler            instantiation_finished_handler_;
 };
 
 } // namespace zrythm::actions

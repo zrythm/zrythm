@@ -97,7 +97,9 @@ does:
 - `undo_last` and `redo_next` move the history one step.
 - `note_affected` records an object the operation changed.
 - `job_started` builds the applied report of a handler that started
-  asynchronous work.
+  asynchronous work. A handler whose work ends with an edit also passes
+  a completion, a function that runs when the work ended and returns
+  the final report of the operation.
 - `applied` and `refused` build the report.
 
 The dispatcher merges what the context collected into the report: the
@@ -174,6 +176,45 @@ report the handler returns. When the handler returns, the dispatcher
 registers the work with the job tracker of the session and puts the
 job on the report. One invocation starts at most one job.
 
+Some work ends with an edit. `plugin.add` instantiates a plugin, and
+the plugin joins its group when the instantiation ended. Such a handler
+passes a completion to `job_started`. The completion takes the context
+of the operation and returns the final report, like a handler does.
+It runs on the thread of the session when the work ended without an
+error, before the job gets its end state. The commands the completion
+pushed and the objects it noted join the report of the job, and the
+result of the completion replaces the result of the call. An error
+report from the completion fails the job with the message of that
+report, and the commands that ran before the error stay in the report
+of the job. Work that ends with an error or is canceled fails the job
+without running the completion.
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant H as Handler
+    participant T as JobTracker
+    participant W as Work
+    participant K as Completion
+    C->>H: plugin.add
+    H->>W: instantiate the plugin
+    H->>T: job_started (future, result, completion)
+    H-->>C: report with job (running)
+    W-->>T: the instantiation ended
+    T->>K: run the completion
+    K->>K: push the commands of the edit
+    K-->>T: the final report
+    T->>T: the job ends succeeded and its report carries the edit
+    C->>T: job.get
+    T-->>C: the report of the job, with the edit
+```
+
+Work that ended successfully before the handler returns runs the
+completion in the call: the edit lands in the call, the report carries
+the commands of the completion, and the report carries no job. A plugin
+of a format that Zrythm scans itself instantiates in the call, so
+`plugin.add` of such a plugin returns a report without a job.
+
 `JobTracker` holds the jobs of a session, and `jobs()` of the
 environment returns it. The tracker watches the future of each job.
 When the future ends, the job gets its end state and the tracker emits
@@ -225,6 +266,12 @@ require it:
 
 A refused caller reads `revision_after`, re-reads the state it needs,
 and calls again with that revision.
+
+The report of a call that started a job carries the revision at the
+time of the call. A job that ends with an edit moves the revision when
+that edit lands, so the revision of the call is stale by then. A client
+that waits for such a job reads `revision_after` from the report of the
+ended job and uses it for its next edit.
 
 ## The Environment and the Session
 
@@ -281,64 +328,32 @@ with one selection. A scope with no open view returns no items.
 
 ## Plugins
 
-A descriptor describes an installed plugin. A descriptor is not an
-object of the project, so it has no UUID. The identity of a plugin is
-the name of its format and the identifier the format gives the plugin.
-The identity does not name where the plugin is installed: a plugin
-installed in two places has one identity and two descriptors. A
-descriptor is told apart by its identity and its install location, and
-`plugin.list` returns both:
+An installed plugin has no UUID. The catalog describes it as
+application data, and it gets a UUID when `plugin.add` puts it in the
+project. Until then an operation names it by its identity: `protocol`,
+the name of its format, and `unique_id`, the identifier the format
+gives it. `path_or_id`, the install location, is an optional third
+field. `plugin.list` returns `protocol` and `unique_id` for every
+installed plugin and `path_or_id` when the plugin has an install
+location; `plugin.add` takes them;
+`known-plugins.schema.json` says which
+identifier each format uses.
 
-| Field | Meaning |
-|---|---|
-| `protocol` | The plugin format. `Internal` is a plugin bundled with Zrythm. `LV2`, `VST3` and `CLAP` are scanned by Zrythm. `LADSPA` (GNU/Linux) and `AudioUnit` (macOS) are scanned by JUCE. |
-| `unique_id` | Which plugin it is. The identifier the format gives each plugin, spelled as the format spells it: an LV2 URI, a CLAP id, a VST3 class ID. |
-| `path_or_id` | Where this copy of the plugin is installed. For a format with plugin files, the absolute path of the file or bundle. For a bundled plugin, the key of the plugin. |
+The identity leaves out the install location. A project file stores the
+identity, and the catalog supplies the descriptor of the installed
+plugin when the project loads, so the project opens on a machine where
+the plugin sits at another path. A plugin that is not installed there
+keeps its saved identity and name and is reported as missing. When a
+plugin is installed in more than one place, the load and `plugin.add`
+without `path_or_id` take the first copy in catalog order.
 
-`path_or_id` names a file or bundle, and `unique_id` names one plugin
-in it. One shared library can hold several plugins, and each of them
-has its own `unique_id`:
-
-```mermaid
-flowchart LR
-    lib["`/lib/Bundle.vst3`<br/>path_or_id"]
-    lib -->|"unique_id AAA"| a["First"]
-    lib -->|"unique_id BBB"| b["Second"]
-    lib -->|"unique_id CCC"| c["Third"]
-```
-
-The format decides which identifier `unique_id` carries:
-
-| Format | `unique_id` is |
-|---|---|
-| `VST3` | The class ID |
-| `CLAP` | The plugin ID |
-| `LV2` | The plugin URI |
-| `Internal` | The key of the plugin |
-
-`LADSPA` and `AudioUnit` give an integer identifier, which `unique_id`
-carries as a decimal string.
-
-A caller reads the identity and the install location of every installed
-plugin with `plugin.list`, a Query. It takes `limit` and `cursor` like
-every list query and returns one page in catalog order. Each entry
-carries the identity and location fields, the `name`, `author` and
-`category` of the plugin, and four flags that tell where the plugin can
-be added:
-
-- `is_instrument`: the plugin turns MIDI into audio.
-- `is_midi_modifier`: the plugin has a MIDI output.
-- `is_modulator`: the plugin has a CV output.
-- `is_effect`: the plugin has a category other than instrument and
-  MIDI, or it has no category and takes audio and returns audio.
-
-`total_count` is the number of installed plugins. The catalog belongs
-to the application, so its changes do not move the project revision.
-`revision_changed` therefore reports the revision of the catalog: a
-scan that adds or removes plugins between two pages shifts the rows,
-and a caller that needs a consistent list restarts from the first page.
-A session without a plugin catalog refuses `plugin.list` with
-`unavailable`.
+The catalog belongs to the application, so a scan does not move the
+project revision. `revision_changed` of `plugin.list` is the revision
+of the catalog: a scan between two pages shifts the rows, and a caller
+that needs a consistent list restarts from the first page. A session
+without a catalog refuses both operations with `unavailable`, and
+`plugin.add` also refuses with `unavailable` in a session that has a
+catalog and no plugin factory.
 
 ## Where to Look
 
@@ -354,4 +369,4 @@ A session without a plugin catalog refuses `plugin.list` with
 | `builtin_operations.h` | `register_builtin_operations()` |
 | `job.h` | The job tracker |
 | `job_operations.h` | `job.get` and `job.list` |
-| `plugin_operations.h` | `plugin.list` and the identity of a plugin descriptor |
+| `plugin_operations.h` | `plugin.list`, `plugin.add` and the identity of a plugin descriptor |

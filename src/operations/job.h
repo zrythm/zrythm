@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -62,11 +63,17 @@ public:
 
   /**
    * Registers the asynchronous work of @p work as a job of the
-   * operation @p kind, and follows it.
+   * operation @p kind, and follows it. When the work ends without an
+   * error, @p complete adds to the report of the job what the operation
+   * did after its work ended.
    *
    * @param kind The id of the operation that started the work.
    * @param started The report the operation returned.
    * @param work The future of the asynchronous work.
+   * @param complete Completes the report of the job, or an empty
+   * function to leave the report as it is. It runs on the thread of
+   * the tracker before the job gets its end state. An error report it
+   * leaves behind makes the job fail with the message of that report.
    * @return The job, with its new id and the state Running.
    *
    * jobChanged is emitted with the id of the job in the call and once
@@ -75,7 +82,11 @@ public:
    * on a later turn of the event loop.
    */
   template <typename T>
-  Job start (OperationId kind, OperationReport started, QFuture<T> work)
+  Job start (
+    OperationId                             kind,
+    OperationReport                         started,
+    QFuture<T>                              work,
+    std::function<void (OperationReport &)> complete = {})
   {
     Job job;
     job.id = new_job_id ();
@@ -83,7 +94,7 @@ public:
     entries_.push_back (
       Entry{
         .ordinal = next_ordinal_++, .job = job, .started = std::move (started) });
-    watch (job.id, std::move (work));
+    watch (job.id, std::move (work), std::move (complete));
     ++revision_;
     Q_EMIT jobChanged (
       utils::Utf8String::from_utf8_encoded_string (job.id).to_qstring ());
@@ -139,15 +150,19 @@ private:
 
   /**
    * Ends the job with the id @p id the way @p outcome states and
-   * reports the change.
+   * reports the change. @p complete runs first when @p outcome is a
+   * success and @p complete is set (see start()).
    */
-  void end_job (const std::string &id, const utils::FutureOutcome &outcome);
+  void end_job (
+    const std::string                             &id,
+    const utils::FutureOutcome                    &outcome,
+    const std::function<void (OperationReport &)> &complete);
 
   /** Drops the oldest ended jobs until ended_jobs_limit remain. */
   void drop_ended_jobs_over_the_limit ();
 
   /** A new id for a job: a UUID, without braces. */
-  [[nodiscard]] std::string new_job_id () const;
+  [[nodiscard]] static std::string new_job_id ();
 
   /** The entry of the job with the id @p id, or null. */
   [[nodiscard]] Entry *       entry_of (std::string_view id);
@@ -158,17 +173,24 @@ private:
    *
    * @param id The id of the job.
    * @param work The future of the job.
+   * @param complete Completes the report of the job, or an empty
+   * function.
    */
-  template <typename T> void watch (std::string id, QFuture<T> work)
+  template <typename T>
+  void watch (
+    std::string                             id,
+    QFuture<T>                              work,
+    std::function<void (OperationReport &)> complete)
   {
     // The watcher lives until the work ends, also when the work fails
     // or is canceled.
     auto * watcher = new QFutureWatcher<T> (this);
     QObject::connect (
       watcher, &QFutureWatcherBase::finished, this,
-      [this, watcher, job_id = std::move (id), work] () mutable {
+      [this, watcher, job_id = std::move (id), work,
+       complete = std::move (complete)] () mutable {
         watcher->deleteLater ();
-        end_job (job_id, utils::future_outcome (work));
+        end_job (job_id, utils::future_outcome (work), complete);
       });
     watcher->setFuture (std::move (work));
   }

@@ -106,6 +106,17 @@ public:
   descriptor_for_identity (const PluginIdentity &identity) const;
 
   /**
+   * @brief Returns a clone of the descriptor with @p identity whose
+   * install location is @p path_or_id, as source_identifier() reports
+   * it.
+   *
+   * @return The clone, or nullptr when no installed copy matches both.
+   */
+  [[nodiscard]] std::unique_ptr<PluginDescriptor> descriptor_for_identity_at (
+    const PluginIdentity    &identity,
+    const utils::Utf8String &path_or_id) const;
+
+  /**
    * @brief Adds or replaces a single descriptor.
    *
    * @return Whether a new descriptor identity was added.

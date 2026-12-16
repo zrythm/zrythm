@@ -1,770 +1,399 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <chrono>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "actions/plugin_importer.h"
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
 #include "plugins/plugin_catalog.h"
-#include "plugins/plugin_configuration.h"
 #include "plugins/plugin_descriptor.h"
-#include "plugins/plugin_factory.h"
 #include "plugins/plugin_group.h"
-#include "utils/object_registry.h"
-#include "utils/registry_utils.h"
+#include "plugins/plugin_protocol.h"
+#include "structure/project/project.h"
+#include "structure/tracks/track.h"
+#include "structure/tracks/tracklist.h"
+#include "undo/undo_stack.h"
+#include "utils/main_thread_dispatcher.h"
+#include "utils/utf8_string.h"
 
 #include <QSignalSpy>
 
-#include "helpers/mock_plugin_host_window.h"
-#include "helpers/scoped_juce_qapplication.h"
+#include "helpers/project_fixture.h"
+#include "helpers/test_plugin_factory.h"
+#include "helpers/test_project_operations.h"
 
-#include "unit/actions/mock_undo_stack.h"
-#include "unit/dsp/graph_helpers.h"
-#include <gmock/gmock.h>
+#include "operations/job.h"
 #include <gtest/gtest.h>
+#include <juce_audio_processors/juce_audio_processors.h>
 
 namespace zrythm::actions
 {
 
-class PluginImporterTest
-    : public ::testing::Test,
-      private test_helpers::ScopedJuceQApplication
+/**
+ * A plugin importer over a project with an operation dispatcher. The
+ * plugin factory keeps the creation of a plugin that a JUCE format
+ * hosts pending until a test ends it. A test adds the plugins it needs
+ * to the catalog.
+ */
+class PluginImporterTest : public test_helpers::ProjectTestFixture
 {
 protected:
   void SetUp () override
   {
-    // Create track registry and related components
-    singleton_tracks_ = std::make_unique<structure::tracks::SingletonTracks> ();
-    track_collection_ =
-      std::make_unique<structure::tracks::TrackCollection> (registry_);
-    track_routing_ =
-      std::make_unique<structure::tracks::TrackRouting> (registry_);
-
-    // Create tempo map and transport
-    tempo_map_ = std::make_unique<dsp::TempoMap> (units::sample_rate (44100.0));
-    tempo_map_wrapper_ = std::make_unique<dsp::TempoMapWrapper> (*tempo_map_);
-    transport_ = std::make_unique<dsp::graph_test::MockTransport> ();
-
-    // Create track factory dependencies
-    structure::tracks::FinalTrackDependencies factory_deps{
-      *tempo_map_wrapper_,
-      registry_,
-      soloed_tracks_exist_getter_,
-      {},
-    };
-    track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
-      [factory_deps] () -> structure::tracks::FinalTrackDependencies {
-        return factory_deps;
+    test_helpers::ProjectTestFixture::SetUp ();
+    project_ = create_minimal_project ();
+    project_->add_default_tracks ();
+    undo_stack_ = std::make_unique<undo::UndoStack> ([] (auto action, bool) {
+      action ();
+    });
+    plugin_factory_ = std::make_unique<test_helpers::TestPluginFactory> (
+      project_->get_registry (), *plugin_catalog_, main_dispatcher_,
+      make_null_window_factory ());
+    operations_ = std::make_unique<test_helpers::TestProjectOperations> (
+      *project_, *undo_stack_, *plugin_catalog_, *plugin_factory_);
+    importer_ = std::make_unique<PluginImporter> (
+      operations_->dispatcher (),
+      [this] (plugins::PluginUuidReference plugin_ref) {
+        imported_.push_back (plugin_ref.get ()->get_name ().str ());
       });
-
-    // Create and register singleton tracks
-    auto master_track_ref =
-      track_factory_->create_empty_track<structure::tracks::MasterTrack> ();
-    auto chord_track_ref =
-      track_factory_->create_empty_track<structure::tracks::ChordTrack> ();
-    auto marker_track_ref =
-      track_factory_->create_empty_track<structure::tracks::MarkerTrack> ();
-
-    // Set singleton track pointers
-    singleton_tracks_->setMasterTrack (
-      master_track_ref.get_object_as<structure::tracks::MasterTrack> ());
-    singleton_tracks_->setChordTrack (
-      chord_track_ref.get_object_as<structure::tracks::ChordTrack> ());
-    singleton_tracks_->setMarkerTrack (
-      marker_track_ref.get_object_as<structure::tracks::MarkerTrack> ());
-
-    // Add singleton tracks to collection
-    track_collection_->add_track (master_track_ref);
-    track_collection_->add_track (chord_track_ref);
-    track_collection_->add_track (marker_track_ref);
-
-    // Create undo stack
-    undo_stack_ = create_mock_undo_stack ();
-
-    // Create track creator
-    track_creator_ = std::make_unique<TrackCreator> (
-      *undo_stack_, *track_factory_, *track_collection_, *track_routing_,
-      *singleton_tracks_);
-
-    // Create plugin factory
-    plugin_factory_ = create_plugin_factory ();
-
-    // Create plugin importer
-    instantiation_finished_called_ = false;
-    instantiation_finished_handler_ = [this] (plugins::PluginUuidReference ref) {
-      instantiation_finished_called_ = true;
-      last_instantiated_plugin_ref_ = ref;
-    };
-
-    // Create the project's global modulator rack
-    global_modulators_ = std::make_unique<plugins::PluginGroup> (
-      registry_, plugins::PluginGroup::DeviceGroupType::CV,
-      plugins::PluginGroup::ProcessingTypeHint::Custom);
-
-    plugin_importer_ = std::make_unique<PluginImporter> (
-      *undo_stack_, *plugin_factory_, *track_creator_, *global_modulators_,
-      instantiation_finished_handler_);
   }
 
-  void TearDown () override { }
-
-  // Helper to create a mock async plugin instance function
-  plugins::JucePlugin::CreatePluginInstanceAsyncFunc create_mock_async_func ()
+  void TearDown () override
   {
-    return
-      [] (
-        const juce::PluginDescription &, double, int,
-        std::function<void (
-          std::unique_ptr<juce::AudioPluginInstance>, const juce::String &)>
-          callback) {
-        // Simulate async failure for now - can be customized in tests
-        callback (nullptr, "Mock plugin not found");
-      };
+    importer_.reset ();
+    operations_.reset ();
+    plugin_factory_.reset ();
+    undo_stack_.reset ();
+    project_.reset ();
+    test_helpers::ProjectTestFixture::TearDown ();
   }
 
-  // Helper to create a mock window provider
-  plugins::PluginHostWindowFactory create_mock_window_provider ()
-  {
-    return test_helpers::make_mock_plugin_host_window_factory (
-      std::make_shared<test_helpers::MockPluginHostWindowState> ());
-  }
-
-  // Helper to create a test plugin descriptor
-  std::unique_ptr<plugins::PluginDescriptor> create_test_descriptor (
-    plugins::Protocol::ProtocolType protocol =
-      plugins::Protocol::ProtocolType::Internal,
-    bool is_instrument = false,
-    bool is_midi_modifier = false)
+  /**
+   * Adds a bundled plugin named @p name of the category @p category to
+   * the catalog, with @p num_midi_outs MIDI outputs and @p num_cv_outs
+   * CV outputs, and returns its descriptor.
+   */
+  const plugins::PluginDescriptor &add_plugin (
+    std::string             name,
+    plugins::PluginCategory category,
+    int                     num_midi_outs = 0,
+    int                     num_cv_outs = 0)
   {
     auto descriptor = std::make_unique<plugins::PluginDescriptor> ();
-    descriptor->name_ = u8"Test Plugin";
-    descriptor->author_ = u8"Test Author";
-    descriptor->protocol_ = protocol;
-    descriptor->num_audio_ins_ = is_instrument ? 0 : 2;
+    descriptor->name_ = utils::Utf8String::from_utf8_encoded_string (name);
+    descriptor->protocol_ = plugins::Protocol::ProtocolType::Internal;
+    descriptor->unique_id_ = utils::Utf8String::from_utf8_encoded_string (name);
+    descriptor->num_audio_ins_ =
+      category == plugins::PluginCategory::Instrument ? 0 : 2;
     descriptor->num_audio_outs_ = 2;
     descriptor->num_midi_ins_ = 1;
-    descriptor->num_midi_outs_ = is_midi_modifier ? 1 : 0;
-
-    // Set category based on type
-    if (is_instrument)
-      {
-        descriptor->category_ = plugins::PluginCategory::Instrument;
-      }
-    else if (is_midi_modifier)
-      {
-        descriptor->category_ = plugins::PluginCategory::Midi;
-      }
-    else
-      {
-        descriptor->category_ = plugins::PluginCategory::Reverb;
-      }
-
-    return descriptor;
+    descriptor->num_midi_outs_ = num_midi_outs;
+    descriptor->num_cv_outs_ = num_cv_outs;
+    descriptor->category_ = category;
+    const auto &added = *descriptor;
+    plugin_catalog_->add_descriptor (std::move (descriptor));
+    return added;
   }
 
-  // Helper to create a plugin factory with default dependencies
-  std::unique_ptr<plugins::PluginFactory> create_plugin_factory ()
+  /**
+   * Adds the macro modulator bundled with Zrythm to the catalog and
+   * returns its descriptor.
+   */
+  const plugins::PluginDescriptor &add_macro_modulator ()
   {
-    auto factory_deps = plugins::PluginFactory::CommonFactoryDependencies{
-      .registry = registry_,
-      .plugin_catalog = plugin_catalog_,
-      .create_plugin_instance_async_func_ = create_mock_async_func (),
-      .sample_rate_provider_ = [this] () { return sample_rate_; },
-      .buffer_size_provider_ = [this] () { return buffer_size_; },
-      .top_level_window_provider_ = create_mock_window_provider (),
-      .main_thread_dispatcher_ = main_dispatcher_,
-    };
-
-    return std::make_unique<plugins::PluginFactory> (std::move (factory_deps));
+    auto descriptor = plugins::modulators::Modulator::make_descriptor (
+      plugins::modulators::MacroEngine::kDescriptorId);
+    const auto &added = *descriptor;
+    plugin_catalog_->add_descriptor (std::move (descriptor));
+    return added;
   }
 
-  utils::ObjectRegistry              registry_;
-  plugins::discovery::PluginCatalog  plugin_catalog_;
+  /** The number of tracks of the project. */
+  std::size_t track_count () const
+  {
+    return project_->tracklist ()->collection ()->track_count ();
+  }
+
+  /** Adds an audio bus to the project and returns it. */
+  structure::tracks::Track &add_audio_bus ()
+  {
+    auto track_ref = project_->track_factory_->create_empty_track (
+      structure::tracks::Track::Type::AudioBus);
+    auto * track = track_ref.get ();
+    project_->tracklist ()->collection ()->add_track (track_ref);
+    return *track;
+  }
+
+  /** The names of the plugins of @p group, in group order. */
+  static std::vector<std::string>
+  plugin_names_in (const plugins::PluginGroup &group)
+  {
+    return group.get_plugins (false)
+           | std::views::transform ([] (const auto &plugin_ref) {
+               return plugin_ref.get ()->get_name ().str ();
+             })
+           | std::ranges::to<std::vector> ();
+  }
+
+  std::unique_ptr<structure::project::Project> project_;
+  std::unique_ptr<undo::UndoStack>             undo_stack_;
+
   QObject                            dispatcher_context_;
   utils::MainThreadClosureDispatcher main_dispatcher_{
     dispatcher_context_, std::chrono::milliseconds{ 10 }
   };
-  std::unique_ptr<structure::tracks::SingletonTracks> singleton_tracks_;
-  std::unique_ptr<structure::tracks::TrackCollection> track_collection_;
-  std::unique_ptr<structure::tracks::TrackRouting>    track_routing_;
-  std::unique_ptr<structure::tracks::TrackFactory>    track_factory_;
-  std::unique_ptr<undo::UndoStack>                    undo_stack_;
-  std::unique_ptr<TrackCreator>                       track_creator_;
-  std::unique_ptr<plugins::PluginGroup>               global_modulators_;
-  std::unique_ptr<plugins::PluginFactory>             plugin_factory_;
-  std::unique_ptr<PluginImporter>                     plugin_importer_;
+  std::unique_ptr<test_helpers::TestPluginFactory> plugin_factory_;
 
-  // Additional dependencies for track factory
-  std::unique_ptr<dsp::TempoMap>                  tempo_map_;
-  std::unique_ptr<dsp::TempoMapWrapper>           tempo_map_wrapper_;
-  std::unique_ptr<dsp::graph_test::MockTransport> transport_;
-  structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter_{ [] {
-    return false;
-  } };
-
-  // Test tracking
-  bool                         instantiation_finished_called_;
-  plugins::PluginUuidReference last_instantiated_plugin_ref_{ registry_ };
-  PluginImporter::PluginImportedHandler instantiation_finished_handler_;
-
-  units::sample_rate_t sample_rate_{ units::sample_rate (48000) };
-  units::sample_u32_t  buffer_size_{ units::samples (1024u) };
+  std::unique_ptr<test_helpers::TestProjectOperations> operations_;
+  std::unique_ptr<PluginImporter>                      importer_;
+  /** The names of the plugins the importer handed to its handler. */
+  std::vector<std::string> imported_;
 };
 
-// Test basic construction
-TEST_F (PluginImporterTest, Construction)
+// A plugin imported to a new track is in the group of a new track of
+// its type, and the handler of the importer gets each plugin
+TEST_F (
+  PluginImporterTest,
+  ImportPluginToNewTrackAddsThePluginToANewTrackOfItsType)
 {
-  EXPECT_NE (plugin_importer_, nullptr);
+  const auto &effect =
+    add_plugin ("Test Effect", plugins::PluginCategory::Reverb);
+  const auto &instrument =
+    add_plugin ("Test Instrument", plugins::PluginCategory::Instrument);
+  const auto &midi =
+    add_plugin ("Test MIDI", plugins::PluginCategory::Midi, 1, 0);
+  const auto count = track_count ();
+
+  importer_->importPluginToNewTrack (&effect);
+  importer_->importPluginToNewTrack (&instrument);
+  importer_->importPluginToNewTrack (&midi);
+
+  ASSERT_EQ (track_count (), count + 3);
+  EXPECT_EQ (
+    imported_,
+    (std::vector<std::string>{ "Test Effect", "Test Instrument", "Test MIDI" }));
+  const auto &tracks = project_->tracklist ()->collection ()->tracks ();
+  EXPECT_EQ (
+    tracks[count].get ()->type (), structure::tracks::Track::Type::AudioBus);
+  EXPECT_EQ (tracks[count].get ()->channel ()->inserts ()->rowCount (), 1);
+  EXPECT_EQ (
+    tracks[count + 1].get ()->type (),
+    structure::tracks::Track::Type::Instrument);
+  EXPECT_EQ (
+    tracks[count + 1].get ()->channel ()->instruments ()->rowCount (), 1);
+  EXPECT_EQ (
+    tracks[count + 2].get ()->type (), structure::tracks::Track::Type::MidiBus);
+  EXPECT_EQ (tracks[count + 2].get ()->channel ()->midiFx ()->rowCount (), 1);
 }
 
-// Test importing null descriptor
-TEST_F (PluginImporterTest, ImportNullDescriptor)
+// One undo step removes a plugin imported to a new track together with
+// its track, and one redo brings both back
+TEST_F (PluginImporterTest, UndoRemovesAnImportedPluginWithItsTrack)
 {
-  // Should not crash and should not call instantiation handler
-  plugin_importer_->importPluginToNewTrack (nullptr);
+  const auto &effect =
+    add_plugin ("Test Effect", plugins::PluginCategory::Reverb);
+  const auto count = track_count ();
+  const auto undo_count = undo_stack_->count ();
 
-  EXPECT_FALSE (instantiation_finished_called_);
-}
+  importer_->importPluginToNewTrack (&effect);
 
-// Test importing instrument plugin
-TEST_F (PluginImporterTest, ImportInstrumentPlugin)
-{
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, true, false);
-
-  plugin_importer_->importPluginToNewTrack (descriptor.get ());
-
-  // Process events to handle async instantiation
-  QCoreApplication::processEvents ();
-
-  // Should have created an instrument track
-  auto instrument_count =
-    std::ranges::count_if (track_collection_->tracks (), [] (const auto &ref) {
-      return ref.template get_object_as<structure::tracks::InstrumentTrack> ()
-             != nullptr;
-    });
-  EXPECT_GE (instrument_count, 1);
-
-  // Should have called instantiation handler
-  EXPECT_TRUE (instantiation_finished_called_);
-}
-
-// Test importing MIDI modifier plugin
-TEST_F (PluginImporterTest, ImportMidiModifierPlugin)
-{
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, true);
-
-  plugin_importer_->importPluginToNewTrack (descriptor.get ());
-
-  // Process events to handle async instantiation
-  QCoreApplication::processEvents ();
-
-  // Should have created a MIDI bus track
-  auto midi_bus_count =
-    std::ranges::count_if (track_collection_->tracks (), [] (const auto &ref) {
-      return ref.template get_object_as<structure::tracks::MidiBusTrack> ()
-             != nullptr;
-    });
-  EXPECT_GE (midi_bus_count, 1);
-
-  // Should have called instantiation handler
-  EXPECT_TRUE (instantiation_finished_called_);
-}
-
-// Test importing effect plugin (default case)
-TEST_F (PluginImporterTest, ImportEffectPlugin)
-{
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, false);
-
-  plugin_importer_->importPluginToNewTrack (descriptor.get ());
-
-  // Process events to handle async instantiation
-  QCoreApplication::processEvents ();
-
-  // Should have created an audio bus track
-  auto audio_bus_count =
-    std::ranges::count_if (track_collection_->tracks (), [] (const auto &ref) {
-      return ref.template get_object_as<structure::tracks::AudioBusTrack> ()
-             != nullptr;
-    });
-  EXPECT_GE (audio_bus_count, 1);
-
-  // Should have called instantiation handler
-  EXPECT_TRUE (instantiation_finished_called_);
-}
-
-// A modulator descriptor without a target lands in the global modulator rack
-// and creates no track
-TEST_F (PluginImporterTest, ImportModulatorPluginToGlobalRack)
-{
-  const auto singletons_before = track_collection_->tracks ().size ();
-  auto       descriptor = plugins::modulators::Modulator::make_descriptor (
-    plugins::modulators::MacroEngine::kDescriptorId);
-  ASSERT_NE (descriptor, nullptr);
-
-  plugin_importer_->importPluginToNewTrack (descriptor.get ());
-  QCoreApplication::processEvents ();
-
-  ASSERT_EQ (global_modulators_->get_plugins (false).size (), 1u);
-  auto * plugin =
-    global_modulators_->get_plugins (false)
-      .front ()
-      .get_object_as<plugins::modulators::Modulator> ();
-  ASSERT_NE (plugin, nullptr);
-  EXPECT_EQ (track_collection_->tracks ().size (), singletons_before);
-  EXPECT_TRUE (instantiation_finished_called_);
-}
-
-// Channel-bearing tracks own a rack, so a modulator dropped on one lands in
-// that track's rack
-TEST_F (PluginImporterTest, ImportModulatorPluginToChannelTrackRack)
-{
-  auto track_ref =
-    track_factory_->create_empty_track<structure::tracks::InstrumentTrack> ();
-  auto * instrument_track =
-    track_ref.get_object_as<structure::tracks::InstrumentTrack> ();
-  ASSERT_NE (instrument_track, nullptr);
-  ASSERT_NE (instrument_track->modulators (), nullptr);
-  track_collection_->add_track (track_ref);
-
-  auto descriptor = plugins::modulators::Modulator::make_descriptor (
-    plugins::modulators::MacroEngine::kDescriptorId);
-  plugin_importer_->importPluginToTrack (descriptor.get (), instrument_track);
-  QCoreApplication::processEvents ();
-
-  EXPECT_EQ (instrument_track->modulators ()->get_plugins (false).size (), 1u);
-  EXPECT_TRUE (global_modulators_->get_plugins (false).empty ());
-  EXPECT_TRUE (instantiation_finished_called_);
-}
-
-// A modulator imported with a track target that owns no rack is refused
-TEST_F (PluginImporterTest, ImportModulatorPluginToRacklessTrackRefused)
-{
-  auto marker_track_ref =
-    track_factory_->create_empty_track<structure::tracks::MarkerTrack> ();
-  auto * marker_track =
-    marker_track_ref.get_object_as<structure::tracks::MarkerTrack> ();
-  ASSERT_NE (marker_track, nullptr);
-  ASSERT_EQ (marker_track->modulators (), nullptr);
-  track_collection_->add_track (marker_track_ref);
-
-  auto descriptor = plugins::modulators::Modulator::make_descriptor (
-    plugins::modulators::MacroEngine::kDescriptorId);
-  plugin_importer_->importPluginToTrack (descriptor.get (), marker_track);
-  QCoreApplication::processEvents ();
-
-  EXPECT_TRUE (global_modulators_->get_plugins (false).empty ());
-  EXPECT_FALSE (instantiation_finished_called_);
-}
-
-// Test importing multiple plugins of different types
-TEST_F (PluginImporterTest, ImportMultiplePluginTypes)
-{
-  auto instrument_desc = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, true, false);
-  auto midi_modifier_desc = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, true);
-  auto effect_desc = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, false);
-
-  // Import instrument plugin
-  plugin_importer_->importPluginToNewTrack (instrument_desc.get ());
-  QCoreApplication::processEvents ();
-
-  // Import MIDI modifier plugin
-  plugin_importer_->importPluginToNewTrack (midi_modifier_desc.get ());
-  QCoreApplication::processEvents ();
-
-  // Import effect plugin
-  plugin_importer_->importPluginToNewTrack (effect_desc.get ());
-  QCoreApplication::processEvents ();
-
-  // Should have created tracks of each type
-  auto instrument_count =
-    std::ranges::count_if (track_collection_->tracks (), [] (const auto &ref) {
-      return ref.template get_object_as<structure::tracks::InstrumentTrack> ()
-             != nullptr;
-    });
-  auto midi_bus_count =
-    std::ranges::count_if (track_collection_->tracks (), [] (const auto &ref) {
-      return ref.template get_object_as<structure::tracks::MidiBusTrack> ()
-             != nullptr;
-    });
-  auto audio_bus_count =
-    std::ranges::count_if (track_collection_->tracks (), [] (const auto &ref) {
-      return ref.template get_object_as<structure::tracks::AudioBusTrack> ()
-             != nullptr;
-    });
-
-  EXPECT_GE (instrument_count, 1);
-  EXPECT_GE (midi_bus_count, 1);
-  EXPECT_GE (audio_bus_count, 1);
-}
-
-// Test undo/redo functionality for plugin import
-TEST_F (PluginImporterTest, UndoRedoPluginImport)
-{
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, false);
-
-  // Get initial track count
-  auto initial_track_count = track_collection_->track_count ();
-
-  plugin_importer_->importPluginToNewTrack (descriptor.get ());
-  QCoreApplication::processEvents ();
-
-  // Should have added a track
-  EXPECT_EQ (track_collection_->track_count (), initial_track_count + 1);
-
-  // Undo should remove the track
+  ASSERT_EQ (track_count (), count + 1);
+  EXPECT_EQ (undo_stack_->count (), undo_count + 1);
   undo_stack_->undo ();
-  EXPECT_EQ (track_collection_->track_count (), initial_track_count);
-
-  // Redo should add the track back
+  EXPECT_EQ (track_count (), count);
   undo_stack_->redo ();
-  EXPECT_EQ (track_collection_->track_count (), initial_track_count + 1);
+  EXPECT_EQ (track_count (), count + 1);
 }
 
-// Test instantiation finished handler is called with correct plugin reference
-TEST_F (PluginImporterTest, InstantiationFinishedHandlerCalled)
+// A plugin imported to a group is added to the track that owns the
+// group, at the position given, and no track is created
+TEST_F (
+  PluginImporterTest,
+  ImportPluginToGroupAddsThePluginToTheTrackThatOwnsTheGroup)
 {
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, false);
+  const auto &first = add_plugin ("First", plugins::PluginCategory::Reverb);
+  const auto &second = add_plugin ("Second", plugins::PluginCategory::Reverb);
+  auto       &bus = add_audio_bus ();
+  const auto  count = track_count ();
 
-  plugin_importer_->importPluginToNewTrack (descriptor.get ());
-  QCoreApplication::processEvents ();
+  importer_->importPluginToGroup (&first, bus.channel ()->inserts ());
+  importer_->importPluginToGroup (&second, bus.channel ()->inserts (), 0);
 
-  // Handler should have been called
-  EXPECT_TRUE (instantiation_finished_called_);
-  EXPECT_TRUE (utils::contains (registry_, last_instantiated_plugin_ref_.id ()));
+  EXPECT_EQ (track_count (), count);
+  EXPECT_EQ (
+    plugin_names_in (*bus.channel ()->inserts ()),
+    (std::vector<std::string>{ "Second", "First" }));
+  EXPECT_EQ (imported_, (std::vector<std::string>{ "First", "Second" }));
 }
 
-// Test that plugin is added to correct plugin group
-TEST_F (PluginImporterTest, PluginAddedToCorrectGroup)
+// A modulator imported to the rack of the modulators that belong to no
+// track is added there, and no track is created
+TEST_F (PluginImporterTest, ImportPluginToTheGlobalModulatorRackAddsItThere)
 {
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, true, false);
+  const auto &modulator = add_macro_modulator ();
+  const auto  count = track_count ();
 
-  plugin_importer_->importPluginToNewTrack (descriptor.get ());
-  QCoreApplication::processEvents ();
+  importer_->importPluginToGroup (&modulator, project_->modulators ());
 
-  // For instrument plugin, should be added to instrument group
-  auto instrument_count =
-    std::ranges::count_if (track_collection_->tracks (), [] (const auto &ref) {
-      return ref.template get_object_as<structure::tracks::InstrumentTrack> ()
-             != nullptr;
-    });
-  ASSERT_GE (instrument_count, 1);
-
-  auto instrument_it =
-    std::ranges::find_if (track_collection_->tracks (), [] (const auto &ref) {
-      return ref.template get_object_as<structure::tracks::InstrumentTrack> ()
-             != nullptr;
-    });
-  auto * instrument_track =
-    instrument_it->template get_object_as<structure::tracks::InstrumentTrack> ();
-  EXPECT_NE (instrument_track->channel ()->instruments (), nullptr);
-  EXPECT_GE (instrument_track->channel ()->instruments ()->rowCount (), 1);
+  EXPECT_EQ (track_count (), count);
+  EXPECT_EQ (project_->modulators ()->rowCount (), 1);
+  EXPECT_EQ (
+    imported_,
+    (std::vector<std::string>{
+      utils::Utf8String::from_qstring (modulator.name ()).str () }));
 }
 
-// Test that failed instantiation (e.g. missing plugin file) does not import
-// the plugin and emits a failure signal
-TEST_F (PluginImporterTest, FailedInstantiationSkipsImport)
+// A modulator imported to a track is added to the rack of the track
+TEST_F (PluginImporterTest, ImportModulatorToATrackAddsItToTheRackOfTheTrack)
 {
-  const auto test_failure = [&] (plugins::Protocol::ProtocolType protocol) {
-    auto descriptor = create_test_descriptor (protocol, false, false);
-    descriptor->name_ = u8"Failing Plugin";
+  const auto &modulator = add_macro_modulator ();
+  auto       &bus = add_audio_bus ();
 
-    QSignalSpy failure_spy (
-      plugin_importer_.get (), &PluginImporter::instantiationFailed);
+  importer_->importPluginToTrack (&modulator, &bus);
 
-    const auto initial_track_count = track_collection_->track_count ();
-    const auto initial_undo_count = undo_stack_->count ();
-    instantiation_finished_called_ = false;
-
-    plugin_importer_->importPluginToNewTrack (descriptor.get ());
-    QCoreApplication::processEvents ();
-
-    // Failure signal emitted with the plugin name and an error message
-    ASSERT_EQ (failure_spy.count (), 1);
-    const auto args = failure_spy.takeFirst ();
-    EXPECT_EQ (args.at (0).toString (), u"Failing Plugin");
-    EXPECT_FALSE (args.at (1).toString ().isEmpty ());
-
-    // Nothing imported
-    EXPECT_FALSE (instantiation_finished_called_);
-    EXPECT_EQ (track_collection_->track_count (), initial_track_count);
-    EXPECT_EQ (undo_stack_->count (), initial_undo_count);
-  };
-
-  // CLAP with a nonexistent file
-  test_failure (plugins::Protocol::ProtocolType::CLAP);
-  // VST3 (the mock instance creation function always fails)
-  test_failure (plugins::Protocol::ProtocolType::VST3);
+  EXPECT_EQ (bus.modulators ()->rowCount (), 1);
+  EXPECT_EQ (project_->modulators ()->rowCount (), 0);
+  EXPECT_EQ (imported_.size (), 1u);
 }
 
-// Test that undo macro is properly created
-TEST_F (PluginImporterTest, UndoMacroCreated)
+// A modulator imported to a track without a modulator rack is
+// refused: the importer reports the failure and adds nothing
+TEST_F (PluginImporterTest, ImportModulatorToATrackWithoutARackReportsTheFailure)
 {
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, false);
+  const auto &modulator = add_macro_modulator ();
+  QSignalSpy  failed (importer_.get (), &PluginImporter::instantiationFailed);
+  auto *      marker_track =
+    project_->tracklist ()->singletonTracks ()->markerTrack ();
+  ASSERT_NE (marker_track, nullptr);
 
-  // Get initial undo stack count
-  auto initial_count = undo_stack_->count ();
+  importer_->importPluginToTrack (&modulator, marker_track);
 
-  plugin_importer_->importPluginToNewTrack (descriptor.get ());
-  QCoreApplication::processEvents ();
-
-  // Should have added one macro to the undo stack
-  EXPECT_EQ (undo_stack_->count (), initial_count + 1);
+  ASSERT_EQ (failed.size (), 1);
+  EXPECT_EQ (failed.at (0).at (0).toString (), modulator.name ());
+  EXPECT_TRUE (failed.at (0).at (1).toString ().contains ("cannot host"));
+  EXPECT_TRUE (imported_.empty ());
+  EXPECT_EQ (project_->modulators ()->rowCount (), 0);
 }
 
-// Test plugin descriptor name is used in undo macro
-TEST_F (PluginImporterTest, UndoMacroUsesPluginName)
+// A plugin that is not installed is refused: the importer reports the
+// failure with the reason and adds nothing
+TEST_F (PluginImporterTest, ImportOfAPluginThatIsNotInstalledReportsTheFailure)
 {
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, false);
-  descriptor->name_ = u8"Custom Test Plugin Name";
+  auto descriptor = std::make_unique<plugins::PluginDescriptor> ();
+  descriptor->name_ = u8"Nowhere";
+  descriptor->protocol_ = plugins::Protocol::ProtocolType::Internal;
+  descriptor->unique_id_ = u8"test.nowhere";
+  QSignalSpy failed (importer_.get (), &PluginImporter::instantiationFailed);
+  const auto count = track_count ();
 
-  plugin_importer_->importPluginToNewTrack (descriptor.get ());
-  QCoreApplication::processEvents ();
+  importer_->importPluginToNewTrack (descriptor.get ());
 
-  // The undo stack should have a macro with the plugin name
-  // Note: This test assumes we can inspect the undo stack text
-  // In a real implementation, you might need to add a method to get the last
-  // macro text
-  EXPECT_GT (undo_stack_->count (), 0);
+  ASSERT_EQ (failed.size (), 1);
+  EXPECT_EQ (failed.at (0).at (0).toString (), QString ("Nowhere"));
+  EXPECT_TRUE (failed.at (0).at (1).toString ().contains ("test.nowhere"));
+  EXPECT_TRUE (imported_.empty ());
+  EXPECT_EQ (track_count (), count);
 }
 
-// Test multiple imports of same plugin type
-TEST_F (PluginImporterTest, MultipleImportsSameType)
+// A plugin whose instantiation is pending is not reported while its job
+// runs; when the instantiation failed, the importer reports the failure
+// and nothing is added
+TEST_F (
+  PluginImporterTest,
+  ImportOfAPluginThatFailsWhileItsJobRunsReportsTheFailureWhenTheJobEnded)
 {
-  auto descriptor1 = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, false);
-  descriptor1->name_ = u8"Plugin 1";
+  const auto &slow = plugin_factory_->add_ladspa_plugin ("Slow");
+  QSignalSpy  failed (importer_.get (), &PluginImporter::instantiationFailed);
+  const auto  count = track_count ();
 
-  auto descriptor2 = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, false);
-  descriptor2->name_ = u8"Plugin 2";
+  importer_->importPluginToNewTrack (&slow);
 
-  // Import first plugin
-  plugin_importer_->importPluginToNewTrack (descriptor1.get ());
-  QCoreApplication::processEvents ();
+  EXPECT_EQ (failed.size (), 0);
+  EXPECT_TRUE (imported_.empty ());
+  EXPECT_EQ (plugin_factory_->pending_count (), 1u);
+  plugin_factory_->fail_next ("the format could not load the plugin");
+  ASSERT_TRUE (failed.wait (10000));
 
-  // Import second plugin
-  plugin_importer_->importPluginToNewTrack (descriptor2.get ());
-  QCoreApplication::processEvents ();
-
-  // Should have created two audio bus tracks
-  auto audio_bus_count =
-    std::ranges::count_if (track_collection_->tracks (), [] (const auto &ref) {
-      return ref.template get_object_as<structure::tracks::AudioBusTrack> ()
-             != nullptr;
-    });
-  EXPECT_GE (audio_bus_count, 2);
+  EXPECT_EQ (failed.size (), 1);
+  EXPECT_EQ (failed.at (0).at (0).toString (), QString ("Slow"));
+  EXPECT_TRUE (failed.at (0).at (1).toString ().contains (
+    "the format could not load the plugin"));
+  EXPECT_TRUE (imported_.empty ());
+  EXPECT_EQ (track_count (), count);
+  EXPECT_EQ (undo_stack_->count (), 0);
 }
 
-// Test error handling when plugin factory fails
-TEST_F (PluginImporterTest, PluginFactoryFailure)
+// A plugin whose instantiation is pending is not handed to the handler
+// while its job runs; when the instantiation succeeded, the plugin is
+// in the group of its new track and the handler gets it
+TEST_F (
+  PluginImporterTest,
+  ImportOfAPluginThatSucceedsWhileItsJobRunsAddsItWhenTheJobEnded)
 {
-  // This test would require mocking the plugin factory to fail
-  // For now, we'll test with a descriptor that should work
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, false);
+  const auto &slow = plugin_factory_->add_ladspa_plugin ("Slow");
+  QSignalSpy  ended (
+    &operations_->environment ().jobs (), &operations::JobTracker::jobChanged);
+  const auto count = track_count ();
 
-  // Should not crash even if factory fails internally
-  EXPECT_NO_THROW (plugin_importer_->importPluginToNewTrack (descriptor.get ()));
+  importer_->importPluginToNewTrack (&slow);
+
+  EXPECT_TRUE (imported_.empty ());
+  EXPECT_EQ (track_count (), count);
+  ASSERT_EQ (plugin_factory_->pending_count (), 1u);
+
+  plugin_factory_->finish_next ();
+  // the importer is connected to the job tracker before this spy is
+  ASSERT_TRUE (ended.wait (10000));
+
+  EXPECT_EQ (imported_, (std::vector<std::string>{ "Slow" }));
+  EXPECT_EQ (track_count (), count + 1);
+  const auto &tracks = project_->tracklist ()->collection ()->tracks ();
+  EXPECT_EQ (tracks[count].get ()->channel ()->inserts ()->rowCount (), 1);
+  EXPECT_EQ (undo_stack_->count (), 1);
 }
 
-// Test that track creator is called correctly
-TEST_F (PluginImporterTest, TrackCreatorCalledCorrectly)
+// A plugin that is not a modulator is refused on the rack of the
+// modulators that belong to no track: the importer reports the refusal,
+// and nothing is instantiated and no track is created
+TEST_F (PluginImporterTest, ImportOfAnEffectToTheRackOfNoTrackReportsTheRefusal)
 {
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, true, false);
+  const auto &effect =
+    add_plugin ("Test Effect", plugins::PluginCategory::Reverb);
+  QSignalSpy failed (importer_.get (), &PluginImporter::instantiationFailed);
+  const auto count = track_count ();
 
-  plugin_importer_->importPluginToNewTrack (descriptor.get ());
-  QCoreApplication::processEvents ();
+  importer_->importPluginToGroup (&effect, project_->modulators ());
 
-  // Should have created an instrument track via track creator
-  auto instrument_count =
-    std::ranges::count_if (track_collection_->tracks (), [] (const auto &ref) {
-      return ref.template get_object_as<structure::tracks::InstrumentTrack> ()
-             != nullptr;
-    });
-  EXPECT_GE (instrument_count, 1);
+  ASSERT_EQ (failed.size (), 1);
+  EXPECT_EQ (failed.at (0).at (0).toString (), QString ("Test Effect"));
+  EXPECT_NE (failed.at (0).at (1).toString ().indexOf ("modulators only"), -1);
+  EXPECT_TRUE (imported_.empty ());
+  EXPECT_EQ (plugin_factory_->pending_count (), 0u);
+  EXPECT_EQ (track_count (), count);
+  EXPECT_EQ (undo_stack_->count (), 0);
 }
 
-// Test plugin configuration creation
-TEST_F (PluginImporterTest, PluginConfigurationCreated)
+// A null descriptor adds nothing, and so does a null group or a null
+// track
+TEST_F (PluginImporterTest, ImportWithoutADescriptorOrIntoNoGroupAddsNothing)
 {
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, false);
+  const auto &effect =
+    add_plugin ("Test Effect", plugins::PluginCategory::Reverb);
+  const auto count = track_count ();
 
-  // This test verifies that plugin configuration is created from descriptor
-  // The actual configuration creation happens inside the importPlugin method
-  plugin_importer_->importPluginToNewTrack (descriptor.get ());
-  QCoreApplication::processEvents ();
+  importer_->importPluginToNewTrack (nullptr);
+  importer_->importPluginToTrack (nullptr, nullptr);
+  importer_->importPluginToGroup (&effect, nullptr);
 
-  // If we get here without crashing, configuration creation worked
-  EXPECT_TRUE (true);
-}
-
-// Test importing plugin to a specific group
-TEST_F (PluginImporterTest, ImportPluginToGroup)
-{
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, false);
-
-  // First create an audio bus track to get its insert group
-  auto audio_bus_track_ref =
-    track_factory_->create_empty_track<structure::tracks::AudioBusTrack> ();
-  auto * audio_bus_track =
-    audio_bus_track_ref.get_object_as<structure::tracks::AudioBusTrack> ();
-  track_collection_->add_track (audio_bus_track_ref);
-  auto * insert_group = audio_bus_track->channel ()->inserts ();
-
-  // Import plugin to the specific group
-  plugin_importer_->importPluginToGroup (descriptor.get (), insert_group);
-  QCoreApplication::processEvents ();
-
-  // Should have called instantiation handler
-  EXPECT_TRUE (instantiation_finished_called_);
-
-  // Should have added plugin to the group
-  EXPECT_GE (insert_group->rowCount (), 1);
-}
-
-// Test importing plugin to a specific track
-TEST_F (PluginImporterTest, ImportPluginToTrack)
-{
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, false);
-
-  // Create an audio bus track
-  auto audio_bus_track_ref =
-    track_factory_->create_empty_track<structure::tracks::AudioBusTrack> ();
-  auto * audio_bus_track =
-    audio_bus_track_ref.get_object_as<structure::tracks::AudioBusTrack> ();
-  track_collection_->add_track (audio_bus_track_ref);
-
-  // Import plugin to the specific track
-  plugin_importer_->importPluginToTrack (descriptor.get (), audio_bus_track);
-  QCoreApplication::processEvents ();
-
-  // Should have called instantiation handler
-  EXPECT_TRUE (instantiation_finished_called_);
-
-  // Should have added plugin to the track's insert group
-  EXPECT_GE (audio_bus_track->channel ()->inserts ()->rowCount (), 1);
-}
-
-// Test importing instrument plugin to a specific track
-TEST_F (PluginImporterTest, ImportInstrumentPluginToTrack)
-{
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, true, false);
-
-  // Create an instrument track
-  auto instrument_track_ref =
-    track_factory_->create_empty_track<structure::tracks::InstrumentTrack> ();
-  auto * instrument_track =
-    instrument_track_ref.get_object_as<structure::tracks::InstrumentTrack> ();
-  track_collection_->add_track (instrument_track_ref);
-
-  // Import plugin to the specific track
-  plugin_importer_->importPluginToTrack (descriptor.get (), instrument_track);
-  QCoreApplication::processEvents ();
-
-  // Should have called instantiation handler
-  EXPECT_TRUE (instantiation_finished_called_);
-
-  // Should have added plugin to the track's instrument group
-  EXPECT_GE (instrument_track->channel ()->instruments ()->rowCount (), 1);
-}
-
-// Test importing MIDI modifier plugin to a specific track
-TEST_F (PluginImporterTest, ImportMidiModifierPluginToTrack)
-{
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, true);
-
-  // Create a MIDI bus track
-  auto midi_bus_track_ref =
-    track_factory_->create_empty_track<structure::tracks::MidiBusTrack> ();
-  auto * midi_bus_track =
-    midi_bus_track_ref.get_object_as<structure::tracks::MidiBusTrack> ();
-  track_collection_->add_track (midi_bus_track_ref);
-
-  // Import plugin to the specific track
-  plugin_importer_->importPluginToTrack (descriptor.get (), midi_bus_track);
-  QCoreApplication::processEvents ();
-
-  // Should have called instantiation handler
-  EXPECT_TRUE (instantiation_finished_called_);
-
-  // Should have added plugin to the track's MIDI FX group
-  EXPECT_GE (midi_bus_track->channel ()->midiFx ()->rowCount (), 1);
-}
-
-// Test that importing to null group doesn't crash
-TEST_F (PluginImporterTest, ImportPluginToNullGroup)
-{
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, false);
-
-  // Should not crash when passing null group
-  EXPECT_NO_THROW (
-    plugin_importer_->importPluginToGroup (descriptor.get (), nullptr));
-  QCoreApplication::processEvents ();
-}
-
-// Test that importing to null track doesn't crash
-TEST_F (PluginImporterTest, ImportPluginToNullTrack)
-{
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, false);
-
-  // Should not crash when passing null track
-  EXPECT_NO_THROW (
-    plugin_importer_->importPluginToTrack (descriptor.get (), nullptr));
-  QCoreApplication::processEvents ();
-}
-
-// Test that all three public methods work correctly
-TEST_F (PluginImporterTest, AllThreeImportMethodsWork)
-{
-  auto descriptor = create_test_descriptor (
-    plugins::Protocol::ProtocolType::Internal, false, false);
-
-  // Test importPluginToNewTrack
-  plugin_importer_->importPluginToNewTrack (descriptor.get ());
-  QCoreApplication::processEvents ();
-  EXPECT_TRUE (instantiation_finished_called_);
-
-  // Reset for next test
-  instantiation_finished_called_ = false;
-
-  // Create a track and group for the other tests
-  auto audio_bus_track_ref =
-    track_factory_->create_empty_track<structure::tracks::AudioBusTrack> ();
-  auto * audio_bus_track =
-    audio_bus_track_ref.get_object_as<structure::tracks::AudioBusTrack> ();
-  track_collection_->add_track (audio_bus_track_ref);
-  auto * insert_group = audio_bus_track->channel ()->inserts ();
-
-  // Test importPluginToGroup
-  plugin_importer_->importPluginToGroup (descriptor.get (), insert_group);
-  QCoreApplication::processEvents ();
-  EXPECT_TRUE (instantiation_finished_called_);
-
-  // Reset for next test
-  instantiation_finished_called_ = false;
-
-  // Test importPluginToTrack
-  plugin_importer_->importPluginToTrack (descriptor.get (), audio_bus_track);
-  QCoreApplication::processEvents ();
-  EXPECT_TRUE (instantiation_finished_called_);
+  EXPECT_EQ (track_count (), count);
+  EXPECT_TRUE (imported_.empty ());
 }
 
 } // namespace zrythm::actions

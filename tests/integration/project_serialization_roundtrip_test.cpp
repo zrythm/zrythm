@@ -12,7 +12,6 @@
 #include <optional>
 
 #include "actions/plugin_importer.h"
-#include "actions/track_creator.h"
 #include "plugins/faust/faust_registry.h"
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
@@ -32,6 +31,7 @@
 #include "helpers/project_json_comparators.h"
 #include "helpers/qt_helpers.h"
 #include "helpers/test_plugin_finder.h"
+#include "helpers/test_project_operations.h"
 
 #include <base/source/fstreamer.h>
 #include <gtest/gtest.h>
@@ -121,18 +121,20 @@ get_test_plugin_state_from_json (
 }
 
 /**
- * @brief Owning wrapper that holds a project together with its UI state and
- * undo stack, ensuring correct destruction order (undo stack -> ui state ->
- * project).
+ * @brief Owning wrapper that holds a project together with its UI state,
+ * undo stack and operations, ensuring correct destruction order
+ * (operations -> undo stack -> ui state -> project).
  */
 struct ProjectBundle
 {
   std::unique_ptr<structure::project::Project>                project;
   utils::QObjectUniquePtr<structure::project::ProjectUiState> ui_state;
   utils::QObjectUniquePtr<undo::UndoStack>                    undo_stack;
+  std::unique_ptr<test_helpers::TestProjectOperations>        operations;
 
   ~ProjectBundle ()
   {
+    operations.reset ();
     undo_stack.reset ();
     ui_state.reset ();
     project.reset ();
@@ -247,16 +249,12 @@ protected:
       instantiation_finished = true;
     };
 
-    auto * tracklist = original_bundle->project->tracklist ();
-    auto   track_creator = std::make_unique<actions::TrackCreator> (
-      *original_bundle->undo_stack, *original_bundle->project->track_factory_,
-      *tracklist->collection (), *tracklist->trackRouting (),
-      *tracklist->singletonTracks (), original_bundle->project.get ());
-
+    original_bundle
+      ->operations = std::make_unique<test_helpers::TestProjectOperations> (
+      *original_bundle->project, *original_bundle->undo_stack, *plugin_catalog_);
     auto importer = std::make_unique<actions::PluginImporter> (
-      *original_bundle->undo_stack, *original_bundle->project->plugin_factory_,
-      *track_creator, *original_bundle->project->modulators (),
-      std::move (handler), original_bundle->project.get ());
+      original_bundle->operations->dispatcher (), std::move (handler),
+      original_bundle->project.get ());
 
     if (import_to_global_modulator_rack)
       {
@@ -425,7 +423,6 @@ protected:
 
     // Release objects that reference the original project before destroying it
     importer.reset ();
-    track_creator.reset ();
     original_bundle.reset ();
 
     // === Step 3: Load into a new instance ===
@@ -580,6 +577,9 @@ TEST_F (
   auto descriptor = std::make_unique<plugins::PluginDescriptor> ();
   descriptor->name_ = u8"Test Roundtrip Plugin";
   descriptor->protocol_ = plugins::Protocol::ProtocolType::Internal;
+  // plugin.add names an installed plugin by the identifier its format
+  // gives it
+  descriptor->unique_id_ = u8"test.roundtrip";
 
   // 2 built-in (bypass + gain), no DSP params
   save_load_save_roundtrip_with_plugin (*descriptor, 2);
@@ -786,15 +786,10 @@ TEST_F (
     instantiation_finished = true;
   };
 
-  auto * tracklist = bundle->project->tracklist ();
-  auto   track_creator = std::make_unique<actions::TrackCreator> (
-    *bundle->undo_stack, *bundle->project->track_factory_,
-    *tracklist->collection (), *tracklist->trackRouting (),
-    *tracklist->singletonTracks (), bundle->project.get ());
-
+  bundle->operations = std::make_unique<test_helpers::TestProjectOperations> (
+    *bundle->project, *bundle->undo_stack, *plugin_catalog_);
   auto importer = std::make_unique<actions::PluginImporter> (
-    *bundle->undo_stack, *bundle->project->plugin_factory_, *track_creator,
-    *bundle->project->modulators (), std::move (handler),
+    bundle->operations->dispatcher (), std::move (handler),
     bundle->project.get ());
 
   importer->importPluginToNewTrack (&*descriptor);
@@ -843,7 +838,6 @@ TEST_F (
 
   bundle->project->engine ()->set_running (false);
   importer.reset ();
-  track_creator.reset ();
   bundle.reset ();
 
   // === Step 2: Verify saved state blob has correct_value ===
@@ -1029,16 +1023,11 @@ TEST_P (ProjectPluginUiRestoreTest, LoadWithVisibleUiRestoresEditorDeferred)
     instantiation_finished = true;
   };
 
-  auto * tracklist = bundle->project->tracklist ();
-  auto   track_creator = std::make_unique<actions::TrackCreator> (
-    *bundle->undo_stack, *bundle->project->track_factory_,
-    *tracklist->collection (), *tracklist->trackRouting (),
-    *tracklist->singletonTracks (), bundle->project.get ());
+  bundle->operations = std::make_unique<test_helpers::TestProjectOperations> (
+    *bundle->project, *bundle->undo_stack, *plugin_catalog_);
   auto importer = std::make_unique<actions::PluginImporter> (
-    *bundle->undo_stack, *bundle->project->plugin_factory_, *track_creator,
-    *bundle->project->modulators (), std::move (handler),
+    bundle->operations->dispatcher (), std::move (handler),
     bundle->project.get ());
-
   importer->importPluginToNewTrack (&*descriptor);
   ASSERT_TRUE (QTest::qWaitFor ([&] () { return instantiation_finished; }));
 
@@ -1060,7 +1049,6 @@ TEST_P (ProjectPluginUiRestoreTest, LoadWithVisibleUiRestoresEditorDeferred)
     "test");
 
   importer.reset ();
-  track_creator.reset ();
   bundle.reset ();
 
   auto loaded_window_state =

@@ -24,8 +24,36 @@
 namespace zrythm::operations
 {
 
+class OperationContext;
+
 /**
- * Per-invocation access to the environment for one operation handler.
+ * The part of an operation that runs when the asynchronous work it
+ * started has ended: it pushes the commands of the edit the work
+ * prepared through the context it takes, and returns the final report
+ * of the operation, which is applied or an error.
+ */
+using OperationCompletion = std::function<OperationReport (OperationContext &)>;
+
+namespace detail
+{
+/**
+ * Runs @p complete, the completion of the operation @p id, and adds
+ * what it did to @p report, the report the operation returned when its
+ * work started: its commands, the objects it noted and the revision
+ * after it, whether it applied or failed. An empty @p complete leaves
+ * the report as it is.
+ */
+void
+complete_job_report (
+  OperationEnvironment      &env,
+  OperationId                id,
+  const OperationCompletion &complete,
+  OperationReport           &report);
+} // namespace detail
+
+/**
+ * Per-invocation access to the environment for one operation handler
+ * or completion.
  *
  * Handlers never touch the undo stack or the models directly: they push
  * commands, move the history and record affected objects through the
@@ -107,13 +135,40 @@ public:
   [[nodiscard]] OperationReport
   job_started (QFuture<T> work, nlohmann::json result = nullptr)
   {
-    assert (!start_job_);
-    // the id holds string views with static storage duration
-    start_job_ =
-      [id = id_, job_work = std::move (work)] (
-        JobTracker &jobs, const OperationReport &started) {
-        return jobs.start (id, started, job_work);
-      };
+    start_job (std::move (work));
+    return applied (std::move (result));
+  }
+
+  /**
+   * Builds the applied report of a handler that started asynchronous
+   * work which ends with an edit.
+   *
+   * The report carries @p result while the work runs. When the work
+   * ended without an error, @p complete runs on the thread of the
+   * session and returns the final report of the operation: the
+   * commands it pushed and the objects it noted join the report of the
+   * job, and its result replaces @p result. An error report from @p
+   * complete fails the job with the message of that report; the
+   * commands that ran before the error stay in the report of the job.
+   * A work that ends with an error or is canceled fails the job without
+   * running @p complete.
+   *
+   * Work that ended successfully before this call runs @p complete in
+   * the call and returns its report: the edit lands in the call and
+   * the report carries no job.
+   */
+  template <typename T>
+  [[nodiscard]] OperationReport job_started (
+    QFuture<T>          work,
+    nlohmann::json      result,
+    OperationCompletion complete)
+  {
+    if (work.isFinished () && !work.isCanceled ())
+      {
+        // the work ended inside the handler
+        return complete (*this);
+      }
+    start_job (std::move (work), std::move (complete));
     return applied (std::move (result));
   }
 
@@ -208,6 +263,12 @@ public:
   /** Number of commands the stack refused during this invocation. */
   [[nodiscard]] int failed_push_count () const { return failed_push_count_; }
 
+  /** Whether the asynchronous work of this invocation was registered. */
+  [[nodiscard]] bool started_job () const
+  {
+    return static_cast<bool> (start_job_);
+  }
+
   std::vector<std::string> take_command_texts ()
   {
     return std::move (pending_command_texts_);
@@ -239,6 +300,28 @@ public:
   }
 
 private:
+  /**
+   * Registers the asynchronous work @p work, which @p complete
+   * finishes when it ended without an error.
+   */
+  template <typename T>
+  void start_job (QFuture<T> work, OperationCompletion complete = {})
+  {
+    assert (!start_job_);
+    // The id holds string views with static storage duration. The
+    // environment owns the job tracker, so the completion never
+    // outlives the environment
+    start_job_ =
+      [id = id_, env = env_, job_work = std::move (work),
+       complete = std::move (complete)] (
+        JobTracker &jobs, const OperationReport &started) mutable {
+        return jobs.start (
+          id, started, job_work, [env, id, complete] (OperationReport &report) {
+            detail::complete_job_report (*env, id, complete, report);
+          });
+      };
+  }
+
   /**
    * Moves the undo history one step in the direction @p undoing names
    * and returns the text of the command the step moved.
@@ -292,5 +375,83 @@ private:
    */
   std::function<Job (JobTracker &, const OperationReport &)> start_job_;
 };
+
+namespace detail
+{
+
+/**
+ * Fills @p report with what @p ctx did to the history, and turns a
+ * push the stack refused into an error report. @p revision_before is
+ * the project revision before the invocation @p ctx belongs to.
+ */
+[[nodiscard]] inline OperationReport
+finalize_report (
+  OperationContext     &ctx,
+  OperationEnvironment &env,
+  std::uint64_t         revision_before,
+  OperationReport       report)
+{
+  report.command_texts = ctx.take_command_texts ();
+  report.affected_objects = ctx.take_affected_objects ();
+  report.revision_before = revision_before;
+  report.revision_after = env.undo_stack ().revision ();
+  // a refusal promises the project is unchanged, so a handler that
+  // pushed a command and then refused is a bug
+  assert (
+    report.status != OperationStatus::Refused
+    || report.revision_after == report.revision_before);
+  // a push the stack refused never ran, so an applied report would
+  // claim changes that did not happen
+  if (report.status == OperationStatus::Applied && ctx.failed_push_count () > 0)
+    {
+      report.status = OperationStatus::Error;
+      report.message = fmt::format (
+        "the undo stack refused {} of the pushed commands; those "
+        "commands were not applied, and command_texts lists the ones "
+        "that ran",
+        ctx.failed_push_count ());
+      report.result = nullptr;
+      // nothing ran, so no object changed
+      if (report.command_texts.empty ())
+        {
+          report.affected_objects.clear ();
+        }
+    }
+  return report;
+}
+
+inline void
+complete_job_report (
+  OperationEnvironment      &env,
+  OperationId                id,
+  const OperationCompletion &complete,
+  OperationReport           &report)
+{
+  if (!complete)
+    {
+      return;
+    }
+  OperationContext ctx (env, id);
+  const auto       revision_before = env.undo_stack ().revision ();
+  auto final = finalize_report (ctx, env, revision_before, complete (ctx));
+  // a completion completes its operation: it starts no work and never
+  // refuses
+  assert (!ctx.started_job ());
+  assert (!final.refused ());
+  // what ran before the completion failed stays in the report
+  report.command_texts.append_range (std::move (final.command_texts));
+  report.affected_objects.append_range (std::move (final.affected_objects));
+  report.revision_after = final.revision_after;
+  if (final.failed ())
+    {
+      report.status = OperationStatus::Error;
+      report.message = std::move (final.message);
+      report.result = nullptr;
+      return;
+    }
+  report.result = std::move (final.result);
+}
+
+} // namespace detail
 
 } // namespace zrythm::operations

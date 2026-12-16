@@ -284,7 +284,7 @@ ApplicationWindow {
 
   Connections {
     function onInstantiationFailed(pluginName, error) {
-      root.notificationCenter.postError(qsTr("Plugin Instantiation Failed"), qsTr("Failed to instantiate plugin %1:\n\n%2").arg(pluginName).arg(error));
+      root.notificationCenter.postError(qsTr("Plugin Not Added"), error);
     }
 
     target: root.session.pluginImporter

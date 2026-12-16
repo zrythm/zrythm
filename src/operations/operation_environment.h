@@ -66,6 +66,7 @@ class TempoObjectManager;
 namespace zrythm::plugins
 {
 class PluginFactory;
+class PluginGroup;
 }
 
 namespace zrythm::plugins::discovery
@@ -266,13 +267,13 @@ private:
 };
 
 /**
- * The plugin services of a session: the catalog its plugin
- * operations read and the factory they instantiate through.
+ * The plugin services of a session: the catalog its plugin operations
+ * read, the factory they instantiate through, and the rack that holds
+ * the modulators which belong to no track.
  *
- * A default-constructed PluginSupport has neither, and the plugin
- * operations then refuse with Unavailable. Support with a catalog
- * and no factory lists the installed plugins and instantiates
- * nothing.
+ * A default-constructed PluginSupport has none of them, and the plugin
+ * operations then refuse with Unavailable. Support with a catalog and
+ * nothing else lists the installed plugins and instantiates nothing.
  */
 class PluginSupport
 {
@@ -281,12 +282,15 @@ public:
 
   /**
    * The support of a session that lists the plugins of @p catalog and
-   * instantiates them through @p plugin_factory.
+   * instantiates them through @p plugin_factory. A modulator that
+   * belongs to no track is added to @p global_modulators.
    */
   PluginSupport (
     plugins::discovery::PluginCatalog &catalog,
-    plugins::PluginFactory            &plugin_factory)
-      : catalog_ (&catalog), plugin_factory_ (&plugin_factory)
+    plugins::PluginFactory            &plugin_factory,
+    plugins::PluginGroup              &global_modulators)
+      : catalog_ (&catalog), plugin_factory_ (&plugin_factory),
+        global_modulators_ (&global_modulators)
   {
   }
 
@@ -314,9 +318,17 @@ public:
     return plugin_factory_;
   }
 
+  /** The rack of the modulators that belong to no track, or null when
+   * unwired. */
+  [[nodiscard]] plugins::PluginGroup * global_modulators () const
+  {
+    return global_modulators_;
+  }
+
 private:
   plugins::discovery::PluginCatalog * catalog_{};
   plugins::PluginFactory *            plugin_factory_{};
+  plugins::PluginGroup *              global_modulators_{};
 };
 
 /**
@@ -447,8 +459,9 @@ public:
 
   /**
    * The plugin services of the session: the catalog of the installed
-   * plugins and the factory that instantiates them. catalog() and
-   * plugin_factory() are null when the session wired none.
+   * plugins, the factory that instantiates them, and the rack of the
+   * modulators that belong to no track. catalog(), plugin_factory()
+   * and global_modulators() are null when the session wired none.
    */
   [[nodiscard]] const PluginSupport &plugins () const;
 

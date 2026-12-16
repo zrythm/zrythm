@@ -116,10 +116,7 @@ ProjectSession::ProjectSession (
         utils::make_qobject_unique<qquick::GenericPluginUiController> (this)),
       plugin_importer_ (
         utils::make_qobject_unique<actions::PluginImporter> (
-          *undo_stack (),
-          *project ()->plugin_factory_,
-          *track_creator_,
-          *project ()->modulators (),
+          *operation_dispatcher (),
           [this, controller = generic_plugin_ui_controller_.get ()] (
             plugins::PluginUuidReference plugin_ref) {
             z_debug ("Plugin instantiation completed");
