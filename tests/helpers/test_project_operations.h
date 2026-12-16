@@ -7,12 +7,15 @@
 
 #include "plugins/plugin_catalog.h"
 #include "plugins/plugin_factory.h"
+#include "services/clipboard.h"
 #include "structure/project/project.h"
 #include "structure/tracks/channel_send_routing.h"
 #include "structure/tracks/tracklist.h"
 #include "undo/undo_stack.h"
 #include "utils/composite_object_registry.h"
 #include "utils/object_registry.h"
+
+#include <QUuid>
 
 #include "operations/builtin_operations.h"
 #include "operations/operation_dispatcher.h"
@@ -24,8 +27,12 @@ namespace zrythm::test_helpers
 
 /**
  * @brief The operations of a project in a test: the builtin operations
- * over @p project and @p undo_stack, with empty session hooks and no
- * clipboard.
+ * over @p project and @p undo_stack, with empty session hooks.
+ *
+ * A constructor without @p clipboard gives the operations no clipboard,
+ * so the clipboard operations refuse with Unavailable. A constructor
+ * with @p clipboard reaches it from the operations and gives them the
+ * project registry of @p project for imports.
  *
  * It must outlive every job the operations start.
  */
@@ -53,6 +60,44 @@ public:
     undo::UndoStack                   &undo_stack,
     plugins::discovery::PluginCatalog &catalog,
     plugins::PluginFactory            &plugin_factory)
+      : TestProjectOperations (project, undo_stack, catalog, plugin_factory, nullptr)
+  {
+  }
+
+  /**
+   * @brief The operations of @p project with the plugins of @p catalog
+   * instantiated through @p plugin_factory, and with @p clipboard as
+   * the session clipboard.
+   */
+  TestProjectOperations (
+    structure::project::Project       &project,
+    undo::UndoStack                   &undo_stack,
+    plugins::discovery::PluginCatalog &catalog,
+    plugins::PluginFactory            &plugin_factory,
+    services::Clipboard               &clipboard)
+      : TestProjectOperations (project, undo_stack, catalog, plugin_factory, &clipboard)
+  {
+  }
+
+  /** The dispatcher the operations of the project are invoked through. */
+  [[nodiscard]] operations::OperationDispatcher &dispatcher ()
+  {
+    return *dispatcher_;
+  }
+
+  /** The environment the operations act on. */
+  [[nodiscard]] operations::OperationEnvironment &environment ()
+  {
+    return *environment_;
+  }
+
+private:
+  TestProjectOperations (
+    structure::project::Project       &project,
+    undo::UndoStack                   &undo_stack,
+    plugins::discovery::PluginCatalog &catalog,
+    plugins::PluginFactory            &plugin_factory,
+    services::Clipboard *              clipboard)
       : composite_registry_ (
           std::make_unique<utils::CompositeObjectRegistry> (
             project.get_registry (),
@@ -74,7 +119,14 @@ public:
             *project.clipLauncher ()->scenes (),
             project.transport_.get (),
             operations::SessionHooks{},
-            operations::ClipboardSupport{},
+            clipboard != nullptr
+              ? operations::ClipboardSupport (
+                  *clipboard,
+                  project.projectRegistry (),
+                  [&project] () {
+                    return project.project_id ().toString (QUuid::WithoutBraces);
+                  })
+              : operations::ClipboardSupport{},
             operations::PluginSupport{
               catalog, plugin_factory, *project.modulators () }))
   {
@@ -83,19 +135,6 @@ public:
       registry_, *environment_);
   }
 
-  /** The dispatcher the operations of the project are invoked through. */
-  [[nodiscard]] operations::OperationDispatcher &dispatcher ()
-  {
-    return *dispatcher_;
-  }
-
-  /** The environment the operations act on. */
-  [[nodiscard]] operations::OperationEnvironment &environment ()
-  {
-    return *environment_;
-  }
-
-private:
   operations::OperationRegistry registry_;
   /** The registry of the application state of the test; it stays empty. */
   utils::ObjectRegistry                             app_registry_;

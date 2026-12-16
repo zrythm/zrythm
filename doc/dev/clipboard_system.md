@@ -20,7 +20,8 @@ selection operator implementing copy/cut/paste/duplicate:
 - **Tracks** (with their lanes, plugins and routing) via
   `TrackCollectionOperator`
 - **Plugins** (with their parameters, ports and modulations) via
-  `PluginOperator`
+  `PluginOperator`, which calls the `plugin.copy`, `plugin.cut`,
+  `plugin.paste` and `plugin.duplicate` operations
 
 All operators share one application-wide
 [`Clipboard`](../../src/services/clipboard.h) instance, a service
@@ -170,12 +171,15 @@ closure are swept (`discard_imports_except`) instead of being left
 unowned.
 
 Plugin instantiation starts during import and may finish
-asynchronously. Track and plugin pastes wait for every imported
-plugin's instantiation status to leave `Pending` (bounded by a 30
-second timeout); a plugin that fails or times out refuses the whole
-paste. Arranger-object pastes never carry plugins: payloads with a
-non-empty `plugins` or `tracks` bucket are refused up front, so no
-wait is needed.
+asynchronously. A plugin paste (`plugin.paste`, `plugin.duplicate`)
+carries the instantiations as a job: its completion attaches the
+plugins when none of them is `Pending` any more, bounded by a 30
+second timeout, and a plugin that fails or times out fails the job
+and sweeps the import. A track paste waits in the call for every
+imported plugin to leave `Pending`, bounded by the same timeout.
+Arranger-object pastes never carry plugins: payloads with a non-empty
+`plugins` or `tracks` bucket are refused up front, so no wait is
+needed.
 
 ## Why pasted copies get new IDs
 
@@ -272,13 +276,3 @@ handles survive re-instantiation, cannot dangle, and fail loudly
 when resolved against a stale project generation. See
 [undo_system.md](undo_system.md) § "Owner Handles in Commands" for
 the full contract.
-
-## Testing map
-
-| Suite | Covers |
-|---|---|
-| `tests/unit/services/clipboard_test.cpp` | clipboard service: payload storage, text source, adoption |
-| `tests/unit/structure/project/clipboard_payload_test.cpp` | payload format, closure, remap, import, filtering |
-| `tests/unit/actions/arranger_object_selection_operator_test.cpp` | arranger object copy/cut/paste/duplicate |
-| `tests/unit/actions/track_collection_operator_test.cpp` | track paste incl. lane clip content, instantiation wait |
-| `tests/unit/actions/plugin_operator_test.cpp` | plugin cut/copy/paste |

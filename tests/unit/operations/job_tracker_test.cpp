@@ -510,4 +510,71 @@ TEST_F (JobTrackerTest, TrackerDestroyedWhileAJobRunsStaysQuietWhenTheWorkEnds)
   EXPECT_FALSE (reported_a_change);
 }
 
+// call_when_job_ends() calls its callback once with the report of the job
+// when the job ended, and not when another job changes
+TEST_F (JobTrackerTest, CallWhenJobEndsCallsTheCallbackWhenTheJobEnded)
+{
+  QPromise<QString>     promise;
+  const auto            job = start (running_work (promise));
+  QObject               context;
+  std::vector<JobState> states;
+  call_when_job_ends (
+    tracker_, job.id, context, [&states] (const OperationReport &report) {
+      states.push_back (report.job->state);
+    });
+  EXPECT_TRUE (states.empty ());
+
+  // a change of another job does not call the callback
+  const auto other = start (QtFuture::makeReadyValueFuture (QString ()));
+  ASSERT_TRUE (test_helpers::wait_for_job_end (tracker_, other.id));
+  EXPECT_TRUE (states.empty ());
+
+  succeed (promise);
+  ASSERT_TRUE (test_helpers::wait_for_job_end (tracker_, job.id));
+  ASSERT_EQ (states.size (), 1);
+  EXPECT_EQ (states.front (), JobState::Succeeded);
+
+  // the end of another job does not call the callback again
+  const auto another = start (QtFuture::makeReadyValueFuture (QString ()));
+  ASSERT_TRUE (test_helpers::wait_for_job_end (tracker_, another.id));
+  EXPECT_EQ (states.size (), 1);
+}
+
+// call_when_job_ends() of a job that ended already calls its callback in
+// the call
+TEST_F (JobTrackerTest, CallWhenJobEndsOfAnEndedJobCallsTheCallbackInTheCall)
+{
+  const auto job = start (QtFuture::makeReadyValueFuture (QString ()));
+  ASSERT_TRUE (test_helpers::wait_for_job_end (tracker_, job.id));
+  QObject  context;
+  auto     called = 0;
+  JobState state = JobState::Running;
+  call_when_job_ends (
+    tracker_, job.id, context, [&called, &state] (const OperationReport &report) {
+      ++called;
+      state = report.job->state;
+    });
+  EXPECT_EQ (called, 1);
+  EXPECT_EQ (state, JobState::Succeeded);
+}
+
+// call_when_job_ends() does not call its callback when the context is
+// destroyed while the job runs
+TEST_F (JobTrackerTest, CallWhenJobEndsOfADestroyedContextStaysQuiet)
+{
+  QPromise<QString> promise;
+  const auto        job = start (running_work (promise));
+  auto              called = 0;
+  {
+    QObject context;
+    call_when_job_ends (
+      tracker_, job.id, context,
+      [&called] (const OperationReport &) { ++called; });
+  }
+  succeed (promise);
+  ASSERT_TRUE (test_helpers::wait_for_job_end (tracker_, job.id));
+  QCoreApplication::processEvents ();
+  EXPECT_EQ (called, 0);
+}
+
 } // namespace zrythm::operations

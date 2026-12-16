@@ -737,7 +737,7 @@ describe_track (
  * the scene, UUID of the slot, and the UUID of the clip it holds or null),
  * its automation tracks (UUID, label, UUID of the parameter, and the
  * clips of the automation track), the plugins of each of its groups
- * (instruments, midi_fx, inserts and modulators: UUID and name of each
+ * (instrument, midi_fx, inserts and modulators: UUID and name of each
  * plugin) and the objects the track owns itself (objects: the markers of
  * a marker track, the chord clips and the scale objects of a chord
  * track). A track without lanes, clip slots, automation tracks, plugins

@@ -13,6 +13,7 @@
 #include "commands/add_track_command.h"
 #include "commands/route_track_command.h"
 #include "dsp/parameter.h"
+#include "plugins/plugin_group.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_owner.h"
 #include "structure/scenes/scene.h"
@@ -110,13 +111,15 @@ describe_track (
   // group order
   const auto *   channel = track.channel ();
   nlohmann::json plugins = nlohmann::json::object ();
-  plugins["instruments"] =
+  using GroupType = plugins::PluginGroup::DeviceGroupType;
+  plugins[std::string (to_string (GroupType::Instrument))] =
     describe_plugins (channel != nullptr ? channel->instruments () : nullptr);
-  plugins["midi_fx"] =
+  plugins[std::string (to_string (GroupType::MIDI))] =
     describe_plugins (channel != nullptr ? channel->midiFx () : nullptr);
-  plugins["inserts"] =
+  plugins[std::string (to_string (GroupType::Audio))] =
     describe_plugins (channel != nullptr ? channel->inserts () : nullptr);
-  plugins["modulators"] = describe_plugins (track.modulators ());
+  plugins[std::string (to_string (GroupType::CV))] =
+    describe_plugins (track.modulators ());
 
   return nlohmann::json{
     { "track",

@@ -1,435 +1,241 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include "utils/format_qt.h"
+#include <functional>
+#include <optional>
+#include <ranges>
+#include <utility>
+#include <vector>
 
 #include "actions/plugin_operator.h"
-#include "commands/add_plugin_command.h"
-#include "commands/move_plugins_command.h"
-#include "commands/remove_plugins_command.h"
-#include "plugins/plugin_instantiation_wait.h"
+#include "plugins/plugin.h"
+#include "services/clipboard.h"
+#include "structure/tracks/plugin_owner_lookup.h"
+#include "structure/tracks/track.h"
 #include "utils/logger.h"
-#include "utils/views.h"
+#include "utils/utf8_string.h"
+
+#include <QPointer>
+
+#include "operations/job.h"
+#include "operations/operation_dispatcher.h"
+#include "operations/plugin_operations.h"
+#include <nlohmann/json.hpp>
 
 namespace zrythm::actions
 {
 
+namespace
+{
+
+/** The plugins of @p plugins that are not null. */
+std::vector<plugins::Plugin *>
+live_plugins_of (const QList<plugins::Plugin *> &plugins)
+{
+  return plugins | std::views::filter ([] (const auto * plugin) {
+           return plugin != nullptr;
+         })
+         | std::ranges::to<std::vector> ();
+}
+
+/** The UUIDs in the `plugins` array of the result of @p report. */
+QStringList
+pasted_uuid_strings_of (const operations::OperationReport &report)
+{
+  QStringList uuid_strings;
+  for (const auto &uuid : report.result.at ("plugins"))
+    {
+      uuid_strings.append (
+        utils::Utf8String::from_utf8_encoded_string (uuid.get<std::string> ())
+          .to_qstring ());
+    }
+  return uuid_strings;
+}
+
+/** The message of @p report, which is not an applied report. */
+QString
+message_of (const operations::OperationReport &report)
+{
+  return utils::Utf8String::from_utf8_encoded_string (report.message)
+    .to_qstring ();
+}
+
+} // namespace
+
+PluginOperator::PluginOperator (
+  operations::OperationDispatcher &operation_dispatcher,
+  QObject *                        parent)
+    : QObject (parent), operation_dispatcher_ (operation_dispatcher)
+{
+  auto * clipboard = operation_dispatcher_.environment ().clipboard ();
+  if (clipboard != nullptr)
+    {
+      connect (
+        clipboard, &services::Clipboard::payloadChanged, this,
+        &PluginOperator::canPastePluginsChanged);
+    }
+}
+
+bool
+PluginOperator::canPastePlugins () const
+{
+  const auto * clipboard = operation_dispatcher_.environment ().clipboard ();
+  return clipboard != nullptr && clipboard->has_plugins ();
+}
+
 void
 PluginOperator::movePlugins (
   QList<plugins::Plugin *>   plugins,
-  plugins::PluginGroup *     source_group,
-  structure::tracks::Track * source_track,
   plugins::PluginGroup *     target_group,
   structure::tracks::Track * target_track,
   int                        target_start_index)
 {
-  if (plugins.isEmpty () || !source_group || !target_group)
+  if (target_group == nullptr)
     {
-      z_warning ("movePlugins: invalid arguments");
+      z_warning ("movePlugins: no group to move the plugins to");
       return;
     }
-
-  auto source_atl =
-    source_track ? source_track->automationTracklist () : nullptr;
-  auto target_atl =
-    target_track ? target_track->automationTracklist () : nullptr;
-
-  using PluginLocation = commands::MovePluginsCommand::PluginLocation;
-
-  auto cmd = std::make_unique<commands::MovePluginsCommand> (
-    plugins | std::views::filter ([] (auto * p) {
-      return p != nullptr;
-    }) | std::views::transform ([this, source_group, source_atl] (auto * plugin) {
-      return commands::MovePluginsCommand::PluginMoveInfo{
-        .plugin_ref =
-          plugins::PluginUuidReference (plugin->get_uuid (), project_registry_),
-        .source_location = PluginLocation{ source_group, source_atl }
-      };
-    }) | std::ranges::to<std::vector> (),
-    PluginLocation{ target_group, target_atl },
-    (target_start_index >= 0)
+  auto      &env = operation_dispatcher_.environment ();
+  const auto track =
+    target_track != nullptr
+      ? std::optional (std::ref (*target_track))
+      : structure::tracks::find_track_holding (
+          *target_group, env.track_collection (), env.singleton_tracks ());
+  report_result (operation_dispatcher_.invoke (
+    operations::plugin_move_operation (), live_plugins_of (plugins),
+    track.has_value ()
+      ? std::optional<structure::tracks::Track *> (&track->get ())
+      : std::nullopt,
+    target_group->type (),
+    target_start_index >= 0
       ? std::optional<int> (target_start_index)
-      : std::nullopt);
-
-  undo_stack_.push (std::move (cmd));
+      : std::nullopt));
 }
 
 void
-PluginOperator::removePlugins (
-  QList<plugins::Plugin *>   plugins,
-  plugins::PluginGroup *     group,
-  structure::tracks::Track * track)
+PluginOperator::removePlugins (QList<plugins::Plugin *> plugins)
 {
-  if (plugins.isEmpty () || !group)
-    {
-      z_warning ("removePlugins: invalid arguments");
-      return;
-    }
-
-  auto atl = track ? track->automationTracklist () : nullptr;
-
-  auto cmd = std::make_unique<commands::RemovePluginsCommand> (
-    plugins | std::views::filter ([] (auto * p) {
-      return p != nullptr;
-    }) | std::views::transform ([this, group, atl] (auto * plugin) {
-      return commands::RemovePluginsCommand::PluginRemoveInfo{
-        .plugin_ref =
-          plugins::PluginUuidReference (plugin->get_uuid (), project_registry_),
-        .source_group = group,
-        .source_atl = atl
-      };
-    }) | std::ranges::to<std::vector> (),
-    port_connections_manager_, project_registry_);
-
-  undo_stack_.push (std::move (cmd));
+  report_result (operation_dispatcher_.invoke (
+    operations::plugin_remove_operation (), live_plugins_of (plugins)));
 }
 
 bool
 PluginOperator::copyPlugins (QList<plugins::Plugin *> plugins)
 {
-  auto payload = build_plugins_payload (plugins);
-  if (!payload.has_value ())
-    {
-      refuse_operation (
-        QObject::tr ("The plugins could not be copied to the clipboard"));
-      return false;
-    }
-
-  try
-    {
-      clipboard_.set_payload (std::move (*payload));
-    }
-  catch (const std::exception &e)
-    {
-      z_warning ("Failed to store copied plugins: {}", e.what ());
-      refuse_operation (
-        QObject::tr ("The plugins could not be copied to the clipboard"));
-      return false;
-    }
-  return true;
+  const auto report = operation_dispatcher_.invoke (
+    operations::plugin_copy_operation (), live_plugins_of (plugins));
+  report_result (report);
+  return report.applied ();
 }
 
 bool
-PluginOperator::cutPlugins (
-  QList<plugins::Plugin *>   plugins,
-  plugins::PluginGroup *     group,
-  structure::tracks::Track * track)
+PluginOperator::cutPlugins (QList<plugins::Plugin *> plugins)
 {
-  if (plugins.isEmpty () || !group)
-    {
-      z_warning ("cutPlugins: invalid arguments");
-      return false;
-    }
-
-  // Copy first: if it refuses, nothing is removed
-  if (!copyPlugins (plugins))
-    return false;
-
-  undo::UndoStack::ScopedMacro macro (
-    undo_stack_, QObject::tr ("Cut %1 Plugins").arg (plugins.size ()));
-  removePlugins (plugins, group, track);
-  return true;
+  const auto report = operation_dispatcher_.invoke (
+    operations::plugin_cut_operation (), live_plugins_of (plugins));
+  report_result (report);
+  return report.applied ();
 }
 
-QVariantList
+void
 PluginOperator::pastePlugins (plugins::PluginGroup * target_group, int index)
 {
   if (target_group == nullptr)
     {
-      z_warning ("pastePlugins: invalid arguments");
-      return {};
+      z_warning ("pastePlugins: no group to paste the plugins into");
+      return;
     }
-
-  const auto paste = prepare_plugin_paste ();
-  if (!paste.has_value ())
-    return {};
-
-  return attach_paste (
-    *paste, target_group, index, QObject::tr ("Paste %1 Plugins"));
+  auto      &env = operation_dispatcher_.environment ();
+  const auto track = structure::tracks::find_track_holding (
+    *target_group, env.track_collection (), env.singleton_tracks ());
+  report_when_attached (
+    operation_dispatcher_.invoke (
+      operations::plugin_paste_operation (),
+      track.has_value ()
+        ? std::optional<structure::tracks::Track *> (&track->get ())
+        : std::nullopt,
+      target_group->type (),
+      index >= 0 ? std::optional<int> (index) : std::nullopt),
+    target_group);
 }
 
-QVariantList
-PluginOperator::attach_paste (
-  const PreparedPluginPaste &paste,
-  plugins::PluginGroup *     target_group,
-  int                        index,
-  const QString             &label_pattern)
-{
-  std::vector<plugins::PluginUuidReference> targets;
-  std::vector<QUuid>                        pasted_root_ids;
-  // Set when a root must refuse the whole paste; handled after the loop:
-  // the collected root references are dropped first so the discard can
-  // sweep the imports
-  bool    paste_refused = false;
-  QString refusal_reason;
-
-  for (const auto &root_id : paste.payload.roots ())
-    {
-      plugins::PluginUuidReference root_ref{
-        plugins::Plugin::Uuid (root_id), project_registry_
-      };
-      auto * plugin = root_ref.get ();
-      if (plugin == nullptr)
-        {
-          z_warning ("Clipboard: imported plugin {} not found", root_id);
-          continue;
-        }
-
-      const auto * descriptor = plugin->configuration ()->descriptor ();
-      if (descriptor == nullptr)
-        {
-          z_warning ("Cannot paste: plugin {} is not installed", root_id);
-          paste_refused = true;
-          refusal_reason = QObject::tr (
-            "A plugin in the clipboard is not installed; scan for plugins "
-            "and paste again");
-          break;
-        }
-
-      const auto group_type =
-        plugins::PluginGroup::group_type_for_descriptor (*descriptor);
-      if (group_type != target_group->type ())
-        {
-          z_warning (
-            "Cannot paste: plugin {} does not fit the target group's "
-            "category",
-            root_id);
-          paste_refused = true;
-          refusal_reason =
-            QObject::tr ("The clipboard plugins do not fit this slot category");
-          break;
-        }
-
-      targets.push_back (std::move (root_ref));
-      pasted_root_ids.push_back (root_id);
-    }
-
-  if (paste_refused)
-    {
-      // Drop the references of already-collected roots first: their
-      // destruction releases (and cascades away) the imported objects,
-      // so the cleanup below only needs to sweep what is left
-      targets.clear ();
-      paste.payload.cleanup_failed_import (
-        project_registry_, paste.imported_ids);
-      refuse_operation (refusal_reason);
-      return {};
-    }
-
-  if (targets.empty ())
-    {
-      paste.payload.cleanup_failed_import (
-        project_registry_, paste.imported_ids);
-      z_warning ("None of the clipboard plugins could be pasted here");
-      refuse_operation (
-        QObject::tr ("The clipboard plugins could not be pasted here"));
-      return {};
-    }
-
-  plugins::wait_for_plugin_instantiations (project_registry_, pasted_root_ids);
-  const auto all_instantiated =
-    std::ranges::all_of (targets, [] (const auto &root_ref) {
-      return root_ref.get ()->instantiationStatus ()
-             == plugins::Plugin::InstantiationStatus::Successful;
-    });
-  if (!all_instantiated)
-    {
-      z_warning (
-        "Cannot paste: some pasted plugins are not instantiated (failed "
-        "or timed out)");
-      // Drop the collected root references first: their destruction
-      // releases the imported objects, letting the cleanup below sweep
-      // them. An in-flight creation callback for a deleted plugin is a
-      // no-op: it is guarded by the plugin's weak self-reference
-      targets.clear ();
-      paste.payload.cleanup_failed_import (
-        project_registry_, paste.imported_ids);
-      refuse_operation (
-        QObject::tr ("A clipboard plugin failed to instantiate"));
-      return {};
-    }
-
-  // Sweep the imports the pasted roots do not need. Copied payloads
-  // carry exactly their closure, so this is a no-op for them; payloads
-  // carrying surplus entries get them deregistered instead of leaving
-  // unowned objects behind
-  paste.payload.discard_imports_except (
-    project_registry_, paste.imported_ids, pasted_root_ids);
-
-  QVariantList                 new_ids;
-  undo::UndoStack::ScopedMacro macro (
-    undo_stack_, label_pattern.arg (targets.size ()));
-  for (auto [i, target] : utils::views::enumerate (targets))
-    {
-      undo_stack_.push (
-        std::make_unique<commands::AddPluginCommand> (
-          *target_group, target,
-          (index >= 0)
-            ? std::optional<int> (index + static_cast<int> (i))
-            : std::nullopt));
-      new_ids.push_back (
-        type_safe::get (target.id ()).toString (QUuid::WithoutBraces));
-    }
-  return new_ids;
-}
-
-QVariantList
+void
 PluginOperator::duplicatePlugins (
   QList<plugins::Plugin *> plugins,
   plugins::PluginGroup *   group)
 {
-  if (plugins.isEmpty () || !group)
+  if (group == nullptr)
     {
-      z_warning ("duplicatePlugins: invalid arguments");
-      return {};
+      z_warning ("duplicatePlugins: no group to duplicate the plugins in");
+      return;
     }
-
-  // Paste right after the last duplicated plugin still in the group; if
-  // none of them is in the group anymore, append
-  const auto group_plugins = group->get_plugins (/*recursive=*/false);
-  int        last_source_index = -1;
-  for (const auto [i, plugin_ref] : utils::views::enumerate (group_plugins))
-    {
-      const auto is_source =
-        std::ranges::any_of (plugins, [&plugin_ref] (const auto * plugin) {
-          return plugin != nullptr && plugin->get_uuid () == plugin_ref.id ();
-        });
-      if (is_source)
-        last_source_index = static_cast<int> (i);
-    }
-  const int insert_index = last_source_index >= 0 ? last_source_index + 1 : -1;
-
-  // Clone the plugins directly instead of routing through the
-  // clipboard: duplicating must not replace the clipboard contents
-  const auto payload = build_plugins_payload (plugins);
-  if (!payload.has_value ())
-    {
-      refuse_operation (QObject::tr ("The plugins could not be duplicated"));
-      return {};
-    }
-  const auto paste = import_payload_for_paste (*payload);
-  if (!paste.has_value ())
-    return {};
-
-  return attach_paste (
-    *paste, group, insert_index, QObject::tr ("Duplicate %1 Plugins"));
+  report_when_attached (
+    operation_dispatcher_.invoke (
+      operations::plugin_duplicate_operation (), live_plugins_of (plugins)),
+    group);
 }
 
-std::optional<structure::project::ClipboardPayload>
-PluginOperator::build_plugins_payload (
-  const QList<plugins::Plugin *> &plugins) const
+void
+PluginOperator::report_result (const operations::OperationReport &report)
 {
-  std::vector<const plugins::Plugin *> copyable;
-  for (const auto * plugin : plugins)
+  if (!report.applied ())
     {
-      if (plugin != nullptr)
-        copyable.push_back (plugin);
-    }
-  if (copyable.empty ())
-    {
-      z_warning ("No copyable plugins selected");
-      return std::nullopt;
-    }
-
-  std::vector<QUuid> roots;
-  roots.reserve (copyable.size ());
-  for (const auto * plugin : copyable)
-    roots.push_back (type_safe::get (plugin->get_uuid ()));
-
-  try
-    {
-      return structure::project::ClipboardPayload::create (
-        project_registry_, structure::project::ClipboardPayload::Type::Plugins,
-        roots, project_id_provider_ ());
-    }
-  catch (const std::exception &e)
-    {
-      z_warning ("Failed to serialize the plugins: {}", e.what ());
-      return std::nullopt;
+      refuse_operation (message_of (report));
     }
 }
 
-std::optional<PluginOperator::PreparedPluginPaste>
-PluginOperator::prepare_plugin_paste ()
+void
+PluginOperator::report_when_attached (
+  const operations::OperationReport &report,
+  plugins::PluginGroup *             group)
 {
-  const auto &clipboard_payload = clipboard_.payload ();
-  if (!clipboard_payload.has_value ())
+  if (!report.job.has_value ())
     {
-      z_debug ("No clipboard payload to paste");
-      return std::nullopt;
-    }
-  if (
-    clipboard_payload->type ()
-    != structure::project::ClipboardPayload::Type::Plugins)
-    {
-      z_warning ("The clipboard does not contain plugins");
-      refuse_operation (
-        QObject::tr ("The clipboard contents could not be pasted"));
-      return std::nullopt;
+      report_plugins_attached (report, group);
+      return;
     }
 
-  // Plugin pastes cannot attach tracks or arranger objects: refuse
-  // payloads that carry any, or their objects would stay unowned
-  {
-    const auto &registry = clipboard_payload->registry_json ();
-    for (
-      const auto bucket_key :
-      { structure::project::ProjectRegistry::kTracksKey,
-        structure::project::ProjectRegistry::kArrangerObjectsKey })
-      {
-        const auto bucket_it = registry.find (bucket_key);
-        if (bucket_it != registry.end () && !bucket_it->empty ())
-          {
-            z_warning (
-              "The clipboard payload contains {} and cannot be pasted as "
-              "plugins",
-              bucket_key);
-            refuse_operation (
-              QObject::tr ("The clipboard contents could not be pasted"));
-            return std::nullopt;
-          }
-      }
-  }
-
-  return import_payload_for_paste (*clipboard_payload);
-}
-
-std::optional<PluginOperator::PreparedPluginPaste>
-PluginOperator::import_payload_for_paste (
-  const structure::project::ClipboardPayload &payload)
-{
-  PreparedPluginPaste prepared;
-  try
-    {
-      auto filtered = payload.filtered_for_target (project_registry_);
-      if (!filtered.payload.has_value ())
+  // The plugins join their group when their job ends. The track of the
+  // group may be removed while the job runs
+  const QPointer<plugins::PluginGroup> group_guard (group);
+  operations::call_when_job_ends (
+    operation_dispatcher_.environment ().jobs (), report.job->id, *this,
+    [this, group_guard] (const operations::OperationReport &ended) {
+      if (group_guard.isNull ())
         {
           z_warning (
-            "The clipboard contents cannot be pasted into this project");
-          refuse_operation (
-            QObject::tr ("The clipboard contents could not be pasted"));
-          return std::nullopt;
+            "The plugin group that was to hold the pasted plugins was "
+            "removed while they instantiated");
+          return;
         }
+      report_plugins_attached (ended, group_guard.data ());
+    });
+}
 
-      prepared.payload = structure::project::ClipboardPayload::
-        with_regenerated_uuids (std::move (*filtered.payload));
-      prepared.imported_ids = prepared.payload.import_into (project_registry_);
-    }
-  catch (const std::exception &e)
+void
+PluginOperator::report_plugins_attached (
+  const operations::OperationReport &report,
+  plugins::PluginGroup *             group)
+{
+  if (!report.applied ())
     {
-      z_warning (
-        "Failed to prepare the clipboard contents for pasting: {}", e.what ());
-      refuse_operation (
-        QObject::tr ("The clipboard contents could not be pasted"));
-      return std::nullopt;
+      refuse_operation (message_of (report));
+      return;
     }
-  return prepared;
+  if (
+    !report.result.is_object () || !report.result.contains ("plugins")
+    || !report.result.at ("plugins").is_array ())
+    {
+      z_warning ("An operation that attaches plugins returned no plugins");
+      return;
+    }
+  Q_EMIT pluginsAttached (group, pasted_uuid_strings_of (report));
 }
 
 void
 PluginOperator::refuse_operation (const QString &reason)
 {
-  z_warning ("Refusing operation: {}", reason);
+  z_warning ("Refusing operation: {}", utils::Utf8String::from_qstring (reason));
   Q_EMIT operationRefused (reason);
 }
 

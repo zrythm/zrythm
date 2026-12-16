@@ -111,16 +111,16 @@ private:
     const QString                     &plugin_name);
 
   /**
-   * @brief Reports the end of an add whose final report is @p report:
+   * @brief Reports the result of an add whose final report is @p report:
    * through the imported handler when the add applied, and through
    * instantiationFailed when it did not.
    */
-  void report_end (
+  void report_result (
     const operations::OperationReport &report,
     const QString                     &plugin_name);
 
   /** Passes the plugin with the UUID @p plugin_uuid to the imported handler. */
-  void plugin_added (const QString &plugin_uuid);
+  void report_plugin_added (const QString &plugin_uuid);
 
 private:
   operations::OperationDispatcher &operation_dispatcher_;

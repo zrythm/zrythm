@@ -9,6 +9,7 @@
 #include <concepts>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -27,6 +28,7 @@
 #include "dsp/parameter.h"
 #include "dsp/port.h"
 #include "dsp/tick_types.h"
+#include "plugins/plugin_group.h"
 #include "plugins/plugin_identity.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/audio_function.h"
@@ -58,6 +60,11 @@
 namespace zrythm::structure::tracks
 {
 class Track;
+}
+
+namespace zrythm::plugins
+{
+class Plugin;
 }
 
 namespace zrythm::operations
@@ -1489,6 +1496,9 @@ private:
   explicit BoundedIntParam (int value) : value_ (value) { }
   int value_;
 };
+
+/** A position inside a container, counting from 0. */
+using IndexParam = BoundedIntParam<0, (std::numeric_limits<int>::max) ()>;
 
 /** A half-open content range inside a clip, in ticks from the clip's start. */
 struct ContentTickRange
@@ -3128,6 +3138,10 @@ template <> struct ObjectLabel<structure::arrangement::ArrangerObject>
 {
   static constexpr std::string_view value = "arranger object";
 };
+template <> struct ObjectLabel<plugins::Plugin>
+{
+  static constexpr std::string_view value = "plugin";
+};
 
 /**
  * A required parameter identifying an object of @p T of the project by
@@ -3240,6 +3254,147 @@ using ClipsParam = ArrayParam<AnyClipParam, 1, kMaxArrangerObjectsPerCall>;
 /** The audio clips one call takes; at least one. */
 using AudioClipsParam =
   ArrayParam<AudioClipParam, 1, kMaxArrangerObjectsPerCall>;
+
+/** A plugin of the project, as a pointer to the plugin. */
+using PluginParam = RegistryObjectParam<plugins::Plugin>;
+
+/** The most plugins one call takes. */
+inline constexpr std::size_t kMaxPluginsPerCall = 1000;
+
+/** The plugins one call takes; at least one. */
+using PluginsParam = ArrayParam<PluginParam, 1, kMaxPluginsPerCall>;
+
+/** The types of plugin groups, in the order their names are listed. */
+inline constexpr auto kPluginGroupTypes = std::array{
+  plugins::PluginGroup::DeviceGroupType::Instrument,
+  plugins::PluginGroup::DeviceGroupType::MIDI,
+  plugins::PluginGroup::DeviceGroupType::Audio,
+  plugins::PluginGroup::DeviceGroupType::CV,
+};
+
+/**
+ * The name of the plugin group type @p type in the arguments and the
+ * results of operations, for example "inserts".
+ */
+[[nodiscard]] constexpr std::string_view
+to_string (plugins::PluginGroup::DeviceGroupType type)
+{
+  using Type = plugins::PluginGroup::DeviceGroupType;
+  switch (type)
+    {
+    case Type::Instrument:
+      return "instrument";
+    case Type::MIDI:
+      return "midi_fx";
+    case Type::Audio:
+      return "inserts";
+    case Type::CV:
+      return "modulators";
+    }
+  std::unreachable ();
+}
+
+/**
+ * The plugin group type with the name @p name, or no value when no
+ * type has that name.
+ */
+[[nodiscard]] constexpr std::optional<plugins::PluginGroup::DeviceGroupType>
+plugin_group_type_from_string (std::string_view name)
+{
+  for (const auto type : kPluginGroupTypes)
+    {
+      if (to_string (type) == name)
+        {
+          return type;
+        }
+    }
+  return std::nullopt;
+}
+
+/**
+ * A required parameter naming a type of plugin group by its name in
+ * the arguments and the results of operations: "instrument", "midi_fx",
+ * "inserts" or "modulators".
+ */
+class PluginGroupParam
+{
+public:
+  using ValueType = plugins::PluginGroup::DeviceGroupType;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    auto names = nlohmann::json::array ();
+    for (const auto type : kPluginGroupTypes)
+      {
+        names.push_back (std::string (to_string (type)));
+      }
+    return {
+      { "type", "string"          },
+      { "enum", std::move (names) },
+    };
+  }
+
+  static std::expected<PluginGroupParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    std::string allowed_names;
+    for (const auto type : kPluginGroupTypes)
+      {
+        if (!allowed_names.empty ())
+          {
+            allowed_names += ", ";
+          }
+        allowed_names += to_string (type);
+      }
+    if (!value.is_string ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            fmt::format (
+              "expected a plugin group (one of: {}), got {}", allowed_names,
+              value.dump ()) });
+      }
+    const auto type = plugin_group_type_from_string (value.get<std::string> ());
+    if (!type.has_value ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            fmt::format (
+              "'{}' is not one of: {}", value.get<std::string> (),
+              allowed_names) });
+      }
+    return PluginGroupParam{ *type };
+  }
+
+  /** Rejects values that are not one of the four types. */
+  static std::expected<PluginGroupParam, Refusal> from_value (ValueType type)
+  {
+    if (magic_enum::enum_contains (type))
+      {
+        return PluginGroupParam{ type };
+      }
+    return std::unexpected (
+      Refusal{
+        utils::RefusalKind::InvalidParameter,
+        "not one of this enumeration's values" });
+  }
+
+  ValueType value () const { return type_; }
+
+private:
+  explicit PluginGroupParam (ValueType type) : type_ (type) { }
+  ValueType type_;
+};
 
 namespace detail
 {

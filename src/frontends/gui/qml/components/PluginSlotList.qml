@@ -17,18 +17,11 @@ ListView {
     canDelete: root.pluginSelectionModel.hasSelection
 
     onCopyRequested: root.pluginOperator.copyPlugins(root.selectedPlugins())
-    onCutRequested: root.pluginOperator.cutPlugins(root.selectedPlugins(), root.pluginGroup, root.track)
-    onDuplicateRequested: {
-      const duplicatedIds = root.pluginOperator.duplicatePlugins(root.selectedPlugins(), root.pluginGroup);
-      if (duplicatedIds.length > 0)
-        root.pluginSelectionModel.selectPluginsByUuidStrings(duplicatedIds);
-    }
-    onPasteRequested: {
-      const pastedIds = root.pluginOperator.pastePlugins(root.pluginGroup, -1);
-      if (pastedIds.length > 0)
-        root.pluginSelectionModel.selectPluginsByUuidStrings(pastedIds);
-    }
-    onDeleteRequested: root.pluginOperator.removePlugins(root.selectedPlugins(), root.pluginGroup, root.track)
+    onCutRequested: root.pluginOperator.cutPlugins(root.selectedPlugins())
+    // The selection follows in onPluginsAttached, once the copies are in the model
+    onDuplicateRequested: root.pluginOperator.duplicatePlugins(root.selectedPlugins(), root.pluginGroup)
+    onPasteRequested: root.pluginOperator.pastePlugins(root.pluginGroup, -1)
+    onDeleteRequested: root.pluginOperator.removePlugins(root.selectedPlugins())
   }
   required property PluginGroup pluginGroup
   required property PluginImporter pluginImporter
@@ -98,7 +91,7 @@ ListView {
     onDataDropped: (drop, dragSource) => {
       const pluginSrc = dragSource as PluginDragItem;
       if (pluginSrc && pluginSrc.selectedPlugins.length > 0) {
-        root.pluginOperator.movePlugins(pluginSrc.selectedPlugins, pluginSrc.sourceGroup, pluginSrc.sourceTrack, root.pluginGroup, root.track, -1);
+        root.pluginOperator.movePlugins(pluginSrc.selectedPlugins, root.pluginGroup, root.track, -1);
         return;
       }
       const descSrc = dragSource as DescriptorDragItem;
@@ -129,11 +122,7 @@ ListView {
       text: qsTr("Paste Plugins")
       visible: dropArea.groupEmpty && root.pluginOperator.canPastePlugins && !dropArea.dragInProgress
 
-      onClicked: {
-        const pastedIds = root.pluginOperator.pastePlugins(root.pluginGroup, -1);
-        if (pastedIds.length > 0)
-          root.pluginSelectionModel.selectPluginsByUuidStrings(pastedIds);
-      }
+      onClicked: root.pluginOperator.pastePlugins(root.pluginGroup, -1)
 
       ToolTip {
         text: qsTr("Paste the plugins from the clipboard")
@@ -146,6 +135,17 @@ ListView {
   // here
   TapHandler {
     onTapped: root.forceActiveFocus()
+  }
+
+  // Selects the plugins that a paste or a duplication attached to this
+  // list. They are in the model when the signal arrives.
+  Connections {
+    function onPluginsAttached(group: PluginGroup, uuidStrings: list<string>) {
+      if (group === root.pluginGroup)
+        root.pluginSelectionModel.selectPluginsByUuidStrings(uuidStrings);
+    }
+
+    target: root.pluginOperator
   }
 
   PluginSelectionModel {

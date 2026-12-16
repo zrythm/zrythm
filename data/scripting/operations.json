@@ -3247,6 +3247,23 @@
       "summary": "List the plugins installed on this system"
     },
     {
+      "id": "plugin.get",
+      "kind": "query",
+      "parameters": [
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "description": "UUID of the plugin",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Describe a plugin: its group, its state and its parameters"
+    },
+    {
       "id": "plugin.add",
       "kind": "edit",
       "parameters": [
@@ -3316,6 +3333,258 @@
       ],
       "requires_expected_revision": true,
       "summary": "Add an installed plugin to a track, or to a new track of the type it needs"
+    },
+    {
+      "id": "plugin.remove",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "plugins",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the plugins to remove (1 to 1000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Remove one or more plugins from the project"
+    },
+    {
+      "id": "plugin.move",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "plugins",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the plugins to move (1 to 1000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "track",
+          "required": false,
+          "schema": {
+            "description": "UUID of the track that holds the target group; absent names the rack of the modulators that belong to no track",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "group",
+          "required": true,
+          "schema": {
+            "description": "The group to move the plugins into: instrument, midi_fx, inserts or modulators",
+            "enum": [
+              "instrument",
+              "midi_fx",
+              "inserts",
+              "modulators"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "index",
+          "required": false,
+          "schema": {
+            "description": "Position of the first plugin in the target group, counting from 0; absent puts the plugins at the end",
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Move one or more plugins to another group, or to another position"
+    },
+    {
+      "id": "plugin.copy",
+      "kind": "control",
+      "parameters": [
+        {
+          "name": "plugins",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the plugins to copy (1 to 1000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Copy plugins to the clipboard"
+    },
+    {
+      "id": "plugin.cut",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "plugins",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the plugins to cut (1 to 1000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Cut plugins to the clipboard and remove them from the project"
+    },
+    {
+      "id": "plugin.paste",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "track",
+          "required": false,
+          "schema": {
+            "description": "UUID of the track that holds the target group; absent names the rack of the modulators that belong to no track",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "group",
+          "required": true,
+          "schema": {
+            "description": "The group to paste the plugins into: instrument, midi_fx, inserts or modulators",
+            "enum": [
+              "instrument",
+              "midi_fx",
+              "inserts",
+              "modulators"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "index",
+          "required": false,
+          "schema": {
+            "description": "Position of the first plugin in the target group, counting from 0; absent puts the plugins at the end",
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Paste the plugins of the clipboard into a group"
+    },
+    {
+      "id": "plugin.duplicate",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "plugins",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the plugins to duplicate (1 to 1000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Duplicate plugins in their group"
+    },
+    {
+      "id": "plugin.replace",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "description": "UUID of the plugin to replace",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "descriptor",
+          "required": true,
+          "schema": {
+            "additionalProperties": false,
+            "description": "The plugin to add in place of the old one: its format and its identifier, as plugin.list reports them",
+            "properties": {
+              "path_or_id": {
+                "description": "Where the copy to use is installed; the first installed copy is taken when absent",
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "protocol": {
+                "description": "The plugin format",
+                "enum": [
+                  "Internal",
+                  "LV2",
+                  "DSSI",
+                  "LADSPA",
+                  "VST",
+                  "VST3",
+                  "AudioUnit",
+                  "SFZ",
+                  "SF2",
+                  "CLAP",
+                  "JSFX"
+                ],
+                "type": "string"
+              },
+              "unique_id": {
+                "description": "The identifier the format gives the plugin, such as an LV2 URI or a CLAP id",
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "protocol",
+              "unique_id"
+            ],
+            "type": "object"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Replace a plugin with an installed plugin at the same position"
+    },
+    {
+      "id": "modulator.list",
+      "kind": "query",
+      "parameters": [],
+      "requires_expected_revision": false,
+      "summary": "List the modulators that belong to no track"
     },
     {
       "id": "history.undo",

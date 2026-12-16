@@ -170,6 +170,11 @@ A job is plain data:
 | `state` | `running`, `succeeded`, `failed` or `canceled` |
 | `error` | Why the job failed; present only then |
 
+A caller on the thread of the session, such as a class of the GUI
+backend, waits with `call_when_job_ends()`: it takes the tracker, the
+id of the job, a context object and a callback, and calls the callback
+once with the report of the job when the job ended.
+
 A handler that starts asynchronous work calls `job_started`. It takes
 the future of the work and the result of the call, and returns the
 report the handler returns. When the handler returns, the dispatcher
@@ -177,11 +182,13 @@ registers the work with the job tracker of the session and puts the
 job on the report. One invocation starts at most one job.
 
 Some work ends with an edit. `plugin.add` instantiates a plugin, and
-the plugin joins its group when the instantiation ended. Such a handler
-passes a completion to `job_started`. The completion takes the context
-of the operation and returns the final report, like a handler does.
-It runs on the thread of the session when the work ended without an
-error, before the job gets its end state. The commands the completion
+the plugin joins its group when the instantiation ended. `plugin.paste`
+and `plugin.duplicate` do the same for copies of plugins, and
+`plugin.replace` for the plugin that replaces another one. Such a
+handler passes a completion to `job_started`. The completion takes the
+context of the operation and returns the final report, like a handler
+does. It runs on the thread of the session when the work ended without
+an error, before the job gets its end state. The commands the completion
 pushed and the objects it noted join the report of the job, and the
 result of the completion replaces the result of the call. An error
 report from the completion fails the job with the message of that
@@ -212,8 +219,9 @@ sequenceDiagram
 Work that ended successfully before the handler returns runs the
 completion in the call: the edit lands in the call, the report carries
 the commands of the completion, and the report carries no job. A plugin
-of a format that Zrythm scans itself instantiates in the call, so
-`plugin.add` of such a plugin returns a report without a job.
+of a format that Zrythm scans itself instantiates in the call, so an
+operation that instantiates only such plugins returns a report without
+a job.
 
 `JobTracker` holds the jobs of a session, and `jobs()` of the
 environment returns it. The tracker watches the future of each job.
@@ -351,9 +359,57 @@ The catalog belongs to the application, so a scan does not move the
 project revision. `revision_changed` of `plugin.list` is the revision
 of the catalog: a scan between two pages shifts the rows, and a caller
 that needs a consistent list restarts from the first page. A session
-without a catalog refuses both operations with `unavailable`, and
-`plugin.add` also refuses with `unavailable` in a session that has a
-catalog and no plugin factory.
+without a plugin catalog refuses `plugin.list` with `unavailable`. A
+session that has no plugin catalog or no plugin factory refuses
+`plugin.add` and `plugin.replace` with `unavailable`.
+
+### Plugins in the Project
+
+A plugin in the project has a UUID. An operation that acts on plugins
+takes their UUIDs and finds the group that holds each plugin and the
+track that holds the group. A plugin that is in no group, for example
+while its instantiation runs after `plugin.add`, is not found
+(`not_found`).
+
+```mermaid
+flowchart TD
+    CALL["plugin.move, plugin.paste<br/>track and group"]
+    GROUP["the group the name picks<br/>on the track"]
+    FIT{"the track can host plugins<br/>of the kind of the group,<br/>and the group has room"}
+    RACK["the rack of the modulators<br/>that belong to no track"]
+    NO["refused: unsupported"]
+    TARGET["the target group"]
+    CALL -->|"track given"| GROUP --> FIT
+    CALL -->|"no track, group modulators"| RACK --> TARGET
+    CALL -->|"no track, another group"| NO
+    FIT -->|"yes"| TARGET
+    FIT -->|"no"| NO
+```
+
+A track holds one group per kind: `instrument`, `midi_fx`, `inserts`
+and `modulators`. An operation that puts plugins somewhere takes the
+group by name and, for a group of a track, the track. Without a track
+the target is the rack of the modulators that belong to no track, which
+takes modulators only. A group takes plugins of its kind only, and the
+track must be able to host them: instruments go to instrument tracks,
+MIDI modifiers to channels with MIDI input and audio effects to
+channels with audio output. An instrument group holds one plugin.
+
+`plugin.paste` and `plugin.duplicate` import copies of plugins into
+the project registry of the session, wait for their instantiation and
+attach them, as `plugin.add` does for a new plugin. The report carries
+the instantiations as one job. The job ends when no imported plugin is
+pending or after 30 seconds; a plugin that failed to instantiate, or
+that is still pending then, fails the job and the import is swept. The
+clipboard services provide the clipboard and the project registry, so a
+session without them refuses `plugin.copy`, `plugin.cut`, `plugin.paste`
+and `plugin.duplicate` with `unavailable`.
+
+`plugin.replace` instantiates the new plugin first and, when the
+instantiation ended, removes the old plugin and puts the new one at its
+position, in one undo step. The new plugin must be of the kind of the
+group of the old one. A failed instantiation fails the job and changes
+nothing.
 
 ## Where to Look
 
@@ -367,6 +423,6 @@ catalog and no plugin factory.
 | `operation_context.h` | What a handler receives |
 | `operation_environment.h` | The environment, the session hooks, the selection scopes |
 | `builtin_operations.h` | `register_builtin_operations()` |
-| `job.h` | The job tracker |
+| `job.h` | The job tracker, and `call_when_job_ends()` for a caller that acts when a job ended |
 | `job_operations.h` | `job.get` and `job.list` |
-| `plugin_operations.h` | `plugin.list`, `plugin.add` and the identity of a plugin descriptor |
+| `plugin_operations.h` | The `plugin.*` and `modulator.list` operations, and the identity of a plugin descriptor |

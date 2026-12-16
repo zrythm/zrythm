@@ -478,6 +478,14 @@ public:
   canHostPlugin (const plugins::PluginDescriptor * descriptor) const;
 
   /**
+   * @brief Returns whether this track can hold plugins of the kind @p
+   * type in the group of that kind, as canHostPlugin() states per
+   * descriptor.
+   */
+  [[nodiscard]] bool
+  can_host_plugin_of_type (plugins::PluginGroup::DeviceGroupType type) const;
+
+  /**
    * @brief Returns the plugin groups holding the track's plugins: the
    * channel's groups (MIDI FX, instruments, inserts) followed by the
    * modulator rack.

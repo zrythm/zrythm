@@ -3,8 +3,10 @@
 
 #include <chrono>
 #include <cstddef>
+#include <initializer_list>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -16,8 +18,11 @@
 #include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/tick_types.h"
 #include "dsp/timebase.h"
+#include "plugins/plugin.h"
 #include "plugins/plugin_catalog.h"
-#include "plugins/plugin_factory.h"
+#include "plugins/plugin_descriptor.h"
+#include "plugins/plugin_group.h"
+#include "plugins/plugin_protocol.h"
 #include "services/clipboard.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_owner.h"
@@ -49,12 +54,15 @@
 #include <QUuid>
 
 #include "helpers/arranger_object_parts.h"
+#include "helpers/job_helpers.h"
 #include "helpers/mock_plugin_host_window.h"
 #include "helpers/scoped_qcoreapplication.h"
+#include "helpers/test_plugin_factory.h"
 
 #include "operations/arranger_operations.h"
 #include "operations/builtin_operations.h"
 #include "operations/clipboard_operations.h"
+#include "operations/job.h"
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
@@ -131,22 +139,13 @@ struct ClipboardProjectHost
     };
     track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
       [track_deps] { return track_deps; });
-    plugin_factory_ = std::make_unique<
-      plugins::PluginFactory> (plugins::PluginFactory::CommonFactoryDependencies{
-      .registry = registry_,
-      .plugin_catalog = plugin_catalog_,
-      .create_plugin_instance_async_func_ =
-        [] (
-          const juce::PluginDescription &, double, int,
-          juce::AudioPluginFormat::PluginCreationCallback callback) {
-          callback (nullptr, "No plugin in clipboard operation tests");
-        },
-      .sample_rate_provider_ = [] { return units::sample_rate (44100); },
-      .buffer_size_provider_ = [] { return units::samples (256u); },
-      .top_level_window_provider_ =
-        test_helpers::make_mock_plugin_host_window_factory (
-          std::make_shared<test_helpers::MockPluginHostWindowState> ()),
-      .main_thread_dispatcher_ = main_dispatcher });
+    global_modulators_ = std::make_unique<plugins::PluginGroup> (
+      registry_, plugins::PluginGroup::DeviceGroupType::CV,
+      plugins::PluginGroup::ProcessingTypeHint::Custom);
+    plugin_factory_ = std::make_unique<test_helpers::TestPluginFactory> (
+      registry_, plugin_catalog_, main_dispatcher,
+      test_helpers::make_mock_plugin_host_window_factory (
+        std::make_shared<test_helpers::MockPluginHostWindowState> ()));
     registry_.set_deserialization_dependencies (
       { *track_factory_, arranger_parts_.arranger_object_factory (),
         *plugin_factory_, tempo_map_wrapper_ });
@@ -184,7 +183,8 @@ struct ClipboardProjectHost
       port_connections_manager_, arranger_parts_.arranger_object_factory (),
       arranger_parts_.tempo_object_manager (), tempo_map_wrapper_,
       arranger_parts_.scenes (), nullptr, SessionHooks{},
-      ClipboardSupport (clipboard, registry_, [this] { return project_id_; }));
+      ClipboardSupport (clipboard, registry_, [this] { return project_id_; }),
+      PluginSupport{ plugin_catalog_, *plugin_factory_, *global_modulators_ });
     dispatcher_ = std::make_unique<OperationDispatcher> (
       operation_registry_, *environment_);
   }
@@ -228,6 +228,85 @@ struct ClipboardProjectHost
       track_factory_->create_empty_track<structure::tracks::AudioTrack> ();
     track_collection_.add_track (ref);
     return ref.get_object_as<structure::tracks::AudioTrack> ();
+  }
+
+  /** Adds a track of the type @p type and returns it. */
+  structure::tracks::Track &add_track (structure::tracks::Track::Type type)
+  {
+    auto   track_ref = track_factory_->create_empty_track (type);
+    auto * track = track_ref.get ();
+    track_collection_.add_track (track_ref);
+    return *track;
+  }
+
+  /** Adds an audio bus and returns it. */
+  structure::tracks::Track &add_audio_bus ()
+  {
+    return add_track (structure::tracks::Track::Type::AudioBus);
+  }
+
+  /**
+   * Adds a bundled plugin named @p name of the category @p category
+   * to the catalog and, through plugin.add, to the track with the UUID
+   * string @p track_uuid or to a new track of its type, and returns
+   * the UUID string of the plugin.
+   */
+  std::string add_plugin (
+    const std::string      &name,
+    plugins::PluginCategory category,
+    std::string             track_uuid = {})
+  {
+    auto descriptor = std::make_unique<plugins::PluginDescriptor> ();
+    descriptor->name_ = utils::Utf8String::from_utf8_encoded_string (name);
+    descriptor->protocol_ = plugins::Protocol::ProtocolType::Internal;
+    descriptor->unique_id_ = utils::Utf8String::from_utf8_encoded_string (name);
+    descriptor->num_audio_ins_ =
+      category == plugins::PluginCategory::Instrument ? 0 : 2;
+    descriptor->num_audio_outs_ = 2;
+    descriptor->num_midi_ins_ = 1;
+    descriptor->num_cv_outs_ =
+      category == plugins::PluginCategory::Modulator ? 1 : 0;
+    descriptor->category_ = category;
+    plugin_catalog_.add_descriptor (std::move (descriptor));
+
+    nlohmann::json args{
+      { "descriptor", { { "protocol", "Internal" }, { "unique_id", name } } }
+    };
+    if (!track_uuid.empty ())
+      {
+        args["track"] = std::move (track_uuid);
+      }
+    const auto report = dispatch ({ "plugin", "add" }, std::move (args));
+    EXPECT_TRUE (report.applied ()) << report.message;
+    return report.result.at ("plugin").get<std::string> ();
+  }
+
+  /**
+   * Adds a bundled audio effect named @p name to the inserts of the
+   * audio bus with the UUID string @p bus_uuid, and returns the UUID
+   * string of the plugin.
+   */
+  std::string add_effect (const std::string &name, std::string bus_uuid)
+  {
+    return add_plugin (
+      name, plugins::PluginCategory::Reverb, std::move (bus_uuid));
+  }
+
+  /** The UUID string of @p track, in the form the results carry it. */
+  static std::string uuid_of (const structure::tracks::Track &track)
+  {
+    return uuid_to_string (track);
+  }
+
+  /** The names of the plugins of @p group, in group order. */
+  static std::vector<std::string>
+  plugin_names_in (const plugins::PluginGroup &group)
+  {
+    return group.get_plugins (false)
+           | std::views::transform ([] (const auto &plugin_ref) {
+               return std::string (plugin_ref.get ()->get_name ().view ());
+             })
+           | std::ranges::to<std::vector> ();
   }
 
   Marker * add_marker (Marker::MarkerType type, double ticks)
@@ -305,7 +384,9 @@ struct ClipboardProjectHost
   test_helpers::ArrangerObjectParts                arranger_parts_;
   std::unique_ptr<structure::tracks::TrackFactory> track_factory_;
   plugins::discovery::PluginCatalog                plugin_catalog_;
-  std::unique_ptr<plugins::PluginFactory>          plugin_factory_;
+  // Declared before plugin_factory_ and environment_, which reach them
+  std::unique_ptr<plugins::PluginGroup>            global_modulators_;
+  std::unique_ptr<test_helpers::TestPluginFactory> plugin_factory_;
   std::unique_ptr<undo::UndoStack>                 undo_stack_;
   OperationRegistry                                operation_registry_;
   std::unique_ptr<OperationEnvironment>            environment_;
@@ -1267,6 +1348,449 @@ TEST_F (
     { { "clip", id_of (*orphan_clip) }, { "ticks", 0.0 } });
   EXPECT_TRUE (report.refused ());
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+}
+
+// ============================================================================
+// Plugins
+// ============================================================================
+
+/** The arguments that name the plugins with the UUID strings @p uuids. */
+nlohmann::json
+plugin_uuids_arg (std::vector<std::string> uuids)
+{
+  return {
+    { "plugins", std::move (uuids) }
+  };
+}
+
+/**
+ * The arguments of plugin.paste for the group @p group of @p track,
+ * with @p extra arguments.
+ */
+nlohmann::json
+plugin_target_args (
+  const structure::tracks::Track &track,
+  std::string                     group,
+  nlohmann::json                  extra = nlohmann::json::object ())
+{
+  auto args = nlohmann::json{
+    { "track", ClipboardProjectHost::uuid_of (track) },
+    { "group", std::move (group)                     }
+  };
+  args.update (std::move (extra));
+  return args;
+}
+
+/** The names @p texts, for a comparison with plugin_names_in(). */
+std::vector<std::string>
+plugin_names (std::initializer_list<const char *> texts)
+{
+  return texts | std::ranges::to<std::vector<std::string>> ();
+}
+
+/**
+ * Adds the LADSPA plugin "Slow" to the catalog and, through
+ * plugin.add, to the inserts of @p source, and returns the UUID string
+ * of the plugin. The plugin is in its group when the call returns.
+ */
+std::string
+add_slow_plugin_to (ClipboardProjectHost &host, structure::tracks::Track &source)
+{
+  host.plugin_factory_->add_ladspa_plugin ("Slow");
+  const auto added = host.dispatch (
+    {
+      "plugin", "add"
+  },
+    nlohmann::json{
+      { "descriptor",
+        { { "protocol", "LADSPA" },
+          { "unique_id", "9123" },
+          { "path_or_id", "/plugins/Slow" } } },
+      { "track", ClipboardProjectHost::uuid_of (source) } });
+  EXPECT_TRUE (added.applied ()) << added.message;
+  EXPECT_TRUE (added.job.has_value ());
+  if (!added.job.has_value ())
+    {
+      return {};
+    }
+  host.plugin_factory_->finish_next ();
+  EXPECT_TRUE (
+    test_helpers::wait_for_job_end (host.environment_->jobs (), added.job->id));
+  return added.result.at ("plugin").get<std::string> ();
+}
+
+// plugin.copy puts the plugins on the clipboard, and plugin.paste puts
+// new plugins in the target group at the position given, in one undo
+// step; the copied plugins stay where they are
+TEST_F (ClipboardOperationsTest, PluginCopyAndPastePutNewPluginsInTheTargetGroup)
+{
+  auto &source = host_->add_audio_bus ();
+  auto &target = host_->add_audio_bus ();
+  const auto a = host_->add_effect ("a", ClipboardProjectHost::uuid_of (source));
+  const auto b = host_->add_effect ("b", ClipboardProjectHost::uuid_of (source));
+  const auto existing =
+    host_->add_effect ("x", ClipboardProjectHost::uuid_of (target));
+  (void) existing;
+  const auto undo_count = host_->undo_stack_->count ();
+
+  auto report =
+    host_->dispatch ({ "plugin", "copy" }, plugin_uuids_arg ({ a, b }));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_TRUE (clipboard_.has_plugins ());
+  EXPECT_EQ (report.result.at ("plugins"), (nlohmann::json::array ({ a, b })));
+  EXPECT_EQ (host_->undo_stack_->count (), undo_count);
+
+  report = host_->dispatch (
+    {
+      "plugin", "paste"
+  },
+    plugin_target_args (target, "inserts", { { "index", 1 } }));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  // a bundled plugin instantiates in the call, so there is no job
+  EXPECT_FALSE (report.job.has_value ());
+  const auto pasted = report.result.at ("plugins");
+  ASSERT_EQ (pasted.size (), 2);
+  EXPECT_NE (pasted[0].get<std::string> (), a);
+  EXPECT_EQ (report.result.at ("track"), ClipboardProjectHost::uuid_of (target));
+  EXPECT_EQ (report.result.at ("group"), "inserts");
+  EXPECT_EQ (
+    ClipboardProjectHost::plugin_names_in (*target.channel ()->inserts ()),
+    plugin_names ({ "x", "a", "b" }));
+  EXPECT_EQ (
+    ClipboardProjectHost::plugin_names_in (*source.channel ()->inserts ()),
+    plugin_names ({ "a", "b" }));
+  EXPECT_EQ (
+    report.command_texts,
+    (std::vector<std::string>{ "Add Plugin", "Add Plugin" }));
+  ASSERT_EQ (report.affected_objects.size (), 2);
+  EXPECT_EQ (host_->undo_stack_->count (), undo_count + 1);
+
+  // one undo removes the pasted plugins together, and one redo brings
+  // them back
+  ASSERT_TRUE (host_->dispatch ({ "history", "undo" }).applied ());
+  EXPECT_EQ (target.channel ()->inserts ()->rowCount (), 1);
+  ASSERT_TRUE (host_->dispatch ({ "history", "redo" }).applied ());
+  EXPECT_EQ (target.channel ()->inserts ()->rowCount (), 3);
+}
+
+// plugin.cut builds the clipboard contents before it removes the
+// plugins: a refused cut changes nothing, and an applied cut removes
+// the plugins in one undo step that the clipboard survives
+TEST_F (
+  ClipboardOperationsTest,
+  PluginCutRemovesThePluginsInOneStepAndKeepsThemOnTheClipboard)
+{
+  auto      &bus = host_->add_audio_bus ();
+  const auto bus_uuid = ClipboardProjectHost::uuid_of (bus);
+  const auto a = host_->add_effect ("a", bus_uuid);
+  const auto b = host_->add_effect ("b", bus_uuid);
+  const auto c = host_->add_effect ("c", bus_uuid);
+  const auto undo_count = host_->undo_stack_->count ();
+
+  // a plugin that does not exist refuses the cut
+  auto report = host_->dispatch (
+    { "plugin", "cut" },
+    plugin_uuids_arg ({ a, "00000000-0000-0000-0000-000000000001" }));
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
+  EXPECT_FALSE (clipboard_.has_plugins ());
+  EXPECT_EQ (
+    ClipboardProjectHost::plugin_names_in (*bus.channel ()->inserts ()),
+    plugin_names ({ "a", "b", "c" }));
+
+  report = host_->dispatch ({ "plugin", "cut" }, plugin_uuids_arg ({ a, c }));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (report.result.at ("plugins"), (nlohmann::json::array ({ a, c })));
+  EXPECT_EQ (
+    ClipboardProjectHost::plugin_names_in (*bus.channel ()->inserts ()),
+    plugin_names ({ "b" }));
+  EXPECT_EQ (
+    report.command_texts, (std::vector<std::string>{ "Remove 2 Plugin(s)" }));
+  EXPECT_EQ (host_->undo_stack_->count (), undo_count + 1);
+  EXPECT_EQ (
+    host_->undo_stack_->text (undo_count), QStringLiteral ("Cut 2 Plugins"));
+  ASSERT_TRUE (clipboard_.has_plugins ());
+  EXPECT_EQ (clipboard_.payload ()->roots ().size (), 2);
+
+  // one undo brings the plugins back, and the clipboard keeps them
+  ASSERT_TRUE (host_->dispatch ({ "history", "undo" }).applied ());
+  EXPECT_EQ (
+    ClipboardProjectHost::plugin_names_in (*bus.channel ()->inserts ()),
+    plugin_names ({ "a", "b", "c" }));
+  EXPECT_EQ (clipboard_.payload ()->roots ().size (), 2);
+}
+
+// plugin.paste refuses an empty clipboard, a clipboard without
+// plugins, a plugin of another kind, a second instrument for a track
+// and a plugin that is not installed; a refused paste changes nothing
+TEST_F (ClipboardOperationsTest, PluginPasteRefusesWhatItCannotPaste)
+{
+  auto      &bus = host_->add_audio_bus ();
+  const auto bus_uuid = ClipboardProjectHost::uuid_of (bus);
+  // the instrument got a track of its own, which is the last track
+  const auto instrument =
+    host_->add_plugin ("Instrument", plugins::PluginCategory::Instrument);
+  auto &instrument_track = *host_->track_collection_.tracks ().back ().get ();
+  auto &other_instrument_track =
+    host_->add_track (structure::tracks::Track::Type::Instrument);
+  const auto gone = host_->add_effect ("Gone", bus_uuid);
+  const auto undo_count = host_->undo_stack_->count ();
+  const auto paste_into = [&] (const structure::tracks::Track &track) {
+    return host_->dispatch (
+      { "plugin", "paste" }, plugin_target_args (track, "inserts"));
+  };
+  const auto copy = [&] (const std::string &plugin) {
+    return host_->dispatch ({ "plugin", "copy" }, plugin_uuids_arg ({ plugin }));
+  };
+
+  // an empty clipboard
+  auto report = paste_into (bus);
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_NE (report.message.find ("empty"), std::string::npos);
+
+  // a clipboard that holds arranger objects
+  auto * marker = host_->add_marker (Marker::MarkerType::Custom, 960.0);
+  ASSERT_TRUE (
+    host_->dispatcher_
+      ->invoke (
+        arranger_copy_operation (), std::vector<ArrangerObject *>{ marker })
+      .applied ());
+  report = paste_into (bus);
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_NE (report.message.find ("does not hold plugins"), std::string::npos);
+
+  // an instrument cannot join the inserts
+  ASSERT_TRUE (copy (instrument).applied ());
+  report = paste_into (bus);
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unsupported);
+  EXPECT_NE (
+    report.message.find ("cannot join the inserts group"), std::string::npos);
+
+  // an instrument group holds one plugin
+  report = host_->dispatch (
+    { "plugin", "paste" }, plugin_target_args (instrument_track, "instrument"));
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unsupported);
+  EXPECT_NE (
+    report.message.find ("an instrument group holds one plugin"),
+    std::string::npos);
+  report = host_->dispatch (
+    { "plugin", "paste" },
+    plugin_target_args (other_instrument_track, "instrument"));
+  ASSERT_TRUE (report.applied ()) << report.message;
+
+  // a plugin that is not installed any more
+  ASSERT_TRUE (copy (gone).applied ());
+  host_->plugin_catalog_.clear ();
+  const auto plugin_count = host_->registry_.count_matching<plugins::Plugin> ();
+  report = paste_into (bus);
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
+  EXPECT_NE (report.message.find ("not installed"), std::string::npos);
+  EXPECT_EQ (host_->registry_.count_matching<plugins::Plugin> (), plugin_count);
+
+  EXPECT_EQ (bus.channel ()->inserts ()->rowCount (), 1);
+  EXPECT_EQ (host_->undo_stack_->count (), undo_count + 1);
+}
+
+// plugin.duplicate puts the copies after the last of the plugins, in
+// one undo step, and leaves the clipboard as it is
+TEST_F (ClipboardOperationsTest, PluginDuplicatePutsTheCopiesAfterThePlugins)
+{
+  auto      &bus = host_->add_audio_bus ();
+  auto      &other_bus = host_->add_audio_bus ();
+  const auto a = host_->add_effect ("a", ClipboardProjectHost::uuid_of (bus));
+  const auto b = host_->add_effect ("b", ClipboardProjectHost::uuid_of (bus));
+  const auto copied =
+    host_->add_effect ("Copied", ClipboardProjectHost::uuid_of (other_bus));
+  ASSERT_TRUE (
+    host_->dispatch ({ "plugin", "copy" }, plugin_uuids_arg ({ copied }))
+      .applied ());
+  const auto undo_count = host_->undo_stack_->count ();
+
+  const auto report =
+    host_->dispatch ({ "plugin", "duplicate" }, plugin_uuids_arg ({ a }));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_FALSE (report.job.has_value ());
+  const auto copy_uuid = report.result.at ("plugins")[0].get<std::string> ();
+  EXPECT_NE (copy_uuid, a);
+  EXPECT_EQ (report.result.at ("track"), ClipboardProjectHost::uuid_of (bus));
+  EXPECT_EQ (report.result.at ("group"), "inserts");
+  EXPECT_EQ (
+    ClipboardProjectHost::plugin_names_in (*bus.channel ()->inserts ()),
+    plugin_names ({ "a", "a", "b" }));
+  EXPECT_EQ (report.command_texts, (std::vector<std::string>{ "Add Plugin" }));
+  EXPECT_EQ (host_->undo_stack_->count (), undo_count + 1);
+  EXPECT_EQ (
+    host_->undo_stack_->text (undo_count),
+    QStringLiteral ("Duplicate 1 Plugins"));
+  ASSERT_TRUE (host_->dispatch ({ "history", "undo" }).applied ());
+  EXPECT_EQ (
+    ClipboardProjectHost::plugin_names_in (*bus.channel ()->inserts ()),
+    plugin_names ({ "a", "b" }));
+
+  // the clipboard still holds the plugin copied before
+  ASSERT_TRUE (clipboard_.payload ().has_value ());
+  const auto clipboard_roots = clipboard_.payload ()->roots ();
+  ASSERT_EQ (clipboard_roots.size (), 1);
+  EXPECT_EQ (uuid_to_string (clipboard_roots.front ()), copied);
+}
+
+// plugin.duplicate of plugins that are in two groups is refused, and
+// a modulator of a track is duplicated into the modulators of the track
+TEST_F (ClipboardOperationsTest, PluginDuplicateOfTwoGroupsIsRefused)
+{
+  auto      &bus = host_->add_audio_bus ();
+  const auto bus_uuid = ClipboardProjectHost::uuid_of (bus);
+  const auto a = host_->add_effect ("a", bus_uuid);
+  const auto modulator = host_->add_plugin (
+    "Modulator", plugins::PluginCategory::Modulator, bus_uuid);
+  const auto undo_count = host_->undo_stack_->count ();
+
+  auto report = host_->dispatch (
+    { "plugin", "duplicate" }, plugin_uuids_arg ({ a, modulator }));
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (report.message.find ("one group"), std::string::npos);
+
+  report = host_->dispatch (
+    { "plugin", "duplicate" }, plugin_uuids_arg ({ modulator }));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (report.result.at ("group"), "modulators");
+  EXPECT_EQ (bus.modulators ()->rowCount (), 2);
+  EXPECT_EQ (host_->undo_stack_->count (), undo_count + 1);
+}
+
+// A pasted plugin that a JUCE format hosts is a job: the copy joins
+// the target group when its instantiation ended, and the report of the
+// job carries the edit
+TEST_F (ClipboardOperationsTest, PluginPasteOfAPluginThatInstantiatesLaterIsAJob)
+{
+  auto      &source = host_->add_audio_bus ();
+  auto      &target = host_->add_audio_bus ();
+  const auto slow = add_slow_plugin_to (*host_, source);
+  ASSERT_FALSE (slow.empty ());
+  ASSERT_TRUE (
+    host_->dispatch ({ "plugin", "copy" }, plugin_uuids_arg ({ slow }))
+      .applied ());
+  const auto undo_count = host_->undo_stack_->count ();
+
+  const auto report = host_->dispatch (
+    {
+      "plugin", "paste"
+  },
+    plugin_target_args (target, "inserts", { { "index", 0 } }));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+  EXPECT_EQ (host_->plugin_factory_->pending_count (), 1u);
+  EXPECT_EQ (target.channel ()->inserts ()->rowCount (), 0);
+  const auto pasted_uuid = report.result.at ("plugins")[0].get<std::string> ();
+  EXPECT_NE (pasted_uuid, slow);
+  EXPECT_EQ (host_->undo_stack_->count (), undo_count);
+
+  host_->plugin_factory_->finish_next ();
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (
+      host_->environment_->jobs (), report.job->id));
+
+  const auto job = host_->environment_->jobs ().find (report.job->id);
+  ASSERT_TRUE (job.has_value ());
+  EXPECT_EQ (job->state, JobState::Succeeded);
+  const auto ended = host_->environment_->jobs ().report_of (report.job->id);
+  ASSERT_TRUE (ended.has_value ());
+  ASSERT_TRUE (ended->applied ()) << ended->message;
+  EXPECT_EQ (
+    ended->result.at ("plugins"), (nlohmann::json::array ({ pasted_uuid })));
+  EXPECT_EQ (
+    ended->result.at ("plugins"), (nlohmann::json::array ({ pasted_uuid })));
+  EXPECT_EQ (ended->result.at ("track"), ClipboardProjectHost::uuid_of (target));
+  EXPECT_EQ (ended->result.at ("group"), "inserts");
+  EXPECT_EQ (ended->command_texts, (std::vector<std::string>{ "Add Plugin" }));
+  EXPECT_EQ (host_->undo_stack_->count (), undo_count + 1);
+  EXPECT_EQ (
+    ClipboardProjectHost::plugin_names_in (*target.channel ()->inserts ()),
+    plugin_names ({ "Slow" }));
+}
+
+// A pasted plugin that fails to instantiate fails the job with the
+// error of the format; the import is swept, and the target and the
+// history stay as they were
+TEST_F (
+  ClipboardOperationsTest,
+  PluginPasteWhoseInstantiationFailsFailsTheJobAndSweepsTheImport)
+{
+  auto      &source = host_->add_audio_bus ();
+  auto      &target = host_->add_audio_bus ();
+  const auto slow = add_slow_plugin_to (*host_, source);
+  ASSERT_FALSE (slow.empty ());
+  ASSERT_TRUE (
+    host_->dispatch ({ "plugin", "copy" }, plugin_uuids_arg ({ slow }))
+      .applied ());
+  const auto undo_count = host_->undo_stack_->count ();
+  const auto plugin_count = host_->registry_.count_matching<plugins::Plugin> ();
+
+  const auto report = host_->dispatch (
+    { "plugin", "paste" }, plugin_target_args (target, "inserts"));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+  host_->plugin_factory_->fail_next ("the format could not load the plugin");
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (
+      host_->environment_->jobs (), report.job->id));
+
+  const auto job = host_->environment_->jobs ().find (report.job->id);
+  ASSERT_TRUE (job.has_value ());
+  EXPECT_EQ (job->state, JobState::Failed);
+  EXPECT_EQ (
+    job->error,
+    "the plugin 'Slow' failed to instantiate: the format could not load "
+    "the plugin");
+  const auto ended = host_->environment_->jobs ().report_of (report.job->id);
+  ASSERT_TRUE (ended.has_value ());
+  EXPECT_TRUE (ended->failed ());
+  EXPECT_TRUE (ended->command_texts.empty ());
+  EXPECT_EQ (target.channel ()->inserts ()->rowCount (), 0);
+  EXPECT_EQ (host_->undo_stack_->count (), undo_count);
+  EXPECT_EQ (host_->registry_.count_matching<plugins::Plugin> (), plugin_count);
+}
+
+// The track of the target is removed while the pasted plugins
+// instantiate: the job fails with a message that says so, and the
+// import is swept
+TEST_F (
+  ClipboardOperationsTest,
+  PluginPasteWhoseTrackIsRemovedWhileThePluginsInstantiateFailsTheJob)
+{
+  auto      &source = host_->add_audio_bus ();
+  auto      &target = host_->add_audio_bus ();
+  const auto slow = add_slow_plugin_to (*host_, source);
+  ASSERT_FALSE (slow.empty ());
+  ASSERT_TRUE (
+    host_->dispatch ({ "plugin", "copy" }, plugin_uuids_arg ({ slow }))
+      .applied ());
+  const auto plugin_count = host_->registry_.count_matching<plugins::Plugin> ();
+
+  const auto report = host_->dispatch (
+    { "plugin", "paste" }, plugin_target_args (target, "inserts"));
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+  host_->track_collection_.remove_track (target.get_uuid ());
+  host_->plugin_factory_->finish_next ();
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (
+      host_->environment_->jobs (), report.job->id));
+
+  const auto job = host_->environment_->jobs ().find (report.job->id);
+  ASSERT_TRUE (job.has_value ());
+  EXPECT_EQ (job->state, JobState::Failed);
+  EXPECT_EQ (
+    job->error,
+    "the track that was to hold the imported plugins was removed during "
+    "the instantiation");
+  EXPECT_EQ (host_->registry_.count_matching<plugins::Plugin> (), plugin_count);
 }
 
 } // namespace

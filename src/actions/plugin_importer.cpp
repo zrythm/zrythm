@@ -1,17 +1,13 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include <memory>
 #include <optional>
 #include <utility>
 
 #include "actions/plugin_importer.h"
-#include "structure/tracks/channel.h"
-#include "structure/tracks/track_collection.h"
+#include "structure/tracks/plugin_owner_lookup.h"
 #include "utils/logger.h"
 #include "utils/utf8_string.h"
-
-#include <QMetaObject>
 
 #include "operations/job.h"
 #include "operations/operation_dispatcher.h"
@@ -22,32 +18,6 @@ namespace zrythm::actions
 
 namespace
 {
-
-/**
- * The track that owns @p group, or no value when @p group is the rack
- * of the modulators that belong to no track.
- */
-std::optional<structure::tracks::Track *>
-owning_track_of (
-  const plugins::PluginGroup               &group,
-  const structure::tracks::TrackCollection &tracks)
-{
-  for (const auto &track_ref : tracks.tracks ())
-    {
-      auto *       track = track_ref.get ();
-      const auto * channel = track->channel ();
-      if (
-        track->modulators () == &group
-        || (channel != nullptr
-            && (channel->instruments () == &group
-                || channel->midiFx () == &group
-                || channel->inserts () == &group)))
-        {
-          return track;
-        }
-    }
-  return std::nullopt;
-}
 
 /** The message of @p report, which is not an applied report. */
 QString
@@ -86,11 +56,12 @@ PluginImporter::importPluginToGroup (
       z_warning ("Cannot import a plugin into no plugin group");
       return;
     }
-  const auto owner = owning_track_of (
-    *group, operation_dispatcher_.environment ().track_collection ());
   // plugin.add gives a plugin without a track a new track, unless it is
   // a modulator; the rack of the modulators that belong to no track is
   // the group that no track owns
+  auto      &env = operation_dispatcher_.environment ();
+  const auto owner = structure::tracks::find_track_holding (
+    *group, env.track_collection (), env.singleton_tracks ());
   if (
     !owner.has_value () && descriptor != nullptr && !descriptor->isModulator ())
     {
@@ -104,7 +75,11 @@ PluginImporter::importPluginToGroup (
       return;
     }
   import (
-    descriptor, owner, index >= 0 ? std::optional<int> (index) : std::nullopt);
+    descriptor,
+    owner.has_value ()
+      ? std::optional<structure::tracks::Track *> (&owner->get ())
+      : std::nullopt,
+    index >= 0 ? std::optional<int> (index) : std::nullopt);
 }
 
 void
@@ -148,41 +123,20 @@ PluginImporter::report_when_ended (
 {
   if (!report.job.has_value ())
     {
-      report_end (report, plugin_name);
+      report_result (report, plugin_name);
       return;
     }
 
-  // The plugin joins its group when its job ends. The lambda holds the
-  // handle of its own connection and disconnects itself at that point.
-  auto      &jobs = operation_dispatcher_.environment ().jobs ();
-  const auto job_id =
-    utils::Utf8String::from_utf8_encoded_string (report.job->id).to_qstring ();
-  const auto connection = std::make_shared<QMetaObject::Connection> ();
-  *connection = connect (
-    &jobs, &operations::JobTracker::jobChanged, this,
-    [this, &jobs, job_id, plugin_name, connection] (const QString &id) {
-      if (id != job_id)
-        {
-          return;
-        }
-      const auto id_text = utils::Utf8String::from_qstring (id);
-      const auto job = jobs.find (id_text.view ());
-      if (!job.has_value () || !job->ended ())
-        {
-          return;
-        }
-      QObject::disconnect (*connection);
-      const auto ended = jobs.report_of (id_text.view ());
-      if (!ended.has_value ())
-        {
-          return;
-        }
-      report_end (*ended, plugin_name);
+  // The plugin joins its group when its job ends
+  operations::call_when_job_ends (
+    operation_dispatcher_.environment ().jobs (), report.job->id, *this,
+    [this, plugin_name] (const operations::OperationReport &ended) {
+      report_result (ended, plugin_name);
     });
 }
 
 void
-PluginImporter::report_end (
+PluginImporter::report_result (
   const operations::OperationReport &report,
   const QString                     &plugin_name)
 {
@@ -202,14 +156,14 @@ PluginImporter::report_end (
         utils::Utf8String::from_qstring (plugin_name));
       return;
     }
-  plugin_added (
+  report_plugin_added (
     utils::Utf8String::from_utf8_encoded_string (
       report.result.at ("plugin").get<std::string> ())
       .to_qstring ());
 }
 
 void
-PluginImporter::plugin_added (const QString &plugin_uuid)
+PluginImporter::report_plugin_added (const QString &plugin_uuid)
 {
   if (!instantiation_finished_handler_)
     {

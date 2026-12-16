@@ -3,197 +3,166 @@
 
 #pragma once
 
-#include <functional>
-
 #include "plugins/plugin_all.h"
-#include "services/clipboard.h"
-#include "structure/project/port_connections_manager.h"
-#include "structure/project/project_registry.h"
+#include "plugins/plugin_group.h"
 #include "structure/tracks/track_all.h"
-#include "undo/undo_stack.h"
 
+#include <QStringList>
 #include <QtQmlIntegration/qqmlintegration.h>
+
+namespace zrythm::operations
+{
+class OperationDispatcher;
+struct OperationReport;
+}
 
 namespace zrythm::actions
 {
 
+/**
+ * @brief Moves, removes, copies, cuts, pastes and duplicates the
+ * plugins of the project through the plugin.* operations.
+ *
+ * A call that its operation refuses, or that fails, emits
+ * operationRefused(). A paste or a duplication whose plugins
+ * instantiate asynchronously emits pluginsAttached() when they joined
+ * their group.
+ */
 class PluginOperator : public QObject
 {
   Q_OBJECT
   Q_PROPERTY (
     bool canPastePlugins READ canPastePlugins NOTIFY canPastePluginsChanged FINAL)
   QML_ELEMENT
-  QML_UNCREATABLE ("Needs plugin registry")
+  QML_UNCREATABLE ("Needs an operation dispatcher")
 
 public:
   explicit PluginOperator (
-    undo::UndoStack                            &undo_stack,
-    structure::project::ProjectRegistry        &project_registry,
-    structure::project::PortConnectionsManager &port_connections_manager,
-    services::Clipboard                        &clipboard,
-    std::function<QString ()>                   project_id_provider,
-    QObject *                                   parent = nullptr)
-      : QObject (parent), project_registry_ (project_registry),
-        port_connections_manager_ (port_connections_manager),
-        undo_stack_ (undo_stack), clipboard_ (clipboard),
-        project_id_provider_ (std::move (project_id_provider))
-  {
-    QObject::connect (
-      &clipboard_, &services::Clipboard::payloadChanged, this,
-      [this] () { Q_EMIT canPastePluginsChanged (); });
-  }
+    operations::OperationDispatcher &operation_dispatcher,
+    QObject *                        parent = nullptr);
 
-  /** Whether the clipboard holds a pasteable plugin payload. */
-  bool canPastePlugins () const { return clipboard_.has_plugins (); }
+  /** Whether the clipboard holds plugins that can be pasted. */
+  [[nodiscard]] bool canPastePlugins () const;
 
   /**
-   * @brief Moves one or more plugins between PluginGroups.
+   * @brief Moves one or more plugins to @p target_group.
+   *
+   * The group of each plugin is found from its UUID.
    *
    * @param plugins Plugins to move.
-   * @param source_group Group the plugins currently belong to.
-   * @param source_track Track owning the source group (for automation moves).
    * @param target_group Group to move the plugins into.
-   * @param target_track Track owning the target group (for automation moves).
-   * @param target_start_index Starting position in the target group.
-   * -1 means append to the end.
+   * @param target_track Track owning @p target_group, or null to look
+   * it up; the lookup gives no track for the rack of the modulators
+   * that belong to no track.
+   * @param target_start_index Position of the first plugin in the
+   * target group. -1 puts the plugins at the end.
    */
   Q_INVOKABLE void movePlugins (
     QList<plugins::Plugin *>   plugins,
-    plugins::PluginGroup *     source_group,
-    structure::tracks::Track * source_track,
     plugins::PluginGroup *     target_group,
     structure::tracks::Track * target_track,
     int                        target_start_index = -1);
 
   /**
-   * @brief Removes one or more plugins from their PluginGroup.
+   * @brief Removes one or more plugins from the project.
    *
    * @param plugins Plugins to remove.
-   * @param group Group the plugins belong to.
-   * @param track Track owning the group (for automation track cleanup).
    */
-  Q_INVOKABLE void removePlugins (
-    QList<plugins::Plugin *>   plugins,
-    plugins::PluginGroup *     group,
-    structure::tracks::Track * track);
+  Q_INVOKABLE void removePlugins (QList<plugins::Plugin *> plugins);
 
   /**
-   * @brief Copies the closure of @p plugins (each plugin with its ports
-   * and parameters) to the clipboard.
+   * @brief Copies @p plugins to the clipboard.
    *
-   * @return false if the selection is empty or serialization fails, in
-   * which case the clipboard keeps its previous payload.
+   * @return False when the copy was refused; operationRefused() then
+   * carries the reason and the clipboard keeps its previous contents.
    */
   Q_INVOKABLE bool copyPlugins (QList<plugins::Plugin *> plugins);
 
   /**
-   * @brief Copies @p plugins to the clipboard, then removes them from
-   * @p group.
+   * @brief Copies @p plugins to the clipboard, then removes them in
+   * one undo step.
    *
-   * @return false if the copy step refused the operation; in that case
-   * nothing is removed.
+   * @return False when the call was refused; the project and the
+   * clipboard are then unchanged.
    */
-  Q_INVOKABLE bool cutPlugins (
-    QList<plugins::Plugin *>   plugins,
-    plugins::PluginGroup *     group,
-    structure::tracks::Track * track);
+  Q_INVOKABLE bool cutPlugins (QList<plugins::Plugin *> plugins);
 
   /**
-   * @brief Pastes the clipboard's plugins into @p target_group.
+   * @brief Pastes the plugins of the clipboard into @p target_group.
    *
-   * Every plugin's category must match the group's signal type
-   * (instruments into instrument groups, MIDI modifiers into MIDI
-   * groups, everything else into audio groups); a mismatch refuses the
-   * whole paste. The pasted plugins must finish instantiating before
-   * anything is attached; a failed or timed-out instantiation refuses
-   * the paste too.
+   * A paste that the operation refuses emits operationRefused(). The
+   * pasted plugins emit pluginsAttached() when they joined the group,
+   * which is during this call when every plugin instantiated at once.
    *
    * @param target_group Group to paste into.
    * @param index Position to insert at (-1 appends).
-   * @return The pasted plugins' UUID strings (brace-less), empty if the
-   * paste was refused.
    */
-  Q_INVOKABLE QVariantList
+  Q_INVOKABLE void
   pastePlugins (plugins::PluginGroup * target_group, int index = -1);
 
   /**
    * @brief Duplicates @p plugins inside @p group, inserting after the
-   * last duplicated plugin.
+   * last duplicated plugin. The clipboard stays as it is.
    *
-   * The duplicates are cloned directly without touching the clipboard
-   * contents.
+   * A duplication that the operation refuses emits operationRefused().
+   * The copies emit pluginsAttached() when they joined the group.
    *
-   * @return The duplicated plugins' UUID strings (brace-less), empty if
-   * the operation was refused.
+   * @param plugins Plugins to duplicate; they must be in one group.
+   * @param group The group that holds @p plugins, reported by
+   * pluginsAttached() when the copies joined it.
    */
-  Q_INVOKABLE QVariantList duplicatePlugins (
+  Q_INVOKABLE void duplicatePlugins (
     QList<plugins::Plugin *> plugins,
     plugins::PluginGroup *   group);
 
 Q_SIGNALS:
   /**
-   * @brief Emitted when an operation is refused (e.g. a plugin's
-   * category does not fit the target group), with the reason.
+   * @brief Emitted when an operation was refused or failed, with the
+   * reason.
    */
   void operationRefused (const QString &reason);
+
+  /**
+   * @brief Emitted when the plugins of a paste or a duplication joined
+   * @p group.
+   *
+   * @param group The group the plugins joined.
+   * @param uuidStrings The UUIDs of the plugins, without braces.
+   */
+  void
+  pluginsAttached (plugins::PluginGroup * group, const QStringList &uuidStrings);
 
   void canPastePluginsChanged ();
 
 private:
-  struct PreparedPluginPaste
-  {
-    structure::project::ClipboardPayload payload;
-    std::vector<QUuid>                   imported_ids;
-  };
+  /**
+   * @brief Reports @p report of a call that attaches no plugins: emits
+   * operationRefused() when the call was refused or failed.
+   */
+  void report_result (const operations::OperationReport &report);
 
   /**
-   * @brief Serializes the closure of @p plugins into a plugin payload.
-   *
-   * @return The payload, or std::nullopt if nothing is copyable or
-   * serialization fails.
+   * @brief Reports @p report of a call that attaches plugins to @p
+   * group: when its plugins joined the group, which is in the call
+   * when the report has no job and when the job ended otherwise.
    */
-  [[nodiscard]] std::optional<structure::project::ClipboardPayload>
-  build_plugins_payload (const QList<plugins::Plugin *> &plugins) const;
+  void report_when_attached (
+    const operations::OperationReport &report,
+    plugins::PluginGroup *             group);
 
   /**
-   * @brief Filters, regenerates the UUIDs of, and imports the clipboard
-   * payload's plugins into the project registry.
+   * @brief Reports the end of a call that attached plugins to @p
+   * group: emits pluginsAttached() when they joined, and
+   * operationRefused() when the call failed.
    */
-  [[nodiscard]] std::optional<PreparedPluginPaste> prepare_plugin_paste ();
-
-  /**
-   * @brief Filters, regenerates the UUIDs of, and imports @p payload's
-   * plugins into the project registry.
-   */
-  [[nodiscard]] std::optional<PreparedPluginPaste>
-  import_payload_for_paste (const structure::project::ClipboardPayload &payload);
-
-  /**
-   * @brief Attaches the imported roots of @p paste to @p target_group.
-   *
-   * Validates each root's category against the group, waits for the
-   * instantiations to finish (refusing the paste on failure or timeout)
-   * and discards the imports the attached roots do not need.
-   *
-   * @param label_pattern Translated undo-macro label with a %1
-   * placeholder for the plugin count.
-   * @return The attached plugins' UUID strings (brace-less), empty if
-   * the paste was refused.
-   */
-  [[nodiscard]] QVariantList attach_paste (
-    const PreparedPluginPaste &paste,
-    plugins::PluginGroup *     target_group,
-    int                        index,
-    const QString             &label_pattern);
+  void report_plugins_attached (
+    const operations::OperationReport &report,
+    plugins::PluginGroup *             group);
 
   /** Logs @p reason and emits operationRefused(). */
   void refuse_operation (const QString &reason);
 
-  structure::project::ProjectRegistry        &project_registry_;
-  structure::project::PortConnectionsManager &port_connections_manager_;
-  undo::UndoStack                            &undo_stack_;
-  services::Clipboard                        &clipboard_;
-  std::function<QString ()>                   project_id_provider_;
+  operations::OperationDispatcher &operation_dispatcher_;
 };
 
 } // namespace zrythm::actions

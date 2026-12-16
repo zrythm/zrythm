@@ -130,11 +130,8 @@ Control {
       enabled: root.pluginOperator.canPastePlugins
       text: qsTr("Paste")
 
-      onTriggered: {
-        const pastedIds = root.pluginOperator.pastePlugins(root.pluginGroup, root.index);
-        if (pastedIds.length > 0)
-          root.pluginSelectionModel.selectPluginsByUuidStrings(pastedIds);
-      }
+      // The selection follows in onPluginsAttached of the slot list
+      onTriggered: root.pluginOperator.pastePlugins(root.pluginGroup, root.index)
     }
 
     MenuItem {
@@ -161,7 +158,7 @@ Control {
 
       onTriggered: {
         if (root.plugin) {
-          root.pluginOperator.removePlugins(root.gatherSelectedPlugins(), root.pluginGroup, root.track);
+          root.pluginOperator.removePlugins(root.gatherSelectedPlugins());
         }
       }
     }
@@ -322,7 +319,7 @@ Control {
       root.dropHovered = false;
       const pluginSrc = drop.source as PluginDragItem;
       if (pluginSrc && pluginSrc.selectedPlugins.length > 0) {
-        root.pluginOperator.movePlugins(pluginSrc.selectedPlugins, pluginSrc.sourceGroup, pluginSrc.sourceTrack, root.pluginGroup, root.track, root.index);
+        root.pluginOperator.movePlugins(pluginSrc.selectedPlugins, root.pluginGroup, root.track, root.index);
       }
       const descSrc = drop.source as DescriptorDragItem;
       if (descSrc && descSrc.descriptor) {

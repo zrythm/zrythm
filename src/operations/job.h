@@ -208,4 +208,24 @@ private:
   std::uint64_t revision_{};
 };
 
+/**
+ * @brief Calls @p callback with the report of the job @p job_id of @p
+ * jobs when the job ends, and in the call when it ended already.
+ *
+ * Call this on the thread of @p jobs. @p context must live on that
+ * thread, and @p callback runs there, once. The connection that waits
+ * for the end ends after the call and with the life of @p context.
+ *
+ * @param jobs The tracker that holds the job.
+ * @param job_id The id of the job.
+ * @param context The object whose end ends the wait.
+ * @param callback Receives the report of the job as it is when it ended.
+ */
+void
+call_when_job_ends (
+  JobTracker                                         &jobs,
+  std::string                                         job_id,
+  QObject                                            &context,
+  std::function<void (const OperationReport &report)> callback);
+
 } // namespace zrythm::operations

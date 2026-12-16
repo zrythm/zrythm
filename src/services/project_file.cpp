@@ -15,7 +15,7 @@
 
 #include "dsp/audio_pool.h"
 #include "dsp/engine.h"
-#include "plugins/plugin_instantiation_wait.h"
+#include "plugins/plugin_instantiation.h"
 #include "services/project_file.h"
 #include "services/project_serialization.h"
 #include "structure/project/project.h"

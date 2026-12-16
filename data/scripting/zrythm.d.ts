@@ -762,6 +762,12 @@ interface ZrythmPluginListArgs {
   cursor?: string;
 }
 
+/** The arguments of `plugin.get`. */
+interface ZrythmPluginGetArgs {
+  /** UUID of the plugin */
+  plugin: string;
+}
+
 /** The plugin to add: its format and its identifier, as plugin.list reports them */
 interface ZrythmPluginAddArgsDescriptor {
   /** Where the copy to use is installed; the first installed copy is taken when absent */
@@ -780,6 +786,70 @@ interface ZrythmPluginAddArgs {
   track?: string;
   /** Position of the plugin in its group, counting from 0; absent puts it at the end */
   index?: number;
+}
+
+/** The arguments of `plugin.remove`. */
+interface ZrythmPluginRemoveArgs {
+  /** UUIDs of the plugins to remove (1 to 1000) */
+  plugins: string[];
+}
+
+/** The arguments of `plugin.move`. */
+interface ZrythmPluginMoveArgs {
+  /** UUIDs of the plugins to move (1 to 1000) */
+  plugins: string[];
+  /** UUID of the track that holds the target group; absent names the rack of the modulators that belong to no track */
+  track?: string;
+  /** The group to move the plugins into: instrument, midi_fx, inserts or modulators */
+  group: "instrument" | "midi_fx" | "inserts" | "modulators";
+  /** Position of the first plugin in the target group, counting from 0; absent puts the plugins at the end */
+  index?: number;
+}
+
+/** The arguments of `plugin.copy`. */
+interface ZrythmPluginCopyArgs {
+  /** UUIDs of the plugins to copy (1 to 1000) */
+  plugins: string[];
+}
+
+/** The arguments of `plugin.cut`. */
+interface ZrythmPluginCutArgs {
+  /** UUIDs of the plugins to cut (1 to 1000) */
+  plugins: string[];
+}
+
+/** The arguments of `plugin.paste`. */
+interface ZrythmPluginPasteArgs {
+  /** UUID of the track that holds the target group; absent names the rack of the modulators that belong to no track */
+  track?: string;
+  /** The group to paste the plugins into: instrument, midi_fx, inserts or modulators */
+  group: "instrument" | "midi_fx" | "inserts" | "modulators";
+  /** Position of the first plugin in the target group, counting from 0; absent puts the plugins at the end */
+  index?: number;
+}
+
+/** The arguments of `plugin.duplicate`. */
+interface ZrythmPluginDuplicateArgs {
+  /** UUIDs of the plugins to duplicate (1 to 1000) */
+  plugins: string[];
+}
+
+/** The plugin to add in place of the old one: its format and its identifier, as plugin.list reports them */
+interface ZrythmPluginReplaceArgsDescriptor {
+  /** Where the copy to use is installed; the first installed copy is taken when absent */
+  path_or_id?: string;
+  /** The plugin format */
+  protocol: "Internal" | "LV2" | "DSSI" | "LADSPA" | "VST" | "VST3" | "AudioUnit" | "SFZ" | "SF2" | "CLAP" | "JSFX";
+  /** The identifier the format gives the plugin, such as an LV2 URI or a CLAP id */
+  unique_id: string;
+}
+
+/** The arguments of `plugin.replace`. */
+interface ZrythmPluginReplaceArgs {
+  /** UUID of the plugin to replace */
+  plugin: string;
+  /** The plugin to add in place of the old one: its format and its identifier, as plugin.list reports them */
+  descriptor: ZrythmPluginReplaceArgsDescriptor;
 }
 
 /** The arguments of `app.log`. */
@@ -964,6 +1034,11 @@ declare const zrythm: {
     apply_function (args: ZrythmMidiApplyFunctionArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
+  modulator: {
+    /** List the modulators that belong to no track. Kind: query. */
+    list (): ZrythmOperationReport;
+  };
+
   note: {
     /** Add a MIDI note to a MIDI clip. Kind: edit. */
     add (args: ZrythmNoteAddArgs, expectedRevision: number): ZrythmOperationReport;
@@ -985,8 +1060,24 @@ declare const zrythm: {
   plugin: {
     /** List the plugins installed on this system. Kind: query. */
     list (args?: ZrythmPluginListArgs): ZrythmOperationReport;
+    /** Describe a plugin: its group, its state and its parameters. Kind: query. */
+    get (args: ZrythmPluginGetArgs): ZrythmOperationReport;
     /** Add an installed plugin to a track, or to a new track of the type it needs. Kind: edit. */
     add (args: ZrythmPluginAddArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Remove one or more plugins from the project. Kind: edit. */
+    remove (args: ZrythmPluginRemoveArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Move one or more plugins to another group, or to another position. Kind: edit. */
+    move (args: ZrythmPluginMoveArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Copy plugins to the clipboard. Kind: control. */
+    copy (args: ZrythmPluginCopyArgs): ZrythmOperationReport;
+    /** Cut plugins to the clipboard and remove them from the project. Kind: edit. */
+    cut (args: ZrythmPluginCutArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Paste the plugins of the clipboard into a group. Kind: edit. */
+    paste (args: ZrythmPluginPasteArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Duplicate plugins in their group. Kind: edit. */
+    duplicate (args: ZrythmPluginDuplicateArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Replace a plugin with an installed plugin at the same position. Kind: edit. */
+    replace (args: ZrythmPluginReplaceArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   port: {

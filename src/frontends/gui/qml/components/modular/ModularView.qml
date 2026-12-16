@@ -336,8 +336,7 @@ ColumnLayout {
       text: qsTr("Remove From Rack")
 
       onTriggered: root.session.pluginOperator.removePlugins(
-        [nodeMenu.memberInfo.plugin], nodeMenu.memberInfo.group,
-        nodeMenu.memberInfo.track ?? null)
+        [nodeMenu.memberInfo.plugin])
     }
 
     MenuItem {

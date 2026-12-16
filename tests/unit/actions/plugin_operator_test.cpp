@@ -1,824 +1,649 @@
-// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <chrono>
+#include <initializer_list>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "actions/plugin_operator.h"
-#include "plugins/faust/faust_plugin.h"
-#include "plugins/modulators/engines/macro_engine.h"
-#include "plugins/modulators/modulator.h"
 #include "plugins/plugin.h"
 #include "plugins/plugin_catalog.h"
-#include "plugins/plugin_configuration.h"
 #include "plugins/plugin_descriptor.h"
-#include "plugins/plugin_factory.h"
 #include "plugins/plugin_group.h"
+#include "plugins/plugin_protocol.h"
 #include "services/clipboard.h"
-#include "structure/arrangement/arranger_object_factory.h"
-#include "structure/project/port_connections_manager.h"
-#include "structure/project/project_registry.h"
-#include "structure/tracks/automation_tracklist.h"
+#include "structure/project/project.h"
 #include "structure/tracks/track.h"
-#include "structure/tracks/track_factory.h"
+#include "structure/tracks/tracklist.h"
 #include "undo/undo_stack.h"
-#include "utils/app_settings.h"
-#include "utils/icloneable.h"
-#include "utils/object_registry.h"
-#include "utils/registry_utils.h"
+#include "utils/main_thread_dispatcher.h"
 #include "utils/utf8_string.h"
 
 #include <QSignalSpy>
+#include <QStringList>
+#include <QUuid>
 
-#include "helpers/in_memory_settings_backend.h"
-#include "helpers/mock_plugin_host_window.h"
-#include "helpers/scoped_qcoreapplication.h"
+#include "helpers/job_helpers.h"
+#include "helpers/project_fixture.h"
+#include "helpers/test_plugin_factory.h"
+#include "helpers/test_project_operations.h"
 
-#include "unit/actions/mock_undo_stack.h"
-#include "unit/structure/tracks/mock_track.h"
+#include "operations/job.h"
+#include "operations/plugin_operations.h"
 #include <gtest/gtest.h>
 
 namespace zrythm::actions
 {
 
-class PluginOperatorTest
-    : public ::testing::Test,
-      private test_helpers::ScopedQCoreApplication
+using Track = structure::tracks::Track;
+
+/**
+ * A plugin operator over a project with an operation dispatcher and a
+ * clipboard. The plugin factory keeps the creation of a plugin that a
+ * JUCE format hosts pending until a test ends it. A test adds the
+ * plugins it needs to the catalog, and to the project through
+ * add_plugin_to().
+ */
+class PluginOperatorTest : public test_helpers::ProjectTestFixture
 {
 protected:
   void SetUp () override
   {
-    tempo_map_ = std::make_unique<dsp::TempoMap> (units::sample_rate (44100.0));
-    tempo_map_wrapper_ = std::make_unique<dsp::TempoMapWrapper> (*tempo_map_);
-
-    undo_stack_ = create_mock_undo_stack ();
-    plugin_operator_ = std::make_unique<PluginOperator> (
-      *undo_stack_, registry_, connections_manager_, clipboard_,
-      [] () { return QString ("test-project-id"); });
-
-    // Create source and target plugin groups
-    source_group_ = std::make_unique<plugins::PluginGroup> (
-      registry_, plugins::PluginGroup::DeviceGroupType::Audio,
-      plugins::PluginGroup::ProcessingTypeHint::Parallel);
-    target_group_ = std::make_unique<plugins::PluginGroup> (
-      registry_, plugins::PluginGroup::DeviceGroupType::Audio,
-      plugins::PluginGroup::ProcessingTypeHint::Parallel);
-
-    // Factories needed for clipboard payload imports (paste)
-    arranger_object_factory_ = std::make_unique<
-      structure::arrangement::ArrangerObjectFactory> (
-      structure::arrangement::ArrangerObjectFactory::Dependencies{
-        .tempo_map_ = *tempo_map_wrapper_,
-        .registry_ = registry_,
-        .last_timeline_obj_len_provider_ = [] () { return 100.0; },
-        .last_editor_obj_len_provider_ = [] () { return 50.0; },
-        .automation_curve_algorithm_provider_ =
-          [] () { return dsp::CurveOptions::Algorithm::Exponent; },
-      },
-      [] () { return units::sample_rate (44100); },
-      [] () { return units::bpm (120.0); });
-
-    const structure::tracks::FinalTrackDependencies track_deps{
-      *tempo_map_wrapper_,
-      registry_,
-      structure::tracks::SoloedTracksExistGetter{ [] () { return false; } },
-      {}
-    };
-    track_factory_for_paste_ = std::make_unique<structure::tracks::TrackFactory> (
-      [track_deps] () { return track_deps; });
-
-    plugin_factory_ = std::make_unique<
-      plugins::PluginFactory> (plugins::PluginFactory::CommonFactoryDependencies{
-      .registry = registry_,
-      .plugin_catalog = plugin_catalog_,
-      .create_plugin_instance_async_func_ =
-        [] (
-          const juce::PluginDescription &, double, int,
-          juce::AudioPluginFormat::PluginCreationCallback callback) {
-          callback (nullptr, "No plugin in operator tests");
-        },
-      .sample_rate_provider_ = [] () { return units::sample_rate (44100); },
-      .buffer_size_provider_ = [] () { return units::samples (256u); },
-      .top_level_window_provider_ =
-        test_helpers::make_mock_plugin_host_window_factory (
-          std::make_shared<test_helpers::MockPluginHostWindowState> ()),
-      .main_thread_dispatcher_ = main_dispatcher_ });
-
-    registry_.set_deserialization_dependencies (
-      { *track_factory_for_paste_, *arranger_object_factory_, *plugin_factory_,
-        *tempo_map_wrapper_ });
+    test_helpers::ProjectTestFixture::SetUp ();
+    project_ = create_minimal_project ();
+    project_->add_default_tracks ();
+    undo_stack_ = std::make_unique<undo::UndoStack> ([] (auto action, bool) {
+      action ();
+    });
+    plugin_factory_ = std::make_unique<test_helpers::TestPluginFactory> (
+      project_->get_registry (), *plugin_catalog_, main_dispatcher_,
+      make_null_window_factory ());
+    operations_ = std::make_unique<test_helpers::TestProjectOperations> (
+      *project_, *undo_stack_, *plugin_catalog_, *plugin_factory_, clipboard_);
+    operator_ = std::make_unique<PluginOperator> (operations_->dispatcher ());
   }
 
   void TearDown () override
   {
-    plugin_operator_.reset ();
+    operator_.reset ();
+    operations_.reset ();
+    plugin_factory_.reset ();
     undo_stack_.reset ();
-    target_group_.reset ();
-    source_group_.reset ();
-  }
-
-  plugins::Plugin * create_and_append_plugin (plugins::PluginGroup &group)
-  {
-    auto ref = utils::create_object<plugins::FaustPlugin> (
-      registry_, registry_, nullptr);
-    group.append_plugin (ref);
-    return ref.get_object_as<plugins::FaustPlugin> ();
+    project_.reset ();
+    test_helpers::ProjectTestFixture::TearDown ();
   }
 
   /**
-   * @brief Creates a registered internal-protocol plugin whose
-   * descriptor matches the given categories, for clipboard tests.
-   *
-   * The returned reference owns the plugin's registry reference: keep it
-   * alive for as long as the plugin is used.
+   * Adds a bundled plugin named @p name to the catalog, with the
+   * category @p category, and returns its descriptor. An instrument
+   * has no audio input, and a modulator has a CV output.
    */
-  plugins::PluginUuidReference
-  create_configured_plugin (bool is_instrument, bool is_midi_modifier)
+  const plugins::PluginDescriptor &
+  add_plugin_descriptor (std::string name, plugins::PluginCategory category)
   {
-    auto descriptor = std::make_unique<plugins::PluginDescriptor> ();
-    descriptor->name_ = u8"Test Plugin";
-    descriptor->author_ = u8"Test Author";
+    const bool is_instrument = category == plugins::PluginCategory::Instrument;
+    const bool is_modulator = category == plugins::PluginCategory::Modulator;
+    auto       descriptor = std::make_unique<plugins::PluginDescriptor> ();
+    descriptor->name_ = utils::Utf8String::from_utf8_encoded_string (name);
     descriptor->protocol_ = plugins::Protocol::ProtocolType::Internal;
+    descriptor->unique_id_ =
+      utils::Utf8String::from_utf8_encoded_string (std::move (name));
     descriptor->num_audio_ins_ = is_instrument ? 0 : 2;
     descriptor->num_audio_outs_ = 2;
     descriptor->num_midi_ins_ = 1;
-    descriptor->num_midi_outs_ = is_midi_modifier ? 1 : 0;
-    descriptor->category_ =
-      is_instrument
-        ? plugins::PluginCategory::Instrument
-        : (is_midi_modifier
-             ? plugins::PluginCategory::Midi
-             : plugins::PluginCategory::Reverb);
-    descriptor->unique_id_ = utils::Utf8String::from_utf8_encoded_string (
-      is_instrument
-        ? "test.instrument"
-        : (is_midi_modifier ? "test.midi" : "test.audio"));
-    plugin_catalog_.add_descriptor (utils::clone_unique (*descriptor));
-
-    auto config = std::make_unique<plugins::PluginConfiguration> ();
-    config->descr_ = std::move (descriptor);
-
-    return plugin_factory_->create_plugin_from_setting (
-      *config,
-      plugins::PluginFactory::InstantiationFinishOptions{
-        .handler_ = [] (plugins::PluginUuidReference, bool, const QString &) { },
-        .handler_context_ = nullptr });
+    descriptor->num_cv_outs_ = is_modulator ? 1 : 0;
+    descriptor->category_ = category;
+    const auto &added = *descriptor;
+    plugin_catalog_->add_descriptor (std::move (descriptor));
+    return added;
   }
 
-  static auto
-  get_plugin_id_at_index (const plugins::PluginGroup &group, int idx)
+  /** Adds a bundled audio effect named @p name to the catalog. */
+  const plugins::PluginDescriptor &add_effect (std::string name)
   {
-    return group.element_at_idx (idx).value<plugins::Plugin *> ()->get_uuid ();
+    return add_plugin_descriptor (
+      std::move (name), plugins::PluginCategory::Reverb);
   }
 
-  structure::project::ProjectRegistry registry_;
+  /** Adds a bundled instrument named @p name to the catalog. */
+  const plugins::PluginDescriptor &add_instrument (std::string name)
+  {
+    return add_plugin_descriptor (
+      std::move (name), plugins::PluginCategory::Instrument);
+  }
 
-  // Declared before plugin_operator_ so destruction (reverse order)
-  // destroys the operator while the clipboard it references still exists
-  services::Clipboard clipboard_;
+  /** Adds a bundled modulator named @p name to the catalog. */
+  const plugins::PluginDescriptor &add_modulator (std::string name)
+  {
+    return add_plugin_descriptor (
+      std::move (name), plugins::PluginCategory::Modulator);
+  }
 
-  std::unique_ptr<undo::UndoStack>           undo_stack_;
-  std::unique_ptr<PluginOperator>            plugin_operator_;
-  structure::project::PortConnectionsManager connections_manager_;
+  /**
+   * Adds @p descriptor to the project through plugin.add, to @p track
+   * or to no track, and returns the report of the call.
+   */
+  operations::OperationReport
+  add_plugin (const plugins::PluginDescriptor &descriptor, Track * track)
+  {
+    const operations::PluginDescriptorRef requested{
+      .identity = descriptor.identity (),
+      .path_or_id = descriptor.source_identifier ()
+    };
+    return operations_->dispatcher ().invoke (
+      operations::plugin_add_operation (), requested,
+      track != nullptr ? std::optional<Track *> (track) : std::nullopt,
+      std::optional<int>{});
+  }
 
-  std::unique_ptr<plugins::PluginGroup> source_group_;
-  std::unique_ptr<plugins::PluginGroup> target_group_;
+  /**
+   * Adds the bundled plugin with the descriptor @p descriptor to @p
+   * track and returns it. The plugin is in its group when the call
+   * returns.
+   */
+  plugins::Plugin *
+  add_plugin_to (const plugins::PluginDescriptor &descriptor, Track &track)
+  {
+    const auto report = add_plugin (descriptor, &track);
+    EXPECT_TRUE (report.applied ()) << report.message;
+    return report.applied () ? plugin_of (report) : nullptr;
+  }
 
-  // Factories for clipboard payload imports (paste)
-  std::unique_ptr<dsp::TempoMap>        tempo_map_;
-  std::unique_ptr<dsp::TempoMapWrapper> tempo_map_wrapper_;
-  std::unique_ptr<structure::arrangement::ArrangerObjectFactory>
-                                                   arranger_object_factory_;
-  std::unique_ptr<structure::tracks::TrackFactory> track_factory_for_paste_;
-  plugins::discovery::PluginCatalog                plugin_catalog_;
-  std::unique_ptr<plugins::PluginFactory>          plugin_factory_;
-  QObject                                          dispatcher_context_;
-  utils::MainThreadClosureDispatcher               main_dispatcher_{
+  /** The plugin that the applied report @p report of plugin.add names. */
+  plugins::Plugin * plugin_of (const operations::OperationReport &report)
+  {
+    return qobject_cast<
+      plugins::Plugin *> (project_->get_registry ().find_by_raw_uuid (
+      QUuid::fromString (
+        utils::Utf8String::from_utf8_encoded_string (
+          report.result.at ("plugin").get<std::string> ())
+          .to_qstring ())));
+  }
+
+  /** Adds an audio bus to the project and returns it. */
+  Track &add_audio_bus () { return add_track (Track::Type::AudioBus); }
+
+  /** Adds an instrument track to the project and returns it. */
+  Track &add_instrument_track () { return add_track (Track::Type::Instrument); }
+
+  /** The names of the plugins of @p group, in group order. */
+  static std::vector<std::string> names_in (const plugins::PluginGroup &group)
+  {
+    return group.get_plugins (false)
+           | std::views::transform ([] (const auto &plugin_ref) {
+               return std::string (plugin_ref.get ()->get_name ().view ());
+             })
+           | std::ranges::to<std::vector> ();
+  }
+
+  /** The UUIDs of the plugins of @p group, in group order. */
+  static std::vector<std::string> uuids_in (const plugins::PluginGroup &group)
+  {
+    return group.get_plugins (false)
+           | std::views::transform ([] (const auto &plugin_ref) {
+               return operations::uuid_to_string (
+                 type_safe::get (plugin_ref.id ()));
+             })
+           | std::ranges::to<std::vector> ();
+  }
+
+  /** The names @p texts, in the form a comparison with names_in() takes. */
+  static std::vector<std::string>
+  names (std::initializer_list<const char *> texts)
+  {
+    return texts | std::ranges::to<std::vector<std::string>> ();
+  }
+
+  /** The reason of the first refusal @p spy saw. */
+  static QString refusal_reason (const QSignalSpy &spy)
+  {
+    return spy.at (0).at (0).toString ();
+  }
+
+  std::unique_ptr<structure::project::Project> project_;
+  std::unique_ptr<undo::UndoStack>             undo_stack_;
+
+  QObject                            dispatcher_context_;
+  utils::MainThreadClosureDispatcher main_dispatcher_{
     dispatcher_context_, std::chrono::milliseconds{ 10 }
   };
+  std::unique_ptr<test_helpers::TestPluginFactory> plugin_factory_;
 
-  // For cross-track automation tests
-  structure::tracks::MockTrackFactory track_factory_;
+  // Declared before operations_, which reaches it
+  services::Clipboard                                  clipboard_;
+  std::unique_ptr<test_helpers::TestProjectOperations> operations_;
+  std::unique_ptr<PluginOperator>                      operator_;
 
-  structure::tracks::AutomationTrackHolder::Dependencies make_atl_deps ()
+private:
+  Track &add_track (Track::Type type)
   {
-    return { .tempo_map_ = *tempo_map_wrapper_, .registry_ = registry_ };
+    auto   track_ref = project_->track_factory_->create_empty_track (type);
+    auto * track = track_ref.get ();
+    project_->tracklist ()->collection ()->add_track (track_ref);
+    return *track;
   }
 };
 
-// --- Basic move ---
+// ============================================================================
+// Moving and removing
+// ============================================================================
 
-TEST_F (PluginOperatorTest, MoveSinglePluginBetweenGroups)
+// movePlugins moves a plugin to the inserts of another track when the
+// track is given, and one undo moves it back
+TEST_F (PluginOperatorTest, MovePluginsMovesAPluginToAnotherTrack)
 {
-  auto * pl = create_and_append_plugin (*source_group_);
-  ASSERT_EQ (source_group_->rowCount (), 1);
+  const auto &effect = add_effect ("Effect");
+  auto       &source = add_audio_bus ();
+  auto       &target = add_audio_bus ();
+  auto *      plugin = add_plugin_to (effect, source);
+  ASSERT_NE (plugin, nullptr);
+  QSignalSpy refused (operator_.get (), &PluginOperator::operationRefused);
 
-  plugin_operator_->movePlugins (
-    { pl }, source_group_.get (), nullptr, target_group_.get (), nullptr, -1);
+  operator_->movePlugins ({ plugin }, target.channel ()->inserts (), &target);
 
-  EXPECT_EQ (source_group_->rowCount (), 0);
-  ASSERT_EQ (target_group_->rowCount (), 1);
-  EXPECT_EQ (get_plugin_id_at_index (*target_group_, 0), pl->get_uuid ());
-  EXPECT_EQ (undo_stack_->count (), 1);
-}
-
-TEST_F (PluginOperatorTest, MoveSinglePluginToSpecificIndex)
-{
-  auto * pl = create_and_append_plugin (*source_group_);
-  auto * dummy1 = create_and_append_plugin (*target_group_);
-  auto * dummy2 = create_and_append_plugin (*target_group_);
-
-  plugin_operator_->movePlugins (
-    { pl }, source_group_.get (), nullptr, target_group_.get (), nullptr, 1);
-
-  ASSERT_EQ (target_group_->rowCount (), 3);
-  EXPECT_EQ (get_plugin_id_at_index (*target_group_, 0), dummy1->get_uuid ());
-  EXPECT_EQ (get_plugin_id_at_index (*target_group_, 1), pl->get_uuid ());
-  EXPECT_EQ (get_plugin_id_at_index (*target_group_, 2), dummy2->get_uuid ());
-}
-
-TEST_F (PluginOperatorTest, MoveMultiplePlugins)
-{
-  auto * pl0 = create_and_append_plugin (*source_group_);
-  auto * pl1 = create_and_append_plugin (*source_group_);
-  auto * pl2 = create_and_append_plugin (*source_group_);
-
-  plugin_operator_->movePlugins (
-    { pl0, pl1, pl2 }, source_group_.get (), nullptr, target_group_.get (),
-    nullptr, -1);
-
-  EXPECT_EQ (source_group_->rowCount (), 0);
-  ASSERT_EQ (target_group_->rowCount (), 3);
-  EXPECT_EQ (get_plugin_id_at_index (*target_group_, 0), pl0->get_uuid ());
-  EXPECT_EQ (get_plugin_id_at_index (*target_group_, 1), pl1->get_uuid ());
-  EXPECT_EQ (get_plugin_id_at_index (*target_group_, 2), pl2->get_uuid ());
-}
-
-// --- Undo/Redo ---
-
-TEST_F (PluginOperatorTest, UndoSingleMove)
-{
-  auto * pl = create_and_append_plugin (*source_group_);
-
-  plugin_operator_->movePlugins (
-    { pl }, source_group_.get (), nullptr, target_group_.get (), nullptr, -1);
-  ASSERT_EQ (target_group_->rowCount (), 1);
-
+  EXPECT_EQ (refused.count (), 0);
+  EXPECT_EQ (source.channel ()->inserts ()->rowCount (), 0);
+  EXPECT_EQ (names_in (*target.channel ()->inserts ()), names ({ "Effect" }));
   undo_stack_->undo ();
-
-  EXPECT_EQ (target_group_->rowCount (), 0);
-  ASSERT_EQ (source_group_->rowCount (), 1);
-  EXPECT_EQ (get_plugin_id_at_index (*source_group_, 0), pl->get_uuid ());
+  EXPECT_EQ (names_in (*source.channel ()->inserts ()), names ({ "Effect" }));
+  EXPECT_EQ (target.channel ()->inserts ()->rowCount (), 0);
 }
 
-TEST_F (PluginOperatorTest, RedoSingleMove)
+// movePlugins finds the track that holds the target group when no
+// track is given
+TEST_F (PluginOperatorTest, MovePluginsFindsTheTrackOfTheTargetGroup)
 {
-  auto * pl = create_and_append_plugin (*source_group_);
+  const auto &effect = add_effect ("Effect");
+  auto       &source = add_audio_bus ();
+  auto       &target = add_audio_bus ();
+  auto *      plugin = add_plugin_to (effect, source);
+  ASSERT_NE (plugin, nullptr);
 
-  plugin_operator_->movePlugins (
-    { pl }, source_group_.get (), nullptr, target_group_.get (), nullptr, -1);
+  operator_->movePlugins ({ plugin }, target.channel ()->inserts (), nullptr);
+
+  EXPECT_EQ (source.channel ()->inserts ()->rowCount (), 0);
+  EXPECT_EQ (names_in (*target.channel ()->inserts ()), names ({ "Effect" }));
+}
+
+// movePlugins puts the plugins at the position given
+TEST_F (PluginOperatorTest, MovePluginsPutsThePluginsAtThePositionGiven)
+{
+  const auto &effect = add_effect ("Effect");
+  const auto &other = add_effect ("Other");
+  auto       &source = add_audio_bus ();
+  auto       &target = add_audio_bus ();
+  auto *      plugin = add_plugin_to (effect, source);
+  ASSERT_NE (plugin, nullptr);
+  ASSERT_NE (add_plugin_to (other, target), nullptr);
+
+  operator_->movePlugins ({ plugin }, target.channel ()->inserts (), &target, 0);
+
+  EXPECT_EQ (
+    names_in (*target.channel ()->inserts ()), names ({ "Effect", "Other" }));
+}
+
+// movePlugins of a plugin that the target cannot take is refused, and
+// the reason is emitted
+TEST_F (PluginOperatorTest, MovePluginsRefusesAPluginOfAnotherKind)
+{
+  const auto &effect = add_effect ("Effect");
+  auto       &source = add_audio_bus ();
+  auto       &target = add_instrument_track ();
+  auto *      plugin = add_plugin_to (effect, source);
+  ASSERT_NE (plugin, nullptr);
+  QSignalSpy refused (operator_.get (), &PluginOperator::operationRefused);
+
+  operator_->movePlugins (
+    { plugin }, target.channel ()->instruments (), &target);
+
+  ASSERT_EQ (refused.count (), 1);
+  EXPECT_TRUE (refusal_reason (refused).contains ("cannot join"));
+  EXPECT_EQ (names_in (*source.channel ()->inserts ()), names ({ "Effect" }));
+}
+
+// removePlugins removes the plugins, and one undo brings them back
+TEST_F (PluginOperatorTest, RemovePluginsRemovesThePlugins)
+{
+  const auto &effect = add_effect ("Effect");
+  auto       &bus = add_audio_bus ();
+  auto *      plugin = add_plugin_to (effect, bus);
+  ASSERT_NE (plugin, nullptr);
+  QSignalSpy refused (operator_.get (), &PluginOperator::operationRefused);
+
+  operator_->removePlugins ({ plugin });
+
+  EXPECT_EQ (refused.count (), 0);
+  EXPECT_EQ (bus.channel ()->inserts ()->rowCount (), 0);
   undo_stack_->undo ();
-  undo_stack_->redo ();
-
-  EXPECT_EQ (source_group_->rowCount (), 0);
-  ASSERT_EQ (target_group_->rowCount (), 1);
-  EXPECT_EQ (get_plugin_id_at_index (*target_group_, 0), pl->get_uuid ());
+  EXPECT_EQ (names_in (*bus.channel ()->inserts ()), names ({ "Effect" }));
 }
 
-TEST_F (PluginOperatorTest, UndoRedoMultiplePlugins)
+// removePlugins, copyPlugins and cutPlugins without a plugin are
+// refused, and the clipboard keeps its contents
+TEST_F (PluginOperatorTest, AnEmptyListOfPluginsIsRefused)
 {
-  auto * pl0 = create_and_append_plugin (*source_group_);
-  auto * pl1 = create_and_append_plugin (*source_group_);
-  auto * stay = create_and_append_plugin (*source_group_);
-
-  plugin_operator_->movePlugins (
-    { pl0, pl1 }, source_group_.get (), nullptr, target_group_.get (), nullptr,
-    -1);
-
-  // Verify redo state
-  ASSERT_EQ (source_group_->rowCount (), 1);
-  EXPECT_EQ (get_plugin_id_at_index (*source_group_, 0), stay->get_uuid ());
-  ASSERT_EQ (target_group_->rowCount (), 2);
-
-  // Undo
-  undo_stack_->undo ();
-  ASSERT_EQ (source_group_->rowCount (), 3);
-  EXPECT_EQ (get_plugin_id_at_index (*source_group_, 0), pl0->get_uuid ());
-  EXPECT_EQ (get_plugin_id_at_index (*source_group_, 1), pl1->get_uuid ());
-  EXPECT_EQ (get_plugin_id_at_index (*source_group_, 2), stay->get_uuid ());
-  EXPECT_EQ (target_group_->rowCount (), 0);
-
-  // Redo
-  undo_stack_->redo ();
-  ASSERT_EQ (source_group_->rowCount (), 1);
-  ASSERT_EQ (target_group_->rowCount (), 2);
-  EXPECT_EQ (get_plugin_id_at_index (*target_group_, 0), pl0->get_uuid ());
-  EXPECT_EQ (get_plugin_id_at_index (*target_group_, 1), pl1->get_uuid ());
-}
-
-TEST_F (PluginOperatorTest, MultipleUndoRedoCycles)
-{
-  auto * pl = create_and_append_plugin (*source_group_);
-
-  plugin_operator_->movePlugins (
-    { pl }, source_group_.get (), nullptr, target_group_.get (), nullptr, -1);
-
-  for (int i = 0; i < 3; ++i)
-    {
-      undo_stack_->undo ();
-      EXPECT_EQ (source_group_->rowCount (), 1);
-      EXPECT_EQ (target_group_->rowCount (), 0);
-
-      undo_stack_->redo ();
-      EXPECT_EQ (source_group_->rowCount (), 0);
-      EXPECT_EQ (target_group_->rowCount (), 1);
-    }
-}
-
-// --- Append to end ---
-
-TEST_F (PluginOperatorTest, AppendToEndWithNegativeIndex)
-{
-  auto * pl = create_and_append_plugin (*source_group_);
-  auto * dummy = create_and_append_plugin (*target_group_);
-
-  plugin_operator_->movePlugins (
-    { pl }, source_group_.get (), nullptr, target_group_.get (), nullptr, -1);
-
-  ASSERT_EQ (target_group_->rowCount (), 2);
-  EXPECT_EQ (get_plugin_id_at_index (*target_group_, 0), dummy->get_uuid ());
-  EXPECT_EQ (get_plugin_id_at_index (*target_group_, 1), pl->get_uuid ());
-}
-
-// --- Command text ---
-
-TEST_F (PluginOperatorTest, CommandTextSinglePlugin)
-{
-  auto * pl = create_and_append_plugin (*source_group_);
-
-  plugin_operator_->movePlugins (
-    { pl }, source_group_.get (), nullptr, target_group_.get (), nullptr, -1);
-
-  EXPECT_EQ (undo_stack_->text (0), QString ("Move Plugin"));
-}
-
-TEST_F (PluginOperatorTest, CommandTextMultiplePlugins)
-{
-  auto * pl0 = create_and_append_plugin (*source_group_);
-  auto * pl1 = create_and_append_plugin (*source_group_);
-
-  plugin_operator_->movePlugins (
-    { pl0, pl1 }, source_group_.get (), nullptr, target_group_.get (), nullptr,
-    -1);
-
-  EXPECT_EQ (undo_stack_->text (0), QString ("Move 2 Plugin(s)"));
-}
-
-// --- Empty/null handling ---
-
-TEST_F (PluginOperatorTest, EmptyPluginListDoesNothing)
-{
-  plugin_operator_->movePlugins (
-    {}, source_group_.get (), nullptr, target_group_.get (), nullptr, -1);
-
-  EXPECT_EQ (undo_stack_->count (), 0);
-}
-
-// --- Sequential moves ---
-
-TEST_F (PluginOperatorTest, SequentialMovesWithUndo)
-{
-  auto * pl0 = create_and_append_plugin (*source_group_);
-  auto * pl1 = create_and_append_plugin (*source_group_);
-
-  // First move
-  plugin_operator_->movePlugins (
-    { pl0 }, source_group_.get (), nullptr, target_group_.get (), nullptr, -1);
-  EXPECT_EQ (undo_stack_->count (), 1);
-
-  // Second move
-  plugin_operator_->movePlugins (
-    { pl1 }, source_group_.get (), nullptr, target_group_.get (), nullptr, -1);
-  EXPECT_EQ (undo_stack_->count (), 2);
-
-  // Undo second
-  undo_stack_->undo ();
-  ASSERT_EQ (source_group_->rowCount (), 1);
-  EXPECT_EQ (get_plugin_id_at_index (*source_group_, 0), pl1->get_uuid ());
-  ASSERT_EQ (target_group_->rowCount (), 1);
-  EXPECT_EQ (get_plugin_id_at_index (*target_group_, 0), pl0->get_uuid ());
-
-  // Undo first
-  undo_stack_->undo ();
-  ASSERT_EQ (source_group_->rowCount (), 2);
-  EXPECT_EQ (target_group_->rowCount (), 0);
-}
-
-// ================================================
-// Remove tests
-// ================================================
-
-// --- Basic remove ---
-
-TEST_F (PluginOperatorTest, RemoveSinglePlugin)
-{
-  auto * pl = create_and_append_plugin (*source_group_);
-  ASSERT_EQ (source_group_->rowCount (), 1);
-
-  plugin_operator_->removePlugins ({ pl }, source_group_.get (), nullptr);
-
-  EXPECT_EQ (source_group_->rowCount (), 0);
-  EXPECT_EQ (undo_stack_->count (), 1);
-}
-
-TEST_F (PluginOperatorTest, RemoveMultiplePlugins)
-{
-  auto * pl0 = create_and_append_plugin (*source_group_);
-  auto * stay = create_and_append_plugin (*source_group_);
-  auto * pl2 = create_and_append_plugin (*source_group_);
-
-  plugin_operator_->removePlugins ({ pl0, pl2 }, source_group_.get (), nullptr);
-
-  ASSERT_EQ (source_group_->rowCount (), 1);
-  EXPECT_EQ (get_plugin_id_at_index (*source_group_, 0), stay->get_uuid ());
-  EXPECT_EQ (undo_stack_->count (), 1);
-}
-
-// --- Undo/Redo ---
-
-TEST_F (PluginOperatorTest, UndoRemovePlugin)
-{
-  auto * pl = create_and_append_plugin (*source_group_);
-
-  plugin_operator_->removePlugins ({ pl }, source_group_.get (), nullptr);
-  ASSERT_EQ (source_group_->rowCount (), 0);
-
-  undo_stack_->undo ();
-
-  ASSERT_EQ (source_group_->rowCount (), 1);
-  EXPECT_EQ (get_plugin_id_at_index (*source_group_, 0), pl->get_uuid ());
-}
-
-TEST_F (PluginOperatorTest, RedoRemovePlugin)
-{
-  auto * pl = create_and_append_plugin (*source_group_);
-
-  plugin_operator_->removePlugins ({ pl }, source_group_.get (), nullptr);
-  undo_stack_->undo ();
-  undo_stack_->redo ();
-
-  EXPECT_EQ (source_group_->rowCount (), 0);
-}
-
-// Removing a plugin removes the port connections that reference its ports;
-// undo restores them.
-TEST_F (PluginOperatorTest, RemovePluginsRemovesPortConnections)
-{
-  // Macro modulators carry real CV ports without needing an external plugin
-  const auto make_macro = [this] (plugins::PluginGroup &group) {
-    auto descriptor = plugins::modulators::Modulator::make_descriptor (
-      plugins::modulators::MacroEngine::kDescriptorId);
-    auto config =
-      plugins::PluginConfiguration::create_new_for_descriptor (*descriptor);
-    auto ref = plugin_factory_->create_plugin_from_setting (
-      *config,
-      plugins::PluginFactory::InstantiationFinishOptions{
-        .handler_ = [] (plugins::PluginUuidReference, bool, const QString &) {
-        } });
-    group.append_plugin (ref);
-    return ref.get_object_as<plugins::modulators::Modulator> ();
-  };
-
-  auto * source_plugin = make_macro (*source_group_);
-  auto * target_plugin = make_macro (*source_group_);
-  ASSERT_NE (source_plugin, nullptr);
-  ASSERT_NE (target_plugin, nullptr);
-  ASSERT_FALSE (source_plugin->get_all_output_ports ().empty ());
-  ASSERT_FALSE (target_plugin->get_all_input_ports ().empty ());
-  auto *     src_port = source_plugin->get_all_output_ports ().front ().get ();
-  auto *     dest_port = target_plugin->get_all_input_ports ().front ().get ();
-  const auto src_id = src_port->get_uuid ();
-  const auto dest_id = dest_port->get_uuid ();
-
-  connections_manager_.add_default_connection (src_id, dest_id, false);
-  ASSERT_NE (connections_manager_.get_connection (src_id, dest_id), nullptr);
-
-  plugin_operator_->removePlugins (
-    { source_plugin }, source_group_.get (), nullptr);
-  EXPECT_EQ (connections_manager_.get_connection (src_id, dest_id), nullptr)
-    << "Removing a plugin must not leave connections to its ports behind";
-
-  undo_stack_->undo ();
-  EXPECT_NE (connections_manager_.get_connection (src_id, dest_id), nullptr)
-    << "Undo must restore the removed connection";
-}
-
-// --- Empty/null handling ---
-
-TEST_F (PluginOperatorTest, RemoveEmptyPluginListDoesNothing)
-{
-  plugin_operator_->removePlugins ({}, source_group_.get (), nullptr);
-  EXPECT_EQ (undo_stack_->count (), 0);
-}
-
-TEST_F (PluginOperatorTest, RemoveNullGroupDoesNothing)
-{
-  auto * pl = create_and_append_plugin (*source_group_);
-  plugin_operator_->removePlugins ({ pl }, nullptr, nullptr);
-  EXPECT_EQ (undo_stack_->count (), 0);
-}
-
-// --- Command text ---
-
-TEST_F (PluginOperatorTest, RemoveCommandTextSinglePlugin)
-{
-  auto * pl = create_and_append_plugin (*source_group_);
-
-  plugin_operator_->removePlugins ({ pl }, source_group_.get (), nullptr);
-
-  EXPECT_EQ (undo_stack_->text (0), QString ("Remove Plugin"));
-}
-
-TEST_F (PluginOperatorTest, RemoveCommandTextMultiplePlugins)
-{
-  auto * pl0 = create_and_append_plugin (*source_group_);
-  auto * pl1 = create_and_append_plugin (*source_group_);
-
-  plugin_operator_->removePlugins ({ pl0, pl1 }, source_group_.get (), nullptr);
-
-  EXPECT_EQ (undo_stack_->text (0), QString ("Remove 2 Plugin(s)"));
-}
-
-// ================================================
-// Cross-track automation tests
-// ================================================
-
-TEST_F (PluginOperatorTest, MovePluginWithAutomationBetweenTracks)
-{
-  using namespace structure::tracks;
-
-  auto   source_track = track_factory_.createMockTrack (Track::Type::Audio);
-  auto   target_track = track_factory_.createMockTrack (Track::Type::Audio);
-  auto * source_atl = source_track->automationTracklist ();
-  auto * target_atl = target_track->automationTracklist ();
-
-  // Create plugin with a parameter
-  auto * pl = create_and_append_plugin (*source_group_);
-
-  auto param_ref = utils::create_object<dsp::ProcessorParameter> (
-    registry_, registry_, dsp::ProcessorParameter::UniqueId (u8"test_param"),
-    dsp::ParameterRange (dsp::ParameterRange::Type::Linear, 0.0f, 1.0f),
-    u8"Test Param");
-  pl->add_parameter (param_ref);
-
-  // Track auto-generates some ATL entries (e.g., Fader), so capture baseline
-  // counts
-  const auto source_atl_count_before = source_atl->rowCount ();
-  const auto target_atl_count_before = target_atl->rowCount ();
-
-  // Add automation track for the parameter on the source track
-  source_atl->add_automation_track (
-    utils::create_object<AutomationTrack> (
-      registry_, *tempo_map_wrapper_, registry_, param_ref));
-  ASSERT_EQ (source_atl->rowCount (), source_atl_count_before + 1);
-  ASSERT_EQ (target_atl->rowCount (), target_atl_count_before);
-
-  // Move plugin between tracks (with automation)
-  plugin_operator_->movePlugins (
-    { pl }, source_group_.get (), source_track.get (), target_group_.get (),
-    target_track.get (), -1);
-
-  // Plugin moved
-  EXPECT_EQ (source_group_->rowCount (), 0);
-  ASSERT_EQ (target_group_->rowCount (), 1);
-
-  // Automation moved
-  EXPECT_EQ (source_atl->rowCount (), source_atl_count_before);
-  EXPECT_EQ (target_atl->rowCount (), target_atl_count_before + 1);
-
-  // Undo
-  undo_stack_->undo ();
-  EXPECT_EQ (source_group_->rowCount (), 1);
-  EXPECT_EQ (target_group_->rowCount (), 0);
-  EXPECT_EQ (source_atl->rowCount (), source_atl_count_before + 1);
-  EXPECT_EQ (target_atl->rowCount (), target_atl_count_before);
-
-  // Redo
-  undo_stack_->redo ();
-  EXPECT_EQ (source_group_->rowCount (), 0);
-  ASSERT_EQ (target_group_->rowCount (), 1);
-  EXPECT_EQ (source_atl->rowCount (), source_atl_count_before);
-  EXPECT_EQ (target_atl->rowCount (), target_atl_count_before + 1);
-}
-
-// ================================================
-// Clipboard tests
-// ================================================
-
-TEST_F (PluginOperatorTest, CanPastePluginsFollowsClipboard)
-{
-  EXPECT_FALSE (plugin_operator_->canPastePlugins ());
-
-  auto plugin_ref = create_configured_plugin (false, false);
-  ASSERT_TRUE (plugin_operator_->copyPlugins ({ plugin_ref.get () }));
-  EXPECT_TRUE (plugin_operator_->canPastePlugins ());
-}
-
-TEST_F (PluginOperatorTest, CopyEmptySelectionRefused)
-{
-  EXPECT_FALSE (plugin_operator_->copyPlugins ({}));
-
   plugins::Plugin * null_plugin = nullptr;
-  EXPECT_FALSE (plugin_operator_->copyPlugins ({ null_plugin }));
+  QSignalSpy refused (operator_.get (), &PluginOperator::operationRefused);
+
+  operator_->removePlugins ({});
+  EXPECT_FALSE (operator_->copyPlugins ({}));
+  EXPECT_FALSE (operator_->copyPlugins ({ null_plugin }));
+  EXPECT_FALSE (operator_->cutPlugins ({ null_plugin }));
+
+  EXPECT_EQ (refused.count (), 4);
   EXPECT_FALSE (clipboard_.has_plugins ());
-}
-
-TEST_F (PluginOperatorTest, PasteWithNoClipboardPayloadReturnsNothing)
-{
-  const auto pasted = plugin_operator_->pastePlugins (target_group_.get ());
-  EXPECT_TRUE (pasted.isEmpty ());
-  EXPECT_EQ (target_group_->rowCount (), 0);
   EXPECT_EQ (undo_stack_->count (), 0);
 }
 
-TEST_F (PluginOperatorTest, CopyAndPasteRoundTrip)
-{
-  auto plugin_ref = create_configured_plugin (
-    /*is_instrument=*/false,
-    /*is_midi_modifier=*/false);
-  auto * pl = plugin_ref.get ();
-  source_group_->append_plugin (
-    plugins::PluginUuidReference (pl->get_uuid (), registry_));
+// ============================================================================
+// Clipboard
+// ============================================================================
 
-  ASSERT_TRUE (plugin_operator_->copyPlugins ({ pl }));
+// canPastePlugins follows the clipboard
+TEST_F (PluginOperatorTest, CanPastePluginsFollowsTheClipboard)
+{
+  EXPECT_FALSE (operator_->canPastePlugins ());
+  QSignalSpy changed (operator_.get (), &PluginOperator::canPastePluginsChanged);
+  const auto &effect = add_effect ("Effect");
+  auto       &bus = add_audio_bus ();
+  auto *      plugin = add_plugin_to (effect, bus);
+  ASSERT_NE (plugin, nullptr);
+
+  EXPECT_TRUE (operator_->copyPlugins ({ plugin }));
+
+  EXPECT_TRUE (operator_->canPastePlugins ());
+  EXPECT_EQ (changed.count (), 1);
+}
+
+// pastePlugins with an empty clipboard is refused, and nothing is
+// attached
+TEST_F (PluginOperatorTest, PastePluginsWithAnEmptyClipboardIsRefused)
+{
+  auto      &bus = add_audio_bus ();
+  QSignalSpy refused (operator_.get (), &PluginOperator::operationRefused);
+  QSignalSpy attached (operator_.get (), &PluginOperator::pluginsAttached);
+
+  operator_->pastePlugins (bus.channel ()->inserts ());
+
+  ASSERT_EQ (refused.count (), 1);
+  EXPECT_TRUE (refusal_reason (refused).contains ("empty"));
+  EXPECT_EQ (attached.count (), 0);
+  EXPECT_EQ (bus.channel ()->inserts ()->rowCount (), 0);
+  EXPECT_EQ (undo_stack_->count (), 0);
+}
+
+// pastePlugins puts a new plugin in the target group, keeps the
+// original in its group, and names the new plugin in pluginsAttached
+TEST_F (PluginOperatorTest, PastePluginsPutsANewPluginInTheTargetGroup)
+{
+  const auto &effect = add_effect ("Effect");
+  auto       &source = add_audio_bus ();
+  auto       &target = add_audio_bus ();
+  auto *      plugin = add_plugin_to (effect, source);
+  ASSERT_NE (plugin, nullptr);
+  QSignalSpy attached (operator_.get (), &PluginOperator::pluginsAttached);
+  ASSERT_TRUE (operator_->copyPlugins ({ plugin }));
+
+  operator_->pastePlugins (target.channel ()->inserts ());
+
+  // a bundled plugin instantiates in the call, so pluginsAttached comes
+  // in the call
+  ASSERT_EQ (attached.count (), 1);
+  const auto attached_args = attached.takeFirst ();
+  EXPECT_EQ (
+    attached_args.at (0).value<plugins::PluginGroup *> (),
+    target.channel ()->inserts ());
+  const auto attached_uuids = attached_args.at (1).toStringList ();
+  ASSERT_EQ (attached_uuids.size (), 1);
+  const auto pasted_uuid =
+    utils::Utf8String::from_qstring (attached_uuids.front ()).str ();
+  EXPECT_NE (pasted_uuid, operations::uuid_to_string (*plugin));
+  EXPECT_EQ (
+    uuids_in (*target.channel ()->inserts ()),
+    (std::vector<std::string>{ pasted_uuid }));
+  EXPECT_EQ (names_in (*target.channel ()->inserts ()), names ({ "Effect" }));
+  EXPECT_EQ (names_in (*source.channel ()->inserts ()), names ({ "Effect" }));
+}
+
+// pastePlugins puts the plugins at the position given
+TEST_F (PluginOperatorTest, PastePluginsPutsThePluginsAtThePositionGiven)
+{
+  const auto &effect = add_effect ("Effect");
+  const auto &other = add_effect ("Other");
+  auto       &source = add_audio_bus ();
+  auto       &target = add_audio_bus ();
+  auto *      plugin = add_plugin_to (effect, source);
+  ASSERT_NE (plugin, nullptr);
+  ASSERT_NE (add_plugin_to (other, target), nullptr);
+  ASSERT_TRUE (operator_->copyPlugins ({ plugin }));
+
+  operator_->pastePlugins (target.channel ()->inserts (), 0);
+
+  EXPECT_EQ (
+    names_in (*target.channel ()->inserts ()), names ({ "Effect", "Other" }));
+}
+
+// pastePlugins of a plugin that the target cannot take is refused,
+// with the reason, and nothing is pasted
+TEST_F (PluginOperatorTest, PastePluginsRefusesAPluginOfAnotherKind)
+{
+  const auto &instrument = add_instrument ("Instrument");
+  auto       &target = add_audio_bus ();
+  auto *      plugin = add_plugin_to (instrument, add_instrument_track ());
+  ASSERT_NE (plugin, nullptr);
+  ASSERT_TRUE (operator_->copyPlugins ({ plugin }));
+  QSignalSpy refused (operator_.get (), &PluginOperator::operationRefused);
+  QSignalSpy attached (operator_.get (), &PluginOperator::pluginsAttached);
+  const auto undo_count = undo_stack_->count ();
+
+  operator_->pastePlugins (target.channel ()->inserts ());
+
+  ASSERT_EQ (refused.count (), 1);
+  EXPECT_TRUE (refusal_reason (refused).contains ("cannot join"));
+  EXPECT_EQ (attached.count (), 0);
+  EXPECT_EQ (target.channel ()->inserts ()->rowCount (), 0);
+  EXPECT_EQ (undo_stack_->count (), undo_count);
+}
+
+// pastePlugins of a plugin that is not installed any more is refused,
+// and the project keeps its plugins
+TEST_F (PluginOperatorTest, PastePluginsRefusesAPluginThatIsNotInstalled)
+{
+  const auto &effect = add_effect ("Effect");
+  auto       &source = add_audio_bus ();
+  auto       &target = add_audio_bus ();
+  auto *      plugin = add_plugin_to (effect, source);
+  ASSERT_NE (plugin, nullptr);
+  ASSERT_TRUE (operator_->copyPlugins ({ plugin }));
+  // With an empty catalog the imported copy has no installed plugin
+  plugin_catalog_->clear ();
+  const auto plugin_count =
+    project_->get_registry ().count_matching<plugins::Plugin> ();
+  QSignalSpy refused (operator_.get (), &PluginOperator::operationRefused);
+
+  operator_->pastePlugins (target.channel ()->inserts ());
+
+  ASSERT_EQ (refused.count (), 1);
+  EXPECT_TRUE (refusal_reason (refused).contains ("not installed"));
+  EXPECT_EQ (target.channel ()->inserts ()->rowCount (), 0);
+  EXPECT_EQ (
+    project_->get_registry ().count_matching<plugins::Plugin> (), plugin_count);
+}
+
+// pastePlugins puts an instrument in an instrument group that holds
+// none, and refuses a second one for a track
+TEST_F (PluginOperatorTest, PastePluginsIntoAnInstrumentGroup)
+{
+  const auto &instrument = add_instrument ("Instrument");
+  auto *      plugin = add_plugin_to (instrument, add_instrument_track ());
+  ASSERT_NE (plugin, nullptr);
+  ASSERT_TRUE (operator_->copyPlugins ({ plugin }));
+  auto      &target = add_instrument_track ();
+  QSignalSpy refused (operator_.get (), &PluginOperator::operationRefused);
+
+  operator_->pastePlugins (target.channel ()->instruments ());
+  EXPECT_EQ (
+    names_in (*target.channel ()->instruments ()), names ({ "Instrument" }));
+  EXPECT_EQ (refused.count (), 0);
+
+  operator_->pastePlugins (target.channel ()->instruments ());
+  ASSERT_EQ (refused.count (), 1);
+  EXPECT_TRUE (refusal_reason (refused).contains ("holds one plugin"));
+  EXPECT_EQ (target.channel ()->instruments ()->rowCount (), 1);
+}
+
+// cutPlugins removes the plugins in one undo step and puts them on the
+// clipboard; pastePlugins restores them elsewhere
+TEST_F (
+  PluginOperatorTest,
+  CutPluginsRemovesThePluginsAndPastePluginsRestoresThem)
+{
+  const auto &effect = add_effect ("Effect");
+  auto       &source = add_audio_bus ();
+  auto       &target = add_audio_bus ();
+  auto *      plugin = add_plugin_to (effect, source);
+  ASSERT_NE (plugin, nullptr);
+  const auto undo_count = undo_stack_->count ();
+
+  EXPECT_TRUE (operator_->cutPlugins ({ plugin }));
+
+  EXPECT_EQ (source.channel ()->inserts ()->rowCount (), 0);
   EXPECT_TRUE (clipboard_.has_plugins ());
+  EXPECT_EQ (undo_stack_->count (), undo_count + 1);
+  undo_stack_->undo ();
+  EXPECT_EQ (names_in (*source.channel ()->inserts ()), names ({ "Effect" }));
 
-  const auto pasted = plugin_operator_->pastePlugins (target_group_.get ());
-  ASSERT_EQ (pasted.size (), 1);
-  // The pasted plugin is a new object with a fresh UUID
-  EXPECT_NE (
-    pasted.front ().toString (),
-    type_safe::get (pl->get_uuid ()).toString (QUuid::WithoutBraces));
-
-  // The pasted plugin is a new object in the target group
-  ASSERT_EQ (target_group_->rowCount (), 1);
-  EXPECT_NE (get_plugin_id_at_index (*target_group_, 0), pl->get_uuid ());
-  // The source group still holds the original
-  EXPECT_EQ (source_group_->rowCount (), 1);
-}
-
-TEST_F (PluginOperatorTest, PasteInsertsAtGivenIndex)
-{
-  auto   existing_ref = create_configured_plugin (false, false);
-  auto * existing = existing_ref.get ();
-  target_group_->append_plugin (
-    plugins::PluginUuidReference (existing->get_uuid (), registry_));
-
-  auto   plugin_ref = create_configured_plugin (false, false);
-  auto * pl = plugin_ref.get ();
-  source_group_->append_plugin (
-    plugins::PluginUuidReference (pl->get_uuid (), registry_));
-  ASSERT_TRUE (plugin_operator_->copyPlugins ({ pl }));
-
-  const auto pasted = plugin_operator_->pastePlugins (target_group_.get (), 0);
-  ASSERT_EQ (pasted.size (), 1);
-
-  ASSERT_EQ (target_group_->rowCount (), 2);
-  EXPECT_NE (get_plugin_id_at_index (*target_group_, 0), existing->get_uuid ());
-  EXPECT_EQ (get_plugin_id_at_index (*target_group_, 1), existing->get_uuid ());
-}
-
-TEST_F (PluginOperatorTest, PasteRefusesCategoryMismatch)
-{
-  auto instrument_ref = create_configured_plugin (/*is_instrument=*/true, false);
-  auto * instrument = instrument_ref.get ();
-  source_group_->append_plugin (
-    plugins::PluginUuidReference (instrument->get_uuid (), registry_));
-  ASSERT_TRUE (plugin_operator_->copyPlugins ({ instrument }));
-
-  QSignalSpy refusal_spy (
-    plugin_operator_.get (), &PluginOperator::operationRefused);
-  const auto pasted = plugin_operator_->pastePlugins (target_group_.get ());
-  EXPECT_TRUE (pasted.isEmpty ());
-  EXPECT_EQ (target_group_->rowCount (), 0);
-  EXPECT_EQ (undo_stack_->count (), 0);
-  EXPECT_EQ (refusal_spy.count (), 1);
-}
-
-TEST_F (PluginOperatorTest, PasteRefusesPluginThatIsNotInstalled)
-{
-  auto   plugin_ref = create_configured_plugin (false, false);
-  auto * plugin = plugin_ref.get ();
-  source_group_->append_plugin (
-    plugins::PluginUuidReference (plugin->get_uuid (), registry_));
-  ASSERT_TRUE (plugin_operator_->copyPlugins ({ plugin }));
-
-  // With an empty catalog the imported copy has no installed descriptor
-  plugin_catalog_.clear ();
-  const auto plugins_before = registry_.count_matching<plugins::Plugin> ();
-
-  QSignalSpy refusal_spy (
-    plugin_operator_.get (), &PluginOperator::operationRefused);
-  const auto pasted = plugin_operator_->pastePlugins (target_group_.get ());
-  EXPECT_TRUE (pasted.isEmpty ());
-  EXPECT_EQ (target_group_->rowCount (), 0);
-  EXPECT_EQ (undo_stack_->count (), 0);
-  EXPECT_EQ (registry_.count_matching<plugins::Plugin> (), plugins_before);
-  ASSERT_EQ (refusal_spy.count (), 1);
-  EXPECT_TRUE (refusal_spy.takeFirst ().at (0).toString ().contains (
-    QStringLiteral ("not installed")));
-}
-
-TEST_F (PluginOperatorTest, PasteInstrumentIntoInstrumentGroup)
-{
-  auto instrument_ref = create_configured_plugin (/*is_instrument=*/true, false);
-  auto * instrument = instrument_ref.get ();
-  ASSERT_TRUE (plugin_operator_->copyPlugins ({ instrument }));
-
-  plugins::PluginGroup instrument_group (
-    registry_, plugins::PluginGroup::DeviceGroupType::Instrument,
-    plugins::PluginGroup::ProcessingTypeHint::Parallel);
-
-  const auto pasted = plugin_operator_->pastePlugins (&instrument_group);
-  ASSERT_EQ (pasted.size (), 1);
-  EXPECT_EQ (instrument_group.rowCount (), 1);
-}
-
-TEST_F (PluginOperatorTest, CutRemovesAndPasteRestores)
-{
-  auto   plugin_ref = create_configured_plugin (false, false);
-  auto * pl = plugin_ref.get ();
-  source_group_->append_plugin (
-    plugins::PluginUuidReference (pl->get_uuid (), registry_));
-
-  ASSERT_TRUE (
-    plugin_operator_->cutPlugins ({ pl }, source_group_.get (), nullptr));
-  EXPECT_EQ (source_group_->rowCount (), 0);
+  operator_->pastePlugins (target.channel ()->inserts ());
+  EXPECT_EQ (names_in (*target.channel ()->inserts ()), names ({ "Effect" }));
   EXPECT_TRUE (clipboard_.has_plugins ());
-
-  const auto pasted = plugin_operator_->pastePlugins (target_group_.get ());
-  ASSERT_EQ (pasted.size (), 1);
-  EXPECT_EQ (target_group_->rowCount (), 1);
 }
 
-TEST_F (PluginOperatorTest, DuplicateKeepsClipboardPayload)
+// duplicatePlugins puts the copies in the group of the plugins and
+// leaves the clipboard as it is
+TEST_F (PluginOperatorTest, DuplicatePluginsKeepsTheClipboard)
 {
-  auto   copied_ref = create_configured_plugin (false, false);
-  auto * copied = copied_ref.get ();
-  ASSERT_TRUE (plugin_operator_->copyPlugins ({ copied }));
+  const auto &copied = add_effect ("Copied");
+  const auto &duplicated = add_effect ("Duplicated");
+  auto       &bus = add_audio_bus ();
+  auto *      copied_plugin = add_plugin_to (copied, bus);
+  auto *      duplicated_plugin = add_plugin_to (duplicated, bus);
+  ASSERT_NE (copied_plugin, nullptr);
+  ASSERT_NE (duplicated_plugin, nullptr);
+  ASSERT_TRUE (operator_->copyPlugins ({ copied_plugin }));
   ASSERT_TRUE (clipboard_.payload ().has_value ());
   const auto copied_root = clipboard_.payload ()->roots ().front ();
+  QSignalSpy attached (operator_.get (), &PluginOperator::pluginsAttached);
 
-  auto   duplicated_ref = create_configured_plugin (false, false);
-  auto * duplicated = duplicated_ref.get ();
-  source_group_->append_plugin (
-    plugins::PluginUuidReference (duplicated->get_uuid (), registry_));
+  operator_->duplicatePlugins (
+    { duplicated_plugin }, bus.channel ()->inserts ());
 
-  ASSERT_EQ (
-    plugin_operator_->duplicatePlugins ({ duplicated }, source_group_.get ())
-      .size (),
-    1);
-
-  // The clipboard still holds the previously copied plugin, not the
-  // duplication source
+  ASSERT_EQ (attached.count (), 1);
+  EXPECT_EQ (attached.at (0).at (1).toStringList ().size (), 1);
+  EXPECT_EQ (
+    names_in (*bus.channel ()->inserts ()),
+    names ({ "Copied", "Duplicated", "Duplicated" }));
   ASSERT_TRUE (clipboard_.payload ().has_value ());
-  ASSERT_EQ (clipboard_.payload ()->roots ().size (), 1);
+  EXPECT_EQ (clipboard_.payload ()->roots ().size (), 1);
   EXPECT_EQ (clipboard_.payload ()->roots ().front (), copied_root);
 }
 
-TEST_F (PluginOperatorTest, DuplicateInsertsAfterLastSource)
+// duplicatePlugins puts the copies after the last of the plugins
+TEST_F (PluginOperatorTest, DuplicatePluginsPutsTheCopiesAfterTheLastPlugin)
 {
-  auto   a_ref = create_configured_plugin (false, false);
-  auto * a = a_ref.get ();
-  auto   b_ref = create_configured_plugin (false, false);
-  auto * b = b_ref.get ();
-  source_group_->append_plugin (
-    plugins::PluginUuidReference (a->get_uuid (), registry_));
-  source_group_->append_plugin (
-    plugins::PluginUuidReference (b->get_uuid (), registry_));
+  const auto &first = add_effect ("First");
+  const auto &second = add_effect ("Second");
+  auto       &bus = add_audio_bus ();
+  auto *      first_plugin = add_plugin_to (first, bus);
+  ASSERT_NE (first_plugin, nullptr);
+  ASSERT_NE (add_plugin_to (second, bus), nullptr);
 
-  const auto pasted =
-    plugin_operator_->duplicatePlugins ({ a }, source_group_.get ());
-  ASSERT_EQ (pasted.size (), 1);
+  operator_->duplicatePlugins ({ first_plugin }, bus.channel ()->inserts ());
 
-  ASSERT_EQ (source_group_->rowCount (), 3);
-  EXPECT_EQ (get_plugin_id_at_index (*source_group_, 0), a->get_uuid ());
-  EXPECT_NE (get_plugin_id_at_index (*source_group_, 1), a->get_uuid ());
-  EXPECT_NE (get_plugin_id_at_index (*source_group_, 1), b->get_uuid ());
-  EXPECT_EQ (get_plugin_id_at_index (*source_group_, 2), b->get_uuid ());
+  EXPECT_EQ (
+    names_in (*bus.channel ()->inserts ()),
+    names ({ "First", "First", "Second" }));
 }
 
-TEST_F (PluginOperatorTest, UndoPasteRemovesPastedPlugin)
+// duplicatePlugins of plugins that are in two groups is refused, with
+// the reason
+TEST_F (PluginOperatorTest, DuplicatePluginsOfTwoGroupsIsRefused)
 {
-  auto   plugin_ref = create_configured_plugin (false, false);
-  auto * pl = plugin_ref.get ();
-  ASSERT_TRUE (plugin_operator_->copyPlugins ({ pl }));
+  const auto &effect = add_effect ("Effect");
+  const auto &modulator = add_modulator ("Modulator");
+  auto       &bus = add_audio_bus ();
+  auto *      effect_plugin = add_plugin_to (effect, bus);
+  auto *      modulator_plugin = add_plugin_to (modulator, bus);
+  ASSERT_NE (effect_plugin, nullptr);
+  ASSERT_NE (modulator_plugin, nullptr);
+  QSignalSpy refused (operator_.get (), &PluginOperator::operationRefused);
 
-  ASSERT_EQ (plugin_operator_->pastePlugins (target_group_.get ()).size (), 1);
-  ASSERT_EQ (target_group_->rowCount (), 1);
+  operator_->duplicatePlugins (
+    { effect_plugin, modulator_plugin }, bus.channel ()->inserts ());
+
+  ASSERT_EQ (refused.count (), 1);
+  EXPECT_TRUE (refusal_reason (refused).contains ("one group"));
+  EXPECT_EQ (bus.channel ()->inserts ()->rowCount (), 1);
+  EXPECT_EQ (bus.modulators ()->rowCount (), 1);
+}
+
+// One undo removes the pasted plugins, and one redo brings them back
+TEST_F (PluginOperatorTest, UndoRemovesThePastedPlugins)
+{
+  const auto &effect = add_effect ("Effect");
+  auto       &source = add_audio_bus ();
+  auto       &target = add_audio_bus ();
+  auto *      plugin = add_plugin_to (effect, source);
+  ASSERT_NE (plugin, nullptr);
+  ASSERT_TRUE (operator_->copyPlugins ({ plugin }));
+  operator_->pastePlugins (target.channel ()->inserts ());
+  ASSERT_EQ (target.channel ()->inserts ()->rowCount (), 1);
 
   undo_stack_->undo ();
-  EXPECT_EQ (target_group_->rowCount (), 0);
-
+  EXPECT_EQ (target.channel ()->inserts ()->rowCount (), 0);
   undo_stack_->redo ();
-  EXPECT_EQ (target_group_->rowCount (), 1);
+  EXPECT_EQ (target.channel ()->inserts ()->rowCount (), 1);
+}
+
+// ============================================================================
+// Plugins that instantiate asynchronously
+// ============================================================================
+
+// A pasted plugin that fails to instantiate is refused, with the
+// reason, and nothing joins the group. The plugin of the copy gets
+// instantiated by the factory of the project, which cannot load the
+// plugin because no plugin is installed at its location.
+TEST_F (PluginOperatorTest, APastedPluginThatFailsToInstantiateIsRefused)
+{
+  const auto &slow = plugin_factory_->add_ladspa_plugin ("Slow");
+  auto       &source = add_audio_bus ();
+  auto       &target = add_audio_bus ();
+  const auto  added = add_plugin (slow, &source);
+  ASSERT_TRUE (added.applied ()) << added.message;
+  ASSERT_TRUE (added.job.has_value ());
+  plugin_factory_->finish_next ();
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (
+      operations_->environment ().jobs (), added.job->id));
+  auto * plugin = plugin_of (added);
+  ASSERT_NE (plugin, nullptr);
+  ASSERT_TRUE (operator_->copyPlugins ({ plugin }));
+  QSignalSpy refused (operator_.get (), &PluginOperator::operationRefused);
+  QSignalSpy attached (operator_.get (), &PluginOperator::pluginsAttached);
+
+  operator_->pastePlugins (target.channel ()->inserts ());
+  if (refused.isEmpty ())
+    {
+      ASSERT_TRUE (refused.wait (5000));
+    }
+
+  EXPECT_TRUE (refusal_reason (refused).contains ("failed to instantiate"));
+  EXPECT_EQ (attached.count (), 0);
+  EXPECT_EQ (target.channel ()->inserts ()->rowCount (), 0);
 }
 
 } // namespace zrythm::actions

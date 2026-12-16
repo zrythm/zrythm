@@ -137,15 +137,8 @@ ProjectSession::ProjectSession (
           },
           this)),
       plugin_operator_ (
-        utils::make_qobject_unique<actions::PluginOperator> (
-          *undo_stack (),
-          project ()->projectRegistry (),
-          *project ()->port_connections_manager_,
-          clipboard_,
-          [this] () -> QString {
-            return project ()->project_id ().toString (QUuid::WithoutBraces);
-          },
-          this)),
+        utils::make_qobject_unique<
+          actions::PluginOperator> (*operation_dispatcher (), this)),
       file_importer_ (
         utils::make_qobject_unique<actions::FileImporter> (
           *undo_stack (),

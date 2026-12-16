@@ -653,7 +653,14 @@ Track::canHostPlugin (const plugins::PluginDescriptor * descriptor) const
       return false;
     }
 
-  switch (plugins::PluginGroup::group_type_for_descriptor (*descriptor))
+  return can_host_plugin_of_type (
+    plugins::PluginGroup::group_type_for_descriptor (*descriptor));
+}
+
+bool
+Track::can_host_plugin_of_type (plugins::PluginGroup::DeviceGroupType type) const
+{
+  switch (type)
     {
     case plugins::PluginGroup::DeviceGroupType::Instrument:
       return type_ == Type::Instrument;

@@ -327,6 +327,8 @@ Zrythm makes extensive use of modern C++ features:
 - Ranges and views
 
 **C++ Code Guidelines:**
+- Start function names with a verb; for a callback helper, use `call_when_...` (e.g. `call_when_job_ends()`)
+- Name files after the domain concept they implement, not the mechanism (e.g. `plugin_instantiation.h`)
 - Use standard algorithms (for example, `std::ranges::any_of`) instead of manual implementations
 - Use `std::expected` for recoverable errors; `std::optional` only for absent values
 - Prefer `std::jthread` over `std::thread`

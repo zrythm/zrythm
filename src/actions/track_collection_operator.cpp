@@ -15,7 +15,7 @@
 #include "commands/set_folder_parent_command.h"
 #include "dsp/fader.h"
 #include "plugins/plugin_all.h"
-#include "plugins/plugin_instantiation_wait.h"
+#include "plugins/plugin_instantiation.h"
 #include "utils/logger.h"
 #include "utils/qt.h"
 #include "utils/views.h"

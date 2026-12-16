@@ -3,12 +3,16 @@
 
 #include <algorithm>
 #include <cassert>
+#include <memory>
 #include <utility>
 
 #include "utils/format_qt.h"
 
 #include "utils/utf8_string.h"
 
+#include <QMetaObject>
+#include <QObject>
+#include <QThread>
 #include <QUuid>
 
 #include "operations/job.h"
@@ -132,6 +136,44 @@ JobTracker::Entry *
 JobTracker::entry_of (std::string_view id)
 {
   return const_cast<Entry *> (std::as_const (*this).entry_of (id));
+}
+
+void
+call_when_job_ends (
+  JobTracker                                         &jobs,
+  std::string                                         job_id,
+  QObject                                            &context,
+  std::function<void (const OperationReport &report)> callback)
+{
+  assert (QThread::currentThread () == jobs.thread ());
+  assert (context.thread () == jobs.thread ());
+  const auto ended_report = jobs.report_of (job_id);
+  if (ended_report.has_value () && ended_report->job->ended ())
+    {
+      callback (*ended_report);
+      return;
+    }
+
+  // The lambda holds the handle of its own connection and disconnects
+  // itself when it called the callback. The tracker is the sender of the
+  // connection, so the connection ends with the tracker
+  const auto connection = std::make_shared<QMetaObject::Connection> ();
+  *connection = QObject::connect (
+    &jobs, &JobTracker::jobChanged, &context,
+    [&jobs, job_id = std::move (job_id), callback = std::move (callback),
+     connection] (const QString &id) {
+      if (utils::Utf8String::from_qstring (id).view () != job_id)
+        {
+          return;
+        }
+      const auto report = jobs.report_of (job_id);
+      if (!report.has_value () || !report->job->ended ())
+        {
+          return;
+        }
+      QObject::disconnect (*connection);
+      callback (*report);
+    });
 }
 
 } // namespace zrythm::operations
