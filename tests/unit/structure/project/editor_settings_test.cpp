@@ -1,6 +1,7 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <limits>
 #include <memory>
 
 #include "structure/project/editor_settings.h"
@@ -167,6 +168,87 @@ TEST_F (EditorSettingsTest, ClampScrollStartY)
   EXPECT_DOUBLE_EQ (settings->clamp_scroll_start_y (-1.0), 0.0);
   EXPECT_DOUBLE_EQ (settings->clamp_scroll_start_y (-50.25), 0.0);
   EXPECT_DOUBLE_EQ (settings->clamp_scroll_start_y (-1e-10), 0.0);
+}
+
+// Test the maximum of the vertical scroll position
+TEST_F (EditorSettingsTest, MaxScrollY)
+{
+  // The default maximum puts no limit on the position
+  EXPECT_DOUBLE_EQ (
+    settings->getMaxScrollY (), std::numeric_limits<double>::max ());
+  settings->setY (1e15);
+  EXPECT_DOUBLE_EQ (settings->getY (), 1e15);
+
+  // A maximum limits the positions that setY stores
+  QSignalSpy maxChangedSpy (settings.get (), &EditorSettings::maxScrollYChanged);
+  settings->setMaxScrollY (500.0);
+  EXPECT_DOUBLE_EQ (settings->getMaxScrollY (), 500.0);
+  EXPECT_EQ (maxChangedSpy.count (), 1);
+  EXPECT_DOUBLE_EQ (maxChangedSpy.at (0).at (0).toDouble (), 500.0);
+
+  settings->setY (750.0);
+  EXPECT_DOUBLE_EQ (settings->getY (), 500.0);
+  settings->setY (300.0);
+  EXPECT_DOUBLE_EQ (settings->getY (), 300.0);
+  EXPECT_DOUBLE_EQ (settings->clamp_scroll_start_y (600.0), 500.0);
+  EXPECT_DOUBLE_EQ (settings->clamp_scroll_start_y (-1.0), 0.0);
+
+  // Storing the same maximum emits no signal
+  maxChangedSpy.clear ();
+  settings->setMaxScrollY (500.0);
+  EXPECT_EQ (maxChangedSpy.count (), 0);
+
+  // A maximum below 0 is stored as 0 and keeps every position at 0
+  settings->setMaxScrollY (-50.0);
+  EXPECT_DOUBLE_EQ (settings->getMaxScrollY (), 0.0);
+  settings->setY (10.0);
+  EXPECT_DOUBLE_EQ (settings->getY (), 0.0);
+}
+
+// Test that a new maximum leaves the current position as it is
+TEST_F (EditorSettingsTest, MaxScrollYKeepsCurrentPosition)
+{
+  QSignalSpy yChangedSpy (settings.get (), &EditorSettings::yChanged);
+  settings->setY (800.0);
+  yChangedSpy.clear ();
+
+  settings->setMaxScrollY (500.0);
+  EXPECT_DOUBLE_EQ (settings->getY (), 800.0);
+  EXPECT_EQ (yChangedSpy.count (), 0);
+
+  settings->setMaxScrollY (900.0);
+  EXPECT_DOUBLE_EQ (settings->getY (), 800.0);
+  EXPECT_EQ (yChangedSpy.count (), 0);
+
+  // The next position change is limited to the maximum
+  settings->setY (850.0);
+  EXPECT_DOUBLE_EQ (settings->getY (), 850.0);
+  settings->setMaxScrollY (600.0);
+  settings->setY (700.0);
+  EXPECT_DOUBLE_EQ (settings->getY (), 600.0);
+}
+
+// Test that the maximum is neither serialized nor copied
+TEST_F (EditorSettingsTest, MaxScrollYIsNotStored)
+{
+  settings->setX (1.0);
+  settings->setY (2.0);
+  settings->setMaxScrollY (500.0);
+
+  nlohmann::json j;
+  to_json (j, *settings);
+  EXPECT_FALSE (j.contains ("maxScrollY"));
+
+  auto deserialized_settings = std::make_unique<EditorSettings> ();
+  from_json (j, *deserialized_settings);
+  EXPECT_DOUBLE_EQ (
+    deserialized_settings->getMaxScrollY (),
+    std::numeric_limits<double>::max ());
+
+  auto copied_settings = std::make_unique<EditorSettings> ();
+  init_from (*copied_settings, *settings, utils::ObjectCloneType::Snapshot);
+  EXPECT_DOUBLE_EQ (
+    copied_settings->getMaxScrollY (), std::numeric_limits<double>::max ());
 }
 
 // Test append_scroll method

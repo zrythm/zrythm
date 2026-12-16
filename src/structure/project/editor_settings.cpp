@@ -1,5 +1,7 @@
-// SPDX-FileCopyrightText: © 2020, 2022, 2024-2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2020, 2022, 2024-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
+
+#include <algorithm>
 
 #include "structure/project/editor_settings.h"
 #include "utils/math_utils.h"
@@ -30,6 +32,16 @@ EditorSettings::setY (double y)
 }
 
 void
+EditorSettings::setMaxScrollY (double max_scroll_y)
+{
+  const auto clamped_max = std::max (max_scroll_y, 0.0);
+  if (utils::math::floats_equal (max_scroll_y_, clamped_max))
+    return;
+  max_scroll_y_ = clamped_max;
+  Q_EMIT maxScrollYChanged (max_scroll_y_);
+}
+
+void
 EditorSettings::setHorizontalZoomLevel (double hzoom_level)
 {
   if (utils::math::floats_equal (hzoom_level_, hzoom_level))
@@ -48,47 +60,7 @@ EditorSettings::clamp_scroll_start_x (double x)
 double
 EditorSettings::clamp_scroll_start_y (double y)
 {
-  y = std::max (y, 0.0);
-  {
-// TODO
-#if 0
-    double diff = 0;
-    if (this == PRJ_TIMELINE)
-      {
-          int tracklist_height =
-            gtk_widget_get_height (GTK_WIDGET (MW_TRACKLIST->unpinned_box));
-          int tracklist_scroll_height =
-            gtk_widget_get_height (GTK_WIDGET (MW_TRACKLIST->unpinned_scroll));
-          diff = (scroll_start_y_ + tracklist_scroll_height) - tracklist_height;
-      }
-    else if (this == PIANO_ROLL)
-      {
-          int piano_roll_keys_height = gtk_widget_get_height (
-            GTK_WIDGET (MW_MIDI_EDITOR_SPACE->piano_roll_keys));
-          int piano_roll_keys_scroll_height = gtk_widget_get_height (
-            GTK_WIDGET (MW_MIDI_EDITOR_SPACE->piano_roll_keys_scroll));
-          diff =
-            (scroll_start_y_ + piano_roll_keys_scroll_height)
-            - piano_roll_keys_height;
-      }
-    else if (this == CHORD_EDITOR)
-      {
-          int chord_keys_height = gtk_widget_get_height (
-            GTK_WIDGET (MW_CHORD_EDITOR_SPACE->chord_keys_box));
-          int chord_keys_scroll_height = gtk_widget_get_height (
-            GTK_WIDGET (MW_CHORD_EDITOR_SPACE->chord_keys_scroll));
-          diff =
-            (scroll_start_y_ + chord_keys_scroll_height) - chord_keys_height;
-      }
-
-    if (diff > 0)
-      {
-        y -= diff;
-      }
-#endif
-  }
-  /*z_debug ("scrolled vertically to {}", scroll_start_y_);*/
-  return y;
+  return std::clamp (y, 0.0, max_scroll_y_);
 }
 
 /**

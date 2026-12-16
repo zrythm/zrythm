@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <limits>
+
 #include "utils/icloneable.h"
 
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -23,6 +25,9 @@ class EditorSettings : public QObject
   Q_PROPERTY (double x READ getX WRITE setX NOTIFY xChanged)
   Q_PROPERTY (double y READ getY WRITE setY NOTIFY yChanged)
   Q_PROPERTY (
+    double maxScrollY READ getMaxScrollY WRITE setMaxScrollY NOTIFY
+      maxScrollYChanged)
+  Q_PROPERTY (
     double horizontalZoomLevel READ getHorizontalZoomLevel WRITE
       setHorizontalZoomLevel NOTIFY horizontalZoomLevelChanged)
 
@@ -40,6 +45,18 @@ public:
   double        getY () const { return scroll_start_y_; }
   void          setY (double y);
   Q_SIGNAL void yChanged (double y);
+
+  /**
+   * @brief The largest value that setY () stores.
+   *
+   * A value below 0 is stored as 0. The default value puts no limit on
+   * the vertical scroll position. Deserialization and copying store a
+   * position as it is, so the position can be above this value until
+   * the next call to setY ().
+   */
+  double        getMaxScrollY () const { return max_scroll_y_; }
+  void          setMaxScrollY (double max_scroll_y);
+  Q_SIGNAL void maxScrollYChanged (double max_scroll_y);
 
   double        getHorizontalZoomLevel () const { return hzoom_level_; }
   void          setHorizontalZoomLevel (double hzoom_level);
@@ -80,6 +97,9 @@ private:
 
   /** Vertical scroll start position. */
   double scroll_start_y_ = 0;
+
+  /** Largest value that the vertical scroll start position takes. */
+  double max_scroll_y_ = std::numeric_limits<double>::max ();
 
   /** Horizontal zoom level. */
   double hzoom_level_ = 1.0;

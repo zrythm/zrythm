@@ -27,6 +27,8 @@ cmake --build conanbuild/Debug --config Debug
 
 **Run tests the way CI runs them** (`.gitlab-ci.yml`): source the Conan run environment of the build directory before `ctest` or a test binary. It sets the sanitizer options, `QV4_FORCE_INTERPRETER=1` and the library and plugin paths of the build. Without it a run can end with a leak report or with another exit status, and the failure points the wrong way.
 
+**QML tests always run with the offscreen platform plugin.** Qt Quick Test shows a window for each test file and waits until the window is exposed. A headless session never exposes the window, and the run hangs until the timeout. Under a desktop window manager the window-dependent cases fail. CTest registers `zrythm_frontends_gui_qml_unit_tests` with `-platform offscreen`. A direct run of that binary needs the same argument.
+
 ```bash
 # Run all tests via CTest
 source conanbuild/Debug/generators/conanrun.sh && ctest --test-dir conanbuild/Debug --output-on-failure -j$(nproc)
@@ -46,6 +48,9 @@ source conanbuild/Debug/generators/conanrun.sh && ./conanbuild/Debug/products/bi
 
 # Run specific test case with filter
 source conanbuild/Debug/generators/conanrun.sh && ./conanbuild/Debug/products/bin/zrythm_dsp_unit_tests --gtest_filter=TempoMapTest.testCaseName
+
+# Run the QML tests directly (they always need the offscreen platform)
+source conanbuild/Debug/generators/conanrun.sh && ./conanbuild/Debug/products/bin/zrythm_frontends_gui_qml_unit_tests -platform offscreen
 ```
 
 When investigating a test failure, run the failing test alone with `--output-on-failure` and **do not clip the output** — the full output (including ASan stack traces, assertion messages, and gtest logs) is often needed to diagnose the root cause. Use `-R "<TestName>"` to isolate a single test.

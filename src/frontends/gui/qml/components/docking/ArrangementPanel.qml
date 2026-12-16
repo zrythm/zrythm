@@ -24,9 +24,38 @@ SplitView {
   readonly property int tempoMapLaneSpacing: 1
   required property TrackSelectionModel trackSelectionModel
 
+  // Height of the area under the last track of the unpinned track list,
+  // where dropped files and plugins are imported as new tracks.
+  readonly property real tracklistDropAreaHeight: 120
+
+  // The maximum scroll position of the unpinned track list and of the
+  // timeline.
+  readonly property real unpinnedMaxScrollY: Math.max(
+    root.unpinnedTracksHeight + root.tracklistDropAreaHeight - unpinnedTracklist.height, 0)
+
+  // Sum of the heights of the tracks shown by the unpinned track list and by
+  // the timeline. The sum is the height of a column with one item per track;
+  // Qt updates that height after each completed change to the tracks. The
+  // contentHeight of a ListView estimates the delegates it has not created
+  // and changes while the list is scrolled.
+  readonly property real unpinnedTracksHeight: unpinnedTrackHeightsColumn.implicitHeight
+
   readonly property TrackCollectionOperator trackCollectionOperator: root.session.trackCollectionOperator
 
   orientation: Qt.Horizontal
+
+  // The views show the stored scroll position when they are created, so the
+  // tracks are measured before the first frame.
+  Component.onCompleted: unpinnedTrackHeightsColumn.ensurePolished()
+
+  // Limits the scroll position of the timeline to the scroll range of the
+  // track list and of the timeline.
+  Binding {
+    property: "maxScrollY"
+    restoreMode: Binding.RestoreValue
+    target: root.session.uiState.timeline
+    value: root.unpinnedMaxScrollY
+  }
 
   Connections {
     function onTracksMoved(rows) {
@@ -111,7 +140,7 @@ SplitView {
       footer: TracklistDropArea {
         id: tracklistDropArea
 
-        height: 120
+        height: root.tracklistDropAreaHeight
         width: unpinnedTracklist.width
 
         onFilesDropped: filePaths => {
@@ -127,6 +156,32 @@ SplitView {
         sourceProperty: "y"
         targetObject: unpinnedTracklist
         targetProperty: "contentY"
+      }
+    }
+
+    // Holds one item per track of the unpinned track list, as high as that
+    // track. The height of the column is the sum of the track heights.
+    Item {
+      id: unpinnedTrackHeights
+
+      visible: false
+
+      ColumnLayout {
+        id: unpinnedTrackHeightsColumn
+
+        spacing: 0
+
+        Repeater {
+          model: unpinnedTracklist.model
+
+          delegate: Item {
+            id: trackHeight
+
+            required property Track track
+
+            Layout.preferredHeight: trackHeight.track.fullVisibleHeight
+          }
+        }
       }
     }
   }
@@ -301,7 +356,9 @@ SplitView {
         undoStack: root.session.undoStack
         unifiedObjectsModel: timelinePane.unifiedObjectsModel
 
-        arrangerContentHeight: Math.max(unpinnedTracklist.contentHeight, unpinnedTimelineArranger.height)
+        // The scroll range of the timeline ends where the scroll range of the
+        // track list ends.
+        arrangerContentHeight: root.unpinnedMaxScrollY + unpinnedTimelineArranger.height
       }
 
       TimelineMinimap {
