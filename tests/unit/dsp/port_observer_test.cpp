@@ -103,6 +103,56 @@ TEST_F (PortObserverTest, AudioEmptyBufferNoop)
   EXPECT_EQ (observer->audio_ring (0).read_space (), 0u);
 }
 
+// When the observation ring is full, the observer drops the new block
+// and keeps the samples the ring already holds; it takes blocks again
+// once the ring is drained
+TEST_F (PortObserverTest, FullRingDropsNewBlocksAndKeepsEarlierSamples)
+{
+  auto port_ref = utils::create_object<AudioPort> (
+    registry_, u8"Full", PortFlow::Output, SpeakerArrangement::mono ());
+  auto * port = port_ref.get_object_as<AudioPort> ();
+  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+
+  auto observer = std::make_unique<PortObserver> (registry_, *port);
+  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+
+  const auto block_frames = block_length_.in<int> (units::samples);
+  const auto write_block = [&] (float value) {
+    auto * data = port->buffers ()->getWritePointer (0);
+    for (const auto i : std::views::iota (0, block_frames))
+      {
+        data[i] = value;
+      }
+    observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+  };
+
+  auto &ring = observer->audio_ring (0);
+  // Fill the ring with blocks of 0, then leave it with one block of room
+  const auto blocks_to_fill =
+    ring.capacity () / static_cast<size_t> (block_frames);
+  for (const auto _ : std::views::iota (0zu, blocks_to_fill))
+    {
+      write_block (0.f);
+    }
+  const auto samples_before = ring.read_space ();
+  ASSERT_LT (samples_before, ring.capacity ());
+
+  // One more block than fits is refused, so the newest samples are dropped
+  write_block (1.f);
+  write_block (2.f);
+  EXPECT_EQ (ring.read_space (), samples_before);
+  float sample = 0.f;
+  ASSERT_TRUE (ring.peek (sample));
+  EXPECT_FLOAT_EQ (sample, 0.f);
+
+  // After a drain the ring takes blocks again, and they are the newest ones
+  ring.reset ();
+  write_block (3.f);
+  ASSERT_EQ (ring.read_space (), static_cast<size_t> (block_frames));
+  ASSERT_TRUE (ring.read (sample));
+  EXPECT_FLOAT_EQ (sample, 3.f);
+}
+
 TEST_F (PortObserverTest, MidiCaptureToRingBuffer)
 {
   auto port_ref =

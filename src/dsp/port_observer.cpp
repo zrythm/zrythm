@@ -6,6 +6,7 @@
 #include "dsp/midi_port.h"
 #include "dsp/port.h"
 #include "dsp/port_observer.h"
+#include "utils/rt_logger.h"
 #include "utils/traits.h"
 
 namespace zrythm::dsp
@@ -43,6 +44,7 @@ PortObserver::custom_prepare_for_processing (
   units::sample_rate_t     sample_rate,
   units::sample_u32_t      max_block_length)
 {
+  dropped_blocks_.store (0, std::memory_order_relaxed);
   std::visit (
     [&] (const auto &port) {
       using T = utils::base_type<decltype (port)>;
@@ -118,8 +120,11 @@ PortObserver::process_audio (
       if (audio_rings_[ch])
         {
           const auto * data = buf->getReadPointer (ch, start);
-          audio_rings_[ch]->force_write_multiple (
-            data, static_cast<size_t> (len));
+          if (
+            !audio_rings_[ch]->write_multiple (data, static_cast<size_t> (len)))
+            {
+              log_dropped_block ();
+            }
         }
     }
 }
@@ -136,8 +141,25 @@ PortObserver::process_cv (
 
   if (!audio_rings_.empty () && audio_rings_[0])
     {
-      audio_rings_[0]->force_write_multiple (
-        port.buf_.data () + start, static_cast<size_t> (len));
+      if (!audio_rings_[0]->write_multiple (
+            port.buf_.data () + start, static_cast<size_t> (len)))
+        {
+          log_dropped_block ();
+        }
+    }
+}
+
+void
+PortObserver::log_dropped_block () noexcept
+{
+  const auto drops =
+    dropped_blocks_.fetch_add (1, std::memory_order_relaxed) + 1;
+  if (drops == 1 || (drops & (drops - 1)) == 0)
+    {
+      z_rt_warning (
+        "Port observer '{}': dropped {} block(s) so far because the "
+        "observation ring was full",
+        node_name_view (), drops);
     }
 }
 

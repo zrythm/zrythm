@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <atomic>
+#include <cstdint>
 #include <variant>
 
 #include "dsp/processor_base.h"
@@ -32,6 +34,8 @@ using ObservedPortPtr =
  *
  * RT thread writes to ring buffers via custom_process_block().
  * UI-side drain timer consuming-reads into per-requester token caches.
+ * A block that does not fit in a ring is dropped and counted; the drain
+ * timer then continues from the samples the ring still holds.
  *
  * @note Only made a QObject so that GraphExport can get its class name.
  */
@@ -100,11 +104,16 @@ private:
     [[clang::nonblocking]];
   void process_midi (const MidiPort &port) noexcept [[clang::nonblocking]];
 
+  /** Counts a dropped block and logs the first drop and each power of two. */
+  void log_dropped_block () noexcept;
+
   PortUuid        observed_port_uuid_;
   ObservedPortPtr typed_port_;
 
   std::vector<std::unique_ptr<RingBuffer<float>>> audio_rings_;
   std::unique_ptr<RingBuffer<RealtimeMidiEvent>>  midi_ring_;
+  /** Drop counter for log_dropped_block(), since the last preparation. */
+  std::atomic<std::uint64_t> dropped_blocks_{ 0 };
 };
 
 }

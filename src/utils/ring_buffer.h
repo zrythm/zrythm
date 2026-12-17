@@ -15,22 +15,20 @@
 #include <memory>
 
 /**
- * @brief A ring buffer implementation for storing elements of type `T`.
+ * @brief A fixed-size ring buffer of elements of type `T`.
  *
- * The `RingBuffer` class provides a thread-safe, fixed-size buffer that allows
- * for efficient reading and writing of elements. It uses atomic operations to
- * ensure thread safety.
+ * Safe for one producer thread and one consumer thread at the same time.
+ * The writer owns write_head_ and the reader owns read_head_; each side
+ * reads the other's head with acquire and stores its own with release. The
+ * writer never overwrites unread elements: a write that does not fit
+ * fails and leaves the buffer as it was.
  *
- * The buffer has a fixed capacity, which is one more than the size specified
- * in the constructor. This extra slot is used to differentiate between a full
- * and an empty buffer.
+ * The buffer holds one more slot than the capacity given to the
+ * constructor, which tells a full buffer from an empty one.
  *
  * The `write` and `read` functions return `true` if the operation was
  * successful, and `false` otherwise (e.g., if the buffer is full or empty,
  * respectively).
- *
- * The `reset` function can be used to reset the read and write heads to the
- * beginning of the buffer.
  *
  * The `capacity`, `write_space`, and `read_space` functions can be used to
  * query the current state of the buffer.
@@ -107,23 +105,6 @@ public:
     return true;
   }
 
-  void force_write (const T &src)
-  {
-    const size_t write_pos = write_head_.load (std::memory_order_relaxed);
-    const size_t next_pos = increment_pos (write_pos);
-
-    if (next_pos == read_head_.load (std::memory_order_acquire))
-      {
-        // Buffer is full, drop the element at the read head
-        read_head_.store (
-          increment_pos (read_head_.load (std::memory_order_relaxed)),
-          std::memory_order_release);
-      }
-
-    buf_[write_pos] = src;
-    write_head_.store (next_pos, std::memory_order_release);
-  }
-
   bool write_multiple (const T * src, size_t count)
   {
     const size_t write_pos = write_head_.load (std::memory_order_relaxed);
@@ -144,26 +125,14 @@ public:
     return true;
   }
 
-  void force_write_multiple (const T * src, size_t count)
-  {
-    size_t write_pos = write_head_.load (std::memory_order_relaxed);
-    size_t read_pos = read_head_.load (std::memory_order_acquire);
-
-    for (size_t i = 0; i < count; ++i)
-      {
-        buf_[write_pos] = src[i];
-        write_pos = increment_pos (write_pos);
-
-        if (write_pos == read_pos)
-          {
-            read_pos = increment_pos (read_pos);
-          }
-      }
-
-    write_head_.store (write_pos, std::memory_order_release);
-    read_head_.store (read_pos, std::memory_order_release);
-  }
-
+  /**
+   * @brief Advances the read head past @p num_elements elements.
+   *
+   * Reader-side only: the consumer calls it, never the producer.
+   *
+   * @return true if the elements were skipped, false if fewer than
+   * @p num_elements elements are available to read.
+   */
   bool skip (size_t num_elements)
   {
     const size_t read_pos = read_head_.load (std::memory_order_relaxed);
@@ -218,6 +187,11 @@ public:
     return true;
   }
 
+  /**
+   * @brief Sets both heads back to the start, which empties the buffer.
+   *
+   * Not thread-safe: call it only when there is no reader and no writer.
+   */
   void reset ()
   {
     read_head_.store (0, std::memory_order_relaxed);
