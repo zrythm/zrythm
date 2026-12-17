@@ -106,9 +106,7 @@ protected:
       operation_registry_, *environment_);
 
     // Create track creator
-    track_creator_ = std::make_unique<TrackCreator> (
-      *undo_stack_, *track_factory_, *track_collection_, *track_routing_,
-      *singleton_tracks_);
+    track_creator_ = std::make_unique<TrackCreator> (*operation_dispatcher_);
 
     // Create file importer
     file_importer_ = std::make_unique<FileImporter> (
@@ -518,9 +516,8 @@ TEST_F (FileImporterTest, ImportEmptyMidiFileIsRefused)
 // Importing an audio file into a MIDI track is refused
 TEST_F (FileImporterTest, ImportAudioIntoMidiTrackIsRefused)
 {
-  auto track_result = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Midi);
-  auto *     midi_track = track_result.value<structure::tracks::MidiTrack *> ();
+  auto * midi_track = qobject_cast<structure::tracks::MidiTrack *> (
+    track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Midi));
   const auto initial_clip_count =
     midi_track->lanes ()
       ->at (0)
@@ -685,9 +682,9 @@ TEST_F (FileImporterTest, UndoRedoFileImport)
 TEST_F (FileImporterTest, ImportFileToClipSlot)
 {
   // The slot of the track in a scene of the clip launcher
-  auto track_result = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Audio);
-  auto * audio_track = track_result.value<structure::tracks::AudioTrack *> ();
+  auto * audio_track = qobject_cast<structure::tracks::AudioTrack *> (
+    track_creator_->addEmptyTrackFromType (
+      structure::tracks::Track::Type::Audio));
   auto * scene = arranger_parts_->clip_launcher ().addScene ();
   auto * clip_slot = scene->clipSlots ()->clipSlotForTrack (audio_track);
 
@@ -709,9 +706,8 @@ TEST_F (FileImporterTest, ImportFileToClipSlot)
 TEST_F (FileImporterTest, ImportMidiFileToClipSlot)
 {
   // The slot of the track in a scene of the clip launcher
-  auto track_result = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Midi);
-  auto * midi_track = track_result.value<structure::tracks::MidiTrack *> ();
+  auto * midi_track = qobject_cast<structure::tracks::MidiTrack *> (
+    track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Midi));
   auto * scene = arranger_parts_->clip_launcher ().addScene ();
   auto * clip_slot = scene->clipSlots ()->clipSlotForTrack (midi_track);
 
@@ -739,9 +735,8 @@ TEST_F (FileImporterTest, ImportMidiFileToClipSlot)
 // Importing without a clip slot is refused
 TEST_F (FileImporterTest, ImportToMissingClipSlotIsRefused)
 {
-  auto track_result = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Midi);
-  auto * midi_track = track_result.value<structure::tracks::MidiTrack *> ();
+  auto * midi_track = qobject_cast<structure::tracks::MidiTrack *> (
+    track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Midi));
 
   auto * scene = arranger_parts_->clip_launcher ().addScene ();
 
@@ -762,9 +757,8 @@ TEST_F (FileImporterTest, ImportToMissingClipSlotIsRefused)
 // Importing an audio file into a MIDI track's clip slot is refused
 TEST_F (FileImporterTest, ImportAudioToMidiClipSlotIsRefused)
 {
-  auto track_result = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Midi);
-  auto * midi_track = track_result.value<structure::tracks::MidiTrack *> ();
+  auto * midi_track = qobject_cast<structure::tracks::MidiTrack *> (
+    track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Midi));
   auto * scene = arranger_parts_->clip_launcher ().addScene ();
   auto * clip_slot = scene->clipSlots ()->clipSlotForTrack (midi_track);
 
@@ -786,9 +780,9 @@ TEST_F (FileImporterTest, ImportAudioToMidiClipSlotIsRefused)
 // Importing a MIDI file into an audio track's clip slot is refused
 TEST_F (FileImporterTest, ImportMidiToAudioClipSlotIsRefused)
 {
-  auto track_result = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Audio);
-  auto * audio_track = track_result.value<structure::tracks::AudioTrack *> ();
+  auto * audio_track = qobject_cast<structure::tracks::AudioTrack *> (
+    track_creator_->addEmptyTrackFromType (
+      structure::tracks::Track::Type::Audio));
   auto * scene = arranger_parts_->clip_launcher ().addScene ();
   auto * clip_slot = scene->clipSlots ()->clipSlotForTrack (audio_track);
 
@@ -811,9 +805,9 @@ TEST_F (FileImporterTest, ImportMidiToAudioClipSlotIsRefused)
 TEST_F (FileImporterTest, ImportUnsupportedFileToClipSlot)
 {
   // The slot of the track in a scene of the clip launcher
-  auto track_result = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Audio);
-  auto * audio_track = track_result.value<structure::tracks::AudioTrack *> ();
+  auto * audio_track = qobject_cast<structure::tracks::AudioTrack *> (
+    track_creator_->addEmptyTrackFromType (
+      structure::tracks::Track::Type::Audio));
   auto * scene = arranger_parts_->clip_launcher ().addScene ();
   auto * clip_slot = scene->clipSlots ()->clipSlotForTrack (audio_track);
 
@@ -924,9 +918,8 @@ TEST_F (FileImporterTest, GetFileDurationTicksForUnusableFiles)
 // at the target lane
 TEST_F (FileImporterTest, ImportFilesToLaneStacksMidiClipsFromTargetLane)
 {
-  auto track_result = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Midi);
-  auto * midi_track = track_result.value<structure::tracks::MidiTrack *> ();
+  auto * midi_track = qobject_cast<structure::tracks::MidiTrack *> (
+    track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Midi));
 
   const auto start_ticks = 100.0;
 
@@ -955,9 +948,9 @@ TEST_F (FileImporterTest, ImportFilesToLaneStacksMidiClipsFromTargetLane)
 // Audio files are imported into the target lane
 TEST_F (FileImporterTest, ImportFilesToLaneImportsAudioIntoTargetLane)
 {
-  auto track_result = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Audio);
-  auto * audio_track = track_result.value<structure::tracks::AudioTrack *> ();
+  auto * audio_track = qobject_cast<structure::tracks::AudioTrack *> (
+    track_creator_->addEmptyTrackFromType (
+      structure::tracks::Track::Type::Audio));
 
   const auto start_ticks = 50.0;
 
@@ -980,9 +973,8 @@ TEST_F (FileImporterTest, ImportFilesToLaneImportsAudioIntoTargetLane)
 // lanes, all starting at the drop position
 TEST_F (FileImporterTest, ImportFilesToLaneStacksFilesInLanes)
 {
-  auto track_result = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Midi);
-  auto * midi_track = track_result.value<structure::tracks::MidiTrack *> ();
+  auto * midi_track = qobject_cast<structure::tracks::MidiTrack *> (
+    track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Midi));
 
   const auto [two_tracks_path, one_track_path] =
     write_lane_stacking_midi_files ();
@@ -1019,10 +1011,8 @@ TEST_F (FileImporterTest, ImportShowsLanesWhenClipsLandBeyondFirstLane)
   };
 
   // a multi-track MIDI file stacks clips in lanes 0 and 1
-  auto multi_track_result = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Midi);
-  auto * multi_lane_track =
-    multi_track_result.value<structure::tracks::MidiTrack *> ();
+  auto * multi_lane_track = qobject_cast<structure::tracks::MidiTrack *> (
+    track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Midi));
   EXPECT_FALSE (multi_lane_track->lanes ()->lanesVisible ());
   QStringList two_files;
   two_files.append (path_to_qstring (two_tracks_path));
@@ -1032,9 +1022,8 @@ TEST_F (FileImporterTest, ImportShowsLanesWhenClipsLandBeyondFirstLane)
   EXPECT_TRUE (multi_lane_track->lanes ()->lanesVisible ());
 
   // a single-track MIDI file into lane 1
-  auto lane_track_result = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Midi);
-  auto * lane_track = lane_track_result.value<structure::tracks::MidiTrack *> ();
+  auto * lane_track = qobject_cast<structure::tracks::MidiTrack *> (
+    track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Midi));
   lane_track->lanes ()->create_missing_lanes (1);
   QStringList one_file;
   one_file.append (path_to_qstring (one_track_path));
@@ -1043,20 +1032,17 @@ TEST_F (FileImporterTest, ImportShowsLanesWhenClipsLandBeyondFirstLane)
   EXPECT_TRUE (lane_track->lanes ()->lanesVisible ());
 
   // a single-track MIDI file into lane 0 leaves the lanes collapsed
-  auto single_track_result = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Midi);
-  auto * single_lane_track =
-    single_track_result.value<structure::tracks::MidiTrack *> ();
+  auto * single_lane_track = qobject_cast<structure::tracks::MidiTrack *> (
+    track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Midi));
   file_importer_->importFilesToLane (
     one_file, 0.0, single_lane_track,
     single_lane_track->lanes ()->getFirstLane ());
   EXPECT_FALSE (single_lane_track->lanes ()->lanesVisible ());
 
   // consecutive audio files stack in lanes 0 and 1
-  auto audio_track_result = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Audio);
-  auto * audio_track =
-    audio_track_result.value<structure::tracks::AudioTrack *> ();
+  auto * audio_track = qobject_cast<structure::tracks::AudioTrack *> (
+    track_creator_->addEmptyTrackFromType (
+      structure::tracks::Track::Type::Audio));
   EXPECT_FALSE (audio_track->lanes ()->lanesVisible ());
   const auto second_wav_path = temp_dir_path_ / "test_audio_2.wav";
   createMockWavFile (second_wav_path);
@@ -1072,9 +1058,8 @@ TEST_F (FileImporterTest, ImportShowsLanesWhenClipsLandBeyondFirstLane)
 // redone, including the lane trimming that undo performs
 TEST_F (FileImporterTest, UndoRedoImportIntoHigherLane)
 {
-  auto track_result = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Midi);
-  auto * midi_track = track_result.value<structure::tracks::MidiTrack *> ();
+  auto * midi_track = qobject_cast<structure::tracks::MidiTrack *> (
+    track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Midi));
   midi_track->lanes ()->create_missing_lanes (1);
 
   const auto clips_in_lane = [midi_track] (size_t lane_index) {

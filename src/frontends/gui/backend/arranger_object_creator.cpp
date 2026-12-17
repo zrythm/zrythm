@@ -59,7 +59,7 @@ created_object (
   std::string_view                   key,
   utils::IObjectRegistry            &registry)
 {
-  const auto uuid = operations::detail::added_uuid (report, key);
+  const auto uuid = report.added_uuid (key);
   if (!uuid.has_value ())
     {
       return nullptr;

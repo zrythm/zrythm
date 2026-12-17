@@ -150,31 +150,6 @@ added (
 }
 
 /**
- * The UUID of the object an applied report names under @p key, or no
- * value when the report did not apply or carries no UUID under @p
- * key.
- */
-[[nodiscard]] inline std::optional<QUuid>
-added_uuid (const OperationReport &report, std::string_view key)
-{
-  if (!report.applied ())
-    {
-      return std::nullopt;
-    }
-  const auto it = report.result.find (std::string (key));
-  if (it == report.result.end () || !it->is_string ())
-    {
-      return std::nullopt;
-    }
-  const auto uuid = parse_uuid (it->get<std::string> ());
-  if (!uuid.has_value ())
-    {
-      return std::nullopt;
-    }
-  return *uuid;
-}
-
-/**
  * Names the clip @p clip after @p track.
  *
  * @p automation_track is the automation track the clip belongs to; an

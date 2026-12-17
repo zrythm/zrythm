@@ -97,13 +97,8 @@ ProjectSession::ProjectSession (
           clipboard_,
           this)),
       track_creator_ (
-        utils::make_qobject_unique<actions::TrackCreator> (
-          *undo_stack (),
-          *project ()->track_factory_,
-          *project ()->tracklist ()->collection (),
-          *project ()->tracklist ()->trackRouting (),
-          *project ()->tracklist ()->singletonTracks (),
-          this)),
+        utils::make_qobject_unique<
+          actions::TrackCreator> (*operation_dispatcher (), this)),
       track_collection_operator_ (
         utils::make_qobject_unique<actions::TrackCollectionOperator> (
           *undo_stack (),
@@ -335,7 +330,7 @@ ProjectSession::ProjectSession (
     report_failure ("Adding the recorded clip", report);
     if (project_guard.isNull ())
       return std::nullopt;
-    const auto uuid = operations::detail::added_uuid (report, key);
+    const auto uuid = report.added_uuid (key);
     if (!uuid.has_value ())
       return std::nullopt;
     return engine::RecordingMaterializer::CreatedClip{

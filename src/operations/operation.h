@@ -14,6 +14,8 @@
 
 #include "utils/refusal.h"
 
+#include <QUuid>
+
 #include <nlohmann/json.hpp>
 
 namespace zrythm::operations
@@ -252,6 +254,14 @@ struct OperationReport
   bool applied () const { return status == OperationStatus::Applied; }
   bool refused () const { return status == OperationStatus::Refused; }
   bool failed () const { return status == OperationStatus::Error; }
+
+  /**
+   * The UUID that the result carries under @p key, or no value when
+   * the report did not apply or the result carries no UUID string
+   * under @p key. An operation that adds an object names the object
+   * there.
+   */
+  [[nodiscard]] std::optional<QUuid> added_uuid (std::string_view key) const;
 };
 
 /**

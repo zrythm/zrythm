@@ -2,49 +2,39 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "actions/track_creator.h"
-#include "commands/route_track_command.h"
+#include "utils/logger.h"
+
+#include "operations/operation_dispatcher.h"
+#include "operations/track_operations.h"
 
 namespace zrythm::actions
 {
-QVariant
+
+TrackCreator::TrackCreator (
+  operations::OperationDispatcher &operation_dispatcher,
+  QObject *                        parent)
+    : QObject (parent), operation_dispatcher_ (operation_dispatcher)
+{
+}
+
+structure::tracks::Track *
 TrackCreator::addEmptyTrackFromType (
   structure::tracks::Track::Type trackType) const
 {
-  // throw if attempted to re-add a singleton track
-  if (!structure::tracks::Track::type_is_deletable (trackType))
+  const auto report = operation_dispatcher_.invoke (
+    operations::track_add_operation (), trackType);
+  if (!report.applied ())
     {
-      throw std::invalid_argument (
-        fmt::format (
-          "cannot re-add track of type {} when it already exists", trackType));
+      z_warning ("Adding a track failed: {}", report.message);
+      return nullptr;
     }
-
-  auto track_ref = track_factory_.create_empty_track (trackType);
-
-  {
-    auto * track = track_ref.get ();
-    track->setName (
-      track_collection_
-        .get_unique_name_for_track (track->get_uuid (), track->get_name ())
-        .to_qstring ());
-  }
-
-  undo::UndoStack::ScopedMacro macro (undo_stack_, QObject::tr ("Add Track"));
-  undo_stack_.push (
-    std::make_unique<commands::AddEmptyTrackCommand> (
-      track_collection_, track_ref));
-
-  // if audio output route to master
-  {
-    auto * track = track_ref.get ();
-    if (track->output_signal_type () == dsp::PortType::Audio)
-      {
-        undo_stack_.push (
-          std::make_unique<commands::RouteTrackCommand> (
-            track_routing_, track_ref.id (),
-            singleton_tracks_.masterTrack ()->get_uuid ()));
-      }
-  }
-
-  return QVariant::fromValue (track_ref.get ());
+  const auto uuid = report.added_uuid ("track");
+  auto      &env = operation_dispatcher_.environment ();
+  auto *     track = uuid.has_value () ? env.find_track (*uuid) : nullptr;
+  if (track == nullptr)
+    {
+      z_warning ("track.add applied but names no track of the project");
+    }
+  return track;
 }
 } // namespace zrythm::actions

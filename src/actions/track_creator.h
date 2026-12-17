@@ -1,14 +1,17 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
 
-#include "commands/add_track_command.h"
 #include "structure/tracks/track_all.h"
-#include "structure/tracks/track_factory.h"
-#include "structure/tracks/track_routing.h"
-#include "structure/tracks/tracklist.h"
-#include "undo/undo_stack.h"
+
+#include <QObject>
+#include <QtQmlIntegration/qqmlintegration.h>
+
+namespace zrythm::operations
+{
+class OperationDispatcher;
+}
 
 namespace zrythm::actions
 {
@@ -20,26 +23,18 @@ class TrackCreator : public QObject
 
 public:
   explicit TrackCreator (
-    undo::UndoStack                    &undo_stack,
-    structure::tracks::TrackFactory    &track_factory,
-    structure::tracks::TrackCollection &track_collection,
-    structure::tracks::TrackRouting    &track_routing,
-    structure::tracks::SingletonTracks &singleton_tracks,
-    QObject *                           parent = nullptr)
-      : QObject (parent), track_factory_ (track_factory),
-        track_collection_ (track_collection), track_routing_ (track_routing),
-        singleton_tracks_ (singleton_tracks), undo_stack_ (undo_stack)
-  {
-  }
+    operations::OperationDispatcher &operation_dispatcher,
+    QObject *                        parent = nullptr);
 
-  Q_INVOKABLE QVariant
+  /**
+   * Adds an empty track of @p trackType through track.add and returns
+   * it, or null when the operation refused or failed. The reason is
+   * logged.
+   */
+  Q_INVOKABLE structure::tracks::Track *
   addEmptyTrackFromType (structure::tracks::Track::Type trackType) const;
 
 private:
-  structure::tracks::TrackFactory    &track_factory_;
-  structure::tracks::TrackCollection &track_collection_;
-  structure::tracks::TrackRouting    &track_routing_;
-  structure::tracks::SingletonTracks &singleton_tracks_;
-  undo::UndoStack                    &undo_stack_;
+  operations::OperationDispatcher &operation_dispatcher_;
 };
 } // namespace zrythm::actions

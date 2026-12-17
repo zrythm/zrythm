@@ -14,6 +14,8 @@
 
 #include "operations/arranger_object_operations.h"
 
+using zrythm::utils::ZrythmException;
+
 namespace zrythm::actions
 {
 namespace
@@ -276,10 +278,15 @@ FileImporter::import_audio_file (
 
   if (audio_track == nullptr)
     {
-      audio_track =
-        track_creator_
-          .addEmptyTrackFromType (structure::tracks::Track::Type::Audio)
-          .value<structure::tracks::AudioTrack *> ();
+      auto * added_track = track_creator_.addEmptyTrackFromType (
+        structure::tracks::Track::Type::Audio);
+      if (added_track == nullptr)
+        {
+          Q_EMIT importFailed (
+            path_to_qstring (filePath), tr ("Failed to add an audio track"));
+          return 0;
+        }
+      audio_track = qobject_cast<structure::tracks::AudioTrack *> (added_track);
       rename_track_to_file_basename (*audio_track, filePath);
     }
 
@@ -342,14 +349,17 @@ FileImporter::import_midi_file (
       return 0;
     }
 
-  auto * midi_track =
-    track != nullptr
-      ? track
-      : track_creator_
-          .addEmptyTrackFromType (structure::tracks::Track::Type::Midi)
-          .value<structure::tracks::Track *> ();
-  if (track == nullptr)
+  auto * midi_track = track;
+  if (midi_track == nullptr)
     {
+      midi_track = track_creator_.addEmptyTrackFromType (
+        structure::tracks::Track::Type::Midi);
+      if (midi_track == nullptr)
+        {
+          Q_EMIT importFailed (
+            path_to_qstring (filePath), tr ("Failed to add a MIDI track"));
+          return 0;
+        }
       rename_track_to_file_basename (*midi_track, filePath);
     }
 

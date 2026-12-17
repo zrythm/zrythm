@@ -1,234 +1,182 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <memory>
+
 #include "actions/track_creator.h"
-#include "structure/tracks/track_factory.h"
-#include "structure/tracks/track_routing.h"
+#include "structure/project/project.h"
 #include "structure/tracks/tracklist.h"
 #include "undo/undo_stack.h"
-#include "utils/object_registry.h"
 
-#include "unit/actions/mock_undo_stack.h"
-#include "unit/dsp/graph_helpers.h"
+#include "helpers/project_fixture.h"
+#include "helpers/test_project_operations.h"
+
 #include <gtest/gtest.h>
 
 namespace zrythm::actions
 {
 
-class TrackCreatorTest : public ::testing::Test
+/** A track creator over a project with the builtin operations. */
+class TrackCreatorTest : public test_helpers::ProjectTestFixture
 {
 protected:
-  void SetUp () override
+  void SetUp () override { set_up_project (true); }
+
+  void TearDown () override
   {
-    // Create singleton tracks
-    singleton_tracks_ = std::make_unique<structure::tracks::SingletonTracks> ();
-
-    // Create track collection
-    track_collection_ =
-      std::make_unique<structure::tracks::TrackCollection> (registry_);
-
-    // Create track routing
-    track_routing_ =
-      std::make_unique<structure::tracks::TrackRouting> (registry_);
-
-    // Create track factory with dependencies
-    structure::tracks::FinalTrackDependencies factory_deps{
-      tempo_map_wrapper_,
-      registry_,
-      soloed_tracks_exist_getter_,
-      {},
-    };
-    track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
-      [factory_deps] () -> structure::tracks::FinalTrackDependencies {
-        return factory_deps;
-      });
-
-    // Create undo stack
-    undo_stack_ = create_mock_undo_stack ();
-
-    // Create and register singleton tracks
-    auto master_track_ref =
-      track_factory_->create_empty_track<structure::tracks::MasterTrack> ();
-    auto chord_track_ref =
-      track_factory_->create_empty_track<structure::tracks::ChordTrack> ();
-    auto marker_track_ref =
-      track_factory_->create_empty_track<structure::tracks::MarkerTrack> ();
-
-    // Set singleton track pointers
-    singleton_tracks_->setMasterTrack (
-      master_track_ref.get_object_as<structure::tracks::MasterTrack> ());
-    singleton_tracks_->setChordTrack (
-      chord_track_ref.get_object_as<structure::tracks::ChordTrack> ());
-    singleton_tracks_->setMarkerTrack (
-      marker_track_ref.get_object_as<structure::tracks::MarkerTrack> ());
-
-    // Add singleton tracks to collection
-    track_collection_->add_track (master_track_ref);
-    track_collection_->add_track (chord_track_ref);
-    track_collection_->add_track (marker_track_ref);
-
-    // Create track creator
-    track_creator_ = std::make_unique<TrackCreator> (
-      *undo_stack_, *track_factory_, *track_collection_, *track_routing_,
-      *singleton_tracks_);
+    track_creator_.reset ();
+    operations_.reset ();
+    undo_stack_.reset ();
+    project_.reset ();
+    test_helpers::ProjectTestFixture::TearDown ();
   }
 
-  dsp::TempoMap                  tempo_map_{ units::sample_rate (44100.0) };
-  dsp::TempoMapWrapper           tempo_map_wrapper_{ tempo_map_ };
-  utils::ObjectRegistry          registry_;
-  dsp::graph_test::MockTransport transport_;
-  structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter_{ [] {
-    return false;
-  } };
+  structure::tracks::TrackCollection &track_collection () const
+  {
+    return *project_->tracklist ()->collection ();
+  }
 
-  std::unique_ptr<structure::tracks::SingletonTracks> singleton_tracks_;
-  std::unique_ptr<structure::tracks::TrackCollection> track_collection_;
-  std::unique_ptr<structure::tracks::TrackRouting>    track_routing_;
-  std::unique_ptr<structure::tracks::TrackFactory>    track_factory_;
-  std::unique_ptr<undo::UndoStack>                    undo_stack_;
-  std::unique_ptr<TrackCreator>                       track_creator_;
+  /** The track @p track routes its output to, or null. */
+  structure::tracks::Track *
+  output_track_of (const structure::tracks::Track &track) const
+  {
+    const auto route = project_->tracklist ()->trackRouting ()->get_output_track (
+      track.get_uuid ());
+    return route.has_value () ? route->get () : nullptr;
+  }
+
+  structure::tracks::Track * master_track () const
+  {
+    return project_->tracklist ()->singletonTracks ()->masterTrack ();
+  }
+
+  void set_up_project (bool with_default_tracks)
+  {
+    test_helpers::ProjectTestFixture::SetUp ();
+    project_ = create_minimal_project ();
+    if (with_default_tracks)
+      {
+        project_->add_default_tracks ();
+      }
+    undo_stack_ = std::make_unique<undo::UndoStack> ([] (auto action, bool) {
+      action ();
+    });
+    operations_ = std::make_unique<test_helpers::TestProjectOperations> (
+      *project_, *undo_stack_, *plugin_catalog_);
+    track_creator_ = std::make_unique<TrackCreator> (operations_->dispatcher ());
+  }
+
+  std::unique_ptr<structure::project::Project>         project_;
+  std::unique_ptr<undo::UndoStack>                     undo_stack_;
+  std::unique_ptr<test_helpers::TestProjectOperations> operations_;
+  std::unique_ptr<TrackCreator>                        track_creator_;
 };
 
-// Test creating an audio track
-TEST_F (TrackCreatorTest, CreateAudioTrack)
+/** The same over a project without the default tracks. */
+class TrackCreatorWithoutDefaultTracksTest : public TrackCreatorTest
 {
-  auto result = track_creator_->addEmptyTrackFromType (
+protected:
+  void SetUp () override { set_up_project (false); }
+};
+
+TEST_F (TrackCreatorTest, AddAudioTrackReturnsItRoutedToTheMaster)
+{
+  auto * track = track_creator_->addEmptyTrackFromType (
     structure::tracks::Track::Type::Audio);
 
-  // Should return a valid QVariant containing a track
-  EXPECT_TRUE (result.isValid ());
-  EXPECT_TRUE (result.canConvert<structure::tracks::Track *> ());
-
-  auto * track = result.value<structure::tracks::Track *> ();
-  // Track should be in collection
-  EXPECT_TRUE (track_collection_->contains (track->get_uuid ()));
-
-  // Audio track should be routed to master
-  auto route = track_routing_->get_output_track (track->get_uuid ());
-  EXPECT_TRUE (route.has_value ());
-  EXPECT_EQ (route->id (), singleton_tracks_->masterTrack ()->get_uuid ());
+  ASSERT_NE (track, nullptr);
+  EXPECT_EQ (track->type (), structure::tracks::Track::Type::Audio);
+  EXPECT_TRUE (track_collection ().contains (track->get_uuid ()));
+  EXPECT_EQ (output_track_of (*track), master_track ());
 }
 
-// Test creating a MIDI track
-TEST_F (TrackCreatorTest, CreateMidiTrack)
+TEST_F (TrackCreatorTest, AddMidiTrackReturnsItWithoutAnOutputRoute)
 {
-  auto result = track_creator_->addEmptyTrackFromType (
+  auto * track = track_creator_->addEmptyTrackFromType (
     structure::tracks::Track::Type::Midi);
 
-  EXPECT_TRUE (result.isValid ());
-  EXPECT_TRUE (result.canConvert<structure::tracks::Track *> ());
-
-  auto * track = result.value<structure::tracks::Track *> ();
-  // Track should be in collection
-  EXPECT_TRUE (track_collection_->contains (track->get_uuid ()));
-
-  // MIDI track should not be routed to master (no audio output)
-  auto route = track_routing_->get_output_track (track->get_uuid ());
-  EXPECT_FALSE (route.has_value ());
+  ASSERT_NE (track, nullptr);
+  EXPECT_TRUE (track_collection ().contains (track->get_uuid ()));
+  EXPECT_EQ (output_track_of (*track), nullptr);
 }
 
-// Test creating an instrument track
-TEST_F (TrackCreatorTest, CreateInstrumentTrack)
+TEST_F (TrackCreatorTest, AddInstrumentTrackReturnsItRoutedToTheMaster)
 {
-  auto result = track_creator_->addEmptyTrackFromType (
+  auto * track = track_creator_->addEmptyTrackFromType (
     structure::tracks::Track::Type::Instrument);
 
-  EXPECT_TRUE (result.isValid ());
-  EXPECT_TRUE (result.canConvert<structure::tracks::Track *> ());
-
-  auto * track = result.value<structure::tracks::Track *> ();
-  // Track should be in collection
-  EXPECT_TRUE (track_collection_->contains (track->get_uuid ()));
-
-  // Instrument track should be routed to master (audio output)
-  auto route = track_routing_->get_output_track (track->get_uuid ());
-  EXPECT_TRUE (route.has_value ());
-  EXPECT_EQ (route->id (), singleton_tracks_->masterTrack ()->get_uuid ());
+  ASSERT_NE (track, nullptr);
+  EXPECT_TRUE (track_collection ().contains (track->get_uuid ()));
+  EXPECT_EQ (output_track_of (*track), master_track ());
 }
 
-// Test creating multiple tracks
-TEST_F (TrackCreatorTest, CreateMultipleTracks)
+TEST_F (TrackCreatorTest, AddTrackIsOneUndoStep)
 {
-  // Create first track
-  auto result1 = track_creator_->addEmptyTrackFromType (
+  const auto count_before = track_collection ().track_count ();
+  auto *     track = track_creator_->addEmptyTrackFromType (
     structure::tracks::Track::Type::Audio);
-  auto * track1 = result1.value<structure::tracks::Track *> ();
-  structure::tracks::Track::Uuid track1_id = track1->get_uuid ();
+  ASSERT_NE (track, nullptr);
+  const auto track_id = track->get_uuid ();
+  EXPECT_EQ (track_collection ().track_count (), count_before + 1);
 
-  // Create second track
-  auto result2 = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Midi);
-  auto * track2 = result2.value<structure::tracks::Track *> ();
-  structure::tracks::Track::Uuid track2_id = track2->get_uuid ();
-
-  // Both tracks should be in collection
-  EXPECT_TRUE (track_collection_->contains (track1_id));
-  EXPECT_TRUE (track_collection_->contains (track2_id));
-  EXPECT_EQ (
-    track_collection_->track_count (), 5); // 3 singletons + 2 new tracks
-}
-
-// Test undo/redo functionality
-TEST_F (TrackCreatorTest, UndoRedoTrackCreation)
-{
-  auto result = track_creator_->addEmptyTrackFromType (
-    structure::tracks::Track::Type::Audio);
-  auto * track = result.value<structure::tracks::Track *> ();
-  structure::tracks::Track::Uuid track_id = track->get_uuid ();
-
-  // Track should be present after creation
-  EXPECT_TRUE (track_collection_->contains (track_id));
-  EXPECT_EQ (track_collection_->track_count (), 4); // 3 singletons + 1 new track
-
-  // Undo should remove the track
   undo_stack_->undo ();
-  EXPECT_FALSE (track_collection_->contains (track_id));
-  EXPECT_EQ (track_collection_->track_count (), 3); // only singletons remain
+  EXPECT_FALSE (track_collection ().contains (track_id));
+  EXPECT_EQ (track_collection ().track_count (), count_before);
 
-  // Redo should add the track back
   undo_stack_->redo ();
-  EXPECT_TRUE (track_collection_->contains (track_id));
-  EXPECT_EQ (track_collection_->track_count (), 4); // 3 singletons + 1 new track
+  EXPECT_TRUE (track_collection ().contains (track_id));
+  EXPECT_EQ (track_collection ().track_count (), count_before + 1);
 }
 
-// Test unique name generation
-TEST_F (TrackCreatorTest, UniqueNameGeneration)
+TEST_F (TrackCreatorTest, AddTracksOfTheSameTypeGetDifferentNames)
 {
-  // Create first track with default name
-  auto result1 = track_creator_->addEmptyTrackFromType (
+  auto * first = track_creator_->addEmptyTrackFromType (
     structure::tracks::Track::Type::Audio);
-  auto *            track1 = result1.value<structure::tracks::Track *> ();
-  utils::Utf8String name1 = track1->get_name ();
-
-  // Create second track - should get unique name
-  auto result2 = track_creator_->addEmptyTrackFromType (
+  auto * second = track_creator_->addEmptyTrackFromType (
     structure::tracks::Track::Type::Audio);
-  auto *            track2 = result2.value<structure::tracks::Track *> ();
-  utils::Utf8String name2 = track2->get_name ();
 
-  // Names should be different
-  EXPECT_NE (name1, name2);
-  EXPECT_TRUE (name2.str ().ends_with ("1") || name2.str ().ends_with ("2"));
+  ASSERT_NE (first, nullptr);
+  ASSERT_NE (second, nullptr);
+  EXPECT_NE (first->get_name (), second->get_name ());
 }
 
-// Test error case: trying to create singleton track that already exists
-TEST_F (TrackCreatorTest, CreateSingletonTrackError)
+TEST_F (TrackCreatorTest, AddASingletonTrackTypeReturnsNoTrack)
 {
-  // Singleton tracks are already created in SetUp, trying to create another
-  // should fail
-  EXPECT_THROW (
+  const auto count_before = track_collection ().track_count ();
+
+  EXPECT_EQ (
     track_creator_->addEmptyTrackFromType (
       structure::tracks::Track::Type::Master),
-    std::invalid_argument);
-
-  EXPECT_THROW (
+    nullptr);
+  EXPECT_EQ (
     track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Chord),
-    std::invalid_argument);
-
-  EXPECT_THROW (
+    nullptr);
+  EXPECT_EQ (
     track_creator_->addEmptyTrackFromType (
       structure::tracks::Track::Type::Marker),
-    std::invalid_argument);
+    nullptr);
+  EXPECT_EQ (track_collection ().track_count (), count_before);
+  EXPECT_FALSE (undo_stack_->canUndo ());
+}
+
+TEST_F (
+  TrackCreatorWithoutDefaultTracksTest,
+  AddAnAudioTrackWithoutAMasterTrackReturnsNoTrack)
+{
+  EXPECT_EQ (
+    track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Audio),
+    nullptr);
+  EXPECT_EQ (track_collection ().track_count (), 0);
+  EXPECT_FALSE (undo_stack_->canUndo ());
+}
+
+TEST_F (TrackCreatorWithoutDefaultTracksTest, AddAMidiTrackNeedsNoMasterTrack)
+{
+  auto * track = track_creator_->addEmptyTrackFromType (
+    structure::tracks::Track::Type::Midi);
+
+  ASSERT_NE (track, nullptr);
+  EXPECT_EQ (track_collection ().track_count (), 1);
 }
 
 } // namespace zrythm::actions
