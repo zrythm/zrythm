@@ -4,11 +4,11 @@
 #include <thread>
 
 #include "dsp/midi_event.h"
-#include "engine/recording_session.h"
+#include "dsp/recording_session.h"
 
 #include <gtest/gtest.h>
 
-namespace zrythm::engine
+namespace zrythm::dsp
 {
 
 class AudioRecordingSessionTest : public ::testing::Test
@@ -421,4 +421,4 @@ TEST_F (MidiRecordingSessionTest, ResetClearsStateAndCounters)
   EXPECT_EQ (packets.size (), 0u);
 }
 
-} // namespace zrythm::engine
+} // namespace zrythm::dsp

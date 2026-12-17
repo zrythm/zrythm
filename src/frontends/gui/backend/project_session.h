@@ -20,7 +20,7 @@
 #include "actions/uuid_property_operator.h"
 #include "bootstrap/recording_materializer.h"
 #include "bootstrap/session.h"
-#include "engine/recording_coordinator.h"
+#include "dsp/recording_coordinator.h"
 #include "frontends/gui/backend/arranger_object_creator.h"
 #include "frontends/gui/backend/editor_arranger_objects_model.h"
 #include "frontends/gui/backend/editor_function_registry.h"
@@ -214,7 +214,7 @@ public:
   actions::FileImporter *               fileImporter () const;
   actions::UuidPropertyOperator *       uuidPropertyOperator () const;
   TransportController *                 transportController () const;
-  engine::RecordingCoordinator *        recordingCoordinator () const;
+  dsp::RecordingCoordinator *           recordingCoordinator () const;
 
   /** The MCP endpoint of the session. */
   mcp::McpEndpoint * mcpEndpoint () const { return Session::mcp_endpoint (); }
@@ -301,8 +301,8 @@ private:
                                                  port_connection_operator_;
   utils::QObjectUniquePtr<actions::FileImporter> file_importer_;
   utils::QObjectUniquePtr<actions::UuidPropertyOperator> uuid_property_operator_;
-  utils::QObjectUniquePtr<TransportController>          transport_controller_;
-  utils::QObjectUniquePtr<engine::RecordingCoordinator> recording_coordinator_;
+  utils::QObjectUniquePtr<TransportController>       transport_controller_;
+  utils::QObjectUniquePtr<dsp::RecordingCoordinator> recording_coordinator_;
   utils::QObjectUniquePtr<bootstrap::RecordingMaterializer>
     recording_materializer_;
 

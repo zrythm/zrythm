@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "dsp/midi_event.h"
-#include "engine/recording_coordinator.h"
+#include "dsp/recording_coordinator.h"
 
 #include <QSignalSpy>
 #include <QUuid>
@@ -11,7 +11,7 @@
 
 #include <gtest/gtest.h>
 
-namespace zrythm::engine
+namespace zrythm::dsp
 {
 
 using SessionType = RecordingCoordinator::SessionType;

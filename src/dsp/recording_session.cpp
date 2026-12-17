@@ -3,11 +3,11 @@
 
 #include <cassert>
 
-#include "engine/recording_session.h"
+#include "dsp/recording_session.h"
 
 #include <farbot/fifo.hpp>
 
-namespace zrythm::engine
+namespace zrythm::dsp
 {
 
 template <RecordingPacket Packet> struct RecordingSession<Packet>::Impl

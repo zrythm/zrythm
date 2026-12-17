@@ -19,7 +19,7 @@ target_link_libraries(zrythm_integration_tests PRIVATE
   GTest::gmock_main
   zrythm_actions_lib
   zrythm_bootstrap_lib
-  zrythm_engine_lib
+  zrythm_dsp_lib
   zrythm_services_lib
   zrythm_test_helpers_lib
   zrythm_project_test_helpers_lib

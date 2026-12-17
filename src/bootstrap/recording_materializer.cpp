@@ -6,9 +6,9 @@
 #include "bootstrap/recording_materializer.h"
 #include "dsp/file_audio_source.h"
 #include "dsp/midi_event.h"
-#include "engine/recording_audio_packet.h"
-#include "engine/recording_coordinator.h"
-#include "engine/recording_midi_packet.h"
+#include "dsp/recording_audio_packet.h"
+#include "dsp/recording_coordinator.h"
+#include "dsp/recording_midi_packet.h"
 #include "structure/arrangement/audio_source_object.h"
 #include "structure/arrangement/midi_control_event.h"
 #include "utils/audio.h"
@@ -20,11 +20,11 @@ namespace zrythm::bootstrap
 {
 
 RecordingMaterializer::RecordingMaterializer (
-  engine::RecordingCoordinator &recording_coordinator,
-  undo::UndoStack              &undo_stack,
-  ArrangerObjectCreators        creators,
-  RecordingModeProvider         recording_mode_provider,
-  QObject *                     parent)
+  dsp::RecordingCoordinator &recording_coordinator,
+  undo::UndoStack           &undo_stack,
+  ArrangerObjectCreators     creators,
+  RecordingModeProvider      recording_mode_provider,
+  QObject *                  parent)
     : QObject (parent), recording_coordinator_ (recording_coordinator),
       undo_stack_ (&undo_stack), creators_ (std::move (creators)),
       recording_mode_provider_ (std::move (recording_mode_provider))
@@ -33,15 +33,14 @@ RecordingMaterializer::RecordingMaterializer (
     (creators_.chord_clip && creators_.chord_object)
     || (!creators_.chord_clip && !creators_.chord_object));
   QObject::connect (
-    &recording_coordinator_, &engine::RecordingCoordinator::audioDataReady,
-    this, &RecordingMaterializer::on_audio_data_ready);
+    &recording_coordinator_, &dsp::RecordingCoordinator::audioDataReady, this,
+    &RecordingMaterializer::on_audio_data_ready);
   QObject::connect (
-    &recording_coordinator_, &engine::RecordingCoordinator::midiDataReady, this,
+    &recording_coordinator_, &dsp::RecordingCoordinator::midiDataReady, this,
     &RecordingMaterializer::on_midi_data_ready);
   QObject::connect (
-    &recording_coordinator_,
-    &engine::RecordingCoordinator::recordingSessionEnded, this,
-    &RecordingMaterializer::finalize_recording_macro);
+    &recording_coordinator_, &dsp::RecordingCoordinator::recordingSessionEnded,
+    this, &RecordingMaterializer::finalize_recording_macro);
 }
 
 RecordingMaterializer::~RecordingMaterializer ()
@@ -58,8 +57,8 @@ RecordingMaterializer::~RecordingMaterializer ()
 
 void
 RecordingMaterializer::on_audio_data_ready (
-  QUuid                                            track_uuid,
-  const std::vector<engine::RecordingAudioPacket> &packets)
+  QUuid                                         track_uuid,
+  const std::vector<dsp::RecordingAudioPacket> &packets)
 {
   const auto track_id = structure::tracks::TrackUuid (track_uuid);
   for (const auto &packet : packets)
@@ -303,8 +302,8 @@ RecordingMaterializer::force_complete_pending_notes (TrackRecordingState &state)
 
 void
 RecordingMaterializer::on_midi_data_ready (
-  QUuid                                           track_uuid,
-  const std::vector<engine::RecordingMidiPacket> &packets)
+  QUuid                                        track_uuid,
+  const std::vector<dsp::RecordingMidiPacket> &packets)
 {
   const auto track_id = structure::tracks::TrackUuid (track_uuid);
   for (const auto &packet : packets)

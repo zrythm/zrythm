@@ -9,7 +9,7 @@ SPDX-License-Identifier: FSFAP
 
 Zrythm records audio and MIDI from hardware inputs into clips on armed tracks. The pipeline has two sides. The audio thread (RT) copies each block of input data into a lock-free queue, and it does not allocate or lock. The main thread drains the queues every 100 ms and creates the clips and their objects through undo commands.
 
-The capture classes live in the namespace `zrythm::engine`;
+The capture classes live in the namespace `zrythm::dsp`;
 `RecordingMaterializer` and `RecordingMode` live in `zrythm::bootstrap`.
 
 ## Component Map
@@ -32,9 +32,9 @@ graph LR
 |-----------|----------|--------|----------------|
 | `AudioInputProcessor`, `MidiInputProcessor` | `src/dsp/` | RT | Bridge the hardware inputs into the DSP graph as ports |
 | `TrackProcessor` | `src/structure/tracks/` | RT | Split the block at the punch points and call the recording callback |
-| `RecordingCoordinator` | `src/engine/` | Non-RT timer, RT lookup | Own the sessions, publish the snapshot the RT thread reads, drain the queues |
-| `RecordingSession` (`AudioRecordingSession`, `MidiRecordingSession`) | `src/engine/` | RT write, non-RT drain | Lock-free single-producer single-consumer queue per track |
-| `RecordingAudioPacket`, `RecordingMidiPacket` | `src/engine/` | RT write, non-RT read | One block of recorded data with its timeline position |
+| `RecordingCoordinator` | `src/dsp/` | Non-RT timer, RT lookup | Own the sessions, publish the snapshot the RT thread reads, drain the queues |
+| `RecordingSession` (`AudioRecordingSession`, `MidiRecordingSession`) | `src/dsp/` | RT write, non-RT drain | Lock-free single-producer single-consumer queue per track |
+| `RecordingAudioPacket`, `RecordingMidiPacket` | `src/dsp/` | RT write, non-RT read | One block of recorded data with its timeline position |
 | `RecordingMaterializer` | `src/bootstrap/` | Non-RT | Turn packets into clips and clip objects |
 | `RecordingMode` | `src/bootstrap/` | | Where the next clip of a take goes after an interruption |
 | `ProjectSession` | `src/frontends/gui/backend/` | Non-RT | Wire the parts together: the recording callback, arm and disarm, the clip creators |
@@ -182,10 +182,10 @@ The `recordingSessionEnded` signal of the coordinator ends the macro, so a take 
 | `src/structure/project/project.h` | `install_recording_callback()` |
 | `src/structure/project/project_graph_builder.cpp` | Connects the input processors to the tracks |
 | `src/structure/project/project_ui_state.h` | Stores the input selections of the tracks |
-| `src/engine/recording_session.h` | The session template and its queue |
-| `src/engine/recording_audio_packet.h` | One block of recorded audio |
-| `src/engine/recording_midi_packet.h` | One block of recorded MIDI events |
-| `src/engine/recording_coordinator.h` | Sessions, RT snapshot and drain timer |
+| `src/dsp/recording_session.h` | The session template and its queue |
+| `src/dsp/recording_audio_packet.h` | One block of recorded audio |
+| `src/dsp/recording_midi_packet.h` | One block of recorded MIDI events |
+| `src/dsp/recording_coordinator.h` | Sessions, RT snapshot and drain timer |
 | `src/bootstrap/recording_materializer.h` | Packets to clips and clip objects |
 | `src/bootstrap/recording_mode.h` | The recording modes |
 | `src/operations/arranger_object_operations.h` | The operations that add the recorded clips, notes and control events |
@@ -197,7 +197,7 @@ The `recordingSessionEnded` signal of the coordinator ends the macro, so a take 
 
 | Test | Covers |
 |------|--------|
-| `tests/unit/engine/recording_coordinator_test.cpp` | Arm and disarm, session lookup, finalization |
-| `tests/unit/engine/recording_session_test.cpp` | Queue writes, drains, overflow and state transitions |
+| `tests/unit/dsp/recording_coordinator_test.cpp` | Arm and disarm, session lookup, finalization |
+| `tests/unit/dsp/recording_session_test.cpp` | Queue writes, drains, overflow and state transitions |
 | `tests/unit/bootstrap/recording_materializer_test.cpp` | Clip creation, discontinuities, recording modes, notes and chord objects |
 | `tests/integration/recording_pipeline_test.cpp` | Audio, MIDI and mixed recording through a running engine, with the undo stack |

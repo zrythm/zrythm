@@ -6,7 +6,7 @@
 #include <memory>
 
 #include "bootstrap/command_line.h"
-#include "engine/control_room.h"
+#include "dsp/control_room.h"
 
 #include <QObject>
 
@@ -72,9 +72,9 @@ public:
    * @throw std::runtime_error When a metronome sample cannot be read.
    */
   ApplicationCore (
-    const command_line::Request                &request,
-    engine::ControlRoom::RealtimeFadersProvider rt_faders_provider,
-    QObject *                                   parent = nullptr);
+    const command_line::Request             &request,
+    dsp::ControlRoom::RealtimeFadersProvider rt_faders_provider,
+    QObject *                                parent = nullptr);
   ~ApplicationCore () override;
   Q_DISABLE_COPY_MOVE (ApplicationCore)
 
@@ -83,7 +83,7 @@ public:
   [[nodiscard]] utils::AppSettings                  &app_settings () const;
   [[nodiscard]] DirectoryManager                    &directory_manager () const;
   [[nodiscard]] AppScope                            &app_scope () const;
-  [[nodiscard]] engine::ControlRoom                 &control_room () const;
+  [[nodiscard]] dsp::ControlRoom                    &control_room () const;
   [[nodiscard]] PluginManager                       &plugin_manager () const;
   [[nodiscard]] frontends::scripting::ScriptService &script_service () const;
 

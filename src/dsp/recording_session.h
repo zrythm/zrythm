@@ -8,13 +8,13 @@
 #include <memory>
 #include <vector>
 
-#include "engine/recording_audio_packet.h"
-#include "engine/recording_midi_packet.h"
+#include "dsp/recording_audio_packet.h"
+#include "dsp/recording_midi_packet.h"
 #include "utils/units.h"
 
 #include <QtClassHelperMacros>
 
-namespace zrythm::engine
+namespace zrythm::dsp
 {
 
 template <typename T>

@@ -200,7 +200,7 @@ HeadlessHost::initialize (const bootstrap::command_line::Request &request)
 
   impl_->application_core_ = std::make_unique<bootstrap::ApplicationCore> (
     request,
-    [this] () -> engine::ControlRoom::RealtimeFaders {
+    [this] () -> dsp::ControlRoom::RealtimeFaders {
       if (impl_->active_session_manager_ == nullptr)
         {
           return {};

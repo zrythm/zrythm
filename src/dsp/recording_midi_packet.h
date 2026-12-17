@@ -6,7 +6,7 @@
 #include "dsp/midi_event_buffer.h"
 #include "utils/units.h"
 
-namespace zrythm::engine
+namespace zrythm::dsp
 {
 
 struct RecordingMidiPacket

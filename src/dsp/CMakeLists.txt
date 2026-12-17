@@ -20,6 +20,7 @@ target_sources(zrythm_dsp_lib
     chord_preset.cpp
     chord_suggestion.cpp
     content_time_warp.cpp
+    control_room.cpp
     curve.cpp
     cv_port.cpp
     ditherer.cpp
@@ -65,6 +66,8 @@ target_sources(zrythm_dsp_lib
     port_observer.cpp
     position.cpp
     processor_base.cpp
+    recording_coordinator.cpp
+    recording_session.cpp
     snap_grid.cpp
     speaker_arrangement.cpp
     timestretch_engine.cpp
@@ -96,6 +99,7 @@ target_sources(zrythm_dsp_lib
       chord_preset.h
       chord_suggestion.h
       content_time_warp.h
+      control_room.h
       curve.h
       cv_port.h
       ditherer.h
@@ -149,6 +153,10 @@ target_sources(zrythm_dsp_lib
       port_observer.h
       position.h
       processor_base.h
+      recording_audio_packet.h
+      recording_coordinator.h
+      recording_midi_packet.h
+      recording_session.h
       snap_grid.h
       speaker_arrangement.h
       synth_voice.h

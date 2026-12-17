@@ -19,8 +19,8 @@
 #include "dsp/audio_input_processor.h"
 #include "dsp/graph.h"
 #include "dsp/midi_device_buffer.h"
-#include "engine/recording_coordinator.h"
-#include "engine/recording_session.h"
+#include "dsp/recording_coordinator.h"
+#include "dsp/recording_session.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/project/project.h"
 #include "structure/project/project_graph_builder.h"
@@ -40,7 +40,7 @@
 namespace zrythm
 {
 
-using SessionType = engine::RecordingCoordinator::SessionType;
+using SessionType = dsp::RecordingCoordinator::SessionType;
 
 class RecordingPipelineTest : public test_helpers::ProjectTestFixture
 {
@@ -52,7 +52,7 @@ protected:
   {
     ProjectTestFixture::SetUp ();
 
-    coordinator_ = utils::make_qobject_unique<engine::RecordingCoordinator> ();
+    coordinator_ = utils::make_qobject_unique<dsp::RecordingCoordinator> ();
 
     project_ = create_minimal_project (
       [this] (
@@ -67,7 +67,7 @@ protected:
         std::visit (
           utils::overload{
             [] (std::monostate) { },
-            [&] (engine::AudioRecordingSession * s) {
+            [&] (dsp::AudioRecordingSession * s) {
               if (stereo_ports.has_value ())
                 {
                   s->write (
@@ -75,7 +75,7 @@ protected:
                     stereo_ports->first, stereo_ports->second);
                 }
             },
-            [&] (engine::MidiRecordingSession * s) {
+            [&] (dsp::MidiRecordingSession * s) {
               if (midi_events != nullptr)
                 {
                   s->write (
@@ -305,10 +305,10 @@ protected:
       [] () { return bootstrap::RecordingMode::Takes; });
   }
 
-  static std::vector<engine::RecordingAudioPacket>
-  collect_audio_packets (engine::AudioRecordingSession * session)
+  static std::vector<dsp::RecordingAudioPacket>
+  collect_audio_packets (dsp::AudioRecordingSession * session)
   {
-    std::vector<engine::RecordingAudioPacket> packets;
+    std::vector<dsp::RecordingAudioPacket> packets;
     EXPECT_TRUE (QTest::qWaitFor ([session, &packets] () {
       auto drained = session->drain_pending ();
       packets.insert (
@@ -319,10 +319,10 @@ protected:
     return packets;
   }
 
-  static std::vector<engine::RecordingMidiPacket>
-  collect_midi_packets (engine::MidiRecordingSession * session)
+  static std::vector<dsp::RecordingMidiPacket>
+  collect_midi_packets (dsp::MidiRecordingSession * session)
   {
-    std::vector<engine::RecordingMidiPacket> packets;
+    std::vector<dsp::RecordingMidiPacket> packets;
     EXPECT_TRUE (QTest::qWaitFor ([session, &packets] () {
       auto drained = session->drain_pending ();
       packets.insert (
@@ -358,7 +358,7 @@ protected:
 
   size_t initial_process_count_{};
 
-  utils::QObjectUniquePtr<engine::RecordingCoordinator>       coordinator_;
+  utils::QObjectUniquePtr<dsp::RecordingCoordinator>          coordinator_;
   std::unique_ptr<structure::project::Project>                project_;
   utils::QObjectUniquePtr<structure::project::ProjectUiState> ui_state_;
   std::unique_ptr<undo::UndoStack>                            undo_stack_;
@@ -446,11 +446,10 @@ TEST_F (RecordingPipelineTest, AudioArmTrackWritesToSession)
   start_engine_and_wait_for_cycles ();
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::AudioRecordingSession *> (session));
 
   auto packets =
-    collect_audio_packets (std::get<engine::AudioRecordingSession *> (session));
+    collect_audio_packets (std::get<dsp::AudioRecordingSession *> (session));
 
   stop_engine ();
 
@@ -472,11 +471,10 @@ TEST_F (RecordingPipelineTest, AudioDisarmStopsWriting)
   start_engine_and_wait_for_cycles ();
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::AudioRecordingSession *> (session));
 
   auto packets_before =
-    collect_audio_packets (std::get<engine::AudioRecordingSession *> (session));
+    collect_audio_packets (std::get<dsp::AudioRecordingSession *> (session));
   EXPECT_FALSE (packets_before.empty ())
     << "Session should have recorded audio data before disarming";
 
@@ -501,11 +499,10 @@ TEST_F (RecordingPipelineTest, AudioInputThroughRecordingPipeline)
   start_engine_and_wait_for_cycles ();
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::AudioRecordingSession *> (session));
 
   auto packets =
-    collect_audio_packets (std::get<engine::AudioRecordingSession *> (session));
+    collect_audio_packets (std::get<dsp::AudioRecordingSession *> (session));
 
   stop_engine ();
 
@@ -542,16 +539,15 @@ TEST_F (RecordingPipelineTest, AudioBlockLengthIncreaseDuringRecording)
   start_engine_and_wait_for_cycles ();
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::AudioRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
-    return std::get<engine::AudioRecordingSession *> (session)->state ()
-           == engine::AudioRecordingSession::State::Capturing;
+    return std::get<dsp::AudioRecordingSession *> (session)->state ()
+           == dsp::AudioRecordingSession::State::Capturing;
   }));
 
   auto pre_packets =
-    collect_audio_packets (std::get<engine::AudioRecordingSession *> (session));
+    collect_audio_packets (std::get<dsp::AudioRecordingSession *> (session));
   ASSERT_FALSE (pre_packets.empty ());
 
   dsp::AudioDeviceInfo new_device_info{
@@ -575,15 +571,15 @@ TEST_F (RecordingPipelineTest, AudioBlockLengthIncreaseDuringRecording)
 
   auto session_after = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session_after))
+    std::holds_alternative<dsp::AudioRecordingSession *> (session_after))
     << "Session should survive a device change";
   EXPECT_EQ (
-    std::get<engine::AudioRecordingSession *> (session_after)->state (),
-    engine::AudioRecordingSession::State::Capturing)
+    std::get<dsp::AudioRecordingSession *> (session_after)->state (),
+    dsp::AudioRecordingSession::State::Capturing)
     << "Session should remain in Capturing state after device change";
 
   auto post_packets = collect_audio_packets (
-    std::get<engine::AudioRecordingSession *> (session_after));
+    std::get<dsp::AudioRecordingSession *> (session_after));
   EXPECT_FALSE (post_packets.empty ())
     << "Session should continue recording after device change";
 
@@ -610,16 +606,15 @@ TEST_F (RecordingPipelineTest, AudioBlockLengthShrinkDuringRecording)
   start_engine_and_wait_for_cycles ();
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::AudioRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
-    return std::get<engine::AudioRecordingSession *> (session)->state ()
-           == engine::AudioRecordingSession::State::Capturing;
+    return std::get<dsp::AudioRecordingSession *> (session)->state ()
+           == dsp::AudioRecordingSession::State::Capturing;
   }));
 
   auto pre_packets =
-    collect_audio_packets (std::get<engine::AudioRecordingSession *> (session));
+    collect_audio_packets (std::get<dsp::AudioRecordingSession *> (session));
   ASSERT_FALSE (pre_packets.empty ());
 
   dsp::AudioDeviceInfo new_device_info{
@@ -643,14 +638,14 @@ TEST_F (RecordingPipelineTest, AudioBlockLengthShrinkDuringRecording)
 
   auto session_after = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session_after));
+    std::holds_alternative<dsp::AudioRecordingSession *> (session_after));
   EXPECT_EQ (
-    std::get<engine::AudioRecordingSession *> (session_after)->state (),
-    engine::AudioRecordingSession::State::Capturing)
+    std::get<dsp::AudioRecordingSession *> (session_after)->state (),
+    dsp::AudioRecordingSession::State::Capturing)
     << "Session should remain in Capturing state after block length shrink";
 
   auto post_packets = collect_audio_packets (
-    std::get<engine::AudioRecordingSession *> (session_after));
+    std::get<dsp::AudioRecordingSession *> (session_after));
   EXPECT_FALSE (post_packets.empty ())
     << "Session should continue recording after block length shrink";
 
@@ -685,12 +680,11 @@ TEST_F (RecordingPipelineTest, AudioMaterializerCreatesClipFromEngineAudio)
   start_engine_and_wait_for_cycles (4);
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::AudioRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
-    return std::get<engine::AudioRecordingSession *> (session)->state ()
-           == engine::AudioRecordingSession::State::Capturing;
+    return std::get<dsp::AudioRecordingSession *> (session)->state ()
+           == dsp::AudioRecordingSession::State::Capturing;
   }));
 
   stop_engine ();
@@ -729,12 +723,11 @@ TEST_F (RecordingPipelineTest, AudioUndoMacroWrapsRecording)
   start_engine_and_wait_for_cycles (4);
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::AudioRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
-    return std::get<engine::AudioRecordingSession *> (session)->state ()
-           == engine::AudioRecordingSession::State::Capturing;
+    return std::get<dsp::AudioRecordingSession *> (session)->state ()
+           == dsp::AudioRecordingSession::State::Capturing;
   }));
 
   coordinator_->process_pending ();
@@ -773,12 +766,11 @@ TEST_F (RecordingPipelineTest, AudioContinuousRecordingExpandsSingleClip)
   start_engine_and_wait_for_cycles (6);
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::AudioRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
-    return std::get<engine::AudioRecordingSession *> (session)->state ()
-           == engine::AudioRecordingSession::State::Capturing;
+    return std::get<dsp::AudioRecordingSession *> (session)->state ()
+           == dsp::AudioRecordingSession::State::Capturing;
   }));
 
   coordinator_->process_pending ();
@@ -825,19 +817,17 @@ TEST_F (RecordingPipelineTest, AudioMultiTrackRecordingCreatesClipsForAll)
   start_engine_and_wait_for_cycles (4);
 
   auto session_a = coordinator_->session_for_track (track_a->raw_uuid ());
-  ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session_a));
+  ASSERT_TRUE (std::holds_alternative<dsp::AudioRecordingSession *> (session_a));
   auto session_b = coordinator_->session_for_track (track_b->raw_uuid ());
-  ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session_b));
+  ASSERT_TRUE (std::holds_alternative<dsp::AudioRecordingSession *> (session_b));
 
   ASSERT_TRUE (QTest::qWaitFor ([session_a] () {
-    return std::get<engine::AudioRecordingSession *> (session_a)->state ()
-           == engine::AudioRecordingSession::State::Capturing;
+    return std::get<dsp::AudioRecordingSession *> (session_a)->state ()
+           == dsp::AudioRecordingSession::State::Capturing;
   }));
   ASSERT_TRUE (QTest::qWaitFor ([session_b] () {
-    return std::get<engine::AudioRecordingSession *> (session_b)->state ()
-           == engine::AudioRecordingSession::State::Capturing;
+    return std::get<dsp::AudioRecordingSession *> (session_b)->state ()
+           == dsp::AudioRecordingSession::State::Capturing;
   }));
 
   coordinator_->process_pending ();
@@ -872,12 +862,11 @@ TEST_F (RecordingPipelineTest, AudioTransportRecordToggleFinalizesMacro)
   start_engine_and_wait_for_cycles (4);
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::AudioRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
-    return std::get<engine::AudioRecordingSession *> (session)->state ()
-           == engine::AudioRecordingSession::State::Capturing;
+    return std::get<dsp::AudioRecordingSession *> (session)->state ()
+           == dsp::AudioRecordingSession::State::Capturing;
   }));
 
   coordinator_->process_pending ();
@@ -916,12 +905,11 @@ TEST_F (RecordingPipelineTest, AudioTransportStopStartResumesRecording)
   start_engine_and_wait_for_cycles (4);
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::AudioRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
-    return std::get<engine::AudioRecordingSession *> (session)->state ()
-           == engine::AudioRecordingSession::State::Capturing;
+    return std::get<dsp::AudioRecordingSession *> (session)->state ()
+           == dsp::AudioRecordingSession::State::Capturing;
   }));
 
   coordinator_->process_pending ();
@@ -941,12 +929,12 @@ TEST_F (RecordingPipelineTest, AudioTransportStopStartResumesRecording)
 
   auto session_after = coordinator_->session_for_track (track->raw_uuid ());
   ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session_after))
+    std::holds_alternative<dsp::AudioRecordingSession *> (session_after))
     << "Session should be reused after transport restart";
 
   ASSERT_TRUE (QTest::qWaitFor ([session_after] () {
-    return std::get<engine::AudioRecordingSession *> (session_after)->state ()
-           == engine::AudioRecordingSession::State::Capturing;
+    return std::get<dsp::AudioRecordingSession *> (session_after)->state ()
+           == dsp::AudioRecordingSession::State::Capturing;
   }));
 
   coordinator_->process_pending ();
@@ -976,12 +964,11 @@ TEST_F (RecordingPipelineTest, AudioRecordedAudioDataIntegrity)
   start_engine_and_wait_for_cycles (4);
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::AudioRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
-    return std::get<engine::AudioRecordingSession *> (session)->state ()
-           == engine::AudioRecordingSession::State::Capturing;
+    return std::get<dsp::AudioRecordingSession *> (session)->state ()
+           == dsp::AudioRecordingSession::State::Capturing;
   }));
 
   coordinator_->process_pending ();
@@ -1043,12 +1030,11 @@ TEST_F (RecordingPipelineTest, AudioUndoMacroCountAndRedoAfterUndo)
   start_engine_and_wait_for_cycles (4);
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::AudioRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
-    return std::get<engine::AudioRecordingSession *> (session)->state ()
-           == engine::AudioRecordingSession::State::Capturing;
+    return std::get<dsp::AudioRecordingSession *> (session)->state ()
+           == dsp::AudioRecordingSession::State::Capturing;
   }));
 
   coordinator_->process_pending ();
@@ -1096,10 +1082,10 @@ TEST_F (RecordingPipelineTest, MidiArmTrackWritesToSession)
   start_engine_with_midi_device (kMidiDeviceIdentifier, midi_buffer);
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (std::holds_alternative<engine::MidiRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::MidiRecordingSession *> (session));
 
   auto packets =
-    collect_midi_packets (std::get<engine::MidiRecordingSession *> (session));
+    collect_midi_packets (std::get<dsp::MidiRecordingSession *> (session));
 
   stop_engine ();
 
@@ -1124,10 +1110,10 @@ TEST_F (RecordingPipelineTest, MidiDisarmStopsWriting)
   start_engine_with_midi_device (kMidiDeviceIdentifier, midi_buffer);
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (std::holds_alternative<engine::MidiRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::MidiRecordingSession *> (session));
 
   auto packets_before =
-    collect_midi_packets (std::get<engine::MidiRecordingSession *> (session));
+    collect_midi_packets (std::get<dsp::MidiRecordingSession *> (session));
   EXPECT_FALSE (packets_before.empty ())
     << "Session should have recorded MIDI data before disarming";
 
@@ -1164,11 +1150,11 @@ TEST_F (RecordingPipelineTest, MidiMaterializerCreatesClipWithNotes)
   start_engine_with_midi_device (kMidiDeviceIdentifier, midi_buffer, 4);
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (std::holds_alternative<engine::MidiRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::MidiRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
-    return std::get<engine::MidiRecordingSession *> (session)->state ()
-           == engine::MidiRecordingSession::State::Capturing;
+    return std::get<dsp::MidiRecordingSession *> (session)->state ()
+           == dsp::MidiRecordingSession::State::Capturing;
   }));
 
   stop_engine ();
@@ -1199,11 +1185,11 @@ TEST_F (RecordingPipelineTest, MidiContinuousRecordingExpandsClip)
   start_engine_with_midi_device (kMidiDeviceIdentifier, midi_buffer, 6);
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (std::holds_alternative<engine::MidiRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::MidiRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
-    return std::get<engine::MidiRecordingSession *> (session)->state ()
-           == engine::MidiRecordingSession::State::Capturing;
+    return std::get<dsp::MidiRecordingSession *> (session)->state ()
+           == dsp::MidiRecordingSession::State::Capturing;
   }));
 
   coordinator_->process_pending ();
@@ -1244,11 +1230,11 @@ TEST_F (RecordingPipelineTest, MidiNoteOnWithoutOffForceCompletedOnDisarm)
   start_engine_with_midi_device (kMidiDeviceIdentifier, midi_buffer, 4);
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (std::holds_alternative<engine::MidiRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::MidiRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
-    return std::get<engine::MidiRecordingSession *> (session)->state ()
-           == engine::MidiRecordingSession::State::Capturing;
+    return std::get<dsp::MidiRecordingSession *> (session)->state ()
+           == dsp::MidiRecordingSession::State::Capturing;
   }));
 
   coordinator_->process_pending ();
@@ -1284,11 +1270,11 @@ TEST_F (RecordingPipelineTest, MidiUndoMacroCountAndRedoAfterUndo)
   start_engine_with_midi_device (kMidiDeviceIdentifier, midi_buffer, 4);
 
   auto session = coordinator_->session_for_track (track->raw_uuid ());
-  ASSERT_TRUE (std::holds_alternative<engine::MidiRecordingSession *> (session));
+  ASSERT_TRUE (std::holds_alternative<dsp::MidiRecordingSession *> (session));
 
   ASSERT_TRUE (QTest::qWaitFor ([session] () {
-    return std::get<engine::MidiRecordingSession *> (session)->state ()
-           == engine::MidiRecordingSession::State::Capturing;
+    return std::get<dsp::MidiRecordingSession *> (session)->state ()
+           == dsp::MidiRecordingSession::State::Capturing;
   }));
 
   coordinator_->process_pending ();
@@ -1346,19 +1332,19 @@ TEST_F (RecordingPipelineTest, MixedAudioAndMidiRecording)
   auto audio_session =
     coordinator_->session_for_track (audio_track->raw_uuid ());
   ASSERT_TRUE (
-    std::holds_alternative<engine::AudioRecordingSession *> (audio_session));
+    std::holds_alternative<dsp::AudioRecordingSession *> (audio_session));
 
   auto midi_session = coordinator_->session_for_track (midi_track->raw_uuid ());
   ASSERT_TRUE (
-    std::holds_alternative<engine::MidiRecordingSession *> (midi_session));
+    std::holds_alternative<dsp::MidiRecordingSession *> (midi_session));
 
   ASSERT_TRUE (QTest::qWaitFor ([audio_session] () {
-    return std::get<engine::AudioRecordingSession *> (audio_session)->state ()
-           == engine::AudioRecordingSession::State::Capturing;
+    return std::get<dsp::AudioRecordingSession *> (audio_session)->state ()
+           == dsp::AudioRecordingSession::State::Capturing;
   }));
   ASSERT_TRUE (QTest::qWaitFor ([midi_session] () {
-    return std::get<engine::MidiRecordingSession *> (midi_session)->state ()
-           == engine::MidiRecordingSession::State::Capturing;
+    return std::get<dsp::MidiRecordingSession *> (midi_session)->state ()
+           == dsp::MidiRecordingSession::State::Capturing;
   }));
 
   coordinator_->process_pending ();

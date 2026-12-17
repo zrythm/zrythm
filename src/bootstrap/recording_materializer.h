@@ -9,9 +9,9 @@
 #include <unordered_map>
 
 #include "bootstrap/recording_mode.h"
-#include "engine/recording_audio_packet.h"
-#include "engine/recording_coordinator.h"
-#include "engine/recording_midi_packet.h"
+#include "dsp/recording_audio_packet.h"
+#include "dsp/recording_coordinator.h"
+#include "dsp/recording_midi_packet.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/tracks/track_fwd.h"
 #include "undo/undo_stack.h"
@@ -33,7 +33,7 @@ namespace zrythm::bootstrap
 /**
  * @brief Converts raw recording packets into arrangement clips.
  *
- * Subscribes to zrythm::engine::RecordingCoordinator::audioDataReady and
+ * Subscribes to zrythm::dsp::RecordingCoordinator::audioDataReady and
  * midiDataReady to create or expand clips for each track. For audio, the
  * first packet for a given continuous range creates a new AudioClip via
  * the audio_clip creator; subsequent packets append frames to the audio
@@ -44,7 +44,7 @@ namespace zrythm::bootstrap
  * All clip creations within a single recording take (transport rolling to
  * transport stopped) are wrapped in a single undo macro so the entire take
  * can be undone in one step. The macro is finalized when
- * zrythm::engine::RecordingCoordinator::recordingSessionEnded fires.
+ * zrythm::dsp::RecordingCoordinator::recordingSessionEnded fires.
  *
  * Operates entirely on the non-RT (main) thread. The UndoStack is held via
  * QPointer to guard against unexpected destruction ordering.
@@ -133,11 +133,11 @@ public:
   };
 
   explicit RecordingMaterializer (
-    engine::RecordingCoordinator &recording_coordinator,
-    undo::UndoStack              &undo_stack,
-    ArrangerObjectCreators        creators,
-    RecordingModeProvider         recording_mode_provider,
-    QObject *                     parent = nullptr);
+    dsp::RecordingCoordinator &recording_coordinator,
+    undo::UndoStack           &undo_stack,
+    ArrangerObjectCreators     creators,
+    RecordingModeProvider      recording_mode_provider,
+    QObject *                  parent = nullptr);
 
   ~RecordingMaterializer () override;
 
@@ -176,15 +176,15 @@ private:
   };
 
   /**
-   * @brief Handles zrythm::engine::RecordingCoordinator::audioDataReady
+   * @brief Handles zrythm::dsp::RecordingCoordinator::audioDataReady
    * signal.
    *
    * @param track_uuid UUID of the track the packets belong to.
    * @param packets The recorded audio packets.
    */
   void on_audio_data_ready (
-    QUuid                                            track_uuid,
-    const std::vector<engine::RecordingAudioPacket> &packets);
+    QUuid                                         track_uuid,
+    const std::vector<dsp::RecordingAudioPacket> &packets);
 
   /** Creates a new AudioClip or returns the existing one for this track. */
   std::optional<structure::arrangement::ArrangerObjectUuidReference>
@@ -206,15 +206,15 @@ private:
   static void flush_current_clip_tail (TrackRecordingState &state);
 
   /**
-   * @brief Handles zrythm::engine::RecordingCoordinator::midiDataReady
+   * @brief Handles zrythm::dsp::RecordingCoordinator::midiDataReady
    * signal.
    *
    * @param track_uuid UUID of the track the packets belong to.
    * @param packets The recorded MIDI packets.
    */
   void on_midi_data_ready (
-    QUuid                                           track_uuid,
-    const std::vector<engine::RecordingMidiPacket> &packets);
+    QUuid                                        track_uuid,
+    const std::vector<dsp::RecordingMidiPacket> &packets);
 
   /** Creates a MidiClip if none exists for this track. Returns false on
    * failure. */
@@ -246,10 +246,10 @@ private:
   /** Ends the undo macro and clears all per-track state. */
   void finalize_recording_macro ();
 
-  engine::RecordingCoordinator &recording_coordinator_;
-  QPointer<undo::UndoStack>     undo_stack_;
-  ArrangerObjectCreators        creators_;
-  RecordingModeProvider         recording_mode_provider_;
+  dsp::RecordingCoordinator &recording_coordinator_;
+  QPointer<undo::UndoStack>  undo_stack_;
+  ArrangerObjectCreators     creators_;
+  RecordingModeProvider      recording_mode_provider_;
 
   /** Per-track recording state, populated on first packet for each track. */
   std::unordered_map<structure::tracks::TrackUuid, TrackRecordingState>

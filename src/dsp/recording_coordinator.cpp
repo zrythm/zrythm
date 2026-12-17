@@ -8,13 +8,13 @@
 
 #include "utils/format_qt.h"
 
-#include "engine/recording_coordinator.h"
+#include "dsp/recording_coordinator.h"
 #include "utils/logger.h"
 #include "utils/qt.h"
 
 #include <QTimer>
 
-namespace zrythm::engine
+namespace zrythm::dsp
 {
 
 namespace

@@ -51,7 +51,7 @@ target_link_libraries(zrythm_bootstrap_lib
     ${zrythm_link_libs}
     zrythm_plugins_lib
     zrythm_utils_lib
-    zrythm_engine_lib
+    zrythm_dsp_lib
     zrythm_frontends_scripting_lib
     zrythm_frontends_mcp_lib
     zrythm_operations_lib

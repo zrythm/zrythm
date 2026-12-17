@@ -7,7 +7,7 @@
 
 #include "bootstrap/plugin_manager.h"
 #include "bootstrap/session.h"
-#include "engine/control_room.h"
+#include "dsp/control_room.h"
 #include "frontends/gui/backend/chord_preset_manager.h"
 #include "frontends/gui/backend/device_manager.h"
 #include "frontends/gui/backend/file_system_model.h"
@@ -78,7 +78,7 @@ class ZrythmApplication final : public QApplication
     zrythm::frontends::gui::FileSystemModel * fileSystemModel READ
       fileSystemModel CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::engine::ControlRoom * controlRoom READ controlRoom CONSTANT FINAL)
+    zrythm::dsp::ControlRoom * controlRoom READ controlRoom CONSTANT FINAL)
   Q_PROPERTY (
     ChordPresetManager * chordPresetManager READ chordPresetManager CONSTANT
       FINAL)
@@ -132,7 +132,7 @@ public:
    */
   [[nodiscard]] bootstrap::Session::ProjectLoadRequest load_request ();
 
-  engine::ControlRoom * controlRoom () const;
+  dsp::ControlRoom * controlRoom () const;
 
   bootstrap::AppScope &appScope () const;
 

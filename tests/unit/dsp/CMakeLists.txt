@@ -16,6 +16,7 @@ add_executable(zrythm_dsp_unit_tests
   chord_preset_test.cpp
   chord_suggestion_test.cpp
   content_time_warp_test.cpp
+  control_room_test.cpp
   curve_test.cpp
   cv_port_test.cpp
   ditherer_test.cpp
@@ -58,6 +59,8 @@ add_executable(zrythm_dsp_unit_tests
   port_observer_test.cpp
   port_test.cpp
   processor_base_test.cpp
+  recording_coordinator_test.cpp
+  recording_session_test.cpp
   rubberband_timestretch_engine_test.cpp
   snap_grid_test.cpp
   speaker_arrangement_test.cpp

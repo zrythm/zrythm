@@ -1165,7 +1165,6 @@ set(ZRYTHM_NON_GUI_LIBRARIES
   zrythm_structure_project_lib
   zrythm_commands_lib
   zrythm_undo_lib
-  zrythm_engine_lib
   zrythm_services_lib
   zrythm_operations_lib
   zrythm_actions_lib

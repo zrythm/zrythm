@@ -4,13 +4,13 @@
 #include <algorithm>
 #include <ranges>
 
+#include "dsp/control_room.h"
 #include "dsp/fader.h"
 #include "dsp/metronome.h"
-#include "engine/control_room.h"
 #include "utils/float_ranges.h"
 #include "utils/registry_utils.h"
 
-namespace zrythm::engine
+namespace zrythm::dsp
 {
 namespace
 {

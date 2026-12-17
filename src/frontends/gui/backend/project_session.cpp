@@ -193,7 +193,7 @@ ProjectSession::ProjectSession (
   editor_functions_ = utils::make_qobject_unique<EditorFunctionRegistry> (this);
 
   recording_coordinator_ =
-    utils::make_qobject_unique<engine::RecordingCoordinator> (this);
+    utils::make_qobject_unique<dsp::RecordingCoordinator> (this);
 
   // The recording callback captures a raw pointer to the coordinator.
   // This is safe because ~ProjectSession() deactivates the engine (stopping
@@ -212,7 +212,7 @@ ProjectSession::ProjectSession (
       std::visit (
         utils::overload{
           [] (std::monostate) { },
-          [&] (engine::AudioRecordingSession * s) {
+          [&] (dsp::AudioRecordingSession * s) {
             if (stereo_ports.has_value ())
               {
                 assert (
@@ -225,7 +225,7 @@ ProjectSession::ProjectSession (
                   stereo_ports->first, stereo_ports->second);
               }
           },
-          [&] (engine::MidiRecordingSession * s) {
+          [&] (dsp::MidiRecordingSession * s) {
             if (midi_events != nullptr)
               {
                 s->write (
@@ -241,8 +241,7 @@ ProjectSession::ProjectSession (
   QObject::connect (
     collection, &structure::tracks::TrackCollection::trackRecordingArmedChanged,
     this,
-    [this,
-     coordinator_ptr = QPointer<engine::RecordingCoordinator> (coordinator)] (
+    [this, coordinator_ptr = QPointer<dsp::RecordingCoordinator> (coordinator)] (
       structure::tracks::Track * track, bool armed) {
       if (coordinator_ptr.isNull ())
         return;
@@ -252,8 +251,8 @@ ProjectSession::ProjectSession (
           auto       block_length = project ()->engine ()->block_length ();
           const auto session_type =
             (track->input_signal_type () == dsp::PortType::Midi)
-              ? engine::RecordingCoordinator::SessionType::Midi
-              : engine::RecordingCoordinator::SessionType::Audio;
+              ? dsp::RecordingCoordinator::SessionType::Midi
+              : dsp::RecordingCoordinator::SessionType::Audio;
           coordinator_ptr->arm_track (
             track->raw_uuid (),
             block_length > units::samples (0u)
@@ -270,7 +269,7 @@ ProjectSession::ProjectSession (
   auto * transport = project ()->getTransport ();
   QObject::connect (
     transport, &dsp::Transport::playStateChanged, this,
-    [coordinator_ptr = QPointer<engine::RecordingCoordinator> (coordinator)] (
+    [coordinator_ptr = QPointer<dsp::RecordingCoordinator> (coordinator)] (
       dsp::ITransport::PlayState new_state) {
       if (coordinator_ptr.isNull ())
         return;
@@ -604,7 +603,7 @@ ProjectSession::selectionSource () const
   return selection_source_.get ();
 }
 
-engine::RecordingCoordinator *
+dsp::RecordingCoordinator *
 ProjectSession::recordingCoordinator () const
 {
   return recording_coordinator_.get ();

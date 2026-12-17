@@ -93,9 +93,9 @@ public:
 
   utils::QObjectUniquePtr<utils::AppSettings> app_settings_;
 
-  std::unique_ptr<DirectoryManager>            dir_manager_;
-  std::unique_ptr<AppScope>                    app_scope_;
-  utils::QObjectUniquePtr<engine::ControlRoom> control_room_;
+  std::unique_ptr<DirectoryManager>         dir_manager_;
+  std::unique_ptr<AppScope>                 app_scope_;
+  utils::QObjectUniquePtr<dsp::ControlRoom> control_room_;
 
   std::unique_ptr<frontends::scripting::ScriptService> script_service_;
 
@@ -103,9 +103,9 @@ public:
 };
 
 ApplicationCore::ApplicationCore (
-  const command_line::Request                &request,
-  engine::ControlRoom::RealtimeFadersProvider rt_faders_provider,
-  QObject *                                   parent)
+  const command_line::Request             &request,
+  dsp::ControlRoom::RealtimeFadersProvider rt_faders_provider,
+  QObject *                                parent)
     : QObject (parent), impl_ (std::make_unique<Impl> ())
 {
   if (const auto verification = verify_installation (); !verification)
@@ -161,7 +161,7 @@ ApplicationCore::ApplicationCore (
     }
 
   impl_->app_scope_ = std::make_unique<AppScope> ();
-  impl_->control_room_ = utils::make_qobject_unique<engine::ControlRoom> (
+  impl_->control_room_ = utils::make_qobject_unique<dsp::ControlRoom> (
     impl_->app_scope_->registry (),
     load_metronome_sample (u":/bootstrap/square_emphasis.wav"_s),
     load_metronome_sample (u":/bootstrap/square_normal.wav"_s),
@@ -193,7 +193,7 @@ ApplicationCore::connect_control_room_to_settings ()
   auto * app_settings = impl_->app_settings_.get ();
   control_room->setDimOutput (app_settings->monitorDimEnabled ());
   QObject::connect (
-    control_room, &engine::ControlRoom::dimOutputChanged, app_settings,
+    control_room, &dsp::ControlRoom::dimOutputChanged, app_settings,
     &utils::AppSettings::set_monitorDimEnabled);
 
   control_room->muteVolume ()->setBaseValue (
@@ -305,7 +305,7 @@ ApplicationCore::app_scope () const
   return *impl_->app_scope_;
 }
 
-engine::ControlRoom &
+dsp::ControlRoom &
 ApplicationCore::control_room () const
 {
   return *impl_->control_room_;

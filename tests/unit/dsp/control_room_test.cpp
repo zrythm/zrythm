@@ -3,9 +3,9 @@
 
 #include <ranges>
 
+#include "dsp/control_room.h"
 #include "dsp/fader.h"
 #include "dsp/parameter.h"
-#include "engine/control_room.h"
 #include "utils/object_registry.h"
 #include "utils/qt.h"
 #include "utils/utf8_string.h"
@@ -15,7 +15,7 @@
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
 
-namespace zrythm::engine
+namespace zrythm::dsp
 {
 
 namespace
@@ -215,4 +215,4 @@ TEST_F (ControlRoomTest, MonoToggleSumsBothChannels)
   EXPECT_NEAR (left, right, 0.01f);
 }
 
-} // namespace zrythm::engine
+} // namespace zrythm::dsp

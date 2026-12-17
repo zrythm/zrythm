@@ -12,12 +12,12 @@
 #include <variant>
 #include <vector>
 
-#include "engine/recording_session.h"
+#include "dsp/recording_session.h"
 
 #include <QObject>
 #include <QUuid>
 
-namespace zrythm::engine
+namespace zrythm::dsp
 {
 
 /**

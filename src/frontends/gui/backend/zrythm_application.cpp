@@ -227,7 +227,7 @@ ZrythmApplication::initialize ()
 
   impl_->application_core_ = std::make_unique<bootstrap::ApplicationCore> (
     request,
-    [this] () -> engine::ControlRoom::RealtimeFaders {
+    [this] () -> dsp::ControlRoom::RealtimeFaders {
       if (!impl_->project_manager_)
         {
           return {};
@@ -1055,7 +1055,7 @@ ZrythmApplication::fileSystemModel () const
   return impl_->file_system_model_.get ();
 }
 
-engine::ControlRoom *
+dsp::ControlRoom *
 ZrythmApplication::controlRoom () const
 {
   return &impl_->application_core_->control_room ();

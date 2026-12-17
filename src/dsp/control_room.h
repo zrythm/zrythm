@@ -10,7 +10,7 @@
 #include "utils/iobject_registry.h"
 #include "utils/typed_uuid_reference.h"
 
-namespace zrythm::engine
+namespace zrythm::dsp
 {
 
 /**

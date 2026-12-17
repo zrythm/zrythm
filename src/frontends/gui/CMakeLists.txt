@@ -410,7 +410,6 @@ qt_add_qml_module(zrythm_frontends_gui_qml_lib
   IMPORTS
     TARGET zrythm_utils_lib
     TARGET zrythm_dsp_lib
-    TARGET zrythm_engine_lib
     TARGET zrythm_bootstrap_lib
     TARGET zrythm_arrangement_lib
     TARGET zrythm_plugins_lib
@@ -500,7 +499,6 @@ target_link_libraries(zrythm_frontends_gui_qml_lib
   PUBLIC
     zrythm_utils_lib
     zrythm_dsp_lib
-    zrythm_engine_lib
     zrythm_bootstrap_lib
     zrythm_arrangement_lib
     zrythm_plugins_lib
