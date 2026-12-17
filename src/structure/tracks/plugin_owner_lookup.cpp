@@ -8,6 +8,9 @@
 #include <utility>
 
 #include "plugins/plugin_group.h"
+#include "structure/tracks/chord_track.h"
+#include "structure/tracks/marker_track.h"
+#include "structure/tracks/master_track.h"
 #include "structure/tracks/plugin_owner_lookup.h"
 #include "structure/tracks/singleton_tracks.h"
 #include "structure/tracks/track.h"

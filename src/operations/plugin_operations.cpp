@@ -952,17 +952,17 @@ attach_when_instantiated (
     ctx.environment ().project_object_registry (), imported->roots,
     ctx.environment ().jobs (), kInstantiationWait);
   OperationCompletion complete =
-    [imported = std::move (imported), track_id, group_type, index,
-     label = std::move (label)] (OperationContext &completion_ctx)
+    [imported_plugins = std::move (imported), track_id, group_type, index,
+     undo_label = std::move (label)] (OperationContext &completion_ctx)
     -> OperationReport {
     auto group = group_after_instantiation (
       completion_ctx, track_id, group_type, "the imported plugins");
     if (!group.has_value ())
       {
-        return fail_import (completion_ctx, *imported, group.error ());
+        return fail_import (completion_ctx, *imported_plugins, group.error ());
       }
     return attach_imported (
-      completion_ctx, imported, **group, track_id, index, label);
+      completion_ctx, imported_plugins, **group, track_id, index, undo_label);
   };
   return ctx.job_started (
     std::move (work), std::move (result), std::move (complete));

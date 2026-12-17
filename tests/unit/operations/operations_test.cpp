@@ -10064,7 +10064,7 @@ plugin_names_of (const nlohmann::json &page)
 
 /** The expected names of a page, for a comparison with
  * plugin_names_of(). */
-std::vector<std::string>
+inline std::vector<std::string>
 plugin_names (std::initializer_list<std::string> names)
 {
   return names;

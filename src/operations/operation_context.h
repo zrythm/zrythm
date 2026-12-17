@@ -313,11 +313,12 @@ private:
     // outlives the environment
     start_job_ =
       [id = id_, env = env_, job_work = std::move (work),
-       complete = std::move (complete)] (
+       on_complete = std::move (complete)] (
         JobTracker &jobs, const OperationReport &started) mutable {
         return jobs.start (
-          id, started, job_work, [env, id, complete] (OperationReport &report) {
-            detail::complete_job_report (*env, id, complete, report);
+          id, started, job_work,
+          [env, id, on_complete] (OperationReport &report) {
+            detail::complete_job_report (*env, id, on_complete, report);
           });
       };
   }

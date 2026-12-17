@@ -188,9 +188,9 @@ private:
     QObject::connect (
       watcher, &QFutureWatcherBase::finished, this,
       [this, watcher, job_id = std::move (id), work,
-       complete = std::move (complete)] () mutable {
+       on_complete = std::move (complete)] () mutable {
         watcher->deleteLater ();
-        end_job (job_id, utils::future_outcome (work), complete);
+        end_job (job_id, utils::future_outcome (work), on_complete);
       });
     watcher->setFuture (std::move (work));
   }

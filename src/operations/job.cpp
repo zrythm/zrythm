@@ -160,19 +160,19 @@ call_when_job_ends (
   const auto connection = std::make_shared<QMetaObject::Connection> ();
   *connection = QObject::connect (
     &jobs, &JobTracker::jobChanged, &context,
-    [&jobs, job_id = std::move (job_id), callback = std::move (callback),
+    [&jobs, ended_job_id = std::move (job_id), on_ended = std::move (callback),
      connection] (const QString &id) {
-      if (utils::Utf8String::from_qstring (id).view () != job_id)
+      if (utils::Utf8String::from_qstring (id).view () != ended_job_id)
         {
           return;
         }
-      const auto report = jobs.report_of (job_id);
+      const auto report = jobs.report_of (ended_job_id);
       if (!report.has_value () || !report->job->ended ())
         {
           return;
         }
       QObject::disconnect (*connection);
-      callback (*report);
+      on_ended (*report);
     });
 }
 
