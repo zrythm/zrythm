@@ -102,17 +102,8 @@ ProjectSession::ProjectSession (
         utils::make_qobject_unique<
           actions::TrackCreator> (*operation_dispatcher (), this)),
       track_collection_operator_ (
-        utils::make_qobject_unique<actions::TrackCollectionOperator> (
-          *undo_stack (),
-          project ()->projectRegistry (),
-          clipboard_,
-          *project ()->tracklist ()->collection (),
-          *project ()->tracklist ()->trackRouting (),
-          *project ()->tracklist ()->singletonTracks (),
-          [this] () -> QString {
-            return project ()->project_id ().toString (QUuid::WithoutBraces);
-          },
-          this)),
+        utils::make_qobject_unique<
+          actions::TrackCollectionOperator> (*operation_dispatcher (), this)),
       generic_plugin_ui_controller_ (
         utils::make_qobject_unique<qquick::GenericPluginUiController> (this)),
       plugin_importer_ (

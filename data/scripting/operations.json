@@ -170,6 +170,191 @@
       "summary": "Remove a track's route"
     },
     {
+      "id": "track.move",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "tracks",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the tracks to move (1 to 1000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "target_position",
+          "required": true,
+          "schema": {
+            "description": "Position of the first moved track in the current track list, counting from 0",
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "target_folder",
+          "required": false,
+          "schema": {
+            "description": "UUID of the folder track the moved tracks become children of; absent keeps the enclosing folder of the target position",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Move tracks to a new position in the track list"
+    },
+    {
+      "id": "track.remove",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "tracks",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the tracks to remove (1 to 1000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Remove tracks from the project"
+    },
+    {
+      "id": "track.remove_lane",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "lane",
+          "required": true,
+          "schema": {
+            "description": "UUID of the track lane",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Delete a track lane"
+    },
+    {
+      "id": "track.unsolo_all",
+      "kind": "edit",
+      "parameters": [],
+      "requires_expected_revision": true,
+      "summary": "Unsolo all tracks"
+    },
+    {
+      "id": "track.unmute_all",
+      "kind": "edit",
+      "parameters": [],
+      "requires_expected_revision": true,
+      "summary": "Unmute all tracks"
+    },
+    {
+      "id": "track.unlisten_all",
+      "kind": "edit",
+      "parameters": [],
+      "requires_expected_revision": true,
+      "summary": "Unlisten all tracks"
+    },
+    {
+      "id": "track.copy",
+      "kind": "control",
+      "parameters": [
+        {
+          "name": "tracks",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the tracks to copy (1 to 1000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Copy tracks to the clipboard"
+    },
+    {
+      "id": "track.cut",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "tracks",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the tracks to cut (1 to 1000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Cut tracks to the clipboard and remove them from the project"
+    },
+    {
+      "id": "track.paste",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "target_position",
+          "required": false,
+          "schema": {
+            "description": "Position of the first pasted track in the current track list, counting from 0; absent appends the tracks to the end",
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Paste the tracks of the clipboard into the track list"
+    },
+    {
+      "id": "track.duplicate",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "tracks",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the tracks to duplicate (1 to 1000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Duplicate tracks"
+    },
+    {
       "id": "track.add_send",
       "kind": "edit",
       "parameters": [
@@ -414,7 +599,7 @@
         }
       ],
       "requires_expected_revision": false,
-      "summary": "Describe a track: its lanes, its clip slots, its automation tracks, its plugins and the objects it owns"
+      "summary": "Describe a track: its lanes, its clip slots, its automation tracks, its plugins, its fader parameters and the objects it owns"
     },
     {
       "id": "marker.add",

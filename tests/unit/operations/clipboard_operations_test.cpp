@@ -67,6 +67,7 @@
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
 #include "operations/param_types.h"
+#include "operations/track_operations.h"
 #include "operations_test_helpers.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -1791,6 +1792,94 @@ TEST_F (
     "the track that was to hold the imported plugins was removed during "
     "the instantiation");
   EXPECT_EQ (host_->registry_.count_matching<plugins::Plugin> (), plugin_count);
+}
+
+// Track copy, paste, cut and duplicate use the clipboard and the project
+// registry, report the affected track UUIDs, and undo as one step
+TEST_F (ClipboardOperationsTest, TrackCopyPasteCutAndDuplicate)
+{
+  auto      &source = host_->add_audio_bus ();
+  const auto source_id = ClipboardProjectHost::uuid_of (source);
+  const auto undo_count = host_->undo_stack_->count ();
+  const auto track_count = host_->track_collection_.track_count ();
+  const auto tracks_arg = nlohmann::json{
+    { "tracks", { source_id } }
+  };
+
+  const auto copied = host_->dispatch ({ "track", "copy" }, tracks_arg);
+  ASSERT_TRUE (copied.applied ()) << copied.message;
+  EXPECT_EQ (
+    copied.result.at ("tracks"), (nlohmann::json::array ({ source_id })));
+  EXPECT_EQ (host_->undo_stack_->count (), undo_count);
+
+  const auto pasted =
+    host_->dispatch ({ "track", "paste" }, nlohmann::json::object ());
+  ASSERT_TRUE (pasted.applied ()) << pasted.message;
+  ASSERT_FALSE (pasted.job.has_value ());
+  ASSERT_EQ (pasted.result.at ("tracks").size (), 1u);
+  const auto pasted_id = pasted.result.at ("tracks")[0].get<std::string> ();
+  EXPECT_NE (pasted_id, source_id);
+  EXPECT_EQ (host_->track_collection_.track_count (), track_count + 1);
+  EXPECT_EQ (host_->undo_stack_->count (), undo_count + 1);
+
+  host_->undo_stack_->undo ();
+  EXPECT_EQ (host_->track_collection_.track_count (), track_count);
+  host_->undo_stack_->redo ();
+  EXPECT_EQ (host_->track_collection_.track_count (), track_count + 1);
+  host_->undo_stack_->undo ();
+
+  const auto duplicated = host_->dispatch ({ "track", "duplicate" }, tracks_arg);
+  ASSERT_TRUE (duplicated.applied ()) << duplicated.message;
+  ASSERT_FALSE (duplicated.job.has_value ());
+  ASSERT_EQ (duplicated.result.at ("tracks").size (), 1u);
+  EXPECT_EQ (host_->track_collection_.track_count (), track_count + 1);
+
+  const auto cut = host_->dispatch ({ "track", "cut" }, tracks_arg);
+  ASSERT_TRUE (cut.applied ()) << cut.message;
+  EXPECT_FALSE (host_->track_collection_.contains (source.get_uuid ()));
+  EXPECT_TRUE (clipboard_.has_tracks ());
+  host_->undo_stack_->undo ();
+  EXPECT_TRUE (host_->track_collection_.contains (source.get_uuid ()));
+}
+
+// Pasting a track whose copied plugin is still instantiating reports a
+// job; the track joins the collection when the instantiation ends
+TEST_F (ClipboardOperationsTest, TrackPasteWithALaterInstantiationIsAJob)
+{
+  auto      &source = host_->add_audio_bus ();
+  const auto slow = add_slow_plugin_to (*host_, source);
+  ASSERT_FALSE (slow.empty ());
+  const auto tracks_arg = nlohmann::json{
+    { "tracks", { ClipboardProjectHost::uuid_of (source) } }
+  };
+  ASSERT_TRUE (host_->dispatch ({ "track", "copy" }, tracks_arg).applied ());
+  const auto track_count = host_->track_collection_.track_count ();
+  const auto undo_count = host_->undo_stack_->count ();
+
+  const auto report =
+    host_->dispatch ({ "track", "paste" }, nlohmann::json::object ());
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+  EXPECT_EQ (host_->plugin_factory_->pending_count (), 1u);
+  EXPECT_EQ (host_->track_collection_.track_count (), track_count);
+  EXPECT_EQ (host_->undo_stack_->count (), undo_count);
+
+  host_->plugin_factory_->finish_next ();
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (
+      host_->environment_->jobs (), report.job->id));
+  const auto ended = host_->environment_->jobs ().report_of (report.job->id);
+  ASSERT_TRUE (ended.has_value ());
+  ASSERT_TRUE (ended->applied ()) << ended->message;
+  ASSERT_EQ (ended->result.at ("tracks").size (), 1u);
+  EXPECT_EQ (host_->track_collection_.track_count (), track_count + 1);
+  EXPECT_EQ (host_->undo_stack_->count (), undo_count + 1);
+  const auto pasted_uuid = QUuid::fromString (
+    utils::Utf8String::from_utf8_encoded_string (
+      ended->result.at ("tracks")[0].get<std::string> ())
+      .to_qstring ());
+  EXPECT_TRUE (host_->track_collection_.contains (
+    structure::tracks::Track::Uuid (pasted_uuid)));
 }
 
 } // namespace

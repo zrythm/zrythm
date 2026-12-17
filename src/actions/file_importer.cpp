@@ -6,13 +6,14 @@
 #include "utils/format_qt.h"
 
 #include "actions/file_importer.h"
-#include "commands/rename_track_command.h"
 #include "dsp/tick_types.h"
 #include "utils/exceptions.h"
+#include "utils/logger.h"
 #include "utils/units.h"
 #include "utils/utf8_string.h"
 
 #include "operations/arranger_object_operations.h"
+#include "operations/track_operations.h"
 
 using zrythm::utils::ZrythmException;
 
@@ -420,9 +421,12 @@ FileImporter::rename_track_to_file_basename (
   const auto base_name = utils::Utf8String::from_path (filePath.stem ());
   const auto unique_name =
     track_collection_.get_unique_name_for_track (track.get_uuid (), base_name);
-  undo_stack_.push (
-    std::make_unique<commands::RenameTrackCommand> (
-      track, unique_name.to_qstring ()));
+  const auto report = operation_dispatcher_.invoke (
+    operations::track_set_name_operation (), &track, unique_name);
+  if (!report.applied ())
+    {
+      z_warning ("Renaming the imported track failed: {}", report.message);
+    }
 }
 
 FileImporter::FileType

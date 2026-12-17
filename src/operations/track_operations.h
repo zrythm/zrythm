@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <expected>
+#include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,6 +27,7 @@
 #include "structure/tracks/track.h"
 #include "structure/tracks/track_collection.h"
 #include "structure/tracks/track_factory.h"
+#include "structure/tracks/track_lane.h"
 #include "structure/tracks/track_routing.h"
 #include "structure/tracks/tracklist.h"
 #include "utils/enum_utils.h"
@@ -61,6 +64,83 @@ namespace detail
  */
 [[nodiscard]] std::expected<std::optional<structure::tracks::Track *>, Refusal>
 add_empty_track (OperationContext &ctx, structure::tracks::Track::Type type);
+
+/**
+ * Moves @p tracks to @p target_position, into @p target_folder when
+ * given and otherwise into the folder enclosing the position, under the
+ * contract of track_move_operation().
+ */
+[[nodiscard]] OperationReport
+move_tracks (
+  OperationContext                           &ctx,
+  std::span<structure::tracks::Track * const> tracks,
+  int                                         target_position,
+  std::optional<structure::tracks::Track *>   target_folder);
+
+/**
+ * Removes @p tracks and their descendants under the contract of
+ * track_remove_operation().
+ */
+[[nodiscard]] OperationReport
+remove_tracks (
+  OperationContext                           &ctx,
+  std::span<structure::tracks::Track * const> tracks);
+
+/**
+ * Deletes @p lane under the contract of track_remove_lane_operation().
+ */
+[[nodiscard]] OperationReport
+remove_track_lane (OperationContext &ctx, structure::tracks::TrackLane &lane);
+
+/** The fader parameter that a bulk reset clears. */
+enum class FaderToggle
+{
+  Solo,
+  Mute,
+  Listen,
+};
+
+/**
+ * Clears the fader parameter of @p toggle on every track that has it
+ * toggled, in one undo step, under the contract of
+ * track_unsolo_all_operation(), track_unmute_all_operation() and
+ * track_unlisten_all_operation().
+ */
+[[nodiscard]] OperationReport
+clear_fader_toggle (OperationContext &ctx, FaderToggle toggle);
+
+/**
+ * Copies @p tracks to the clipboard under the contract of
+ * track_copy_operation().
+ */
+[[nodiscard]] OperationReport
+copy_tracks (
+  OperationContext                           &ctx,
+  std::span<structure::tracks::Track * const> tracks);
+
+/**
+ * Cuts @p tracks to the clipboard under the contract of
+ * track_cut_operation().
+ */
+[[nodiscard]] OperationReport
+cut_tracks (
+  OperationContext                           &ctx,
+  std::span<structure::tracks::Track * const> tracks);
+
+/**
+ * Pastes the tracks of the clipboard at @p target_position under the
+ * contract of track_paste_operation(); an absent position appends them.
+ */
+[[nodiscard]] OperationReport
+paste_tracks (OperationContext &ctx, std::optional<int> target_position);
+
+/**
+ * Duplicates @p tracks under the contract of track_duplicate_operation().
+ */
+[[nodiscard]] OperationReport
+duplicate_tracks (
+  OperationContext                           &ctx,
+  std::span<structure::tracks::Track * const> tracks);
 } // namespace detail
 
 /**
@@ -305,6 +385,280 @@ track_unroute_operation ()
           ctx.note_affected (track.uuid_string (), "track");
         }
       return ctx.applied ();
+    });
+  return operation;
+}
+
+/**
+ * Moves tracks to a new position in the track list. Edit; takes the
+ * tracks (at least one, each named once), the position of the first
+ * moved track in the current track list (counting from 0, up to the
+ * track count), and optionally the folder track the moved tracks become
+ * children of. Without a target folder, a position inside an expanded
+ * folder makes the moved tracks children of that folder. A foldable
+ * track brings its descendants. One call is one undo step, "Move
+ * Tracks". Returns the UUIDs of the moved tracks in `tracks`, including
+ * descendants.
+ *
+ * Refuses the whole call, and moves nothing, when the list names a track
+ * twice (InvalidParameter), when the position is past the end of the
+ * track list (OutOfRange), or when the target folder is not a folder
+ * track (Unsupported).
+ */
+inline const auto &
+track_move_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "track", "move"
+  },
+    "Move tracks to a new position in the track list",
+    std::array<ParamSpec, 3>{
+      { { "tracks", "UUIDs of the tracks to move (1 to 1000)" },
+        { "target_position",
+          "Position of the first moved track in the current track list, "
+          "counting from 0" },
+        { "target_folder",
+          "UUID of the folder track the moved tracks become children of; "
+          "absent keeps the enclosing folder of the target position" } } },
+    [] (
+      OperationContext &ctx, TracksParam tracks, IndexParam target_position,
+      OptionalParam<TrackParam> target_folder) -> OperationReport {
+      return detail::move_tracks (
+        ctx, tracks.value (), target_position.value (), target_folder.value ());
+    });
+  return operation;
+}
+
+/**
+ * Removes tracks from the project. Edit; takes the tracks (at least one,
+ * each named once). Foldable tracks bring their descendants. Routes and
+ * channel sends that target the removed tracks are severed with them
+ * and restored on undo. One call is one undo step, "Delete Track" or
+ * "Delete Tracks". Returns the UUIDs of the removed tracks in `tracks`,
+ * including descendants.
+ *
+ * Refuses the whole call, and removes nothing, when the list names a
+ * track twice (InvalidParameter) or names a singleton track type such as
+ * the master or marker track (Unsupported).
+ */
+inline const auto &
+track_remove_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, { "track", "remove" }, "Remove tracks from the project",
+    std::array<ParamSpec, 1>{
+      { { "tracks", "UUIDs of the tracks to remove (1 to 1000)" } } },
+    [] (OperationContext &ctx, TracksParam tracks) -> OperationReport {
+      return detail::remove_tracks (ctx, tracks.value ());
+    });
+  return operation;
+}
+
+/**
+ * Deletes a track lane. Edit; takes the lane. The lane's clips stay owned
+ * by the lane, so undo restores the lane with its contents. One call is
+ * one undo step, "Delete Lane". Returns the UUID of the lane under
+ * `lane` and the UUID of its track under `track`.
+ *
+ * Refuses with InvalidState when the lane is not attached to a track,
+ * when it is the track's last lane, or when removing it would leave no
+ * trailing empty lane.
+ */
+inline const auto &
+track_remove_lane_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, { "track", "remove_lane" }, "Delete a track lane",
+    std::array<ParamSpec, 1>{ { { "lane", "UUID of the track lane" } } },
+    [] (OperationContext &ctx, TrackLaneParam lane) -> OperationReport {
+      return detail::remove_track_lane (ctx, *lane.value ());
+    });
+  return operation;
+}
+
+/**
+ * Unsoloes every soloed track. Edit; takes no arguments. Clears the solo
+ * parameter of each track's fader in one undo step, "Unsolo All
+ * Tracks". When no track is soloed, applies without pushing a command.
+ * Returns the UUIDs of the changed parameters in `parameters`.
+ */
+inline const auto &
+track_unsolo_all_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, { "track", "unsolo_all" }, "Unsolo all tracks",
+    std::array<ParamSpec, 0>{}, [] (OperationContext &ctx) -> OperationReport {
+      return detail::clear_fader_toggle (ctx, detail::FaderToggle::Solo);
+    });
+  return operation;
+}
+
+/**
+ * Unmutes every muted track. Edit; takes no arguments. Clears the mute
+ * parameter of each track's fader in one undo step, "Unmute All Tracks".
+ * When no track is muted, applies without pushing a command. Returns
+ * the UUIDs of the changed parameters in `parameters`.
+ */
+inline const auto &
+track_unmute_all_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, { "track", "unmute_all" }, "Unmute all tracks",
+    std::array<ParamSpec, 0>{}, [] (OperationContext &ctx) -> OperationReport {
+      return detail::clear_fader_toggle (ctx, detail::FaderToggle::Mute);
+    });
+  return operation;
+}
+
+/**
+ * Unlistens to every listened track. Edit; takes no arguments. Clears
+ * the listen parameter of each track's fader in one undo step,
+ * "Unlisten All Tracks". When no track is listened to, applies without
+ * pushing a command. Returns the UUIDs of the changed parameters in
+ * `parameters`.
+ */
+inline const auto &
+track_unlisten_all_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, { "track", "unlisten_all" }, "Unlisten all tracks",
+    std::array<ParamSpec, 0>{}, [] (OperationContext &ctx) -> OperationReport {
+      return detail::clear_fader_toggle (ctx, detail::FaderToggle::Listen);
+    });
+  return operation;
+}
+
+/**
+ * Copies tracks to the clipboard. Control; takes the tracks (at least
+ * one, each named once). A foldable track brings its descendants. The
+ * copied tracks keep their in-set folder nesting and output routing as
+ * metadata. Pushes no undo step. Returns the UUIDs of the copied tracks
+ * in `tracks`, including descendants, in collection order.
+ *
+ * Refuses the whole call, and leaves the clipboard unchanged, when this
+ * session has no clipboard (Unavailable), when the list names a track
+ * twice (InvalidParameter), when a track cannot be copied
+ * (Unsupported), when serialization fails (InvalidState), or when the
+ * encoded payload exceeds the clipboard size limit (OutOfRange).
+ */
+inline const auto &
+track_copy_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Control, { "track", "copy" }, "Copy tracks to the clipboard",
+    std::array<ParamSpec, 1>{
+      { { "tracks", "UUIDs of the tracks to copy (1 to 1000)" } } },
+    [] (OperationContext &ctx, TracksParam tracks) -> OperationReport {
+      return detail::copy_tracks (ctx, tracks.value ());
+    });
+  return operation;
+}
+
+/**
+ * Cuts tracks to the clipboard and removes them from the project. Edit;
+ * takes the tracks (at least one, each named once). The call copies them
+ * as track.copy does and then removes them as track.remove does. One
+ * call is one undo step, "Cut N Tracks". Returns the UUIDs of the cut
+ * tracks in `tracks`, including descendants.
+ *
+ * Refuses the whole call, leaving both the project and the clipboard
+ * unchanged, for the reasons track.copy refuses, or when the list names
+ * a singleton track type (Unsupported). When the undo stack refuses the
+ * removal, the report is an error and the clipboard stays unchanged.
+ */
+inline const auto &
+track_cut_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, { "track", "cut" },
+    "Cut tracks to the clipboard and remove them from the project",
+    std::array<ParamSpec, 1>{
+      { { "tracks", "UUIDs of the tracks to cut (1 to 1000)" } } },
+    [] (OperationContext &ctx, TracksParam tracks) -> OperationReport {
+      return detail::cut_tracks (ctx, tracks.value ());
+    });
+  return operation;
+}
+
+/**
+ * Pastes the tracks of the clipboard into the track list. Edit; takes
+ * optionally the position the first pasted track lands at, counted from
+ * 0 in the current track list; without a position the pasted tracks
+ * append at the end. Pasted tracks are named uniquely against the
+ * collection, their in-set folder nesting and routing are restored, and
+ * tracks routed outside the pasted set keep that route in the same
+ * project (audio tracks fall back to the master track otherwise, MIDI
+ * tracks get no route). One call is one undo step, "Paste N Tracks".
+ *
+ * When a track of the clipboard carries a plugin that is still
+ * instantiating, the report carries the instantiation as a job. The
+ * tracks join the collection and the result carries their UUIDs in
+ * `tracks` when the job ends; when every plugin instantiated at once,
+ * the tracks join the collection during the call and the report carries
+ * no job. The result also carries `dropped_audio_objects` and
+ * `severed_references`, the counts of clipboard content discarded by
+ * the paste, and `cross_project`, whether the clipboard contents came
+ * from another project.
+ *
+ * Refuses the whole call, and pastes nothing, when this session has no
+ * clipboard (Unavailable); when the clipboard is empty or holds another
+ * kind of content (InvalidState); when the position is past the end of
+ * the track list (OutOfRange); or when the clipboard contents cannot be
+ * resolved in this project, their folder nesting or routing metadata is
+ * invalid, or the clipboard holds no tracks (InvalidState). A plugin on
+ * the clipboard tracks that fails to instantiate, or is still
+ * instantiating after 30 seconds, fails the edit and the job, and
+ * nothing is pasted.
+ */
+inline const auto &
+track_paste_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, { "track", "paste" },
+    "Paste the tracks of the clipboard into the track list",
+    std::array<ParamSpec, 1>{
+      { { "target_position",
+          "Position of the first pasted track in the current track list, "
+          "counting from 0; absent appends the tracks to the end" } } },
+    [] (OperationContext &ctx, OptionalParam<IndexParam> target_position)
+      -> OperationReport {
+      return detail::paste_tracks (ctx, target_position.value ());
+    });
+  return operation;
+}
+
+/**
+ * Duplicates tracks inside the track list. Edit; takes the tracks (at
+ * least one, each named once). A copy of each track, with its
+ * descendants, lanes, clips, automation, plugins, folder nesting and
+ * routing, is inserted after the last duplicated track still in the
+ * collection, or appended when none is; the copies keep the sources'
+ * folder when they all share one, and otherwise land by their position,
+ * like a drag of the same selection. The clipboard stays as it is. The
+ * tracks join the collection and the report carries their UUIDs in
+ * `tracks` as track.paste describes; one call is one undo step,
+ * "Duplicate N Tracks". The result carries the same counts as
+ * track.paste.
+ *
+ * Refuses the whole call, and duplicates nothing, when this session
+ * cannot import tracks (Unavailable); when the list names a track twice
+ * (InvalidParameter) or a track that cannot be copied (Unsupported); or
+ * when the contents cannot be resolved in this project (InvalidState).
+ * A copy whose plugin fails to instantiate, or is still instantiating
+ * after 30 seconds, fails the edit and the job, and nothing is
+ * duplicated.
+ */
+inline const auto &
+track_duplicate_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, { "track", "duplicate" }, "Duplicate tracks",
+    std::array<ParamSpec, 1>{
+      { { "tracks", "UUIDs of the tracks to duplicate (1 to 1000)" } } },
+    [] (OperationContext &ctx, TracksParam tracks) -> OperationReport {
+      return detail::duplicate_tracks (ctx, tracks.value ());
     });
   return operation;
 }
@@ -732,14 +1086,16 @@ describe_track (
 
 /**
  * Describes a track. Query; takes the track. Returns the track (UUID,
- * name, type), its lanes (UUID, name, and the UUID, kind, name, start
- * and length in ticks of each clip), its clip slot in every scene (name of
- * the scene, UUID of the slot, and the UUID of the clip it holds or null),
- * its automation tracks (UUID, label, UUID of the parameter, and the
- * clips of the automation track), the plugins of each of its groups
- * (instrument, midi_fx, inserts and modulators: UUID and name of each
- * plugin) and the objects the track owns itself (objects: the markers of
- * a marker track, the chord clips and the scale objects of a chord
+ * name, type, UUID of its folder parent or null), its lanes (UUID, name,
+ * and the UUID, kind, name, start and length in ticks of each clip), its
+ * clip slot in every scene (name of the scene, UUID of the slot, and the
+ * UUID of the clip it holds or null), its automation tracks (UUID,
+ * label, UUID of the parameter, and the clips of the automation track),
+ * the plugins of each of its groups (instrument, midi_fx, inserts and
+ * modulators: UUID and name of each plugin), its fader parameters (mute,
+ * solo and listen: UUID of each, or null when the track has no channel)
+ * and the objects the track owns itself (objects: the markers of a
+ * marker track, the chord clips and the scale objects of a chord
  * track). A track without lanes, clip slots, automation tracks, plugins
  * or objects has empty lists.
  */
@@ -748,7 +1104,7 @@ track_get_operation ()
 {
   static const auto operation = TypedOperation (
     OperationKind::Query, OperationId{ "track", "get" },
-    "Describe a track: its lanes, its clip slots, its automation tracks, its plugins and the objects it owns",
+    "Describe a track: its lanes, its clip slots, its automation tracks, its plugins, its fader parameters and the objects it owns",
     std::array<ParamSpec, 1>{ { { "track", "UUID of the track" } } },
     [] (OperationContext &ctx, TrackParam track) -> OperationReport {
       return ctx.applied (

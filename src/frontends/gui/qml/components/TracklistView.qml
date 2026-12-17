@@ -35,17 +35,17 @@ ListView {
 
     onCopyRequested: root.trackCollectionOperator.copyTracks(root.selectedTracks())
     onCutRequested: root.trackCollectionOperator.cutTracks(root.selectedTracks())
-    onPasteRequested: {
-      const newUuidStrings = root.trackCollectionOperator.pasteTracks(root.pasteTargetPosition());
-      if (newUuidStrings.length > 0)
-        root.trackSelectionModel.selectTracksByUuidStrings(newUuidStrings);
-    }
-    onDuplicateRequested: {
-      const newUuidStrings = root.trackCollectionOperator.duplicateTracks(root.selectedTracks());
-      if (newUuidStrings.length > 0)
-        root.trackSelectionModel.selectTracksByUuidStrings(newUuidStrings);
-    }
+    onPasteRequested: root.trackCollectionOperator.pasteTracks(root.pasteTargetPosition())
+    onDuplicateRequested: root.trackCollectionOperator.duplicateTracks(root.selectedTracks())
     onDeleteRequested: root.trackCollectionOperator.deleteTracks(root.selectedDeletableTracks())
+  }
+
+  Connections {
+    function onTracksAttached(uuidStrings) {
+      root.trackSelectionModel.selectTracksByUuidStrings(uuidStrings);
+    }
+
+    target: root.trackCollectionOperator
   }
 
   function selectedDeletableTracks(): list<Track> {

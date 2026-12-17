@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "actions/track_collection_operator.h"
+#include "dsp/fader.h"
 #include "dsp/file_audio_source.h"
 #include "plugins/faust/faust_plugin.h"
 #include "plugins/juce_plugin.h"
@@ -10,27 +11,38 @@
 #include "plugins/plugin_descriptor.h"
 #include "plugins/plugin_factory.h"
 #include "services/clipboard.h"
-#include "structure/arrangement/arranger_object_factory.h"
+#include "structure/project/port_connections_manager.h"
 #include "structure/project/project_registry.h"
 #include "structure/tracks/audio_group_track.h"
+#include "structure/tracks/channel.h"
+#include "structure/tracks/channel_send_routing.h"
 #include "structure/tracks/folder_track.h"
 #include "structure/tracks/master_track.h"
+#include "structure/tracks/singleton_tracks.h"
 #include "structure/tracks/track_collection.h"
 #include "structure/tracks/track_factory.h"
+#include "structure/tracks/track_lane.h"
 #include "structure/tracks/track_routing.h"
 #include "undo/undo_stack.h"
 #include "utils/audio.h"
+#include "utils/composite_object_registry.h"
 #include "utils/icloneable.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 
 #include <QSignalSpy>
 #include <QTest>
+#include <QVariant>
 
+#include "helpers/arranger_object_parts.h"
 #include "helpers/in_memory_settings_backend.h"
 #include "helpers/mock_plugin_host_window.h"
 #include "helpers/scoped_qcoreapplication.h"
 
+#include "operations/builtin_operations.h"
+#include "operations/operation_dispatcher.h"
+#include "operations/operation_environment.h"
+#include "operations/operation_registry.h"
 #include "unit/actions/mock_undo_stack.h"
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
@@ -60,10 +72,45 @@ protected:
     // Create undo stack
     undo_stack_ = create_mock_undo_stack ();
 
+    track_routing_ =
+      std::make_unique<structure::tracks::TrackRouting> (registry_);
+    channel_send_routing_ = std::make_unique<
+      structure::tracks::ChannelSendRouting> (*track_collection_);
+    singleton_tracks_ = std::make_unique<structure::tracks::SingletonTracks> ();
+    port_connections_manager_ =
+      std::make_unique<structure::project::PortConnectionsManager> ();
+    arranger_parts_ = std::make_unique<test_helpers::ArrangerObjectParts> (
+      tempo_map_wrapper_, registry_, *track_collection_);
+
+    operations::register_builtin_operations (operation_registry_);
+    environment_ = std::make_unique<operations::OperationEnvironment> (
+      composite_registry_, registry_, *undo_stack_, *track_collection_,
+      *track_factory_, *track_routing_, *channel_send_routing_,
+      *singleton_tracks_, *port_connections_manager_,
+      arranger_parts_->arranger_object_factory (),
+      arranger_parts_->tempo_object_manager (), tempo_map_wrapper_,
+      arranger_parts_->scenes ());
+    dispatcher_ = std::make_unique<operations::OperationDispatcher> (
+      operation_registry_, *environment_);
+
     // Create track collection operator
-    track_collection_operator_ = std::make_unique<TrackCollectionOperator> ();
-    track_collection_operator_->setCollection (track_collection_.get ());
-    track_collection_operator_->setUndoStack (undo_stack_.get ());
+    track_collection_operator_ =
+      std::make_unique<TrackCollectionOperator> (*dispatcher_);
+  }
+
+  void TearDown () override
+  {
+    track_collection_operator_.reset ();
+    dispatcher_.reset ();
+    environment_.reset ();
+    arranger_parts_.reset ();
+    port_connections_manager_.reset ();
+    channel_send_routing_.reset ();
+    track_routing_.reset ();
+    singleton_tracks_.reset ();
+    undo_stack_.reset ();
+    track_factory_.reset ();
+    track_collection_.reset ();
   }
 
   // Helper to create an audio bus track
@@ -79,18 +126,29 @@ protected:
     return track_factory_->create_empty_track<structure::tracks::FolderTrack> ();
   }
 
-  dsp::TempoMap                  tempo_map_{ units::sample_rate (44100.0) };
-  dsp::TempoMapWrapper           tempo_map_wrapper_{ tempo_map_ };
-  utils::ObjectRegistry          registry_;
-  dsp::graph_test::MockTransport transport_;
+  dsp::TempoMap         tempo_map_{ units::sample_rate (44100.0) };
+  dsp::TempoMapWrapper  tempo_map_wrapper_{ tempo_map_ };
+  utils::ObjectRegistry registry_;
+  utils::ObjectRegistry app_registry_;
+  utils::CompositeObjectRegistry composite_registry_{ registry_, app_registry_ };
+  dsp::graph_test::MockTransport             transport_;
   structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter_{ [] {
     return false;
   } };
 
-  std::unique_ptr<structure::tracks::TrackCollection> track_collection_;
-  std::unique_ptr<structure::tracks::TrackFactory>    track_factory_;
-  std::unique_ptr<undo::UndoStack>                    undo_stack_;
-  std::unique_ptr<TrackCollectionOperator> track_collection_operator_;
+  std::unique_ptr<structure::tracks::SingletonTracks>    singleton_tracks_;
+  std::unique_ptr<structure::tracks::TrackCollection>    track_collection_;
+  std::unique_ptr<structure::tracks::TrackRouting>       track_routing_;
+  std::unique_ptr<structure::tracks::ChannelSendRouting> channel_send_routing_;
+  std::unique_ptr<structure::project::PortConnectionsManager>
+                                                     port_connections_manager_;
+  std::unique_ptr<test_helpers::ArrangerObjectParts> arranger_parts_;
+  std::unique_ptr<structure::tracks::TrackFactory>   track_factory_;
+  std::unique_ptr<undo::UndoStack>                   undo_stack_;
+  operations::OperationRegistry                      operation_registry_;
+  std::unique_ptr<operations::OperationEnvironment>  environment_;
+  std::unique_ptr<operations::OperationDispatcher>   dispatcher_;
+  std::unique_ptr<TrackCollectionOperator>           track_collection_operator_;
 };
 
 // ============================================================================
@@ -102,38 +160,6 @@ TEST_F (TrackCollectionOperatorTest, InitialState)
   EXPECT_EQ (track_collection_->track_count (), 0);
   EXPECT_EQ (undo_stack_->count (), 0);
   EXPECT_EQ (undo_stack_->index (), 0);
-}
-
-TEST_F (TrackCollectionOperatorTest, MoveTracksWithNullCollection)
-{
-  track_collection_operator_->setCollection (nullptr);
-
-  auto track = create_audio_bus_track ();
-  track_collection_->add_track (track);
-
-  QList<structure::tracks::Track *> tracks;
-  tracks.append (track.get ());
-
-  track_collection_operator_->moveTracks (tracks, 0);
-
-  // Should not crash and no command pushed
-  EXPECT_EQ (undo_stack_->count (), 0);
-}
-
-TEST_F (TrackCollectionOperatorTest, MoveTracksWithNullUndoStack)
-{
-  track_collection_operator_->setUndoStack (nullptr);
-
-  auto track = create_audio_bus_track ();
-  track_collection_->add_track (track);
-
-  QList<structure::tracks::Track *> tracks;
-  tracks.append (track.get ());
-
-  track_collection_operator_->moveTracks (tracks, 0);
-
-  // Should not crash and no command pushed
-  EXPECT_EQ (undo_stack_->count (), 0);
 }
 
 TEST_F (TrackCollectionOperatorTest, MoveTracksWithEmptyList)
@@ -769,22 +795,24 @@ TEST_F (TrackCollectionOperatorTest, UndoFolderMoveWithDescendants)
 // Delete Tests
 // ============================================================================
 
-TEST_F (TrackCollectionOperatorTest, DeleteUndeletableTrackThrows)
+TEST_F (TrackCollectionOperatorTest, DeleteUndeletableTrackIsRefused)
 {
   // The chord track is one of the non-deletable types
   auto chord_track =
     track_factory_->create_empty_track<structure::tracks::ChordTrack> ();
   track_collection_->add_track (chord_track);
+  QSignalSpy refused (
+    track_collection_operator_.get (),
+    &TrackCollectionOperator::operationRefused);
 
-  QList<structure::tracks::Track *> tracks;
-  tracks.append (chord_track.get ());
+  track_collection_operator_->deleteTracks ({ chord_track.get () });
 
-  EXPECT_THROW (
-    track_collection_operator_->deleteTracks (tracks), std::invalid_argument);
+  EXPECT_EQ (refused.count (), 1);
   EXPECT_EQ (undo_stack_->count (), 0);
+  EXPECT_TRUE (track_collection_->contains (chord_track.id ()));
 }
 
-TEST_F (TrackCollectionOperatorTest, DeleteMixedDeletableUndeletableThrows)
+TEST_F (TrackCollectionOperatorTest, DeleteMixedDeletableUndeletableIsRefused)
 {
   auto audio = create_audio_bus_track ();
   auto chord_track =
@@ -792,13 +820,14 @@ TEST_F (TrackCollectionOperatorTest, DeleteMixedDeletableUndeletableThrows)
 
   track_collection_->add_track (audio);
   track_collection_->add_track (chord_track);
+  QSignalSpy refused (
+    track_collection_operator_.get (),
+    &TrackCollectionOperator::operationRefused);
 
-  QList<structure::tracks::Track *> tracks;
-  tracks.append (audio.get ());
-  tracks.append (chord_track.get ());
+  track_collection_operator_->deleteTracks (
+    { audio.get (), chord_track.get () });
 
-  EXPECT_THROW (
-    track_collection_operator_->deleteTracks (tracks), std::invalid_argument);
+  EXPECT_EQ (refused.count (), 1);
   EXPECT_EQ (undo_stack_->count (), 0);
   // Audio track should still be present (no partial delete)
   EXPECT_EQ (track_collection_->track_count (), 2);
@@ -814,36 +843,6 @@ TEST_F (TrackCollectionOperatorTest, DeleteWithEmptyList)
   track_collection_operator_->deleteTracks (tracks);
 
   EXPECT_EQ (undo_stack_->count (), 0);
-  EXPECT_EQ (track_collection_->track_count (), 1);
-}
-
-TEST_F (TrackCollectionOperatorTest, DeleteWithNullCollection)
-{
-  track_collection_operator_->setCollection (nullptr);
-
-  auto track = create_audio_bus_track ();
-  track_collection_->add_track (track);
-
-  QList<structure::tracks::Track *> tracks;
-  tracks.append (track.get ());
-
-  // Should not crash and no command pushed
-  track_collection_operator_->deleteTracks (tracks);
-  EXPECT_EQ (undo_stack_->count (), 0);
-}
-
-TEST_F (TrackCollectionOperatorTest, DeleteWithNullUndoStack)
-{
-  track_collection_operator_->setUndoStack (nullptr);
-
-  auto track = create_audio_bus_track ();
-  track_collection_->add_track (track);
-
-  QList<structure::tracks::Track *> tracks;
-  tracks.append (track.get ());
-
-  // Should not crash and no command pushed
-  track_collection_operator_->deleteTracks (tracks);
   EXPECT_EQ (track_collection_->track_count (), 1);
 }
 
@@ -921,18 +920,10 @@ protected:
         return factory_deps;
       });
 
-    arranger_object_factory_ = std::make_unique<
-      structure::arrangement::ArrangerObjectFactory> (
-      structure::arrangement::ArrangerObjectFactory::Dependencies{
-        .tempo_map_ = tempo_map_wrapper_,
-        .registry_ = registry_,
-        .last_timeline_obj_len_provider_ = [] () { return 100.0; },
-        .last_editor_obj_len_provider_ = [] () { return 50.0; },
-        .automation_curve_algorithm_provider_ =
-          [] () { return dsp::CurveOptions::Algorithm::Exponent; },
-      },
-      [] () { return units::sample_rate (44100); },
-      [] () { return units::bpm (120.0); });
+    channel_send_routing_ = std::make_unique<
+      structure::tracks::ChannelSendRouting> (*track_collection_);
+    arranger_parts_ = std::make_unique<test_helpers::ArrangerObjectParts> (
+      tempo_map_wrapper_, registry_, *track_collection_);
 
     plugin_factory_ = std::make_unique<
       plugins::PluginFactory> (plugins::PluginFactory::CommonFactoryDependencies{
@@ -952,8 +943,8 @@ protected:
       .main_thread_dispatcher_ = main_dispatcher_ });
 
     registry_.set_deserialization_dependencies (
-      { *track_factory_, *arranger_object_factory_, *plugin_factory_,
-        tempo_map_wrapper_ });
+      { *track_factory_, arranger_parts_->arranger_object_factory (),
+        *plugin_factory_, tempo_map_wrapper_ });
 
     master_track_ =
       track_factory_->create_empty_track<structure::tracks::MasterTrack> ();
@@ -961,9 +952,20 @@ protected:
       dynamic_cast<structure::tracks::MasterTrack *> (master_track_->get ()));
 
     undo_stack_ = create_mock_undo_stack ();
-    track_collection_operator_ = std::make_unique<TrackCollectionOperator> (
-      *undo_stack_, registry_, clipboard_, *track_collection_, track_routing_,
-      singleton_tracks_, [] () { return QString ("test-project-id"); });
+    operations::register_builtin_operations (operation_registry_);
+    environment_ = std::make_unique<operations::OperationEnvironment> (
+      composite_registry_, registry_, *undo_stack_, *track_collection_,
+      *track_factory_, track_routing_, *channel_send_routing_, singleton_tracks_,
+      port_connections_manager_, arranger_parts_->arranger_object_factory (),
+      arranger_parts_->tempo_object_manager (), tempo_map_wrapper_,
+      arranger_parts_->scenes (), nullptr, operations::SessionHooks{},
+      operations::ClipboardSupport (clipboard_, registry_, [] () {
+        return QStringLiteral ("test-project-id");
+      }));
+    dispatcher_ = std::make_unique<operations::OperationDispatcher> (
+      operation_registry_, *environment_);
+    track_collection_operator_ =
+      std::make_unique<TrackCollectionOperator> (*dispatcher_);
   }
 
   structure::tracks::TrackUuidReference create_audio_bus_track ()
@@ -1007,30 +1009,73 @@ protected:
     return track_collection_->get_track_at_index (index)->get_name ().str ();
   }
 
+  QVariantList paste_tracks (int position = -1)
+  {
+    QSignalSpy attached (
+      track_collection_operator_.get (),
+      &TrackCollectionOperator::tracksAttached);
+    track_collection_operator_->pasteTracks (position);
+    if (attached.isEmpty ())
+      {
+        return {};
+      }
+    QVariantList result;
+    for (const auto &uuid : attached.first ().at (0).toStringList ())
+      {
+        result.append (uuid);
+      }
+    return result;
+  }
+
+  QVariantList
+  duplicate_tracks (const QList<structure::tracks::Track *> &tracks)
+  {
+    QSignalSpy attached (
+      track_collection_operator_.get (),
+      &TrackCollectionOperator::tracksAttached);
+    track_collection_operator_->duplicateTracks (tracks);
+    if (attached.isEmpty ())
+      {
+        return {};
+      }
+    QVariantList result;
+    for (const auto &uuid : attached.first ().at (0).toStringList ())
+      {
+        result.append (uuid);
+      }
+    return result;
+  }
+
   // Declared before the operators so destruction (reverse order) destroys
   // them while the registry and clipboard they reference still exist
   plugins::discovery::PluginCatalog   plugin_catalog_;
   structure::project::ProjectRegistry registry_;
-  services::Clipboard                 clipboard_;
-  structure::tracks::TrackRouting     track_routing_{ registry_ };
-  structure::tracks::SingletonTracks  singleton_tracks_;
+  utils::ObjectRegistry               app_registry_;
+  utils::CompositeObjectRegistry composite_registry_{ registry_, app_registry_ };
+  services::Clipboard                        clipboard_;
+  structure::tracks::TrackRouting            track_routing_{ registry_ };
+  structure::tracks::SingletonTracks         singleton_tracks_;
+  structure::project::PortConnectionsManager port_connections_manager_;
 
   dsp::TempoMap        tempo_map_{ units::sample_rate (44100.0) };
   dsp::TempoMapWrapper tempo_map_wrapper_{ tempo_map_ };
 
-  std::unique_ptr<structure::tracks::TrackCollection> track_collection_;
-  std::unique_ptr<structure::tracks::TrackFactory>    track_factory_;
-  std::unique_ptr<structure::arrangement::ArrangerObjectFactory>
-                                          arranger_object_factory_;
-  std::unique_ptr<plugins::PluginFactory> plugin_factory_;
-  QObject                                 dispatcher_context_;
-  utils::MainThreadClosureDispatcher      main_dispatcher_{
+  std::unique_ptr<structure::tracks::TrackCollection>    track_collection_;
+  std::unique_ptr<structure::tracks::ChannelSendRouting> channel_send_routing_;
+  std::unique_ptr<structure::tracks::TrackFactory>       track_factory_;
+  std::unique_ptr<test_helpers::ArrangerObjectParts>     arranger_parts_;
+  QObject                                                dispatcher_context_;
+  utils::MainThreadClosureDispatcher                     main_dispatcher_{
     dispatcher_context_, std::chrono::milliseconds{ 10 }
   };
+  std::unique_ptr<plugins::PluginFactory>              plugin_factory_;
   std::optional<structure::tracks::TrackUuidReference> master_track_;
 
-  std::unique_ptr<undo::UndoStack>         undo_stack_;
-  std::unique_ptr<TrackCollectionOperator> track_collection_operator_;
+  std::unique_ptr<undo::UndoStack>                  undo_stack_;
+  operations::OperationRegistry                     operation_registry_;
+  std::unique_ptr<operations::OperationEnvironment> environment_;
+  std::unique_ptr<operations::OperationDispatcher>  dispatcher_;
+  std::unique_ptr<TrackCollectionOperator>          track_collection_operator_;
 };
 
 TEST_F (TrackCollectionOperatorClipboardTest, CopyPasteRoundTrip)
@@ -1041,7 +1086,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, CopyPasteRoundTrip)
   EXPECT_TRUE (
     track_collection_operator_->copyTracks (track_list ({ track_a, track_b })));
 
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   ASSERT_EQ (pasted_ids.size (), 2);
   EXPECT_EQ (track_collection_->track_count (), 4);
   EXPECT_EQ (track_name_at (0), "A");
@@ -1069,7 +1114,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, PasteAtTargetPosition)
   EXPECT_TRUE (
     track_collection_operator_->copyTracks (track_list ({ track_a })));
 
-  const auto pasted_ids = track_collection_operator_->pasteTracks (1);
+  const auto pasted_ids = paste_tracks (1);
   ASSERT_EQ (pasted_ids.size (), 1);
   EXPECT_EQ (track_collection_->track_count (), 3);
   EXPECT_EQ (track_name_at (0), "A");
@@ -1116,7 +1161,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, CutThenPaste)
 
   EXPECT_TRUE (track_collection_operator_->cutTracks (track_list ({ track_a })));
 
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   ASSERT_EQ (pasted_ids.size (), 1);
   EXPECT_EQ (track_collection_->track_count (), 1);
   // The cut removed the original, so the pasted track keeps its name
@@ -1132,8 +1177,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, DuplicateKeepsClipboard)
   EXPECT_TRUE (
     track_collection_operator_->copyTracks (track_list ({ track_a })));
 
-  const auto duplicated_ids =
-    track_collection_operator_->duplicateTracks (track_list ({ track_b }));
+  const auto duplicated_ids = duplicate_tracks (track_list ({ track_b }));
   ASSERT_EQ (duplicated_ids.size (), 1);
   // Duplicates insert right after their source
   EXPECT_EQ (track_collection_->track_count (), 4);
@@ -1143,7 +1187,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, DuplicateKeepsClipboard)
   EXPECT_EQ (track_name_at (3), "C");
 
   // Duplicating did not touch the clipboard: pasting still yields A
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   ASSERT_EQ (pasted_ids.size (), 1);
   EXPECT_EQ (track_name_at (4), "A 1");
 }
@@ -1167,8 +1211,7 @@ TEST_F (
 
   // Only the folder is selected: the duplicate must land after the
   // folder's children, not inside the folder
-  const auto duplicated_ids =
-    track_collection_operator_->duplicateTracks (track_list ({ folder }));
+  const auto duplicated_ids = duplicate_tracks (track_list ({ folder }));
   ASSERT_EQ (duplicated_ids.size (), 3);
   EXPECT_EQ (track_collection_->track_count (), 7);
 
@@ -1214,8 +1257,7 @@ TEST_F (
   track_collection_->set_folder_parent (child.id (), folder.id ());
   add_named_track ("X");
 
-  const auto duplicated_ids =
-    track_collection_operator_->duplicateTracks (track_list ({ folder }));
+  const auto duplicated_ids = duplicate_tracks (track_list ({ folder }));
   ASSERT_EQ (duplicated_ids.size (), 2);
   EXPECT_EQ (track_collection_->track_count (), 6);
 
@@ -1261,8 +1303,7 @@ TEST_F (
 
   // The duplicated folder ends at the collection's end: the duplicates
   // append in place and must still become children of the outer folder
-  const auto duplicated_ids =
-    track_collection_operator_->duplicateTracks (track_list ({ folder }));
+  const auto duplicated_ids = duplicate_tracks (track_list ({ folder }));
   ASSERT_EQ (duplicated_ids.size (), 2);
   EXPECT_EQ (track_collection_->track_count (), 5);
   EXPECT_EQ (track_name_at (0), "G");
@@ -1312,8 +1353,7 @@ TEST_F (
   // The copied roots do not share a folder, so the duplicates land by
   // their position, like a drag of the same selection to just after it:
   // that position is inside G, so the whole block nests there
-  const auto duplicated_ids = track_collection_operator_->duplicateTracks (
-    track_list ({ loose, folder }));
+  const auto duplicated_ids = duplicate_tracks (track_list ({ loose, folder }));
   ASSERT_EQ (duplicated_ids.size (), 3);
   EXPECT_EQ (track_collection_->track_count (), 8);
 
@@ -1368,8 +1408,7 @@ TEST_F (
   // The copied roots do not share a folder: the duplicates append at
   // the end and stay at the top level, like a drag of the same
   // selection to the collection's end
-  const auto duplicated_ids = track_collection_operator_->duplicateTracks (
-    track_list ({ folder, loose }));
+  const auto duplicated_ids = duplicate_tracks (track_list ({ folder, loose }));
   ASSERT_EQ (duplicated_ids.size (), 3);
   EXPECT_EQ (track_collection_->track_count (), 7);
 
@@ -1410,7 +1449,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, InSetRoutingRemappedOnPaste)
   EXPECT_TRUE (
     track_collection_operator_->copyTracks (track_list ({ source, group })));
 
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   ASSERT_EQ (pasted_ids.size (), 2);
 
   // The payload is canonicalized to collection order, so the pasted
@@ -1438,7 +1477,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, OutOfSetRoutingKeptInSameProject)
 
   EXPECT_TRUE (track_collection_operator_->copyTracks (track_list ({ source })));
 
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   ASSERT_EQ (pasted_ids.size (), 1);
 
   const auto pasted_source_id =
@@ -1483,7 +1522,7 @@ TEST_F (
     std::move (metadata));
   clipboard_.set_payload (std::move (payload));
 
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   ASSERT_EQ (pasted_ids.size (), 1);
 
   const auto pasted_source_id =
@@ -1513,7 +1552,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, FolderCopyIncludesDescendants)
   // Copying only the folder pulls its descendants into the payload
   EXPECT_TRUE (track_collection_operator_->copyTracks (track_list ({ folder })));
 
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   ASSERT_EQ (pasted_ids.size (), 3);
   EXPECT_EQ (track_collection_->track_count (), 7);
 
@@ -1544,7 +1583,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, TypeMismatchRefusesPaste)
     track_collection_operator_.get (),
     &TrackCollectionOperator::operationRefused);
 
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   EXPECT_TRUE (pasted_ids.isEmpty ());
   EXPECT_EQ (refused_spy.count (), 1);
   EXPECT_EQ (track_collection_->track_count (), 1);
@@ -1583,7 +1622,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, FolderPastePreservesSiblingOrder)
 
   EXPECT_TRUE (track_collection_operator_->copyTracks (track_list ({ folder })));
 
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   ASSERT_EQ (pasted_ids.size (), 4);
   EXPECT_EQ (track_collection_->track_count (), 8);
 
@@ -1611,7 +1650,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, NestedFolderPasteRestoresNesting)
 
   EXPECT_TRUE (track_collection_operator_->copyTracks (track_list ({ outer })));
 
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   ASSERT_EQ (pasted_ids.size (), 3);
   EXPECT_EQ (track_collection_->track_count (), 6);
 
@@ -1656,7 +1695,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, NestedFolderPasteUndoRedo)
   track_collection_->set_folder_parent (leaf.id (), inner.id ());
 
   EXPECT_TRUE (track_collection_operator_->copyTracks (track_list ({ outer })));
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   ASSERT_EQ (pasted_ids.size (), 3);
 
   // Undo removes the whole paste in one step
@@ -1702,7 +1741,7 @@ TEST_F (
   EXPECT_TRUE (track_collection_operator_->copyTracks (
     track_list ({ folder, unrelated })));
 
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   ASSERT_EQ (pasted_ids.size (), 3);
   EXPECT_EQ (track_collection_->track_count (), 6);
 
@@ -1751,7 +1790,7 @@ TEST_F (
     track_collection_operator_.get (),
     &TrackCollectionOperator::operationRefused);
 
-  EXPECT_TRUE (track_collection_operator_->pasteTracks (-1).isEmpty ());
+  EXPECT_TRUE (paste_tracks ().isEmpty ());
   EXPECT_EQ (refused_spy.count (), 1);
   EXPECT_EQ (track_collection_->track_count (), 2);
   EXPECT_EQ (undo_stack_->count (), 0);
@@ -1796,7 +1835,7 @@ TEST_F (
     std::move (metadata));
   clipboard_.set_payload (std::move (payload));
 
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   ASSERT_EQ (pasted_ids.size (), 1);
 
   const auto pasted_output = track_routing_.get_output_track (
@@ -1821,7 +1860,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, PasteIntoCollapsedFolderNests)
   EXPECT_TRUE (track_collection_operator_->copyTracks (track_list ({ other })));
 
   // The target position is inside the collapsed folder's child range
-  const auto pasted_ids = track_collection_operator_->pasteTracks (1);
+  const auto pasted_ids = paste_tracks (1);
   ASSERT_EQ (pasted_ids.size (), 1);
   EXPECT_EQ (track_collection_->track_count (), 4);
 
@@ -1854,7 +1893,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, PasteReportsSeveredRouting)
     track_collection_operator_.get (),
     &TrackCollectionOperator::pasteContentModified);
 
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   ASSERT_EQ (pasted_ids.size (), 1);
   ASSERT_EQ (modified_spy.count (), 1);
   EXPECT_TRUE (modified_spy.takeFirst ().at (0).toString ().contains (
@@ -1906,7 +1945,7 @@ TEST_F (
     track_collection_operator_.get (),
     &TrackCollectionOperator::operationRefused);
 
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   EXPECT_TRUE (pasted_ids.isEmpty ());
   EXPECT_EQ (refused_spy.count (), 1);
   EXPECT_EQ (track_collection_->track_count (), 1);
@@ -1937,7 +1976,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, PasteSucceedsWithInstantiatedPlugi
 
   EXPECT_TRUE (track_collection_operator_->copyTracks (track_list ({ track })));
 
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   ASSERT_EQ (pasted_ids.size (), 1);
   EXPECT_EQ (track_collection_->track_count (), 2);
 
@@ -1979,7 +2018,7 @@ TEST_F (TrackCollectionOperatorClipboardTest, PasteCarriesLaneClipContent)
   ASSERT_TRUE (
     track_collection_operator_->copyTracks (track_list ({ midi_track_ref })));
 
-  const auto pasted_ids = track_collection_operator_->pasteTracks (-1);
+  const auto pasted_ids = paste_tracks ();
   ASSERT_EQ (pasted_ids.size (), 1);
 
   const auto pasted_midi_track = static_cast<structure::tracks::MidiTrack *> (

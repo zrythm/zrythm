@@ -3548,6 +3548,12 @@ inline constexpr std::size_t kMaxPluginsPerCall = 1000;
 /** The plugins one call takes; at least one. */
 using PluginsParam = ArrayParam<PluginParam, 1, kMaxPluginsPerCall>;
 
+/** The most tracks one call takes. */
+inline constexpr std::size_t kMaxTracksPerCall = 1000;
+
+/** The tracks one call takes; at least one. */
+using TracksParam = ArrayParam<TrackParam, 1, kMaxTracksPerCall>;
+
 /** The types of plugin groups, in the order their names are listed. */
 inline constexpr auto kPluginGroupTypes = std::array{
   plugins::PluginGroup::DeviceGroupType::Instrument,

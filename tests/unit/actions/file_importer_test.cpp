@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <filesystem>
+
 #include "actions/file_importer.h"
 #include "actions/track_creator.h"
 #include "structure/project/port_connections_manager.h"
@@ -443,6 +445,28 @@ TEST_F (FileImporterTest, ImportSingleMidiFile)
   // the clip is sized to the note content
   EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 960.0);
   EXPECT_DOUBLE_EQ (clip->loopEndPosition ()->ticks (), 960.0);
+}
+
+// Imported tracks are named after their file's basename, made unique when
+// two files share a basename
+TEST_F (FileImporterTest, ImportFilesWithSameBasenameGetUniqueNames)
+{
+  const auto other_dir = temp_dir_path_ / "other";
+  std::filesystem::create_directories (other_dir);
+  const auto second_midi_path = other_dir / "test_midi.mid";
+  createMockMidiFile (second_midi_path);
+
+  const auto  initial_track_count = track_collection_->track_count ();
+  QStringList files;
+  files.append (utils::Utf8String::from_path (midi_file_path_).to_qstring ());
+  files.append (utils::Utf8String::from_path (second_midi_path).to_qstring ());
+
+  file_importer_->importFiles (files, 0.0, nullptr);
+
+  ASSERT_EQ (track_collection_->track_count (), initial_track_count + 2);
+  const auto &tracks = track_collection_->tracks ();
+  EXPECT_EQ (tracks[initial_track_count].get ()->name (), "test_midi");
+  EXPECT_EQ (tracks[initial_track_count + 1].get ()->name (), "test_midi 1");
 }
 
 // A multi-track MIDI file creates one clip per MIDI track, each on its own

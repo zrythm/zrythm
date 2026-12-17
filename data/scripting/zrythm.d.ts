@@ -91,6 +91,52 @@ interface ZrythmTrackUnrouteArgs {
   track: string;
 }
 
+/** The arguments of `track.move`. */
+interface ZrythmTrackMoveArgs {
+  /** UUIDs of the tracks to move (1 to 1000) */
+  tracks: string[];
+  /** Position of the first moved track in the current track list, counting from 0 */
+  target_position: number;
+  /** UUID of the folder track the moved tracks become children of; absent keeps the enclosing folder of the target position */
+  target_folder?: string;
+}
+
+/** The arguments of `track.remove`. */
+interface ZrythmTrackRemoveArgs {
+  /** UUIDs of the tracks to remove (1 to 1000) */
+  tracks: string[];
+}
+
+/** The arguments of `track.remove_lane`. */
+interface ZrythmTrackRemoveLaneArgs {
+  /** UUID of the track lane */
+  lane: string;
+}
+
+/** The arguments of `track.copy`. */
+interface ZrythmTrackCopyArgs {
+  /** UUIDs of the tracks to copy (1 to 1000) */
+  tracks: string[];
+}
+
+/** The arguments of `track.cut`. */
+interface ZrythmTrackCutArgs {
+  /** UUIDs of the tracks to cut (1 to 1000) */
+  tracks: string[];
+}
+
+/** The arguments of `track.paste`. */
+interface ZrythmTrackPasteArgs {
+  /** Position of the first pasted track in the current track list, counting from 0; absent appends the tracks to the end */
+  target_position?: number;
+}
+
+/** The arguments of `track.duplicate`. */
+interface ZrythmTrackDuplicateArgs {
+  /** UUIDs of the tracks to duplicate (1 to 1000) */
+  tracks: string[];
+}
+
 /** The arguments of `track.add_send`. */
 interface ZrythmTrackAddSendArgs {
   /** UUID of the track */
@@ -1229,6 +1275,26 @@ declare const zrythm: {
     route (args: ZrythmTrackRouteArgs, expectedRevision: number): ZrythmOperationReport;
     /** Remove a track's route. Kind: edit. */
     unroute (args: ZrythmTrackUnrouteArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Move tracks to a new position in the track list. Kind: edit. */
+    move (args: ZrythmTrackMoveArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Remove tracks from the project. Kind: edit. */
+    remove (args: ZrythmTrackRemoveArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Delete a track lane. Kind: edit. */
+    remove_lane (args: ZrythmTrackRemoveLaneArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Unsolo all tracks. Kind: edit. */
+    unsolo_all (expectedRevision: number): ZrythmOperationReport;
+    /** Unmute all tracks. Kind: edit. */
+    unmute_all (expectedRevision: number): ZrythmOperationReport;
+    /** Unlisten all tracks. Kind: edit. */
+    unlisten_all (expectedRevision: number): ZrythmOperationReport;
+    /** Copy tracks to the clipboard. Kind: control. */
+    copy (args: ZrythmTrackCopyArgs): ZrythmOperationReport;
+    /** Cut tracks to the clipboard and remove them from the project. Kind: edit. */
+    cut (args: ZrythmTrackCutArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Paste the tracks of the clipboard into the track list. Kind: edit. */
+    paste (args: ZrythmTrackPasteArgs | undefined, expectedRevision: number): ZrythmOperationReport;
+    /** Duplicate tracks. Kind: edit. */
+    duplicate (args: ZrythmTrackDuplicateArgs, expectedRevision: number): ZrythmOperationReport;
     /** Add a send to a track's channel. Kind: edit. */
     add_send (args: ZrythmTrackAddSendArgs, expectedRevision: number): ZrythmOperationReport;
     /** Remove a send from a track's channel. Kind: edit. */
@@ -1245,7 +1311,7 @@ declare const zrythm: {
     add (args: ZrythmTrackAddArgs, expectedRevision: number): ZrythmOperationReport;
     /** List the project's tracks. Kind: query. */
     list (args?: ZrythmTrackListArgs): ZrythmOperationReport;
-    /** Describe a track: its lanes, its clip slots, its automation tracks, its plugins and the objects it owns. Kind: query. */
+    /** Describe a track: its lanes, its clip slots, its automation tracks, its plugins, its fader parameters and the objects it owns. Kind: query. */
     get (args: ZrythmTrackGetArgs): ZrythmOperationReport;
   };
 

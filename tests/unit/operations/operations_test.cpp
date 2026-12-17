@@ -22,6 +22,7 @@
 #include "dsp/audio_pool.h"
 #include "dsp/content_time_warp.h"
 #include "dsp/cv_port.h"
+#include "dsp/fader.h"
 #include "dsp/midi_port.h"
 #include "dsp/parameter.h"
 #include "dsp/tempo_map_qml_adapter.h"
@@ -41,8 +42,10 @@
 #include "structure/tracks/audio_group_track.h"
 #include "structure/tracks/audio_track.h"
 #include "structure/tracks/automation_tracklist.h"
+#include "structure/tracks/channel.h"
 #include "structure/tracks/channel_send_routing.h"
 #include "structure/tracks/chord_track.h"
+#include "structure/tracks/folder_track.h"
 #include "structure/tracks/marker_track.h"
 #include "structure/tracks/midi_group_track.h"
 #include "structure/tracks/midi_track.h"
@@ -592,6 +595,16 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "track",      "set_timebase"              },
     { "track",      "route"                     },
     { "track",      "unroute"                   },
+    { "track",      "move"                      },
+    { "track",      "remove"                    },
+    { "track",      "remove_lane"               },
+    { "track",      "unsolo_all"                },
+    { "track",      "unmute_all"                },
+    { "track",      "unlisten_all"              },
+    { "track",      "copy"                      },
+    { "track",      "cut"                       },
+    { "track",      "paste"                     },
+    { "track",      "duplicate"                 },
     { "track",      "add_send"                  },
     { "track",      "remove_send"               },
     { "track",      "set_send_prefader"         },
@@ -11987,6 +12000,355 @@ TEST_F (OperationsTest, PluginClipboardOperationsRefuseWithoutAClipboard)
   EXPECT_NE (
     duplicated.message.find ("cannot import plugins"), std::string::npos);
   EXPECT_EQ (undo_stack_->count (), undo_count);
+}
+
+// ============================================================================
+// track.move, track.remove, track.remove_lane and the bulk resets
+// ============================================================================
+
+// Moving a track moves it to the requested position and one undo
+// restores the order
+TEST_F (OperationsTest, TrackMoveReordersAndUndoes)
+{
+  auto *     a = add_audio_track_directly ();
+  auto *     b = add_audio_track_directly ();
+  auto *     c = add_audio_track_directly ();
+  const auto track_count = track_collection_->track_count ();
+  const auto undo_count = undo_stack_->count ();
+
+  const auto report = dispatch (
+    {
+      "track", "move"
+  },
+    nlohmann::json{
+      { "tracks", { uuid_of (*a) } },
+      { "target_position", track_count },
+      { "target_folder", nullptr } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (track_collection_->get_track_index (b->get_uuid ()), 3);
+  EXPECT_EQ (track_collection_->get_track_index (c->get_uuid ()), 4);
+  EXPECT_EQ (track_collection_->get_track_index (a->get_uuid ()), 5);
+  ASSERT_EQ (report.result.at ("tracks").size (), 1u);
+  EXPECT_EQ (report.result.at ("tracks").at (0), uuid_of (*a));
+  EXPECT_EQ (undo_stack_->count (), undo_count + 1);
+  EXPECT_EQ (undo_stack_->text (undo_count), "Move Tracks");
+
+  undo_stack_->undo ();
+  EXPECT_EQ (track_collection_->get_track_index (a->get_uuid ()), 3);
+  EXPECT_EQ (track_collection_->get_track_index (b->get_uuid ()), 4);
+  EXPECT_EQ (track_collection_->get_track_index (c->get_uuid ()), 5);
+
+  undo_stack_->redo ();
+  EXPECT_EQ (track_collection_->get_track_index (a->get_uuid ()), 5);
+}
+
+// A foldable track brings its descendants, and a target position inside
+// an expanded folder nests the moved tracks in it
+TEST_F (OperationsTest, TrackMoveBringsDescendantsAndNestsInFolders)
+{
+  auto folder_ref =
+    track_factory_->create_empty_track<structure::tracks::FolderTrack> ();
+  auto * folder = folder_ref.get ();
+  track_collection_->add_track (folder_ref);
+  auto * child = add_audio_track_directly ();
+  auto * loose = add_audio_track_directly ();
+  track_collection_->set_folder_parent (child->get_uuid (), folder->get_uuid ());
+  track_collection_->set_track_expanded (folder->get_uuid (), true);
+
+  const auto report = dispatch (
+    {
+      "track", "move"
+  },
+    nlohmann::json{
+      { "tracks", { uuid_of (*folder) } },
+      { "target_position", track_collection_->track_count () },
+      { "target_folder", nullptr } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_EQ (report.result.at ("tracks").size (), 2u);
+  EXPECT_EQ (report.result.at ("tracks").at (0), uuid_of (*folder));
+  EXPECT_EQ (report.result.at ("tracks").at (1), uuid_of (*child));
+  EXPECT_EQ (track_collection_->get_track_index (loose->get_uuid ()), 3);
+  EXPECT_EQ (track_collection_->get_track_index (folder->get_uuid ()), 4);
+  EXPECT_EQ (track_collection_->get_track_index (child->get_uuid ()), 5);
+  ASSERT_TRUE (
+    track_collection_->get_folder_parent (child->get_uuid ()).has_value ());
+  EXPECT_EQ (
+    track_collection_->get_folder_parent (child->get_uuid ()).value (),
+    folder->get_uuid ());
+
+  // dropping the loose track inside the expanded folder nests it
+  const auto nest = dispatch (
+    {
+      "track", "move"
+  },
+    nlohmann::json{
+      { "tracks", { uuid_of (*loose) } },
+      { "target_position", 5 },
+      { "target_folder", nullptr } });
+  ASSERT_TRUE (nest.applied ()) << nest.message;
+  ASSERT_TRUE (
+    track_collection_->get_folder_parent (loose->get_uuid ()).has_value ());
+  EXPECT_EQ (
+    track_collection_->get_folder_parent (loose->get_uuid ()).value (),
+    folder->get_uuid ());
+
+  // track.get reports the folder parent
+  const auto described = dispatch (
+    {
+      "track", "get"
+  },
+    nlohmann::json{ { "track", uuid_of (*loose) } });
+  ASSERT_TRUE (described.applied ()) << described.message;
+  EXPECT_EQ (
+    described.result.at ("track").at ("folder_parent").get<std::string> (),
+    uuid_of (*folder));
+}
+
+// track.move refuses a duplicate track, a position past the end and a
+// target folder that is not a folder
+TEST_F (OperationsTest, TrackMoveRefusesInvalidInput)
+{
+  auto *     track = add_audio_track_directly ();
+  const auto undo_count = undo_stack_->count ();
+
+  auto report = dispatch (
+    {
+      "track", "move"
+  },
+    nlohmann::json{
+      { "tracks", { uuid_of (*track), uuid_of (*track) } },
+      { "target_position", 0 } });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+
+  report = dispatch (
+    {
+      "track", "move"
+  },
+    nlohmann::json{
+      { "tracks", { uuid_of (*track) } },
+      { "target_position", track_collection_->track_count () + 1 } });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  report = dispatch (
+    {
+      "track", "move"
+  },
+    nlohmann::json{
+      { "tracks", { uuid_of (*track) } },
+      { "target_position", 3 },
+      { "target_folder", uuid_of (*track) } });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unsupported);
+  EXPECT_EQ (undo_stack_->count (), undo_count);
+}
+
+// Removing a folder removes its descendants in one undo step, and
+// removing a singleton or a duplicate track is refused
+TEST_F (OperationsTest, TrackRemoveRemovesDescendantsAndUndoes)
+{
+  auto folder_ref =
+    track_factory_->create_empty_track<structure::tracks::FolderTrack> ();
+  auto * folder = folder_ref.get ();
+  track_collection_->add_track (folder_ref);
+  auto * child = add_audio_track_directly ();
+  track_collection_->set_folder_parent (child->get_uuid (), folder->get_uuid ());
+  const auto undo_count = undo_stack_->count ();
+
+  auto report = dispatch (
+    {
+      "track", "remove"
+  },
+    nlohmann::json{ { "tracks", { uuid_of (*folder) } } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_FALSE (track_collection_->contains (folder->get_uuid ()));
+  EXPECT_FALSE (track_collection_->contains (child->get_uuid ()));
+  ASSERT_EQ (report.result.at ("tracks").size (), 2u);
+  EXPECT_EQ (undo_stack_->count (), undo_count + 1);
+
+  undo_stack_->undo ();
+  EXPECT_TRUE (track_collection_->contains (folder->get_uuid ()));
+  EXPECT_TRUE (track_collection_->contains (child->get_uuid ()));
+  ASSERT_TRUE (
+    track_collection_->get_folder_parent (child->get_uuid ()).has_value ());
+  EXPECT_EQ (
+    track_collection_->get_folder_parent (child->get_uuid ()).value (),
+    folder->get_uuid ());
+
+  const auto refused_singleton = dispatch (
+    {
+      "track", "remove"
+  },
+    nlohmann::json{
+      { "tracks", { uuid_of (*singleton_tracks_->markerTrack ()) } } });
+  ASSERT_TRUE (refused_singleton.refused ());
+  EXPECT_EQ (refused_singleton.refusal_kind, utils::RefusalKind::Unsupported);
+
+  const auto refused_duplicate = dispatch (
+    {
+      "track", "remove"
+  },
+    nlohmann::json{ { "tracks", { uuid_of (*folder), uuid_of (*folder) } } });
+  ASSERT_TRUE (refused_duplicate.refused ());
+  EXPECT_EQ (
+    refused_duplicate.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_EQ (undo_stack_->count (), undo_count + 1);
+}
+
+// Deleting a lane removes it, undo puts the same lane back, and the
+// track's last lane cannot be deleted
+TEST_F (OperationsTest, TrackRemoveLaneDeletesAndUndoes)
+{
+  const auto keep_only_first_lane = [] (structure::tracks::Track &track) {
+    auto *     lanes = track.lanes ();
+    const auto count = lanes->size ();
+    for (
+      const auto idx :
+      std::views::iota (size_t{ 1 }, count) | std::views::reverse)
+      {
+        lanes->removeLane (idx);
+      }
+    EXPECT_EQ (lanes->size (), 1u);
+  };
+
+  auto * track = add_audio_track_directly ();
+  keep_only_first_lane (*track);
+  auto *     lanes = track->lanes ();
+  auto *     second_lane = lanes->addLane ();
+  const auto undo_count = undo_stack_->count ();
+
+  const auto report = dispatch (
+    {
+      "track", "remove_lane"
+  },
+    nlohmann::json{ { "lane", uuid_to_string (*second_lane) } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (lanes->size (), 1u);
+  EXPECT_EQ (report.result.at ("lane"), uuid_to_string (*second_lane));
+  EXPECT_EQ (report.result.at ("track"), uuid_of (*track));
+  ASSERT_EQ (report.affected_objects.size (), 2u);
+  EXPECT_EQ (undo_stack_->count (), undo_count + 1);
+  EXPECT_EQ (undo_stack_->text (undo_count), "Delete Lane");
+
+  undo_stack_->undo ();
+  EXPECT_EQ (lanes->size (), 2u);
+  EXPECT_EQ (lanes->at (1), second_lane);
+
+  auto * single_lane_track = add_audio_track_directly ();
+  keep_only_first_lane (*single_lane_track);
+  const auto refused = dispatch (
+    {
+      "track", "remove_lane"
+  },
+    nlohmann::json{
+      { "lane",
+        uuid_to_string (*single_lane_track->lanes ()->getFirstLane ()) } });
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_EQ (lanes->size (), 2u);
+  EXPECT_EQ (single_lane_track->lanes ()->size (), 1u);
+}
+
+// The bulk resets clear one fader toggle on every track in one undo
+// step, report the changed parameters, and do nothing when no track has
+// the toggle set
+TEST_F (OperationsTest, TrackBulkResetsClearOneToggleAndUndo)
+{
+  const auto first_bus = add_audio_bus ();
+  const auto second_bus = add_audio_bus ();
+  auto *     first = environment_->find_track (*parse_uuid (first_bus));
+  auto *     second = environment_->find_track (*parse_uuid (second_bus));
+  ASSERT_NE (first, nullptr);
+  ASSERT_NE (second, nullptr);
+  first->channel ()->fader ()->get_solo_param ().setBaseValue (1.f);
+  second->channel ()->fader ()->get_solo_param ().setBaseValue (1.f);
+  first->channel ()->fader ()->get_mute_param ().setBaseValue (1.f);
+  first->channel ()->fader ()->get_listen_param ().setBaseValue (1.f);
+  const auto undo_count = undo_stack_->count ();
+
+  const auto report = dispatch ({ "track", "unsolo_all" });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (track_collection_->numSoloedTracks (), 0);
+  EXPECT_EQ (track_collection_->numMutedTracks (), 1);
+  EXPECT_EQ (track_collection_->numListenedTracks (), 1);
+  ASSERT_EQ (report.result.at ("parameters").size (), 2u);
+  EXPECT_EQ (report.affected_objects.size (), 2u);
+  EXPECT_EQ (undo_stack_->count (), undo_count + 1);
+  EXPECT_EQ (undo_stack_->text (undo_count), "Unsolo All Tracks");
+
+  undo_stack_->undo ();
+  EXPECT_EQ (track_collection_->numSoloedTracks (), 2);
+  undo_stack_->redo ();
+  EXPECT_EQ (track_collection_->numSoloedTracks (), 0);
+
+  // no soloed track: the operation applies without a command
+  const auto noop = dispatch ({ "track", "unsolo_all" });
+  ASSERT_TRUE (noop.applied ()) << noop.message;
+  EXPECT_TRUE (noop.result.at ("parameters").empty ());
+  EXPECT_EQ (undo_stack_->count (), undo_count + 1);
+
+  const auto unmuted = dispatch ({ "track", "unmute_all" });
+  ASSERT_TRUE (unmuted.applied ()) << unmuted.message;
+  EXPECT_EQ (track_collection_->numMutedTracks (), 0);
+  const auto unlistened = dispatch ({ "track", "unlisten_all" });
+  ASSERT_TRUE (unlistened.applied ()) << unlistened.message;
+  EXPECT_EQ (track_collection_->numListenedTracks (), 0);
+}
+
+// A session without a clipboard refuses track.copy, track.cut,
+// track.paste and track.duplicate with Unavailable
+TEST_F (OperationsTest, TrackClipboardOperationsRefuseWithoutAClipboard)
+{
+  auto *     track = add_audio_track_directly ();
+  const auto undo_count = undo_stack_->count ();
+  const auto tracks_arg = nlohmann::json{
+    { "tracks", { uuid_of (*track) } }
+  };
+  const auto refused_by = [&] (OperationId id, nlohmann::json args) {
+    const auto report = dispatch (std::move (id), std::move (args));
+    EXPECT_TRUE (report.refused ()) << report.message;
+    EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable)
+      << report.message;
+  };
+
+  refused_by ({ "track", "copy" }, tracks_arg);
+  refused_by ({ "track", "cut" }, tracks_arg);
+  refused_by ({ "track", "paste" }, nlohmann::json::object ());
+  refused_by ({ "track", "duplicate" }, tracks_arg);
+  EXPECT_EQ (undo_stack_->count (), undo_count);
+}
+
+// track.get lists the fader parameters of a track and null for a track
+// without a channel
+TEST_F (OperationsTest, TrackGetListsFaderParameters)
+{
+  auto *     bus = add_audio_track_directly ();
+  const auto described = dispatch (
+    {
+      "track", "get"
+  },
+    nlohmann::json{ { "track", uuid_of (*bus) } });
+  ASSERT_TRUE (described.applied ()) << described.message;
+  const auto &parameters = described.result.at ("fader_parameters");
+  ASSERT_TRUE (parameters.is_object ());
+  EXPECT_EQ (
+    parameters.at ("solo").get<std::string> (),
+    uuid_to_string (bus->channel ()->fader ()->get_solo_param ()));
+  EXPECT_EQ (
+    parameters.at ("mute").get<std::string> (),
+    uuid_to_string (bus->channel ()->fader ()->get_mute_param ()));
+  EXPECT_EQ (
+    parameters.at ("listen").get<std::string> (),
+    uuid_to_string (bus->channel ()->fader ()->get_listen_param ()));
+
+  const auto marker = dispatch (
+    {
+      "track", "get"
+  },
+    nlohmann::json{ { "track", uuid_of (*singleton_tracks_->markerTrack ()) } });
+  ASSERT_TRUE (marker.applied ()) << marker.message;
+  EXPECT_TRUE (marker.result.at ("fader_parameters").is_null ());
 }
 
 } // namespace zrythm::operations

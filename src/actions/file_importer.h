@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
@@ -164,7 +164,10 @@ private:
     expected<std::vector<dsp::MidiFile::NoteTrack>, utils::Utf8String>
     parse_midi_note_tracks (const std::filesystem::path &filePath);
 
-  /** Pushes a rename of @p track to @p filePath's basename. */
+  /**
+   * Renames @p track to @p filePath's basename, made unique against the
+   * track collection.
+   */
   void rename_track_to_file_basename (
     structure::tracks::Track    &track,
     const std::filesystem::path &filePath);
