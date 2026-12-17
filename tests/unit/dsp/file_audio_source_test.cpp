@@ -23,6 +23,8 @@
 #include <gtest/gtest.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
+using zrythm::utils::ZrythmException;
+
 namespace zrythm::dsp
 {
 class FileAudioSourceTest : public ::testing::Test

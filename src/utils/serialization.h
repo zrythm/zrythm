@@ -31,7 +31,6 @@
 #  pragma GCC diagnostic pop
 #endif
 
-using zrythm::utils::ZrythmException;
 using namespace std::string_view_literals;
 
 inline void
@@ -94,7 +93,7 @@ variant_create_object_only (
     }
   catch (const nlohmann::json::exception &e)
     {
-      throw ZrythmException (
+      throw zrythm::utils::ZrythmException (
         "Failed to read variant type index: " + std::string (e.what ()));
     }
 
@@ -102,7 +101,7 @@ variant_create_object_only (
     index < 0
     || index >= static_cast<std::int64_t> (std::variant_size_v<Variant>))
     {
-      throw ZrythmException (
+      throw zrythm::utils::ZrythmException (
         "Invalid variant type index " + std::to_string (index) + " (expected 0.."
         + std::to_string (std::variant_size_v<Variant> - 1) + ")");
     }

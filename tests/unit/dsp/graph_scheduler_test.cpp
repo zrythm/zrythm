@@ -21,6 +21,7 @@
 
 using namespace testing;
 using namespace std::chrono_literals;
+using zrythm::utils::ZrythmException;
 
 namespace zrythm::dsp::graph
 {

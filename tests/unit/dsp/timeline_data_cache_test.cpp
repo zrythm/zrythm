@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <numbers>
+
 #include "dsp/midi_event.h"
 #include "dsp/timeline_data_cache.h"
 #include "utils/midi.h"

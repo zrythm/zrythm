@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <thread>
+
 #include "dsp/playhead.h"
 #include "dsp/playhead_qml_adapter.h"
 #include "dsp/tempo_map.h"

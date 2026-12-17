@@ -35,6 +35,8 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+using zrythm::utils::ZrythmException;
+
 namespace zrythm::bootstrap
 {
 

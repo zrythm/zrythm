@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 
 #include "dsp/rubberband_timestretch_engine.h"
 #include "dsp/time_warp_map.h"

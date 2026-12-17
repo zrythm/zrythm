@@ -9,6 +9,8 @@
 #include <source_location>
 #include <vector>
 
+#include "utils/utf8_string.h"
+
 #include <fmt/format.h>
 
 // Logger architecture: Global API Injection Pattern
@@ -28,7 +30,6 @@
 
 namespace zrythm::utils
 {
-class Utf8String;
 class UserDirectories;
 
 enum class LogLevel

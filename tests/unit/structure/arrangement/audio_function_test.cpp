@@ -20,6 +20,8 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+using zrythm::utils::ZrythmException;
+
 namespace zrythm::structure::arrangement
 {
 

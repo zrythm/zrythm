@@ -5,6 +5,7 @@
 #include "dsp/tempo_map_qml_adapter.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/tracks/track_lane_list.h"
+#include "utils/exceptions.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 
@@ -15,6 +16,8 @@
 
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
+
+using zrythm::utils::ZrythmException;
 
 namespace zrythm::structure::tracks
 {

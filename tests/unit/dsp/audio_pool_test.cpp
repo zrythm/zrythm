@@ -16,6 +16,7 @@
 #include "dsp/audio_pool.h"
 #include "dsp/file_audio_source.h"
 #include "utils/audio.h"
+#include "utils/exceptions.h"
 #include "utils/io_utils.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
@@ -28,6 +29,8 @@
 #include <QtConcurrent>
 
 #include "helpers/scoped_qcoreapplication.h"
+
+using zrythm::utils::ZrythmException;
 
 #include <fmt/format.h>
 #include <gtest/gtest.h>

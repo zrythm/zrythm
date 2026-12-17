@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <numbers>
+
 #include "dsp/graph.h"
 #include "dsp/panning.h"
 #include "dsp/port_all.h"

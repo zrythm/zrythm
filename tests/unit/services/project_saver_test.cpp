@@ -4,9 +4,12 @@
 #include "project_json_serializer_test.h"
 #include "services/project_file.h"
 #include "structure/project/project_path_provider.h"
+#include "utils/exceptions.h"
 #include "utils/qt.h"
 
 #include "helpers/qt_helpers.h"
+
+using zrythm::utils::ZrythmException;
 
 namespace zrythm::services
 {

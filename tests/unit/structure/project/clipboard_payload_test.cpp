@@ -55,6 +55,8 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json-schema.hpp>
 
+using zrythm::utils::ZrythmException;
+
 namespace zrythm::structure::project
 {
 

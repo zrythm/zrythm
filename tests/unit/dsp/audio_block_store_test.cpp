@@ -24,6 +24,8 @@
 
 #include <gtest/gtest.h>
 
+using zrythm::utils::ZrythmException;
+
 namespace zrythm::dsp
 {
 
