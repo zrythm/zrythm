@@ -16,9 +16,9 @@ namespace zrythm::dsp
 /**
  * @brief Tracks note activity and general MIDI activity on an observed port.
  *
- * Observes a MidiPort via the PortObservationManager infrastructure. A 60fps
- * timer drains MIDI events from the observation cache and exposes three kinds
- * of information to QML:
+ * Observes a MidiPort via the PortObservationManager infrastructure. While
+ * active, a 60fps timer drains MIDI events from the observation cache and
+ * exposes three kinds of information to QML:
  *
  * 1. **Note activity** — per-pitch tracking using a reference counter that
  *    correctly handles overlapping note-ons on the same pitch (from different
@@ -64,6 +64,8 @@ class MidiActivityProvider : public QObject
       portObservationManager WRITE setPortObservationManager NOTIFY
         portObservationManagerChanged)
   Q_PROPERTY (bool hasActivity READ hasActivity NOTIFY activityChanged)
+  Q_PROPERTY (
+    bool active READ active WRITE setActive NOTIFY activeChanged REQUIRED)
 
 public:
   /**
@@ -107,6 +109,17 @@ public:
   Q_SIGNAL void activityChanged ();
 
   /**
+   * @brief Whether the provider updates.
+   *
+   * The provider updates only while active is true and a MIDI port and
+   * observation manager are set. An inactive provider receives no events
+   * and reports no held notes.
+   */
+  bool          active () const;
+  void          setActive (bool active);
+  Q_SIGNAL void activeChanged ();
+
+  /**
    * @brief Returns true if @p note (0-127) is currently held.
    *
    * Channels are aggregated — a note is active if any channel has it held.
@@ -131,15 +144,14 @@ public:
 
   /**
    * @brief Drains pending events from the observation cache and updates state.
-   *
-   * Called automatically by the internal 60fps timer. Can also be called
-   * manually (e.g., in tests).
    */
   void update ();
 
 private:
+  void           clear_tracked_state ();
   void           reset_state ();
   void           try_create_token ();
+  void           update_timer ();
   MidiEventKinds process_midi_events ();
 
   struct Impl;

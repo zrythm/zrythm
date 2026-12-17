@@ -47,6 +47,7 @@ struct PortObservationManager::Impl
   {
     PortUuid                              port_uuid;
     std::unique_ptr<PortObservationCache> cache;
+    bool                                  paused{ false };
   };
 
   std::unordered_map<RegistrationId, Registration>            registrations_;
@@ -138,6 +139,17 @@ PortObservationManager::cache (RegistrationId id)
   return *it->second.cache;
 }
 
+void
+PortObservationManager::set_request_paused (RegistrationId id, bool paused)
+{
+  auto it = impl_->registrations_.find (id);
+  if (it == impl_->registrations_.end ())
+    throw std::out_of_range ("PortObservationManager: invalid registration ID");
+  it->second.paused = paused;
+  if (paused)
+    it->second.cache->clear ();
+}
+
 PortObserver *
 PortObservationManager::find_observer_by_uuid (const PortUuid &port_uuid) const
 {
@@ -209,6 +221,9 @@ PortObservationManager::drain_all ()
   // oldest entries when a cap is exceeded.
   for (auto &[id, reg] : impl_->registrations_)
     {
+      if (reg.paused)
+        continue;
+
       auto it = port_data.find (reg.port_uuid);
       if (it == port_data.end ())
         continue;

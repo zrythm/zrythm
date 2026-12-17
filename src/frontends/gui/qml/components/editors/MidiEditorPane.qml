@@ -27,6 +27,12 @@ GridLayout {
   readonly property Track track: root.project.tracklist.getTrackForTimelineObject(root.midiClip)
   required property EditorArrangerObjectsModel unifiedObjectsModel
 
+  ItemVisibilityTracker {
+    id: itemVisibility
+
+    item: root
+  }
+
   function _updateActiveChordAndScale() {
     if (root.chordTrack) {
       const ticks = root.project.transport.playhead.ticks;
@@ -134,6 +140,7 @@ GridLayout {
   MidiActivityProvider {
     id: paneActivityProvider
 
+    active: itemVisibility.active
     port: root.track ? root.track.trackProcessorMidiOut : null
     portObservationManager: root.project.portObservationManager
   }

@@ -38,6 +38,8 @@ class TrackEventActivityProvider : public QObject
   Q_PROPERTY (
     zrythm::dsp::MidiActivityProvider * midiActivityProvider READ
       midiActivityProvider CONSTANT)
+  Q_PROPERTY (
+    bool active READ active WRITE setActive NOTIFY activeChanged REQUIRED)
 
 public:
   explicit TrackEventActivityProvider (QObject * parent = nullptr);
@@ -70,6 +72,13 @@ public:
   dsp::MidiActivityProvider * midiActivityProvider () const;
 
   /**
+   * @brief Whether the underlying MIDI activity provider updates.
+   */
+  bool          active () const;
+  void          setActive (bool active);
+  Q_SIGNAL void activeChanged ();
+
+  /**
    * @brief Emitted when a batch contains a note-on, note-off, or
    * all-notes-off message.
    */
@@ -86,6 +95,7 @@ private:
   utils::QObjectUniquePtr<dsp::MidiActivityProvider> note_provider_;
 
   bool has_event_source_ = false;
+  bool active_ = false;
 };
 
 } // namespace zrythm::frontends::gui::qquick

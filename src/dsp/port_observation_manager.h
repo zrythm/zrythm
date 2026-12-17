@@ -31,13 +31,14 @@ struct PortObservationCache;
  * per-requester caches on the UI thread.
  *
  * @par Thread safety
- * All register/unregister calls and drain_all() run on the Qt event loop
- * (main thread). observationChanged() is emitted from the same thread, and
- * the Engine connects it to a graph rebuild that pauses processing first.
- * Therefore, observers() is never read concurrently with writes — the
- * pause-before-rebuild ordering is guaranteed by the signal/slot delivery
- * mechanism. This contract must be preserved: if tokens are ever created or
- * destroyed from a non-main thread, a mutex will be required.
+ * All register/unregister calls, set_request_paused() and drain_all() run
+ * on the Qt event loop (main thread). observationChanged() is emitted from
+ * the same thread, and the Engine connects it to a graph rebuild that
+ * pauses processing first. Therefore, observers() is never read
+ * concurrently with writes — the pause-before-rebuild ordering is
+ * guaranteed by the signal/slot delivery mechanism. This contract must be
+ * preserved: if tokens are ever created or destroyed from a non-main
+ * thread, a mutex will be required.
  */
 class PortObservationManager : public QObject
 {
@@ -62,6 +63,10 @@ public:
 
   // Cache access for registered requesters
   PortObservationCache &cache (RegistrationId id);
+
+  // Pauses or resumes filling the cache of a registration. Pausing clears
+  // the cache.
+  void set_request_paused (RegistrationId id, bool paused);
 
   // Called by graph builder during build
   PortObserver * get_observer (const Port &port) const;

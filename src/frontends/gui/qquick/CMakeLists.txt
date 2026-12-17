@@ -21,6 +21,7 @@ target_sources(zrythm_frontends_gui_lib
       fade_overlay_canvas_renderer.h
       generic_plugin_ui_controller.h
       grid_line_computer.h
+      item_visibility_tracker.h
       keyboard_state.h
       live_waveform_canvas_item.h
       meter_processor.h
@@ -58,6 +59,7 @@ target_sources(zrythm_frontends_gui_lib
     fade_overlay_canvas_renderer.cpp
     generic_plugin_ui_controller.cpp
     grid_line_computer.cpp
+    item_visibility_tracker.cpp
     keyboard_state.cpp
     live_waveform_canvas_item.cpp
     meter_processor.cpp

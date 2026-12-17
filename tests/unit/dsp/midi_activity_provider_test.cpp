@@ -13,6 +13,7 @@
 #include "utils/registry_utils.h"
 
 #include <QSignalSpy>
+#include <QTimer>
 
 #include "helpers/scoped_qcoreapplication.h"
 
@@ -65,7 +66,7 @@ protected:
     port.buffer_.clear ();
   }
 
-  std::shared_ptr<std::vector<MidiActivityProvider::MidiEventKinds>>
+  static std::shared_ptr<std::vector<MidiActivityProvider::MidiEventKinds>>
   record_event_batches (MidiActivityProvider &provider)
   {
     auto batches =
@@ -130,6 +131,75 @@ TEST_F (MidiActivityProviderTest, InitiallyNoActivity)
     EXPECT_FALSE (provider.isNoteActive (i));
 }
 
+// The update timer only runs while the provider is active and observing a
+// MIDI port.
+TEST_F (MidiActivityProviderTest, TimerRunsOnlyWhileActiveAndObserving)
+{
+  auto port_ref =
+    utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
+  auto * port = port_ref.get_object_as<MidiPort> ();
+
+  MidiActivityProvider provider;
+  const auto           timers = provider.findChildren<QTimer *> ();
+  ASSERT_EQ (timers.size (), 1);
+  EXPECT_FALSE (timers.front ()->isActive ());
+
+  provider.setPort (port);
+  provider.setPortObservationManager (&manager_);
+  EXPECT_FALSE (timers.front ()->isActive ());
+
+  provider.setActive (true);
+  EXPECT_TRUE (timers.front ()->isActive ());
+
+  provider.setPort (nullptr);
+  EXPECT_FALSE (timers.front ()->isActive ());
+
+  provider.setPort (port);
+  EXPECT_TRUE (timers.front ()->isActive ());
+
+  provider.setActive (false);
+  EXPECT_FALSE (timers.front ()->isActive ());
+}
+
+// An inactive provider receives no events, so it cannot see the note-off
+// of a note held before it became inactive. It reports no held notes.
+TEST_F (MidiActivityProviderTest, InactiveProviderReportsNoHeldNotes)
+{
+  auto port_ref =
+    utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
+  auto * port = port_ref.get_object_as<MidiPort> ();
+  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+
+  MidiActivityProvider provider;
+  provider.setPort (port);
+  provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
+
+  auto * observer = manager_.get_observer (*port);
+  ASSERT_NE (observer, nullptr);
+  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+
+  push_note_on (*port, 0, 60);
+  drain_and_update (provider, observer, default_time_nfo ());
+  port->buffer_.clear ();
+  ASSERT_TRUE (provider.isNoteActive (60));
+
+  // The note-off reaches the ring while the provider goes inactive
+  push_note_off (*port, 0, 60);
+  observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+  QSignalSpy notes_spy (&provider, &MidiActivityProvider::activeNotesChanged);
+  provider.setActive (false);
+  manager_.drain_all ();
+  port->buffer_.clear ();
+
+  EXPECT_FALSE (provider.isNoteActive (60));
+  EXPECT_EQ (notes_spy.size (), 1);
+
+  provider.setActive (true);
+  provider.update ();
+  EXPECT_FALSE (provider.isNoteActive (60));
+}
+
 TEST_F (MidiActivityProviderTest, SingleNoteOnOff)
 {
   auto port_ref =
@@ -140,6 +210,7 @@ TEST_F (MidiActivityProviderTest, SingleNoteOnOff)
   MidiActivityProvider provider;
   provider.setPort (port);
   provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
@@ -169,6 +240,7 @@ TEST_F (MidiActivityProviderTest, OverlappingNoteOns)
   MidiActivityProvider provider;
   provider.setPort (port);
   provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
@@ -204,6 +276,7 @@ TEST_F (MidiActivityProviderTest, NoteOnVelocityZeroIsNoteOff)
   MidiActivityProvider provider;
   provider.setPort (port);
   provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
@@ -235,6 +308,7 @@ TEST_F (MidiActivityProviderTest, NonNoteMessagesSetActivityOnly)
   MidiActivityProvider provider;
   provider.setPort (port);
   provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
@@ -259,6 +333,7 @@ TEST_F (MidiActivityProviderTest, HasActivityResetsWhenNoEvents)
   MidiActivityProvider provider;
   provider.setPort (port);
   provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
@@ -283,6 +358,7 @@ TEST_F (MidiActivityProviderTest, PortChangeResetsState)
   MidiActivityProvider provider;
   provider.setPort (port);
   provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
@@ -319,6 +395,7 @@ TEST_F (MidiActivityProviderTest, AllNotesOffClearsAll)
   MidiActivityProvider provider;
   provider.setPort (port);
   provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
@@ -357,6 +434,7 @@ TEST_F (MidiActivityProviderTest, NoteOnAndOffEachEmitClassifiedKinds)
   MidiActivityProvider provider;
   provider.setPort (port);
   provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
@@ -385,6 +463,7 @@ TEST_F (MidiActivityProviderTest, NoteOffWithoutNoteOnEmitsNoteOff)
   MidiActivityProvider provider;
   provider.setPort (port);
   provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
@@ -408,6 +487,7 @@ TEST_F (MidiActivityProviderTest, VelocityZeroNoteOnIsClassifiedAsNoteOff)
   MidiActivityProvider provider;
   provider.setPort (port);
   provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
@@ -435,6 +515,7 @@ TEST_F (MidiActivityProviderTest, MixedNoteBatchEmitsUnionOnce)
   MidiActivityProvider provider;
   provider.setPort (port);
   provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
@@ -465,6 +546,7 @@ TEST_F (MidiActivityProviderTest, SameTimestampNoteOffAndRetriggerEmitUnionOnce)
   MidiActivityProvider provider;
   provider.setPort (port);
   provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
@@ -493,6 +575,7 @@ TEST_F (MidiActivityProviderTest, NonNoteMessagesEmitTheirKinds)
   MidiActivityProvider provider;
   provider.setPort (port);
   provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
@@ -529,6 +612,7 @@ TEST_F (MidiActivityProviderTest, PressureAndSystemMessagesEmitTheirKinds)
   MidiActivityProvider provider;
   provider.setPort (port);
   provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
@@ -567,6 +651,7 @@ TEST_F (MidiActivityProviderTest, AllNotesOffEmitsAllNotesOffKind)
   MidiActivityProvider provider;
   provider.setPort (port);
   provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
@@ -595,6 +680,7 @@ TEST_F (MidiActivityProviderTest, EmptyBatchDoesNotEmitEvents)
   MidiActivityProvider provider;
   provider.setPort (port);
   provider.setPortObservationManager (&manager_);
+  provider.setActive (true);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);

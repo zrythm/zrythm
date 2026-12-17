@@ -73,6 +73,14 @@ public:
     float min_frequency,
     float max_frequency);
 
+  /**
+   * @brief Reads the observed audio and updates the spectrum.
+   *
+   * Runs the FFT on the new audio, applies the peak falloff, and schedules
+   * a repaint when the displayed spectrum changed.
+   */
+  void process_audio ();
+
   const QVector<float> &spectrumData () const;
   uint64_t              spectrumGeneration () const;
 
@@ -84,8 +92,8 @@ Q_SIGNALS:
   void spectrumColorChanged ();
 
 private:
-  void process_audio ();
   void try_create_token ();
+  void update_timer ();
   void init_fft (int size);
 
   struct Impl;

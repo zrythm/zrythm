@@ -368,11 +368,11 @@ Project::drop_port_connections_with_missing_ports ()
 }
 
 void
-Project::restore_modulation_input_attachment_rules ()
+Project::restore_modulation_input_port_setups ()
 {
   project_registry_.for_each_matching<dsp::ProcessorParameter> (
     [] (dsp::ProcessorParameter &param) {
-      param.restore_modulation_input_attachment_rule ();
+      param.setup_modulation_input_port ();
     });
 }
 
@@ -640,7 +640,8 @@ from_json (const nlohmann::json &j, Project &project)
   // drop connections referencing nonexistent ports
   project.drop_port_connections_with_missing_ports ();
 
-  // restore unserialized attachment rules of parameter modulation inputs
-  project.restore_modulation_input_attachment_rules ();
+  // restore the setup of parameter modulation inputs that is not
+  // serialized
+  project.restore_modulation_input_port_setups ();
 }
 }

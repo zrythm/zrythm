@@ -48,11 +48,18 @@ Control {
     return tracklist.collection.indexForTrack(track);
   }
 
+  ItemVisibilityTracker {
+    id: itemVisibility
+
+    item: root
+  }
+
   height: track.fullVisibleHeight
   hoverEnabled: true
   implicitHeight: 48
   implicitWidth: 200
   opacity: listViewDraggedTrack !== null && selectionTracker.isSelected ? 0.5 : ZrythmTheme.getOpacity(track.enabled, root.Window.active)
+  visible: root.track.visible
 
   ContextMenu.menu: Menu {
     id: contextMenu
@@ -637,6 +644,7 @@ Control {
               TrackEventActivityProvider {
                 id: eventActivityProvider
 
+                active: itemVisibility.active && root.track.visible
                 portObservationManager: root.portObservationManager
                 track: root.track
 

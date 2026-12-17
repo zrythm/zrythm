@@ -252,17 +252,16 @@ public:
   void drop_port_connections_with_missing_ports () [[clang::blocking]];
 
   /**
-   * @brief Re-applies the attachment rule of parameter modulation input
-   * ports.
+   * @brief Re-applies to every parameter modulation input port the setup
+   * that the project does not persist.
    *
-   * Port::attachment_follows_connections() is not serialized state: it is
-   * an invariant of parameter modulation inputs, set when the parameter
-   * creates the port. Ports restored from the project registry come back
-   * with the default value, so the rule is re-applied here after loading.
+   * A deserialized parameter refers to the port restored from the project
+   * registry, which has the default attachment rule and none of the
+   * parameter's signal connections.
    *
    * Main thread only.
    */
-  void restore_modulation_input_attachment_rules () [[clang::blocking]];
+  void restore_modulation_input_port_setups () [[clang::blocking]];
 
 private:
   static constexpr auto kTempoMapKey = "tempoMap"sv;

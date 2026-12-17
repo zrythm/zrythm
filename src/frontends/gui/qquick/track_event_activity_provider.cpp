@@ -101,6 +101,22 @@ TrackEventActivityProvider::midiActivityProvider () const
   return note_provider_.get ();
 }
 
+bool
+TrackEventActivityProvider::active () const
+{
+  return active_;
+}
+
+void
+TrackEventActivityProvider::setActive (bool active)
+{
+  if (active_ == active)
+    return;
+  active_ = active;
+  note_provider_->setActive (active_);
+  Q_EMIT activeChanged ();
+}
+
 void
 TrackEventActivityProvider::rebind_sources ()
 {

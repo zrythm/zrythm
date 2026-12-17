@@ -169,6 +169,7 @@ TEST_F (TrackEventActivityProviderTest, ForwardsNoteEventsFromPostMidiFxPort)
   TrackEventActivityProvider facade;
   facade.setPortObservationManager (&manager_);
   facade.setTrack (instrument_ref.get ());
+  facade.setActive (true);
 
   QSignalSpy spy (&facade, &TrackEventActivityProvider::eventReceived);
   EXPECT_EQ (spy.count (), 0);
@@ -187,6 +188,7 @@ TEST_F (TrackEventActivityProviderTest, ForwardsAllNotesOffFromPostMidiFxPort)
   TrackEventActivityProvider facade;
   facade.setPortObservationManager (&manager_);
   facade.setTrack (instrument_ref.get ());
+  facade.setActive (true);
 
   QSignalSpy spy (&facade, &TrackEventActivityProvider::eventReceived);
   send_all_notes_off (facade);
@@ -200,6 +202,7 @@ TEST_F (TrackEventActivityProviderTest, IgnoresNonNoteMidiEvents)
   TrackEventActivityProvider facade;
   facade.setPortObservationManager (&manager_);
   facade.setTrack (instrument_ref.get ());
+  facade.setActive (true);
 
   QSignalSpy spy (&facade, &TrackEventActivityProvider::eventReceived);
   send_control_change (facade, 1);
@@ -214,6 +217,7 @@ TEST_F (TrackEventActivityProviderTest, AttachmentDoesNotReplayPastEvents)
   TrackEventActivityProvider first;
   first.setPortObservationManager (&manager_);
   first.setTrack (instrument_ref.get ());
+  first.setActive (true);
   send_note (first, 60);
 
   QSignalSpy first_spy (&first, &TrackEventActivityProvider::eventReceived);
@@ -223,6 +227,7 @@ TEST_F (TrackEventActivityProviderTest, AttachmentDoesNotReplayPastEvents)
   TrackEventActivityProvider second;
   second.setPortObservationManager (&manager_);
   second.setTrack (instrument_ref.get ());
+  second.setActive (true);
 
   QSignalSpy second_spy (&second, &TrackEventActivityProvider::eventReceived);
   second.midiActivityProvider ()->update ();
@@ -270,6 +275,7 @@ TEST_F (
   TrackEventActivityProvider facade;
   facade.setPortObservationManager (manager);
   facade.setTrack (instrument_ref.get ());
+  facade.setActive (true);
 
   QSignalSpy event_spy (&facade, &TrackEventActivityProvider::eventReceived);
   send_note (facade, 60, *manager);
@@ -307,6 +313,7 @@ TEST_F (TrackEventActivityProviderTest, MissingManagerIsSafe)
 
   // a manager set later activates the pipeline
   facade.setPortObservationManager (&manager_);
+  facade.setActive (true);
   QSignalSpy spy (&facade, &TrackEventActivityProvider::eventReceived);
   send_note (facade, 60);
   EXPECT_EQ (spy.count (), 1);

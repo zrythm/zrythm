@@ -56,9 +56,16 @@ Rectangle {
   layer.enabled: true
   layer.smooth: true
 
+  ItemVisibilityTracker {
+    id: itemVisibility
+
+    item: root
+  }
+
   MeterProcessor {
     id: meterProcessorItem
 
+    active: itemVisibility.active
     algorithm: root.algorithm
     channel: root.channel
     port: root.port

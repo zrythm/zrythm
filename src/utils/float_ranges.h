@@ -44,6 +44,8 @@ mul_k2 (std::span<float> dest, float k);
 
 /**
  * Gets the maximum absolute value of the buffer (as amplitude).
+ *
+ * An empty buffer gives 0.
  */
 [[nodiscard]] float
 abs_max (std::span<const float> buf);

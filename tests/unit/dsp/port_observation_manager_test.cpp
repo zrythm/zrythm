@@ -187,6 +187,43 @@ TEST_F (PortObservationManagerTest, DrainFillsMidiCache)
   EXPECT_TRUE (utils::midi::midi_is_note_on (cache.midi[0].data ()));
 }
 
+// A paused token's cache stays empty. Resuming it delivers only the audio
+// drained after the resume.
+TEST_F (PortObservationManagerTest, PausedTokenCacheStaysEmptyUntilResumed)
+{
+  auto port_ref = utils::create_object<AudioPort> (
+    registry_, u8"Test", PortFlow::Output, SpeakerArrangement::mono ());
+  auto * port = port_ref.get_object_as<AudioPort> ();
+  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+
+  ObservationToken token (manager_, *port);
+  auto *           observer = manager_.get_observer (*port);
+  ASSERT_NE (observer, nullptr);
+  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+
+  const auto push_and_drain = [&] (float value) {
+    port->buffers ()->clear ();
+    port->buffers ()->getWritePointer (0)[0] = value;
+    observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+    manager_.drain_all ();
+  };
+
+  push_and_drain (1.0f);
+  ASSERT_FALSE (token.cache ().audio[0].empty ());
+
+  token.set_paused (true);
+  EXPECT_TRUE (token.cache ().audio[0].empty ());
+
+  push_and_drain (2.0f);
+  EXPECT_TRUE (token.cache ().audio[0].empty ());
+
+  token.set_paused (false);
+  push_and_drain (3.0f);
+  ASSERT_EQ (
+    token.cache ().audio[0].size (), block_length_.in<size_t> (units::samples));
+  EXPECT_FLOAT_EQ (token.cache ().audio[0].front (), 3.0f);
+}
+
 // A drain batch larger than kMaxAudioSamples landing in an empty cache is
 // trimmed to the cap.
 TEST_F (PortObservationManagerTest, DrainTrimsAudioCacheWhenBatchExceedsCap)

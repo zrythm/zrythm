@@ -49,6 +49,8 @@ class MeterProcessor : public QObject
   Q_PROPERTY (
     MeterAlgorithm algorithm READ algorithm WRITE setAlgorithm NOTIFY
       algorithmChanged)
+  Q_PROPERTY (
+    bool active READ active WRITE setActive NOTIFY activeChanged REQUIRED)
 
 public:
   enum class MeterAlgorithm
@@ -99,6 +101,16 @@ public:
   void           setAlgorithm (MeterAlgorithm algo);
   Q_SIGNAL void  algorithmChanged ();
 
+  /**
+   * @brief Whether the meter timer runs.
+   *
+   * The meter updates only while active is true and a port and observation
+   * manager are set.
+   */
+  bool          active () const;
+  void          setActive (bool active);
+  Q_SIGNAL void activeChanged ();
+
   float         currentAmplitude () const;
   Q_SIGNAL void currentAmplitudeChanged (float value);
 
@@ -122,8 +134,6 @@ public:
    * falloff, and updates @ref currentAmplitude, @ref peakAmplitude and
    * @ref peakHoldAmplitude, emitting the corresponding change signals if
    * the values changed.
-   *
-   * Called by an internal timer while a port is set.
    */
   void processValues ();
 
@@ -134,6 +144,7 @@ public:
 private:
   void get_value (AudioValueFormat format, float &val, float &max);
   void try_create_token ();
+  void update_timer ();
 
   struct Impl;
   std::unique_ptr<Impl> impl_;

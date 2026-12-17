@@ -55,8 +55,9 @@ struct MeterProcessor::Impl
   bool  peak_hold_active_ = false;
   float last_raw_peak_ = 0.f;
 
-  int channel_{};
-  int sample_rate_{};
+  int  channel_{};
+  int  sample_rate_{};
+  bool active_ = false;
 
   QPointer<dsp::PortObservationManager> observation_manager_;
 
@@ -66,6 +67,11 @@ struct MeterProcessor::Impl
 MeterProcessor::MeterProcessor (QObject * parent)
     : QObject (parent), impl_ (std::make_unique<Impl> ())
 {
+  impl_->timer_ = utils::make_qobject_unique<QTimer> (this);
+  impl_->timer_->setInterval (1000 / 60);
+  connect (
+    impl_->timer_.get (), &QTimer::timeout, this,
+    &MeterProcessor::processValues);
 }
 
 MeterProcessor::~MeterProcessor () = default;
@@ -100,6 +106,37 @@ MeterProcessor::algorithm () const
   return impl_->algorithm_;
 }
 
+bool
+MeterProcessor::active () const
+{
+  return impl_->active_;
+}
+
+void
+MeterProcessor::setActive (bool active)
+{
+  if (impl_->active_ == active)
+    return;
+  impl_->active_ = active;
+  update_timer ();
+  Q_EMIT activeChanged ();
+}
+
+void
+MeterProcessor::update_timer ()
+{
+  const bool should_run =
+    impl_->active_ && impl_->observation_token_.has_value ();
+  if (impl_->observation_token_.has_value ())
+    impl_->observation_token_->set_paused (!should_run);
+  if (should_run == impl_->timer_->isActive ())
+    return;
+  if (should_run)
+    impl_->timer_->start ();
+  else
+    impl_->timer_->stop ();
+}
+
 void
 MeterProcessor::setAlgorithm (MeterAlgorithm algo)
 {
@@ -116,17 +153,18 @@ MeterProcessor::setAlgorithm (MeterAlgorithm algo)
     {
     case MeterAlgorithm::K:
       impl_->kmeter_processor_ = std::make_unique<zrythm::dsp::KMeterDsp> ();
-      impl_->kmeter_processor_->init (impl_->sample_rate_);
+      impl_->kmeter_processor_->init (static_cast<float> (impl_->sample_rate_));
       break;
     case MeterAlgorithm::TruePeak:
       impl_->true_peak_processor_ =
         std::make_unique<zrythm::dsp::TruePeakDsp> ();
-      impl_->true_peak_processor_->init (impl_->sample_rate_);
+      impl_->true_peak_processor_->init (
+        static_cast<float> (impl_->sample_rate_));
       break;
     case MeterAlgorithm::RMS:
     case MeterAlgorithm::DigitalPeak:
       impl_->peak_processor_ = std::make_unique<zrythm::dsp::PeakDsp> ();
-      impl_->peak_processor_->init (impl_->sample_rate_);
+      impl_->peak_processor_->init (static_cast<float> (impl_->sample_rate_));
       break;
     case MeterAlgorithm::Auto:
       break;
@@ -177,17 +215,19 @@ MeterProcessor::setSampleRate (int rate)
     return;
   impl_->sample_rate_ = rate;
   if (impl_->kmeter_processor_)
-    impl_->kmeter_processor_->init (impl_->sample_rate_);
+    impl_->kmeter_processor_->init (static_cast<float> (impl_->sample_rate_));
   if (impl_->peak_processor_)
-    impl_->peak_processor_->init (impl_->sample_rate_);
+    impl_->peak_processor_->init (static_cast<float> (impl_->sample_rate_));
   if (impl_->true_peak_processor_)
-    impl_->true_peak_processor_->init (impl_->sample_rate_);
+    impl_->true_peak_processor_->init (static_cast<float> (impl_->sample_rate_));
   Q_EMIT sampleRateChanged ();
 }
 
 void
 MeterProcessor::setPortObservationManager (dsp::PortObservationManager * manager)
 {
+  if (impl_->observation_manager_ == manager)
+    return;
   impl_->observation_manager_ = manager;
   try_create_token ();
 }
@@ -195,10 +235,13 @@ MeterProcessor::setPortObservationManager (dsp::PortObservationManager * manager
 void
 MeterProcessor::try_create_token ()
 {
-  if (impl_->port_ == nullptr || impl_->observation_manager_ == nullptr)
-    return;
-  impl_->observation_token_.emplace (
-    *impl_->observation_manager_, *impl_->port_);
+  impl_->observation_token_.reset ();
+  if (impl_->port_ != nullptr && impl_->observation_manager_ != nullptr)
+    {
+      impl_->observation_token_.emplace (
+        *impl_->observation_manager_, *impl_->port_);
+    }
+  update_timer ();
 }
 
 void
@@ -216,6 +259,7 @@ MeterProcessor::setPort (dsp::Port * port)
       QObject::connect (impl_->port_, &QObject::destroyed, this, [this] () {
         impl_->observation_token_.reset ();
         impl_->port_.clear ();
+        update_timer ();
       });
 
       z_trace ("setting port to {}", impl_->port_->get_label ());
@@ -227,14 +271,9 @@ MeterProcessor::setPort (dsp::Port * port)
           if (impl_->port_->is_audio () || impl_->port_->is_cv ())
             setAlgorithm (MeterAlgorithm::DigitalPeak);
         }
-
-      impl_->timer_ = utils::make_qobject_unique<QTimer> (this);
-      impl_->timer_->setInterval (1000 / 60);
-      connect (
-        impl_->timer_.get (), &QTimer::timeout, this,
-        &MeterProcessor::processValues);
-      impl_->timer_->start ();
     }
+
+  update_timer ();
 }
 
 void
@@ -265,6 +304,8 @@ MeterProcessor::processValues ()
     }
 }
 
+// QML invokes these on the meter processor object
+// NOLINTBEGIN(readability-convert-member-functions-to-static)
 float
 MeterProcessor::toDBFS (const float amp) const
 {
@@ -276,6 +317,7 @@ MeterProcessor::toFader (const float amp) const
 {
   return utils::math::get_fader_val_from_amp (amp);
 }
+// NOLINTEND(readability-convert-member-functions-to-static)
 
 void
 MeterProcessor::get_value (AudioValueFormat format, float &val, float &max)

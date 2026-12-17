@@ -271,6 +271,9 @@ class ProcessorParameter
   Q_PROPERTY (QStringList groupPath READ groupPath CONSTANT)
   Q_PROPERTY (zrythm::dsp::ParameterRange range READ range CONSTANT)
   Q_PROPERTY (bool automatable READ automatable CONSTANT)
+  Q_PROPERTY (
+    bool automatedOrModulated READ automatedOrModulated NOTIFY
+      automatedOrModulatedChanged)
   QML_ELEMENT
   QML_UNCREATABLE ("")
 
@@ -324,6 +327,14 @@ public:
   QString label () const { return label_.to_qstring (); }
   QString description () const { return description_->to_qstring (); }
   bool    automatable () const { return automatable_; }
+
+  /**
+   * @brief Whether automation or modulation can change the value.
+   *
+   * True while an automation provider is set or the modulation input port
+   * is attached to the graph.
+   */
+  bool automatedOrModulated () const;
 
   /**
    * @brief Path of parameter groups this parameter belongs to.
@@ -380,6 +391,11 @@ public:
     setBaseValueByUser (range_.defaultNormalizedValue ());
   }
   Q_SIGNAL void baseValueChanged (float value);
+
+  /**
+   * @brief Emitted when automatedOrModulated() changes.
+   */
+  Q_SIGNAL void automatedOrModulatedChanged ();
 
   /**
    * @brief Emitted after @ref baseValueChanged when the change came from a
@@ -460,7 +476,12 @@ public:
    */
   void set_automation_provider (AutomationValueProvider provider)
   {
+    const bool was_automated_or_modulated = automatedOrModulated ();
     automation_value_provider_ = provider;
+    if (was_automated_or_modulated != automatedOrModulated ())
+      {
+        Q_EMIT automatedOrModulatedChanged ();
+      }
   }
 
   /**
@@ -468,7 +489,15 @@ public:
    *
    * @pre The audio engine is paused (see set_automation_provider()).
    */
-  void unset_automation_provider () { automation_value_provider_.reset (); }
+  void unset_automation_provider ()
+  {
+    const bool was_automated_or_modulated = automatedOrModulated ();
+    automation_value_provider_.reset ();
+    if (was_automated_or_modulated != automatedOrModulated ())
+      {
+        Q_EMIT automatedOrModulatedChanged ();
+      }
+  }
   bool hasAutomationProvider () const
   {
     return automation_value_provider_.has_value ();
@@ -480,18 +509,13 @@ public:
   }
 
   /**
-   * @brief Re-applies the modulation input port's attachment rule.
+   * @brief Configures the modulation input port.
    *
-   * The rule is a category of the port set at creation and not persisted
-   * state; call this on deserialized parameters to restore it.
+   * Sets the port's attachment rule and makes changes to its attachment
+   * emit automatedOrModulatedChanged(). Call again after replacing the
+   * modulation input port.
    */
-  void restore_modulation_input_attachment_rule ()
-  {
-    auto * mod_port = modulation_input_uuid_.get_object_as<dsp::CVPort> ();
-    if (mod_port == nullptr)
-      return;
-    mod_port->set_attachment_follows_connections (true);
-  }
+  void setup_modulation_input_port ();
 
   void set_description (utils::Utf8String descr)
   {

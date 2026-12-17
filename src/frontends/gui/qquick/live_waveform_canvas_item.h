@@ -42,13 +42,20 @@ public:
   int  bufferSize () const;
   void setBufferSize (int size);
 
+  /**
+   * @brief Appends the observed audio to the waveform.
+   *
+   * Schedules a repaint when the displayed waveform changed.
+   */
+  void process_audio ();
+
 Q_SIGNALS:
   void stereoPortChanged ();
   void bufferSizeChanged ();
 
 private:
-  void process_audio ();
   void try_create_token ();
+  void update_timer ();
 
   struct Impl;
   std::unique_ptr<Impl> impl_;

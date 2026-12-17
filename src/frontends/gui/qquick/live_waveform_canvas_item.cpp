@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "dsp/port_observation_token.h"
+#include "frontends/gui/qquick/item_visibility_tracker.h"
 #include "frontends/gui/qquick/live_waveform_canvas_item.h"
 #include "utils/float_ranges.h"
 #include "utils/qt.h"
@@ -10,6 +11,13 @@
 
 namespace zrythm::frontends::gui::qquick
 {
+
+namespace
+{
+// Input at or below this amplitude is drawn flat and does not leave the
+// rest state
+constexpr float kSilenceThreshold{ 1e-6f };
+}
 
 struct LiveWaveformCanvasItem::Impl
 {
@@ -22,7 +30,11 @@ struct LiveWaveformCanvasItem::Impl
   std::vector<float> left_buffer_;
   std::vector<float> right_buffer_;
 
-  utils::QObjectUniquePtr<QTimer> timer_;
+  // Set once both rolling buffers hold silent input only
+  bool at_rest_ = false;
+
+  utils::QObjectUniquePtr<QTimer>                timer_;
+  utils::QObjectUniquePtr<ItemVisibilityTracker> visibility_;
 };
 
 LiveWaveformCanvasItem::LiveWaveformCanvasItem (QQuickItem * parent)
@@ -36,7 +48,12 @@ LiveWaveformCanvasItem::LiveWaveformCanvasItem (QQuickItem * parent)
   connect (
     impl_->timer_.get (), &QTimer::timeout, this,
     &LiveWaveformCanvasItem::process_audio);
-  impl_->timer_->start ();
+
+  impl_->visibility_ = utils::make_qobject_unique<ItemVisibilityTracker> (this);
+  impl_->visibility_->setItem (this);
+  connect (
+    impl_->visibility_.get (), &ItemVisibilityTracker::activeChanged, this,
+    [this] () { update_timer (); });
 }
 
 LiveWaveformCanvasItem::~LiveWaveformCanvasItem () = default;
@@ -66,10 +83,11 @@ LiveWaveformCanvasItem::setStereoPort (zrythm::dsp::AudioPort * port)
       connect (impl_->port_, &QObject::destroyed, this, [this] () {
         impl_->observation_token_.reset ();
         impl_->port_.clear ();
+        update_timer ();
       });
-      try_create_token ();
     }
 
+  try_create_token ();
   Q_EMIT stereoPortChanged ();
 }
 
@@ -83,6 +101,8 @@ void
 LiveWaveformCanvasItem::setPortObservationManager (
   zrythm::dsp::PortObservationManager * manager)
 {
+  if (impl_->observation_manager_ == manager)
+    return;
   impl_->observation_manager_ = manager;
   try_create_token ();
 }
@@ -90,10 +110,28 @@ LiveWaveformCanvasItem::setPortObservationManager (
 void
 LiveWaveformCanvasItem::try_create_token ()
 {
-  if (impl_->port_ == nullptr || impl_->observation_manager_ == nullptr)
+  impl_->observation_token_.reset ();
+  if (impl_->port_ != nullptr && impl_->observation_manager_ != nullptr)
+    {
+      impl_->observation_token_.emplace (
+        *impl_->observation_manager_, *impl_->port_);
+    }
+  update_timer ();
+}
+
+void
+LiveWaveformCanvasItem::update_timer ()
+{
+  const bool should_run =
+    impl_->visibility_->active () && impl_->observation_token_.has_value ();
+  if (impl_->observation_token_.has_value ())
+    impl_->observation_token_->set_paused (!should_run);
+  if (should_run == impl_->timer_->isActive ())
     return;
-  impl_->observation_token_.emplace (
-    *impl_->observation_manager_, *impl_->port_);
+  if (should_run)
+    impl_->timer_->start ();
+  else
+    impl_->timer_->stop ();
 }
 
 int
@@ -111,6 +149,9 @@ LiveWaveformCanvasItem::setBufferSize (int size)
   impl_->buffer_size_ = n;
   impl_->left_buffer_.resize (n, 0.f);
   impl_->right_buffer_.resize (n, 0.f);
+  impl_->at_rest_ =
+    utils::float_ranges::abs_max (impl_->left_buffer_) <= kSilenceThreshold
+    && utils::float_ranges::abs_max (impl_->right_buffer_) <= kSilenceThreshold;
   Q_EMIT bufferSizeChanged ();
 }
 
@@ -131,26 +172,49 @@ LiveWaveformCanvasItem::process_audio ()
     return;
 
   const auto n = impl_->buffer_size_;
+  const bool silent =
+    utils::float_ranges::abs_max (ch0) <= kSilenceThreshold
+    && utils::float_ranges::abs_max (ch1) <= kSilenceThreshold;
 
   // Append new samples to rolling buffers, keeping the most recent n samples
   auto append_rolling =
     [n] (std::vector<float> &buf, const std::vector<float> &new_data) {
       if (new_data.empty ())
         return;
-      const auto avail = std::min (new_data.size (), n);
+      const auto total = static_cast<std::ptrdiff_t> (n);
+      const auto avail =
+        static_cast<std::ptrdiff_t> ((std::min) (new_data.size (), n));
+      const auto existing = static_cast<std::ptrdiff_t> (buf.size ());
       // Shift existing data left to make room
-      if (buf.size () >= n + avail)
-        std::copy (buf.begin () + avail, buf.begin () + n, buf.begin ());
-      else if (buf.size () > avail)
+      if (existing >= total + avail)
+        std::copy (buf.begin () + avail, buf.begin () + total, buf.begin ());
+      else if (existing > avail)
         std::copy (buf.begin () + avail, buf.end (), buf.begin ());
       // Append new data at the end
-      std::copy_n (new_data.end () - avail, avail, buf.begin () + n - avail);
+      std::copy_n (new_data.end () - avail, avail, buf.begin () + total - avail);
     };
 
   append_rolling (impl_->left_buffer_, ch0);
   append_rolling (impl_->right_buffer_, ch1);
 
   cache.clear_audio ();
+
+  // Silent input pushes the older samples out of the rolling buffers.
+  // Once both buffers hold only silent input, the waveform stays flat
+  // until new audio arrives.
+  if (silent)
+    {
+      if (impl_->at_rest_)
+        return;
+      impl_->at_rest_ =
+        utils::float_ranges::abs_max (impl_->left_buffer_) <= kSilenceThreshold
+        && utils::float_ranges::abs_max (impl_->right_buffer_)
+             <= kSilenceThreshold;
+    }
+  else
+    {
+      impl_->at_rest_ = false;
+    }
 
   // Write into the base class audio buffer (stereo)
   audio_buffer_.setSize (2, static_cast<int> (n), false, false, true);

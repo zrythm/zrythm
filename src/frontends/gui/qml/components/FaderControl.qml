@@ -11,7 +11,6 @@ import Zrythm
 Item {
   id: root
 
-  property real currentAutomatedValue: faderValue
   property real currentModulatedValue: faderValue
   // dB stops drawn as ticks inside the groove and labels beside it
   readonly property list<int> dbStops: [6, 0, -6, -12, -24, -48]
@@ -75,16 +74,25 @@ Item {
     onTapped: contextMenu.popup()
   }
 
-  // Update currently automated/modulated values
+  // Updates the value automation/modulation currently produces
   Timer {
     interval: 16 // ~60fps
     repeat: true
-    running: root.faderGain !== null
+    running: root.faderGain !== null && itemVisibility.active && root.faderGain.automatedOrModulated
 
+    onRunningChanged: {
+      if (!running)
+        root.currentModulatedValue = Qt.binding(() => root.faderValue);
+    }
     onTriggered: {
-      root.currentAutomatedValue = root.faderGain.valueAfterAutomationApplied();
       root.currentModulatedValue = root.faderGain.currentValue();
     }
+  }
+
+  ItemVisibilityTracker {
+    id: itemVisibility
+
+    item: root
   }
 
   // Groove the cap travels in
@@ -154,7 +162,7 @@ Item {
     }
     color: QmlUtils.adjustOpacity(palette.highlightedText, 0.8)
     height: groove.height * root.currentModulatedValue
-    visible: root.currentModulatedValue !== root.faderValue
+    visible: root.faderGain.automatedOrModulated && root.currentModulatedValue !== root.faderValue
     width: 2
   }
 

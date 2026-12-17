@@ -53,6 +53,18 @@ public:
 
   PortUuid port_uuid () const { return port_uuid_; }
 
+  /**
+   * @brief Pauses or resumes filling the cache of this token.
+   *
+   * While paused, the manager leaves the cache empty. Pausing clears any
+   * data already in the cache.
+   */
+  void set_paused (bool paused)
+  {
+    if (manager_ != nullptr && id_ >= 0)
+      manager_->set_request_paused (id_, paused);
+  }
+
   PortObservationCache &cache ()
   {
     if (manager_ == nullptr)

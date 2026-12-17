@@ -136,15 +136,40 @@ ProcessorParameter::ProcessorParameter (
         utils::create_object<
           dsp::CVPort> (registry, label_ + u8" Mod In", dsp::PortFlow::Input))
 {
+  setup_modulation_input_port ();
+
   // Modulation inputs stay detached until a connection attaches them, so
   // unmodulated parameters add no nodes to the processing graph.
   if (
     auto * mod_port = modulation_input_uuid_.get_object_as<dsp::CVPort> ();
     mod_port != nullptr)
     {
-      mod_port->set_attachment_follows_connections (true);
       mod_port->set_detached (true);
     }
+}
+
+void
+ProcessorParameter::setup_modulation_input_port ()
+{
+  auto * mod_port = modulation_input_uuid_.get_object_as<dsp::CVPort> ();
+  if (mod_port == nullptr)
+    return;
+  mod_port->set_attachment_follows_connections (true);
+  QObject::disconnect (mod_port, &dsp::Port::detachedChanged, this, nullptr);
+  QObject::connect (mod_port, &dsp::Port::detachedChanged, this, [this] () {
+    if (automation_value_provider_.has_value ())
+      return;
+    Q_EMIT automatedOrModulatedChanged ();
+  });
+}
+
+bool
+ProcessorParameter::automatedOrModulated () const
+{
+  if (automation_value_provider_.has_value ())
+    return true;
+  const auto * mod_port = modulation_input_uuid_.get_object_as<dsp::CVPort> ();
+  return mod_port != nullptr && !mod_port->detached ();
 }
 
 void

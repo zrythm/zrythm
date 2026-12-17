@@ -8,6 +8,8 @@
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 
+#include <QTimer>
+
 #include "helpers/scoped_qcoreapplication.h"
 
 #include <gtest/gtest.h>
@@ -39,6 +41,7 @@ protected:
     meter->setChannel (channel);
     meter->setPortObservationManager (&manager_);
     meter->setPort (port);
+    meter->setActive (true);
     return meter;
   }
 
@@ -52,8 +55,8 @@ protected:
 
     std::array<float, block_length_.in<size_t> (units::samples)> samples{};
     samples.fill (value);
-    observer->audio_ring (0).force_write_multiple (
-      samples.data (), samples.size ());
+    EXPECT_TRUE (observer->audio_ring (0).write_multiple (
+      samples.data (), samples.size ()));
     manager_.drain_all ();
   }
 
@@ -135,6 +138,41 @@ TEST_F (MeterProcessorTest, PeakHoldTracksMaximumUntilReset)
   push_mono_audio (port, 0.25f);
   meter->processValues ();
   EXPECT_FLOAT_EQ (meter->peakHoldAmplitude (), 0.25f);
+}
+
+// The update timer only runs while the meter is active and observes a port.
+TEST_F (MeterProcessorTest, TimerRunsOnlyWhileActiveAndPortObserved)
+{
+  auto * port = make_mono_port ();
+  auto   meter = std::make_unique<MeterProcessor> ();
+  meter->setSampleRate (sample_rate_.in<int> (units::sample_rate));
+  meter->setChannel (0);
+  meter->setPortObservationManager (&manager_);
+
+  const auto timers = meter->findChildren<QTimer *> ();
+  ASSERT_EQ (timers.size (), 1);
+  EXPECT_FALSE (timers.front ()->isActive ());
+
+  meter->setPort (port);
+  EXPECT_FALSE (timers.front ()->isActive ());
+
+  meter->setActive (true);
+  EXPECT_TRUE (timers.front ()->isActive ());
+
+  meter->setPortObservationManager (nullptr);
+  EXPECT_FALSE (timers.front ()->isActive ());
+
+  meter->setPortObservationManager (&manager_);
+  EXPECT_TRUE (timers.front ()->isActive ());
+
+  meter->setPort (nullptr);
+  EXPECT_FALSE (timers.front ()->isActive ());
+
+  meter->setPort (port);
+  EXPECT_TRUE (timers.front ()->isActive ());
+
+  meter->setActive (false);
+  EXPECT_FALSE (timers.front ()->isActive ());
 }
 
 }

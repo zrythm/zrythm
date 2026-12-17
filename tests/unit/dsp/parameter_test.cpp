@@ -77,7 +77,7 @@ protected:
 
   utils::ObjectRegistry                            registry;
   std::optional<ProcessorParameterUuidReference>   param_ref;
-  ProcessorParameter *                             param;
+  ProcessorParameter *                             param{};
   CVPort *                                         param_mod_input{};
   std::optional<utils::TypedUuidReference<CVPort>> mod_source_ref;
   CVPort *                                         mod_source{};
@@ -96,6 +96,90 @@ protected:
 TEST_F (ProcessorParameterTest, BasicParameterSetup)
 {
   EXPECT_EQ (param->baseValue (), param->range ().convertTo0To1 (1000.f));
+}
+
+// automatedOrModulated follows whether an automation provider is set or the
+// modulation input port is attached.
+TEST_F (ProcessorParameterTest, AutomatedOrModulatedFollowsSources)
+{
+  QSignalSpy spy (param, &ProcessorParameter::automatedOrModulatedChanged);
+  EXPECT_FALSE (param->automatedOrModulated ());
+  EXPECT_EQ (spy.size (), 0);
+
+  param->set_automation_provider ([&] (auto) { return std::optional{ 0.5f }; });
+  EXPECT_TRUE (param->automatedOrModulated ());
+  EXPECT_EQ (spy.size (), 1);
+
+  // replacing the provider keeps the value true without another signal
+  param->set_automation_provider ([&] (auto) {
+    return std::optional{ 0.25f };
+  });
+  EXPECT_TRUE (param->automatedOrModulated ());
+  EXPECT_EQ (spy.size (), 1);
+
+  param->unset_automation_provider ();
+  EXPECT_FALSE (param->automatedOrModulated ());
+  EXPECT_EQ (spy.size (), 2);
+
+  param_mod_input->set_detached (false);
+  EXPECT_TRUE (param->automatedOrModulated ());
+  EXPECT_EQ (spy.size (), 3);
+
+  param_mod_input->set_detached (true);
+  EXPECT_FALSE (param->automatedOrModulated ());
+  EXPECT_EQ (spy.size (), 4);
+}
+
+// Toggling the modulation attachment while an automation provider is set
+// keeps automatedOrModulated true and emits no signal.
+TEST_F (ProcessorParameterTest, AutomatedParameterModulationChangeEmitsNoSignal)
+{
+  param->set_automation_provider ([&] (auto) { return std::optional{ 0.5f }; });
+  QSignalSpy spy (param, &ProcessorParameter::automatedOrModulatedChanged);
+  ASSERT_TRUE (param->automatedOrModulated ());
+
+  param_mod_input->set_detached (false);
+  EXPECT_TRUE (param->automatedOrModulated ());
+  EXPECT_EQ (spy.size (), 0);
+
+  param_mod_input->set_detached (true);
+  EXPECT_TRUE (param->automatedOrModulated ());
+  EXPECT_EQ (spy.size (), 0);
+}
+
+// A parameter restored from JSON uses the saved modulation input port.
+// Toggling the attachment of that port emits the signal.
+TEST_F (ProcessorParameterTest, AutomatedOrModulatedSignalFollowsRestoredPort)
+{
+  nlohmann::json j;
+  to_json (j, *param);
+
+  auto restored = std::make_unique<ProcessorParameter> (
+    registry,
+    ProcessorParameter::UniqueId (
+      utils::Utf8String::from_utf8_encoded_string ("Restored")),
+    ParameterRange (
+      ParameterRange::Type::Logarithmic, 20.f, 20000.f, 20.f, 1000.f),
+    utils::Utf8String::from_utf8_encoded_string ("Restored"));
+  from_json (j, *restored);
+  restored->setup_modulation_input_port ();
+
+  auto * restored_port =
+    restored->get_modulation_input_port_ref ().get_object_as<CVPort> ();
+  ASSERT_NE (restored_port, nullptr);
+  EXPECT_EQ (restored_port, param_mod_input);
+
+  QSignalSpy spy (
+    restored.get (), &ProcessorParameter::automatedOrModulatedChanged);
+  EXPECT_FALSE (restored->automatedOrModulated ());
+
+  restored_port->set_detached (false);
+  EXPECT_TRUE (restored->automatedOrModulated ());
+  EXPECT_EQ (spy.size (), 1);
+
+  restored_port->set_detached (true);
+  EXPECT_FALSE (restored->automatedOrModulated ());
+  EXPECT_EQ (spy.size (), 2);
 }
 
 TEST_F (ProcessorParameterTest, AutomationValueApplication)

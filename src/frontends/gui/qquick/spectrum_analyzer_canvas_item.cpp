@@ -7,6 +7,7 @@
 #include "dsp/audio_port.h"
 #include "dsp/port_observation_manager.h"
 #include "dsp/port_observation_token.h"
+#include "frontends/gui/qquick/item_visibility_tracker.h"
 #include "frontends/gui/qquick/spectrum_analyzer_canvas_item.h"
 #include "frontends/gui/qquick/spectrum_analyzer_canvas_renderer.h"
 #include "utils/float_ranges.h"
@@ -39,6 +40,19 @@ private:
   kiss_fft_cfg cfg_{};
 };
 
+namespace
+{
+// Share of a bin's height kept on each update while the new value is lower
+constexpr float kPeakDecayFactor{ 0.95f };
+
+// A falling bin snaps to zero below this share of the canvas height, so
+// the display reaches a rest state
+constexpr float kSmallestDrawnHeight{ 1e-3f };
+
+// Input at or below this amplitude is not analyzed
+constexpr float kSilenceThreshold{ 1e-6f };
+}
+
 struct SpectrumAnalyzerCanvasItem::Impl
 {
   QPointer<dsp::AudioPort>              port_;
@@ -58,8 +72,9 @@ struct SpectrumAnalyzerCanvasItem::Impl
   std::vector<kiss_fft_cpx>                            fft_out_;
   std::unique_ptr<juce::dsp::WindowingFunction<float>> windowing_func_;
 
-  utils::QObjectUniquePtr<QTimer> timer_;
-  uint64_t                        spectrum_generation_ = 0;
+  utils::QObjectUniquePtr<QTimer>                timer_;
+  utils::QObjectUniquePtr<ItemVisibilityTracker> visibility_;
+  uint64_t                                       spectrum_generation_ = 0;
 };
 
 SpectrumAnalyzerCanvasItem::SpectrumAnalyzerCanvasItem (QQuickItem * parent)
@@ -72,7 +87,12 @@ SpectrumAnalyzerCanvasItem::SpectrumAnalyzerCanvasItem (QQuickItem * parent)
   connect (
     impl_->timer_.get (), &QTimer::timeout, this,
     &SpectrumAnalyzerCanvasItem::process_audio);
-  impl_->timer_->start ();
+
+  impl_->visibility_ = utils::make_qobject_unique<ItemVisibilityTracker> (this);
+  impl_->visibility_->setItem (this);
+  connect (
+    impl_->visibility_.get (), &ItemVisibilityTracker::activeChanged, this,
+    [this] () { update_timer (); });
 }
 
 SpectrumAnalyzerCanvasItem::~SpectrumAnalyzerCanvasItem () = default;
@@ -108,10 +128,11 @@ SpectrumAnalyzerCanvasItem::setStereoPort (zrythm::dsp::AudioPort * port)
       connect (impl_->port_, &QObject::destroyed, this, [this] () {
         impl_->observation_token_.reset ();
         impl_->port_.clear ();
+        update_timer ();
       });
-      try_create_token ();
     }
 
+  try_create_token ();
   Q_EMIT stereoPortChanged ();
 }
 
@@ -135,10 +156,28 @@ SpectrumAnalyzerCanvasItem::setPortObservationManager (
 void
 SpectrumAnalyzerCanvasItem::try_create_token ()
 {
-  if (impl_->port_ == nullptr || impl_->observation_manager_ == nullptr)
+  impl_->observation_token_.reset ();
+  if (impl_->port_ != nullptr && impl_->observation_manager_ != nullptr)
+    {
+      impl_->observation_token_.emplace (
+        *impl_->observation_manager_, *impl_->port_);
+    }
+  update_timer ();
+}
+
+void
+SpectrumAnalyzerCanvasItem::update_timer ()
+{
+  const bool should_run =
+    impl_->visibility_->active () && impl_->observation_token_.has_value ();
+  if (impl_->observation_token_.has_value ())
+    impl_->observation_token_->set_paused (!should_run);
+  if (should_run == impl_->timer_->isActive ())
     return;
-  impl_->observation_token_.emplace (
-    *impl_->observation_manager_, *impl_->port_);
+  if (should_run)
+    impl_->timer_->start ();
+  else
+    impl_->timer_->stop ();
 }
 
 int
@@ -262,66 +301,86 @@ SpectrumAnalyzerCanvasItem::process_audio ()
 
   const auto n = impl_->fft_size_;
 
-  // Mix to mono: (ch0 + ch1) / 2
-  auto &mono = impl_->mono_buffer_;
-  if (!ch0.empty ())
+  if (
+    utils::float_ranges::abs_max (ch0) <= kSilenceThreshold
+    && utils::float_ranges::abs_max (ch1) <= kSilenceThreshold)
     {
-      const auto copy_n = std::min (n, ch0.size ());
-      utils::float_ranges::copy (
-        { mono.data (), copy_n }, { ch0.data (), copy_n });
-      if (copy_n < n)
-        utils::float_ranges::fill ({ &mono[copy_n], n - copy_n }, 0.f);
-      // Scale ch0 by 0.5
-      utils::float_ranges::product (
-        { mono.data (), copy_n }, { mono.data (), copy_n }, 0.5f);
+      // The spectrum of silence is zero in every bin
+      utils::float_ranges::fill (impl_->new_spectrum_, 0.f);
     }
   else
     {
-      utils::float_ranges::fill ({ mono.data (), n }, 0.f);
-    }
+      // Mix to mono: (ch0 + ch1) / 2
+      auto &mono = impl_->mono_buffer_;
+      if (!ch0.empty ())
+        {
+          const auto copy_n = (std::min) (n, ch0.size ());
+          utils::float_ranges::copy (
+            { mono.data (), copy_n }, { ch0.data (), copy_n });
+          if (copy_n < n)
+            utils::float_ranges::fill ({ &mono[copy_n], n - copy_n }, 0.f);
+          // Scale ch0 by 0.5
+          utils::float_ranges::product (
+            { mono.data (), copy_n }, { mono.data (), copy_n }, 0.5f);
+        }
+      else
+        {
+          utils::float_ranges::fill ({ mono.data (), n }, 0.f);
+        }
 
-  if (!ch1.empty ())
-    {
-      const auto copy_n = std::min (n, ch1.size ());
-      // mono = ch0 * 0.5 + ch1 * 0.5
-      utils::float_ranges::mix_product (
-        { mono.data (), copy_n }, { ch1.data (), copy_n }, 0.5f);
+      if (!ch1.empty ())
+        {
+          const auto copy_n = (std::min) (n, ch1.size ());
+          // mono = ch0 * 0.5 + ch1 * 0.5
+          utils::float_ranges::mix_product (
+            { mono.data (), copy_n }, { ch1.data (), copy_n }, 0.5f);
+        }
+
+      // Apply window
+      impl_->windowing_func_->multiplyWithWindowingTable (mono.data (), n);
+
+      // FFT
+      for (size_t i = 0; i < n; ++i)
+        {
+          impl_->fft_in_[i].r = mono[i];
+          impl_->fft_in_[i].i = 0.0f;
+        }
+      kiss_fft (
+        impl_->fft_config_->get_config (), impl_->fft_in_.data (),
+        impl_->fft_out_.data ());
+
+      // Magnitude spectrum
+      for (size_t i = 0; i < n / 2; ++i)
+        {
+          float magnitude = std::sqrt (
+            impl_->fft_out_[i].r * impl_->fft_out_[i].r
+            + impl_->fft_out_[i].i * impl_->fft_out_[i].i);
+          magnitude = 20.0f * utils::math::fast_log10 (magnitude + 1e-10f);
+          magnitude = (std::max) (-60.0f, (std::min) (0.0f, magnitude));
+          impl_->new_spectrum_[i] = (magnitude + 60.0f) / 60.0f;
+        }
     }
 
   cache.clear_audio ();
 
-  // Apply window
-  impl_->windowing_func_->multiplyWithWindowingTable (mono.data (), n);
-
-  // FFT
-  for (size_t i = 0; i < n; ++i)
-    {
-      impl_->fft_in_[i].r = mono[i];
-      impl_->fft_in_[i].i = 0.0f;
-    }
-  kiss_fft (
-    impl_->fft_config_->get_config (), impl_->fft_in_.data (),
-    impl_->fft_out_.data ());
-
-  // Magnitude spectrum
-  for (size_t i = 0; i < n / 2; ++i)
-    {
-      float magnitude = std::sqrt (
-        impl_->fft_out_[i].r * impl_->fft_out_[i].r
-        + impl_->fft_out_[i].i * impl_->fft_out_[i].i);
-      magnitude = 20.0f * utils::math::fast_log10 (magnitude + 1e-10f);
-      magnitude = std::max (-60.0f, std::min (0.0f, magnitude));
-      impl_->new_spectrum_[i] = (magnitude + 60.0f) / 60.0f;
-    }
-
-  // Peak fall smoothing
+  // Peak fall smoothing; bins below the smallest drawn height snap to zero
+  bool display_changed = false;
   for (size_t i = 0; i < impl_->new_spectrum_.size (); ++i)
     {
-      if (impl_->new_spectrum_[i] > impl_->spectrum_data_[i])
-        impl_->spectrum_data_[i] = impl_->new_spectrum_[i];
-      else
-        impl_->spectrum_data_[i] *= 0.95f;
+      const float target = impl_->new_spectrum_[i];
+      const float shown = impl_->spectrum_data_[static_cast<qsizetype> (i)];
+      float       next = target;
+      if (target <= shown)
+        next = shown * kPeakDecayFactor;
+      if (next < kSmallestDrawnHeight)
+        next = 0.f;
+      display_changed = display_changed || next != shown;
+      impl_->spectrum_data_[static_cast<qsizetype> (i)] = next;
     }
+
+  // Silence with the display at rest leaves nothing to draw
+  if (!display_changed)
+    return;
 
   ++impl_->spectrum_generation_;
   update ();

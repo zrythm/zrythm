@@ -68,6 +68,7 @@ struct MidiActivityProvider::Impl
 
   bool has_activity_ = false;
   bool prev_has_activity_ = false;
+  bool active_ = false;
 
   utils::QObjectUniquePtr<QTimer> timer_;
 };
@@ -75,6 +76,11 @@ struct MidiActivityProvider::Impl
 MidiActivityProvider::MidiActivityProvider (QObject * parent)
     : QObject (parent), impl_ (std::make_unique<Impl> ())
 {
+  impl_->timer_ = utils::make_qobject_unique<QTimer> (this);
+  impl_->timer_->setInterval (1000 / 60);
+  connect (impl_->timer_.get (), &QTimer::timeout, this, [this] () {
+    update ();
+  });
 }
 
 MidiActivityProvider::~MidiActivityProvider () = default;
@@ -86,10 +92,9 @@ MidiActivityProvider::port () const
 }
 
 void
-MidiActivityProvider::reset_state ()
+MidiActivityProvider::clear_tracked_state ()
 {
-  impl_->token_.reset ();
-  impl_->timer_.reset ();
+  const bool notes_changed = impl_->active_notes_.any ();
   impl_->active_notes_.reset ();
   impl_->prev_active_notes_.reset ();
   impl_->pitch_counts_.fill (0);
@@ -98,9 +103,18 @@ MidiActivityProvider::reset_state ()
   impl_->has_activity_ = false;
   impl_->prev_has_activity_ = false;
 
-  Q_EMIT activeNotesChanged ();
+  if (notes_changed)
+    Q_EMIT activeNotesChanged ();
   if (activity_changed)
     Q_EMIT activityChanged ();
+}
+
+void
+MidiActivityProvider::reset_state ()
+{
+  impl_->token_.reset ();
+  clear_tracked_state ();
+  update_timer ();
 }
 
 void
@@ -174,6 +188,39 @@ MidiActivityProvider::hasActivity () const
 }
 
 bool
+MidiActivityProvider::active () const
+{
+  return impl_->active_;
+}
+
+void
+MidiActivityProvider::setActive (bool active)
+{
+  if (impl_->active_ == active)
+    return;
+  impl_->active_ = active;
+  update_timer ();
+  // An inactive provider reports no held notes
+  if (!active)
+    clear_tracked_state ();
+  Q_EMIT activeChanged ();
+}
+
+void
+MidiActivityProvider::update_timer ()
+{
+  const bool should_run = impl_->active_ && impl_->token_.has_value ();
+  if (impl_->token_.has_value ())
+    impl_->token_->set_paused (!impl_->active_);
+  if (should_run == impl_->timer_->isActive ())
+    return;
+  if (should_run)
+    impl_->timer_->start ();
+  else
+    impl_->timer_->stop ();
+}
+
+bool
 MidiActivityProvider::isNoteActive (int note) const
 {
   if (note < 0 || note >= 128)
@@ -208,19 +255,13 @@ MidiActivityProvider::update ()
 void
 MidiActivityProvider::try_create_token ()
 {
-  if (impl_->port_ == nullptr || impl_->manager_ == nullptr)
-    return;
-  if (!impl_->port_->is_midi ())
-    return;
-
-  impl_->token_.emplace (*impl_->manager_, *impl_->port_);
-
-  impl_->timer_ = utils::make_qobject_unique<QTimer> (this);
-  impl_->timer_->setInterval (1000 / 60);
-  connect (impl_->timer_.get (), &QTimer::timeout, this, [this] () {
-    update ();
-  });
-  impl_->timer_->start ();
+  if (
+    impl_->port_ != nullptr && impl_->manager_ != nullptr
+    && impl_->port_->is_midi ())
+    {
+      impl_->token_.emplace (*impl_->manager_, *impl_->port_);
+    }
+  update_timer ();
 }
 
 MidiActivityProvider::MidiEventKinds
