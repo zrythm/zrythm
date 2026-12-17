@@ -508,6 +508,157 @@ private:
   Enum value_;
 };
 
+namespace detail
+{
+
+/** The spellings of a sharp note besides its enumerator name. */
+struct NoteSpellings
+{
+  dsp::MusicalNote                note;
+  std::array<std::string_view, 2> spellings;
+};
+
+/** The spellings of each sharp note: with the sharp sign, and as the
+ * flat of the note above it. */
+inline constexpr NoteSpellings kSharpNoteSpellings[]{
+  { .note = dsp::MusicalNote::CSharp, .spellings = { "C#", "Db" } },
+  { .note = dsp::MusicalNote::DSharp, .spellings = { "D#", "Eb" } },
+  { .note = dsp::MusicalNote::FSharp, .spellings = { "F#", "Gb" } },
+  { .note = dsp::MusicalNote::GSharp, .spellings = { "G#", "Ab" } },
+  { .note = dsp::MusicalNote::ASharp, .spellings = { "A#", "Bb" } },
+};
+
+/** The other spellings of @p note; a natural note has none. */
+inline std::span<const std::string_view>
+other_spellings_of (dsp::MusicalNote note)
+{
+  for (const auto &spellings : kSharpNoteSpellings)
+    {
+      if (spellings.note == note)
+        {
+          return spellings.spellings;
+        }
+    }
+  return {};
+}
+
+/** The note that @p name spells: an enumerator name or one of the other
+ * spellings of a sharp note. */
+inline std::optional<dsp::MusicalNote>
+parse_note_name (std::string_view name)
+{
+  const auto note = magic_enum::enum_cast<dsp::MusicalNote> (name);
+  if (note.has_value ())
+    {
+      return note;
+    }
+  for (const auto &spellings : kSharpNoteSpellings)
+    {
+      if (std::ranges::contains (spellings.spellings, name))
+        {
+          return spellings.note;
+        }
+    }
+  return std::nullopt;
+}
+
+} // namespace detail
+
+/**
+ * A required parameter for a note of the chromatic scale. The note is
+ * given as its enumerator name (for example "CSharp"), as a sharp note
+ * with the sharp sign ("C#") or as a flat ("Db"); every spelling of a
+ * note gives that note.
+ */
+class MusicalNoteParam
+{
+public:
+  using ValueType = dsp::MusicalNote;
+
+  static constexpr bool is_required () { return true; }
+
+  /** Every spelling the parameter takes: each note name followed by
+   * the other spellings of that note. */
+  static std::vector<std::string_view> accepted_names ()
+  {
+    std::vector<std::string_view> names;
+    for (const auto &entry : magic_enum::enum_entries<dsp::MusicalNote> ())
+      {
+        names.push_back (entry.second);
+        for (const auto spelling : detail::other_spellings_of (entry.first))
+          {
+            names.push_back (spelling);
+          }
+      }
+    return names;
+  }
+
+  static nlohmann::json describe ()
+  {
+    auto names = nlohmann::json::array ();
+    for (const auto name : accepted_names ())
+      {
+        names.push_back (std::string (name));
+      }
+    return {
+      { "type", "string"          },
+      { "enum", std::move (names) },
+    };
+  }
+
+  static std::expected<MusicalNoteParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    const auto allowed_names =
+      fmt::format ("{}", fmt::join (accepted_names (), ", "));
+    if (!value.is_string ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            fmt::format (
+              "expected a note name (one of: {}), got {}", allowed_names,
+              value.dump ()) });
+      }
+    const auto name = value.get<std::string> ();
+    const auto note = detail::parse_note_name (name);
+    if (!note.has_value ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            fmt::format ("'{}' is not one of: {}", name, allowed_names) });
+      }
+    return MusicalNoteParam{ *note };
+  }
+
+  /** Rejects a value that is not one of the notes. */
+  static std::expected<MusicalNoteParam, Refusal>
+  from_value (dsp::MusicalNote note)
+  {
+    if (magic_enum::enum_contains (note))
+      {
+        return MusicalNoteParam{ note };
+      }
+    return std::unexpected (
+      Refusal{
+        utils::RefusalKind::InvalidParameter,
+        "not one of the notes of the chromatic scale" });
+  }
+
+  dsp::MusicalNote value () const { return note_; }
+
+private:
+  explicit MusicalNoteParam (dsp::MusicalNote note) : note_ (note) { }
+  dsp::MusicalNote note_;
+};
+
 /**
  * An optional pagination limit for list queries.
  *
@@ -1725,29 +1876,55 @@ bounded_end (
   return end;
 }
 
+/** The name of the enumerator @p value, as a parameter takes it. */
+template <typename Enum>
+  requires std::is_enum_v<Enum>
+inline std::string
+enum_name_of (Enum value)
+{
+  return std::string (magic_enum::enum_name (value));
+}
+
+/** The inversions a chord takes, from the lowest to the highest. */
+struct InversionRange
+{
+  int lowest;
+  int highest;
+};
+
+/** The inversions the chord with @p root_note, @p chord_type and @p
+ * chord_accent takes. */
+inline InversionRange
+inversion_range_of (
+  dsp::MusicalNote root_note,
+  dsp::ChordType   chord_type,
+  dsp::ChordAccent chord_accent)
+{
+  const dsp::ChordDescriptor chord (root_note, chord_type, chord_accent, 0);
+  return { .lowest = chord.minInversion (), .highest = chord.maxInversion () };
+}
+
 /**
  * Returns when the chord with @p root_note, @p chord_type and @p
- * chord_accent has @p inversion or more notes, or OutOfRange for an
- * inversion above its number of notes; the reason names the largest
- * inversion the chord takes.
+ * chord_accent accepts @p inversion, or OutOfRange when the inversion
+ * lies outside the range of the chord; the reason names that range.
  */
 inline std::expected<void, Refusal>
-check_chord_inversion (
+check_signed_chord_inversion (
   dsp::MusicalNote root_note,
   dsp::ChordType   chord_type,
   dsp::ChordAccent chord_accent,
   int              inversion)
 {
-  // the descriptor clamps an inversion above the number of notes
-  const dsp::ChordDescriptor chord (
-    root_note, chord_type, chord_accent, inversion);
-  if (chord.inversion () != inversion)
+  const auto range = inversion_range_of (root_note, chord_type, chord_accent);
+  if (inversion < range.lowest || inversion > range.highest)
     {
       return std::unexpected (
         Refusal{
           utils::RefusalKind::OutOfRange,
           fmt::format (
-            "inversion must be at most {} for this chord", chord.inversion ()) });
+            "inversion must be between {} and {} for this chord", range.lowest,
+            range.highest) });
     }
   return {};
 }
@@ -2513,6 +2690,10 @@ struct ChordSpec
  * notes. */
 inline constexpr int kMaxInversion = 16;
 
+/** A chord inversion from -kMaxInversion to kMaxInversion; a negative value
+ * drops the highest note of the chord an octave per step. */
+using ChordInversionParam = BoundedIntParam<-kMaxInversion, kMaxInversion>;
+
 /**
  * A required parameter describing one chord object of a clip: its
  * position in ticks from the start of the clip and its chord, with the
@@ -2529,11 +2710,11 @@ public:
   {
     const detail::ObjectField fields[]{
       { "ticks", detail::ClipTicks::describe () },
-      { "root_note", EnumParam<dsp::MusicalNote>::describe () },
+      { "root_note", MusicalNoteParam::describe () },
       { "chord_type", EnumParam<dsp::ChordType>::describe () },
       { "chord_accent", EnumParam<dsp::ChordAccent>::describe () },
-      { "bass_note", EnumParam<dsp::MusicalNote>::describe (), false },
-      { "inversion", BoundedIntParam<0, kMaxInversion>::describe () },
+      { "bass_note", MusicalNoteParam::describe (), false },
+      { "inversion", ChordInversionParam::describe () },
     };
     return detail::object_schema (fields);
   }
@@ -2557,12 +2738,11 @@ public:
     detail::ObjectReader read{ value, env };
     ChordSpec            chord;
     chord.ticks = read.read<detail::ClipTicks> ("ticks").asQuantity ();
-    chord.root_note = read.read<EnumParam<dsp::MusicalNote>> ("root_note");
+    chord.root_note = read.read<MusicalNoteParam> ("root_note");
     chord.chord_type = read.read<EnumParam<dsp::ChordType>> ("chord_type");
     chord.chord_accent = read.read<EnumParam<dsp::ChordAccent>> ("chord_accent");
-    chord.bass_note =
-      read.read<OptionalParam<EnumParam<dsp::MusicalNote>>> ("bass_note");
-    chord.inversion = read.read<BoundedIntParam<0, kMaxInversion>> ("inversion");
+    chord.bass_note = read.read<OptionalParam<MusicalNoteParam>> ("bass_note");
+    chord.inversion = read.read<ChordInversionParam> ("inversion");
     if (const auto refusal = read.failure ())
       {
         return std::unexpected (*refusal);
@@ -2573,8 +2753,8 @@ public:
   /**
    * Validates a chord object directly. Refuses an enumerator outside
    * its enumeration, a position outside the bounds of the tick
-   * parameter, an inversion outside 0 to kMaxInversion and an
-   * inversion above the number of notes of the chord.
+   * parameter, an inversion outside -kMaxInversion to kMaxInversion
+   * and an inversion outside the range of the chord.
    */
   static std::expected<ChordSpecParam, Refusal> from_value (ChordSpec chord)
   {
@@ -2582,20 +2762,17 @@ public:
     const auto refusals = std::array{
       detail::refusal_of (
         detail::ClipTicks::from_value (dsp::ContentTick (chord.ticks))),
-      detail::refusal_of (
-        EnumParam<dsp::MusicalNote>::from_value (chord.root_note)),
+      detail::refusal_of (MusicalNoteParam::from_value (chord.root_note)),
       detail::refusal_of (
         EnumParam<dsp::ChordType>::from_value (chord.chord_type)),
       detail::refusal_of (
         EnumParam<dsp::ChordAccent>::from_value (chord.chord_accent)),
       chord.bass_note.has_value ()
-        ? detail::refusal_of (
-            EnumParam<dsp::MusicalNote>::from_value (*chord.bass_note))
+        ? detail::refusal_of (MusicalNoteParam::from_value (*chord.bass_note))
         : std::nullopt,
+      detail::refusal_of (ChordInversionParam::from_value (chord.inversion)),
       detail::refusal_of (
-        BoundedIntParam<0, kMaxInversion>::from_value (chord.inversion)),
-      detail::refusal_of (
-        detail::check_chord_inversion (
+        detail::check_signed_chord_inversion (
           chord.root_note, chord.chord_type, chord.chord_accent,
           chord.inversion)),
     };
@@ -2615,6 +2792,113 @@ private:
   explicit ChordSpecParam (ChordSpec chord) : chord_ (std::move (chord)) { }
   ChordSpec chord_;
 };
+
+/** One chord pad of the chord pad bank. */
+struct ChordPadSpec
+{
+  dsp::MusicalNote                root_note{};
+  dsp::ChordType                  chord_type{};
+  dsp::ChordAccent                chord_accent{};
+  std::optional<dsp::MusicalNote> bass_note;
+  int                             inversion{};
+};
+
+/** The most chord pads one call takes. */
+inline constexpr std::size_t kMaxChordPadsPerCall = 1000;
+
+/**
+ * A required parameter describing one chord pad: its root note, chord
+ * type, chord accent, inversion and optional bass note.
+ */
+class ChordPadSpecParam
+{
+public:
+  using ValueType = ChordPadSpec;
+
+  static constexpr bool is_required () { return true; }
+
+  static nlohmann::json describe ()
+  {
+    const detail::ObjectField fields[]{
+      { "root_note", MusicalNoteParam::describe () },
+      { "chord_type", EnumParam<dsp::ChordType>::describe () },
+      { "chord_accent", EnumParam<dsp::ChordAccent>::describe () },
+      { "inversion", ChordInversionParam::describe () },
+      { "bass_note", MusicalNoteParam::describe (), false },
+    };
+    return detail::object_schema (fields);
+  }
+
+  static std::expected<ChordPadSpecParam, Refusal>
+  parse (const nlohmann::json &value, const OperationEnvironment &env)
+  {
+    if (value.is_null ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::MissingParameter, "this parameter is required" });
+      }
+    if (!value.is_object ())
+      {
+        return std::unexpected (
+          Refusal{
+            utils::RefusalKind::InvalidParameter,
+            "expected an object with the fields of a chord pad" });
+      }
+    detail::ObjectReader read{ value, env };
+    ChordPadSpec         pad;
+    pad.root_note = read.read<MusicalNoteParam> ("root_note");
+    pad.chord_type = read.read<EnumParam<dsp::ChordType>> ("chord_type");
+    pad.chord_accent = read.read<EnumParam<dsp::ChordAccent>> ("chord_accent");
+    pad.inversion = read.read<ChordInversionParam> ("inversion");
+    pad.bass_note = read.read<OptionalParam<MusicalNoteParam>> ("bass_note");
+    if (const auto refusal = read.failure ())
+      {
+        return std::unexpected (*refusal);
+      }
+    return from_value (std::move (pad));
+  }
+
+  /**
+   * Validates a chord pad directly. Refuses an enumerator outside its
+   * enumeration, an inversion outside -kMaxInversion to kMaxInversion
+   * and an inversion outside the range of the chord.
+   */
+  static std::expected<ChordPadSpecParam, Refusal> from_value (ChordPadSpec pad)
+  {
+    const auto refusals = std::array{
+      detail::refusal_of (MusicalNoteParam::from_value (pad.root_note)),
+      detail::refusal_of (EnumParam<dsp::ChordType>::from_value (pad.chord_type)),
+      detail::refusal_of (
+        EnumParam<dsp::ChordAccent>::from_value (pad.chord_accent)),
+      detail::refusal_of (ChordInversionParam::from_value (pad.inversion)),
+      detail::refusal_of (
+        detail::check_signed_chord_inversion (
+          pad.root_note, pad.chord_type, pad.chord_accent, pad.inversion)),
+      pad.bass_note.has_value ()
+        ? detail::refusal_of (MusicalNoteParam::from_value (*pad.bass_note))
+        : std::nullopt,
+    };
+    for (const auto &refusal : refusals)
+      {
+        if (refusal.has_value ())
+          {
+            return std::unexpected (*refusal);
+          }
+      }
+    return ChordPadSpecParam{ std::move (pad) };
+  }
+
+  const ChordPadSpec &value () const { return pad_; }
+
+private:
+  explicit ChordPadSpecParam (ChordPadSpec pad) : pad_ (std::move (pad)) { }
+  ChordPadSpec pad_;
+};
+
+/** The chord pads of a bank; may be empty. */
+using ChordPadSpecsParam =
+  ArrayParam<ChordPadSpecParam, 0, kMaxChordPadsPerCall>;
 
 /** An automation point of an automation clip: its position and its value. */
 struct AutomationPointSpec

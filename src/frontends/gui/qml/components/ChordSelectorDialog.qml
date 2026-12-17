@@ -13,6 +13,7 @@ Dialog {
   id: root
 
   readonly property ChordDescriptor _auditionDesc: ChordDescriptor {
+    chordAccent: root.tempChordAccent
   }
   property bool _editingPad: false
 
@@ -47,7 +48,10 @@ Dialog {
   property int tempChordAccent: MusicalScale.ChordAccent.None
   property int tempChordType: MusicalScale.ChordType.Major
   property bool tempHasBass: false
-  property int tempInversion: 0
+  /** The inversion the buttons set; it may lie outside the range of the chord. */
+  property int _requestedInversion: 0
+  /** The inversion of the chord, within the range its accent takes. */
+  readonly property int tempInversion: Math.max(root._auditionDesc.minInversion, Math.min(root._auditionDesc.maxInversion, root._requestedInversion))
   property int tempRootNote: MusicalScale.MusicalNote.C
   readonly property var typeSuffixes: ["", "Maj", "min", "dim", "sus4", "sus2", "aug", ""]
 
@@ -64,7 +68,7 @@ Dialog {
     root.tempChordAccent = desc.chordAccent;
     root.tempHasBass = desc.hasBass;
     root.tempBassNote = desc.hasBass ? desc.bassNote : MusicalScale.MusicalNote.C;
-    root.tempInversion = desc.inversion;
+    root._requestedInversion = desc.inversion;
   }
 
   function auditionCustom() {
@@ -72,7 +76,6 @@ Dialog {
       return;
     root._auditionDesc.rootNote = root.tempRootNote;
     root._auditionDesc.chordType = root.tempChordType;
-    root._auditionDesc.chordAccent = root.tempChordAccent;
     root._auditionDesc.inversion = root.tempInversion;
     if (root.tempHasBass) {
       root._auditionDesc.hasBass = true;
@@ -88,7 +91,7 @@ Dialog {
     root.tempChordType = MusicalScale.ChordType.Major;
     root.tempChordAccent = MusicalScale.ChordAccent.None;
     root.tempHasBass = false;
-    root.tempInversion = 0;
+    root._requestedInversion = 0;
   }
 
   function updateScaleDependants() {
@@ -345,11 +348,13 @@ Dialog {
           }
 
           Button {
+            enabled: root.tempInversion > root._auditionDesc.minInversion
             flat: true
+            objectName: "inversionDownButton"
             text: "\u25C0"
 
             onClicked: {
-              root.tempInversion = root.tempInversion - 1;
+              root._requestedInversion = root.tempInversion - 1;
               root.auditionCustom();
             }
           }
@@ -362,11 +367,13 @@ Dialog {
           }
 
           Button {
+            enabled: root.tempInversion < root._auditionDesc.maxInversion
             flat: true
+            objectName: "inversionUpButton"
             text: "\u25B6"
 
             onClicked: {
-              root.tempInversion = root.tempInversion + 1;
+              root._requestedInversion = root.tempInversion + 1;
               root.auditionCustom();
             }
           }
@@ -441,7 +448,7 @@ Dialog {
                 root.tempChordType = modelData.chordType;
                 root.tempChordAccent = MusicalScale.ChordAccent.None;
                 root.tempHasBass = false;
-                root.tempInversion = 0;
+                root._requestedInversion = 0;
                 root.auditionCustom();
               }
             }

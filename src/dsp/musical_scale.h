@@ -245,8 +245,9 @@ public:
    * @brief Returns the diatonic triads for the given scale and root note.
    *
    * Enumerates the enabled notes in the scale, pairs each with its
-   * corresponding triad type, and computes the absolute root note.
-   * Returns an empty result if the scale type is unimplemented.
+   * corresponding triad type, and computes the absolute root note. A
+   * scale degree whose triad is ChordType::None gives no entry, so a
+   * scale type without triads returns an empty result.
    *
    * @param type The scale type.
    * @param root_note The root note of the scale.

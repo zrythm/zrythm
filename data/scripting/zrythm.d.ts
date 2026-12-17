@@ -226,7 +226,7 @@ interface ZrythmClipAddChordArgs {
   /** Length of the clip in ticks; 960 ticks per quarter note. The length of the last object created on the timeline (an application setting) when absent */
   length_ticks?: number;
   /** Chord objects of the clip, each with its position in ticks from the start of the clip */
-  chords?: ({ bass_note?: "C" | "CSharp" | "D" | "DSharp" | "E" | "F" | "FSharp" | "G" | "GSharp" | "A" | "ASharp" | "B"; chord_accent: "None" | "Seventh" | "MajorSeventh" | "FlatNinth" | "Ninth" | "SharpNinth" | "Eleventh" | "FlatFifthSharpEleventh" | "SharpFifthFlatThirteenth" | "SixthThirteenth"; chord_type: "None" | "Major" | "Minor" | "Diminished" | "SuspendedFourth" | "SuspendedSecond" | "Augmented" | "Custom"; inversion: number; root_note: "C" | "CSharp" | "D" | "DSharp" | "E" | "F" | "FSharp" | "G" | "GSharp" | "A" | "ASharp" | "B"; ticks: number })[];
+  chords?: ({ bass_note?: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B"; chord_accent: "None" | "Seventh" | "MajorSeventh" | "FlatNinth" | "Ninth" | "SharpNinth" | "Eleventh" | "FlatFifthSharpEleventh" | "SharpFifthFlatThirteenth" | "SixthThirteenth"; chord_type: "None" | "Major" | "Minor" | "Diminished" | "SuspendedFourth" | "SuspendedSecond" | "Augmented" | "Custom"; inversion: number; root_note: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B"; ticks: number })[];
 }
 
 /** The arguments of `clip.add_automation`. */
@@ -410,7 +410,7 @@ interface ZrythmScaleAddArgs {
   /** Position of the scale object on the timeline in ticks; 960 ticks per quarter note */
   ticks: number;
   /** Root note of the scale */
-  root_note: "C" | "CSharp" | "D" | "DSharp" | "E" | "F" | "FSharp" | "G" | "GSharp" | "A" | "ASharp" | "B";
+  root_note: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B";
   /** Type of the scale */
   scale_type: "Chromatic" | "Major" | "Minor" | "Ionian" | "Dorian" | "Phrygian" | "Lydian" | "Mixolydian" | "Aeolian" | "Locrian" | "MelodicMinor" | "HarmonicMinor" | "WholeTone" | "MajorPentatonic" | "MinorPentatonic" | "OctatonicHalfWhole" | "OctatonicWholeHalf" | "Acoustic" | "HarmonicMajor" | "PhrygianDominant" | "MajorLocrian" | "Algerian" | "Augmented" | "DoubleHarmonic" | "Chinese" | "Diminished" | "DominantDiminished" | "Egyptian" | "EightToneSpanish" | "Enigmatic" | "Geez" | "Hindu" | "Hirajoshi" | "HungarianGypsy" | "Insen" | "NeapolitanMajor" | "NeapolitanMinor" | "Oriental" | "RomanianMinor" | "Altered" | "Maqam" | "Yo" | "BebopLocrian" | "BebopDominant" | "BebopMajor" | "SuperLocrian" | "EnigmaticMinor" | "Composite" | "Bhairav" | "HungarianMinor" | "Persian" | "Iwato" | "Kumoi" | "Pelog" | "Prometheus" | "PrometheusNeapolitan" | "PrometheusLiszt" | "Balinese" | "Ragatodi" | "Japanese1" | "Japanese2" | "Blues" | "Flamenco" | "Gypsy" | "HalfDiminished" | "In" | "Istrian" | "LydianAugmented" | "Tritone" | "UkranianDorian";
 }
@@ -494,14 +494,14 @@ interface ZrythmChordAddArgs {
   /** Position of the chord, in ticks from the start of the clip; 960 ticks per quarter note */
   ticks: number;
   /** Root note of the chord */
-  root_note: "C" | "CSharp" | "D" | "DSharp" | "E" | "F" | "FSharp" | "G" | "GSharp" | "A" | "ASharp" | "B";
+  root_note: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B";
   /** Type of the chord */
   chord_type: "None" | "Major" | "Minor" | "Diminished" | "SuspendedFourth" | "SuspendedSecond" | "Augmented" | "Custom";
   /** Accent of the chord */
   chord_accent: "None" | "Seventh" | "MajorSeventh" | "FlatNinth" | "Ninth" | "SharpNinth" | "Eleventh" | "FlatFifthSharpEleventh" | "SharpFifthFlatThirteenth" | "SixthThirteenth";
   /** Bass note of the chord; the chord has none when absent */
-  bass_note?: "C" | "CSharp" | "D" | "DSharp" | "E" | "F" | "FSharp" | "G" | "GSharp" | "A" | "ASharp" | "B";
-  /** Inversion of the chord (0 to 16) */
+  bass_note?: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B";
+  /** Inversion of the chord (-16 to 16) */
   inversion: number;
 }
 
@@ -510,14 +510,14 @@ interface ZrythmChordSetDescriptorArgs {
   /** UUIDs of the chord objects (1 to 100000) */
   chord_objects: string[];
   /** Root note of the chord */
-  root_note: "C" | "CSharp" | "D" | "DSharp" | "E" | "F" | "FSharp" | "G" | "GSharp" | "A" | "ASharp" | "B";
+  root_note: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B";
   /** Type of the chord */
   chord_type: "None" | "Major" | "Minor" | "Diminished" | "SuspendedFourth" | "SuspendedSecond" | "Augmented" | "Custom";
   /** Accent of the chord */
   chord_accent: "None" | "Seventh" | "MajorSeventh" | "FlatNinth" | "Ninth" | "SharpNinth" | "Eleventh" | "FlatFifthSharpEleventh" | "SharpFifthFlatThirteenth" | "SixthThirteenth";
   /** Bass note of the chord; the chord has none when absent */
-  bass_note?: "C" | "CSharp" | "D" | "DSharp" | "E" | "F" | "FSharp" | "G" | "GSharp" | "A" | "ASharp" | "B";
-  /** Inversion of the chord (0 to 16) */
+  bass_note?: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B";
+  /** Inversion of the chord (-16 to 16) */
   inversion: number;
 }
 
@@ -852,6 +852,80 @@ interface ZrythmPluginReplaceArgs {
   descriptor: ZrythmPluginReplaceArgsDescriptor;
 }
 
+/** The arguments of `chordpad.list`. */
+interface ZrythmChordpadListArgs {
+  /** Maximum number of chord pads to return */
+  limit?: number;
+  /** Opaque pagination cursor from a previous response's next_cursor */
+  cursor?: string;
+}
+
+/** The arguments of `chordpad.add`. */
+interface ZrythmChordpadAddArgs {
+  /** Root note of the chord */
+  root_note: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B";
+  /** Type of the chord */
+  chord_type: "None" | "Major" | "Minor" | "Diminished" | "SuspendedFourth" | "SuspendedSecond" | "Augmented" | "Custom";
+  /** Accent of the chord; None when absent */
+  chord_accent?: "None" | "Seventh" | "MajorSeventh" | "FlatNinth" | "Ninth" | "SharpNinth" | "Eleventh" | "FlatFifthSharpEleventh" | "SharpFifthFlatThirteenth" | "SixthThirteenth";
+  /** Bass note of the chord; the chord has none when absent */
+  bass_note?: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B";
+  /** Inversion of the chord (-16 to 16); 0 when absent */
+  inversion?: number;
+  /** Position of the new pad, counting from 0; absent appends it */
+  index?: number;
+}
+
+/** The arguments of `chordpad.set_descriptor`. */
+interface ZrythmChordpadSetDescriptorArgs {
+  /** Position of the chord pad, counting from 0 */
+  index: number;
+  /** Root note of the chord */
+  root_note: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B";
+  /** Type of the chord */
+  chord_type: "None" | "Major" | "Minor" | "Diminished" | "SuspendedFourth" | "SuspendedSecond" | "Augmented" | "Custom";
+  /** Accent of the chord */
+  chord_accent: "None" | "Seventh" | "MajorSeventh" | "FlatNinth" | "Ninth" | "SharpNinth" | "Eleventh" | "FlatFifthSharpEleventh" | "SharpFifthFlatThirteenth" | "SixthThirteenth";
+  /** Bass note of the chord; the chord has none when absent */
+  bass_note?: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B";
+  /** Inversion of the chord (-16 to 16), within the range of the chord */
+  inversion: number;
+}
+
+/** The arguments of `chordpad.remove`. */
+interface ZrythmChordpadRemoveArgs {
+  /** Position of the chord pad, counting from 0 */
+  index: number;
+}
+
+/** The arguments of `chordpad.move`. */
+interface ZrythmChordpadMoveArgs {
+  /** Current position of the chord pad, counting from 0 */
+  from: number;
+  /** New position of the chord pad, counting from 0 */
+  to: number;
+}
+
+/** The arguments of `chordpad.transpose`. */
+interface ZrythmChordpadTransposeArgs {
+  /** Number of semitones to raise every chord by; a negative number lowers it (-127 to 127) */
+  semitones: number;
+}
+
+/** The arguments of `chordpad.apply_scale`. */
+interface ZrythmChordpadApplyScaleArgs {
+  /** Type of the scale */
+  scale_type: "Chromatic" | "Major" | "Minor" | "Ionian" | "Dorian" | "Phrygian" | "Lydian" | "Mixolydian" | "Aeolian" | "Locrian" | "MelodicMinor" | "HarmonicMinor" | "WholeTone" | "MajorPentatonic" | "MinorPentatonic" | "OctatonicHalfWhole" | "OctatonicWholeHalf" | "Acoustic" | "HarmonicMajor" | "PhrygianDominant" | "MajorLocrian" | "Algerian" | "Augmented" | "DoubleHarmonic" | "Chinese" | "Diminished" | "DominantDiminished" | "Egyptian" | "EightToneSpanish" | "Enigmatic" | "Geez" | "Hindu" | "Hirajoshi" | "HungarianGypsy" | "Insen" | "NeapolitanMajor" | "NeapolitanMinor" | "Oriental" | "RomanianMinor" | "Altered" | "Maqam" | "Yo" | "BebopLocrian" | "BebopDominant" | "BebopMajor" | "SuperLocrian" | "EnigmaticMinor" | "Composite" | "Bhairav" | "HungarianMinor" | "Persian" | "Iwato" | "Kumoi" | "Pelog" | "Prometheus" | "PrometheusNeapolitan" | "PrometheusLiszt" | "Balinese" | "Ragatodi" | "Japanese1" | "Japanese2" | "Blues" | "Flamenco" | "Gypsy" | "HalfDiminished" | "In" | "Istrian" | "LydianAugmented" | "Tritone" | "UkranianDorian";
+  /** Root note of the scale */
+  root_note: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B";
+}
+
+/** The arguments of `chordpad.set_chords`. */
+interface ZrythmChordpadSetChordsArgs {
+  /** The new chord pads (0 to 1000) */
+  chords: ({ bass_note?: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B"; chord_accent: "None" | "Seventh" | "MajorSeventh" | "FlatNinth" | "Ninth" | "SharpNinth" | "Eleventh" | "FlatFifthSharpEleventh" | "SharpFifthFlatThirteenth" | "SixthThirteenth"; chord_type: "None" | "Major" | "Minor" | "Diminished" | "SuspendedFourth" | "SuspendedSecond" | "Augmented" | "Custom"; inversion: number; root_note: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B" })[];
+}
+
 /** The arguments of `app.log`. */
 interface ZrythmAppLogArgs {
   /** Message to write */
@@ -954,6 +1028,25 @@ declare const zrythm: {
     add (args: ZrythmChordAddArgs, expectedRevision: number): ZrythmOperationReport;
     /** Set the chord of one or more chord objects. Kind: edit. */
     set_descriptor (args: ZrythmChordSetDescriptorArgs, expectedRevision: number): ZrythmOperationReport;
+  };
+
+  chordpad: {
+    /** List the chord pads of the project. Kind: query. */
+    list (args?: ZrythmChordpadListArgs): ZrythmOperationReport;
+    /** Add a chord pad. Kind: edit. */
+    add (args: ZrythmChordpadAddArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Set the chord of one chord pad. Kind: edit. */
+    set_descriptor (args: ZrythmChordpadSetDescriptorArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Remove one chord pad. Kind: edit. */
+    remove (args: ZrythmChordpadRemoveArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Move one chord pad to another position. Kind: edit. */
+    move (args: ZrythmChordpadMoveArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Transpose every chord pad. Kind: edit. */
+    transpose (args: ZrythmChordpadTransposeArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Replace the chord pads with the diatonic triads of a scale. Kind: edit. */
+    apply_scale (args: ZrythmChordpadApplyScaleArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Replace every chord pad. Kind: edit. */
+    set_chords (args: ZrythmChordpadSetChordsArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   clip: {

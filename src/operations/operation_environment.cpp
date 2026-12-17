@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "dsp/port.h"
+#include "structure/project/chord_pad_bank.h"
 #include "structure/project/port_connections_manager.h"
 #include "structure/tracks/channel_send.h"
 #include "structure/tracks/channel_send_routing.h"
@@ -93,7 +94,8 @@ OperationEnvironment::OperationEnvironment (
   dsp::Transport *                               transport,
   SessionHooks                                   hooks,
   ClipboardSupport                               clipboard,
-  PluginSupport                                  plugins)
+  PluginSupport                                  plugins,
+  structure::project::ChordPadBank *             chord_pad_bank)
     : object_registry_ (object_registry),
       project_object_registry_ (project_object_registry),
       undo_stack_ (undo_stack), track_collection_ (track_collection),
@@ -105,6 +107,7 @@ OperationEnvironment::OperationEnvironment (
       tempo_object_manager_ (tempo_object_manager), tempo_map_ (tempo_map),
       scenes_ (scenes), transport_ (transport), hooks_ (std::move (hooks)),
       clipboard_ (std::move (clipboard)), plugins_ (std::move (plugins)),
+      chord_pad_bank_ (chord_pad_bank),
       jobs_ (utils::make_qobject_unique<JobTracker> ())
 {
 }
@@ -215,6 +218,12 @@ const PluginSupport &
 OperationEnvironment::plugins () const
 {
   return plugins_;
+}
+
+structure::project::ChordPadBank *
+OperationEnvironment::chord_pad_bank () const
+{
+  return chord_pad_bank_;
 }
 
 QString

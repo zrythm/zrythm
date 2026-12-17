@@ -1718,7 +1718,7 @@ scale_add_operation ()
         { "scale_type", "Type of the scale" } } },
     [] (
       OperationContext &ctx, TrackParam track, detail::TimelineTicksParam ticks,
-      EnumParam<dsp::MusicalNote>             root_note,
+      MusicalNoteParam                        root_note,
       EnumParam<dsp::MusicalScale::ScaleType> scale_type) -> OperationReport {
       auto * chord_track =
         qobject_cast<structure::tracks::ChordTrack *> (track.value ());
@@ -2055,9 +2055,9 @@ automation_apply_function_operation ()
  * Adds a chord object to a chord clip. Edit; takes the clip, the
  * position of the chord in ticks from the start of the clip, the root
  * note, the chord type, the chord accent, the bass note (optional: a
- * chord without a bass note has none) and the inversion (0 to 16; a
- * chord refuses one above its number of notes). Returns the chord
- * object's UUID in result.chord_object.
+ * chord without a bass note has none) and the inversion (-16 to 16,
+ * within the range of the chord). Returns the chord object's UUID in
+ * result.chord_object.
  */
 inline const auto &
 chord_add_operation ()
@@ -2079,15 +2079,14 @@ chord_add_operation ()
         { "bass_note",
           "Bass note of the chord; the chord has none when "
           "absent" },
-        { "inversion", "Inversion of the chord (0 to 16)" } } },
+        { "inversion", "Inversion of the chord (-16 to 16)" } } },
     [] (
-      OperationContext &ctx, ChordClipParam clip,
-      detail::ContentTicksParam ticks, EnumParam<dsp::MusicalNote> root_note,
-      EnumParam<dsp::ChordType>                  chord_type,
-      EnumParam<dsp::ChordAccent>                chord_accent,
-      OptionalParam<EnumParam<dsp::MusicalNote>> bass_note,
-      BoundedIntParam<0, kMaxInversion>          inversion) -> OperationReport {
-      const auto checked = detail::check_chord_inversion (
+      OperationContext &ctx, ChordClipParam clip, detail::ContentTicksParam ticks,
+      MusicalNoteParam root_note, EnumParam<dsp::ChordType> chord_type,
+      EnumParam<dsp::ChordAccent>     chord_accent,
+      OptionalParam<MusicalNoteParam> bass_note,
+      ChordInversionParam             inversion) -> OperationReport {
+      const auto checked = detail::check_signed_chord_inversion (
         root_note.value (), chord_type.value (), chord_accent.value (),
         inversion.value ());
       if (!checked.has_value ())
@@ -2115,9 +2114,9 @@ chord_add_operation ()
  * Sets the chord of one or more chord objects. Edit; takes the chord
  * objects (at least one, each named once), the root note, the chord
  * type, the chord accent, the bass note and the inversion, as
- * chord.add, and refuses an inversion above the number of notes of the
- * chord. An edit of one chord object merges with the edit before it;
- * an edit of several is one undo step.
+ * chord.add, and refuses an inversion outside the range of the chord.
+ * An edit of one chord object merges with the edit before it; an edit
+ * of several is one undo step.
  */
 inline const auto &
 chord_set_descriptor_operation ()
@@ -2136,14 +2135,14 @@ chord_set_descriptor_operation ()
         { "bass_note",
           "Bass note of the chord; the chord has none when "
           "absent" },
-        { "inversion", "Inversion of the chord (0 to 16)" } } },
+        { "inversion", "Inversion of the chord (-16 to 16)" } } },
     [] (
       OperationContext                                        &ctx,
       ArrayParam<ChordObjectParam, 1, kMaxChordObjectsPerCall> chord_objects,
-      EnumParam<dsp::MusicalNote> root_note, EnumParam<dsp::ChordType> chord_type,
-      EnumParam<dsp::ChordAccent>                chord_accent,
-      OptionalParam<EnumParam<dsp::MusicalNote>> bass_note,
-      BoundedIntParam<0, kMaxInversion>          inversion) -> OperationReport {
+      MusicalNoteParam root_note, EnumParam<dsp::ChordType> chord_type,
+      EnumParam<dsp::ChordAccent>     chord_accent,
+      OptionalParam<MusicalNoteParam> bass_note,
+      ChordInversionParam             inversion) -> OperationReport {
       const auto &objects = chord_objects.value ();
       auto        sorted = objects | std::ranges::to<std::vector> ();
       std::ranges::sort (sorted, std::less{});
@@ -2153,7 +2152,7 @@ chord_set_descriptor_operation ()
             utils::RefusalKind::InvalidParameter,
             "chord_objects names a chord object twice");
         }
-      const auto checked = detail::check_chord_inversion (
+      const auto checked = detail::check_signed_chord_inversion (
         root_note.value (), chord_type.value (), chord_accent.value (),
         inversion.value ());
       if (!checked.has_value ())

@@ -10,6 +10,7 @@ target_sources(zrythm_operations_lib
     arranger_object_queries.cpp
     arranger_operations.cpp
     builtin_operations.cpp
+    chord_pad_operations.cpp
     clipboard_operations.cpp
     history_operations.cpp
     job.cpp
@@ -35,6 +36,7 @@ target_sources(zrythm_operations_lib
       arranger_object_queries.h
       arranger_operations.h
       builtin_operations.h
+      chord_pad_operations.h
       clipboard_operations.h
       history_operations.h
       job.h

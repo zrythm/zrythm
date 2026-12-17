@@ -3,26 +3,30 @@
 
 #include "actions/chord_pad_bank_operator.h"
 #include "dsp/chord_preset.h"
-#include "structure/project/chord_pad_bank.h"
 #include "undo/undo_stack.h"
 #include "utils/qt.h"
 
-#include "unit/actions/mock_undo_stack.h"
+#include "helpers/chord_pad_fixture.h"
+
 #include <gtest/gtest.h>
 
 namespace zrythm::actions
 {
 
-class ChordPadBankOperatorTest : public ::testing::Test
+class ChordPadBankOperatorTest : public test_helpers::ChordPadFixture
 {
 protected:
   void SetUp () override
   {
-    bank_ = std::make_unique<structure::project::ChordPadBank> ();
-    undo_stack_ = create_mock_undo_stack ();
-    operator_ = std::make_unique<ChordPadBankOperator> ();
-    operator_->setChordPadBank (bank_.get ());
-    operator_->setUndoStack (undo_stack_.get ());
+    ChordPadFixture::SetUp ();
+    operator_ =
+      std::make_unique<ChordPadBankOperator> (operations_->dispatcher ());
+  }
+
+  void TearDown () override
+  {
+    operator_.reset ();
+    ChordPadFixture::TearDown ();
   }
 
   static void expect_descriptor_equals (
@@ -40,9 +44,7 @@ protected:
     EXPECT_EQ (desc.hasBass (), has_bass);
   }
 
-  std::unique_ptr<structure::project::ChordPadBank> bank_;
-  std::unique_ptr<undo::UndoStack>                  undo_stack_;
-  std::unique_ptr<ChordPadBankOperator>             operator_;
+  std::unique_ptr<ChordPadBankOperator> operator_;
 };
 
 // --- editPad ---
@@ -74,6 +76,25 @@ TEST_F (ChordPadBankOperatorTest, EditPadIsUndoable)
   undo_stack_->undo ();
   expect_descriptor_equals (
     *bank_->chordAt (0), dsp::MusicalNote::C, dsp::ChordType::Major);
+}
+
+TEST_F (ChordPadBankOperatorTest, EditAndRemoveWithAStalePositionKeepTheBank)
+{
+  bank_->addChord (dsp::MusicalNote::C, dsp::ChordType::Major);
+  bank_->addChord (dsp::MusicalNote::D, dsp::ChordType::Minor);
+
+  // a position past the last pad names no pad
+  operator_->removePad (2);
+  operator_->editPad (
+    2, dsp::MusicalNote::A, dsp::ChordType::Minor, dsp::ChordAccent::None, 0,
+    false, dsp::MusicalNote::C);
+
+  ASSERT_EQ (bank_->rowCount (), 2);
+  expect_descriptor_equals (
+    *bank_->chordAt (0), dsp::MusicalNote::C, dsp::ChordType::Major);
+  expect_descriptor_equals (
+    *bank_->chordAt (1), dsp::MusicalNote::D, dsp::ChordType::Minor);
+  EXPECT_FALSE (undo_stack_->canUndo ());
 }
 
 // --- addPad ---
@@ -306,7 +327,8 @@ TEST_F (ChordPadBankOperatorTest, ApplyPresetReplacesWithPresetDescriptors)
   ChordPreset preset;
   preset.addDescriptor (
     utils::make_qobject_unique<dsp::ChordDescriptor> (
-      dsp::MusicalNote::A, dsp::ChordType::Minor, dsp::ChordAccent::Seventh));
+      dsp::MusicalNote::A, dsp::ChordType::Minor, dsp::ChordAccent::Seventh, 1,
+      dsp::MusicalNote::D));
   preset.addDescriptor (
     utils::make_qobject_unique<dsp::ChordDescriptor> (
       dsp::MusicalNote::F, dsp::ChordType::Major));
@@ -316,7 +338,8 @@ TEST_F (ChordPadBankOperatorTest, ApplyPresetReplacesWithPresetDescriptors)
   ASSERT_EQ (bank_->rowCount (), 2);
   expect_descriptor_equals (
     *bank_->chordAt (0), dsp::MusicalNote::A, dsp::ChordType::Minor,
-    dsp::ChordAccent::Seventh);
+    dsp::ChordAccent::Seventh, 1, true);
+  EXPECT_EQ (bank_->chordAt (0)->bassNote (), dsp::MusicalNote::D);
   expect_descriptor_equals (
     *bank_->chordAt (1), dsp::MusicalNote::F, dsp::ChordType::Major);
 }

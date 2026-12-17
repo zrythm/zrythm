@@ -73,8 +73,16 @@ class AddChordPadCommand : public Command
 {
 public:
   AddChordPadCommand (structure::project::ChordPadBank &bank, ChordPadState state)
+      : AddChordPadCommand (bank, std::move (state), bank.rowCount ())
+  {
+  }
+
+  AddChordPadCommand (
+    structure::project::ChordPadBank &bank,
+    ChordPadState                     state,
+    int                               index)
       : Command (QObject::tr ("Add Chord Pad"), EngineRequirement::None),
-        bank_ (bank), state_ (std::move (state))
+        bank_ (bank), state_ (std::move (state)), index_ (index)
   {
   }
 
@@ -84,6 +92,7 @@ public:
 private:
   structure::project::ChordPadBank &bank_;
   ChordPadState                     state_;
+  int                               index_;
 };
 
 class RemoveChordPadCommand : public Command

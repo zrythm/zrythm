@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <optional>
+
 #include "commands/chord_pad_commands.h"
 #include "structure/project/chord_pad_bank.h"
 #include "utils/qt.h"
@@ -180,6 +182,41 @@ TEST_F (ChordPadCommandsTest, AddPadMultiple)
 
   cmd1.undo ();
   EXPECT_EQ (bank->rowCount (), 0);
+}
+
+TEST_F (ChordPadCommandsTest, AddPadAtMiddleIndexRedoUndo)
+{
+  bank->addChord (dsp::MusicalNote::C, dsp::ChordType::Major);
+  bank->addChord (dsp::MusicalNote::E, dsp::ChordType::Minor);
+  const ChordPadState state{
+    .rootNote = dsp::MusicalNote::D,
+    .type = dsp::ChordType::Diminished,
+    .accent = dsp::ChordAccent::None,
+    .inversion = 0,
+    .bass = std::nullopt,
+  };
+  AddChordPadCommand cmd (*bank, state, 1);
+
+  cmd.redo ();
+  ASSERT_EQ (bank->rowCount (), 3);
+  expect_descriptor_equals (
+    *bank->chordAt (0), dsp::MusicalNote::C, dsp::ChordType::Major);
+  expect_descriptor_equals (
+    *bank->chordAt (1), dsp::MusicalNote::D, dsp::ChordType::Diminished);
+  expect_descriptor_equals (
+    *bank->chordAt (2), dsp::MusicalNote::E, dsp::ChordType::Minor);
+
+  cmd.undo ();
+  ASSERT_EQ (bank->rowCount (), 2);
+  expect_descriptor_equals (
+    *bank->chordAt (0), dsp::MusicalNote::C, dsp::ChordType::Major);
+  expect_descriptor_equals (
+    *bank->chordAt (1), dsp::MusicalNote::E, dsp::ChordType::Minor);
+
+  cmd.redo ();
+  ASSERT_EQ (bank->rowCount (), 3);
+  expect_descriptor_equals (
+    *bank->chordAt (1), dsp::MusicalNote::D, dsp::ChordType::Diminished);
 }
 
 // --- RemoveChordPadCommand ---

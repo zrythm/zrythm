@@ -37,6 +37,7 @@ class Transport;
 
 namespace zrythm::structure::project
 {
+class ChordPadBank;
 class PortConnectionsManager;
 class ProjectRegistry;
 }
@@ -379,7 +380,8 @@ public:
     dsp::Transport *                               transport = nullptr,
     SessionHooks                                   hooks = {},
     ClipboardSupport                               clipboard = {},
-    PluginSupport                                  plugins = {});
+    PluginSupport                                  plugins = {},
+    structure::project::ChordPadBank *             chord_pad_bank = nullptr);
 
   utils::CompositeObjectRegistry &object_registry () const;
 
@@ -465,6 +467,9 @@ public:
    */
   [[nodiscard]] const PluginSupport &plugins () const;
 
+  /** The chord pad bank of the project's UI state, or null when unwired. */
+  [[nodiscard]] structure::project::ChordPadBank * chord_pad_bank () const;
+
   /**
    * The concrete project registry for clipboard serialization and import, or
    * null when unwired.
@@ -519,6 +524,7 @@ private:
   SessionHooks                                   hooks_;
   ClipboardSupport                               clipboard_;
   PluginSupport                                  plugins_;
+  structure::project::ChordPadBank *             chord_pad_bank_{};
   utils::QObjectUniquePtr<JobTracker>            jobs_;
 };
 

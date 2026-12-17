@@ -301,7 +301,8 @@ public:
             operations::PluginSupport (
               plugin_catalog,
               project_->pluginFactory (),
-              *project_->modulators ()))),
+              *project_->modulators ()),
+            ui_state_->chordPadBank ())),
         operation_registry_ (std::make_unique<operations::OperationRegistry> ()),
         operation_dispatcher_ (
           utils::make_qobject_unique<operations::OperationDispatcher> (

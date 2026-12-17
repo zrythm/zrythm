@@ -3,12 +3,17 @@
 
 #pragma once
 
-#include "commands/chord_pad_commands.h"
+#include "dsp/chord_descriptor.h"
 #include "dsp/chord_preset.h"
-#include "structure/project/chord_pad_bank.h"
-#include "undo/undo_stack.h"
+#include "dsp/musical_scale.h"
 
+#include <QObject>
 #include <QtQmlIntegration/qqmlintegration.h>
+
+namespace zrythm::operations
+{
+class OperationDispatcher;
+}
 
 namespace zrythm::actions
 {
@@ -16,40 +21,13 @@ namespace zrythm::actions
 class ChordPadBankOperator : public QObject
 {
   Q_OBJECT
-  Q_PROPERTY (
-    zrythm::structure::project::ChordPadBank * chordPadBank READ chordPadBank
-      WRITE setChordPadBank NOTIFY chordPadBankChanged)
-  Q_PROPERTY (
-    zrythm::undo::UndoStack * undoStack READ undoStack WRITE setUndoStack NOTIFY
-      undoStackChanged)
   QML_ELEMENT
+  QML_UNCREATABLE ("One instance per project")
 
 public:
-  explicit ChordPadBankOperator (QObject * parent = nullptr) : QObject (parent)
-  {
-  }
-
-  structure::project::ChordPadBank * chordPadBank () const { return bank_; }
-  void setChordPadBank (structure::project::ChordPadBank * bank)
-  {
-    if (bank_ != bank)
-      {
-        bank_ = bank;
-        Q_EMIT chordPadBankChanged ();
-      }
-  }
-  Q_SIGNAL void chordPadBankChanged ();
-
-  undo::UndoStack * undoStack () const { return undo_stack_; }
-  void              setUndoStack (undo::UndoStack * stack)
-  {
-    if (undo_stack_ != stack)
-      {
-        undo_stack_ = stack;
-        Q_EMIT undoStackChanged ();
-      }
-  }
-  Q_SIGNAL void undoStackChanged ();
+  explicit ChordPadBankOperator (
+    operations::OperationDispatcher &operation_dispatcher,
+    QObject *                        parent = nullptr);
 
   Q_INVOKABLE void editPad (
     int                      index,
@@ -75,8 +53,7 @@ public:
   Q_INVOKABLE void applyPreset (ChordPreset * preset);
 
 private:
-  structure::project::ChordPadBank * bank_{};
-  undo::UndoStack *                  undo_stack_{};
+  operations::OperationDispatcher &operation_dispatcher_;
 };
 
 }

@@ -77,6 +77,27 @@ TEST (MusicalScaleTest, ScaleTriads)
   EXPECT_EQ (triads[6], ChordType::Diminished);
 }
 
+TEST (MusicalScaleTest, DiatonicTriadsSkipNotesWithoutATriad)
+{
+  const auto major = MusicalScale::get_diatonic_triads (
+    MusicalScale::ScaleType::Major, MusicalNote::C);
+  ASSERT_EQ (major.size (), 7u);
+  EXPECT_EQ (major[0].root_note, MusicalNote::C);
+  EXPECT_EQ (major[0].chord_type, ChordType::Major);
+  EXPECT_EQ (major[6].chord_type, ChordType::Diminished);
+
+  // Chromatic has twelve notes and no triads, and the pentatonic scales
+  // have no triad data
+  EXPECT_TRUE (
+    MusicalScale::get_diatonic_triads (
+      MusicalScale::ScaleType::Chromatic, MusicalNote::C)
+      .empty ());
+  EXPECT_TRUE (
+    MusicalScale::get_diatonic_triads (
+      MusicalScale::ScaleType::MajorPentatonic, MusicalNote::C)
+      .empty ());
+}
+
 TEST (MusicalScaleTest, AccentInScale)
 {
   MusicalScale c_major (MusicalScale::ScaleType::Major, MusicalNote::C);

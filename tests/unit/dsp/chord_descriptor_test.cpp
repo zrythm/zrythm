@@ -4,6 +4,8 @@
 #include "dsp/chord_descriptor.h"
 #include "utils/utf8_string.h"
 
+#include <QSignalSpy>
+
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
@@ -32,6 +34,34 @@ TEST (ChordDescriptorTest, ChordInversions)
   EXPECT_TRUE (chord.isKeyInChord (MusicalNote::E));
   EXPECT_TRUE (chord.isKeyInChord (MusicalNote::G));
   EXPECT_EQ (chord.to_string (), "CMaj i1");
+}
+
+TEST (ChordDescriptorTest, TransposeNoteWrapsWithinTheOctave)
+{
+  EXPECT_EQ (chords::transpose_note (MusicalNote::B, 1), MusicalNote::C);
+  EXPECT_EQ (chords::transpose_note (MusicalNote::C, -1), MusicalNote::B);
+  EXPECT_EQ (chords::transpose_note (MusicalNote::C, -13), MusicalNote::B);
+  EXPECT_EQ (chords::transpose_note (MusicalNote::C, 12), MusicalNote::C);
+  EXPECT_EQ (chords::transpose_note (MusicalNote::B, true), MusicalNote::C);
+  EXPECT_EQ (chords::transpose_note (MusicalNote::C, false), MusicalNote::B);
+}
+
+TEST (ChordDescriptorTest, InversionRangeFollowsTheAccent)
+{
+  ChordDescriptor chord (MusicalNote::C, ChordType::Major);
+  EXPECT_EQ (chord.minInversion (), -2);
+  EXPECT_EQ (chord.maxInversion (), 2);
+
+  QSignalSpy rangeSpy (&chord, &ChordDescriptor::inversionRangeChanged);
+  chord.setChordAccent (ChordAccent::Seventh);
+  EXPECT_EQ (chord.minInversion (), -3);
+  EXPECT_EQ (chord.maxInversion (), 3);
+  EXPECT_EQ (rangeSpy.size (), 1);
+
+  // the range does not follow the type or the inversion
+  chord.setChordType (ChordType::Minor);
+  chord.setInversion (1);
+  EXPECT_EQ (rangeSpy.size (), 1);
 }
 
 TEST (ChordDescriptorTest, ChordAccents)

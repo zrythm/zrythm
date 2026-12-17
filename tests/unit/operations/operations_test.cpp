@@ -5754,29 +5754,33 @@ TEST_F (OperationsTest, ChordClipAddTakesChordsAndALength)
 
 TEST_F (
   OperationsTest,
-  ChordClipAddRefusesAChordWithAnInversionAboveTheNoteCountOfTheChord)
+  ChordClipAddRefusesAChordWithAnInversionOutsideTheRangeOfTheChord)
 {
-  const auto report = dispatch (
+  for (const auto inversion : { -3, 3 })
     {
-      "clip", "add_chord"
-  },
-    nlohmann::json{
-      { "track", id_of (*singleton_tracks_->chordTrack ()) },
-      { "ticks", 0 },
-      { "chords",
-        nlohmann::json::array (
-          { nlohmann::json{
-            { "ticks", 0 },
-            { "root_note", "C" },
-            { "chord_type", "Major" },
-            { "chord_accent", "None" },
-            { "inversion", 3 } } }) } });
+      SCOPED_TRACE (inversion);
+      const auto report = dispatch (
+        {
+          "clip", "add_chord"
+      },
+        nlohmann::json{
+          { "track", id_of (*singleton_tracks_->chordTrack ()) },
+          { "ticks", 0 },
+          { "chords",
+            nlohmann::json::array (
+              { nlohmann::json{
+                { "ticks", 0 },
+                { "root_note", "C" },
+                { "chord_type", "Major" },
+                { "chord_accent", "None" },
+                { "inversion", inversion } } }) } });
 
-  ASSERT_TRUE (report.refused ());
-  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
-  // the reason names the chord object of the list
-  EXPECT_NE (report.message.find ("element 0"), std::string::npos);
-  EXPECT_NE (report.message.find ("at most 2"), std::string::npos);
+      EXPECT_TRUE (report.refused ()) << report.message;
+      EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+      // the reason names the chord object of the list
+      EXPECT_NE (report.message.find ("element 0"), std::string::npos);
+      EXPECT_NE (report.message.find ("between -2 and 2"), std::string::npos);
+    }
   EXPECT_TRUE (
     singleton_tracks_->chordTrack ()->ChordClips::get_children_view ().empty ());
   EXPECT_EQ (undo_stack_->count (), 0);
@@ -6209,29 +6213,49 @@ add_chord_clip (
 } // namespace
 
 // A chord without an accent has three notes, so its inversions run from
-// 0 to 2
-TEST_F (
-  OperationsTest,
-  ChordObjectAddRefusesAnInversionAboveTheNoteCountOfTheChord)
+// -2 to 2
+TEST_F (OperationsTest, ChordObjectAddRefusesAnInversionOutsideTheRangeOfTheChord)
 {
   OperationDispatcher dispatcher (operation_registry_, *environment_);
   auto * clip = add_chord_clip (dispatcher, singleton_tracks_->chordTrack ());
   const auto count = undo_stack_->count ();
 
-  const auto report = dispatcher.invoke (
-    chord_add_operation (), clip, inside (0.0), dsp::MusicalNote::C,
-    dsp::ChordType::Major, dsp::ChordAccent::None, std::nullopt, 3);
+  for (const auto inversion : { -3, 3 })
+    {
+      SCOPED_TRACE (inversion);
+      const auto report = dispatcher.invoke (
+        chord_add_operation (), clip, inside (0.0), dsp::MusicalNote::C,
+        dsp::ChordType::Major, dsp::ChordAccent::None, std::nullopt, inversion);
 
-  ASSERT_TRUE (report.refused ());
-  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
-  EXPECT_NE (report.message.find ("at most 2"), std::string::npos);
+      EXPECT_TRUE (report.refused ()) << report.message;
+      EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+      EXPECT_NE (report.message.find ("between -2 and 2"), std::string::npos);
+    }
   EXPECT_TRUE (clip->ChordObjects::get_children_view ().empty ());
   EXPECT_EQ (undo_stack_->count (), count);
 }
 
+// A negative inversion drops the highest note of the chord an octave
+TEST_F (OperationsTest, ChordObjectAddTakesANegativeInversion)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto * clip = add_chord_clip (dispatcher, singleton_tracks_->chordTrack ());
+
+  const auto report = dispatcher.invoke (
+    chord_add_operation (), clip, inside (0.0), dsp::MusicalNote::C,
+    dsp::ChordType::Major, dsp::ChordAccent::None, std::nullopt, -1);
+
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto * chord = clip->ChordObjects::get_children_view ().front ();
+  EXPECT_EQ (chord->chordDescriptor ()->inversion (), -1);
+
+  undo_stack_->undo ();
+  EXPECT_TRUE (clip->ChordObjects::get_children_view ().empty ());
+}
+
 TEST_F (
   OperationsTest,
-  ChordObjectSetDescriptorRefusesAnInversionAboveTheNoteCountOfTheChord)
+  ChordObjectSetDescriptorRefusesAnInversionOutsideTheRangeOfTheChord)
 {
   OperationDispatcher dispatcher (operation_registry_, *environment_);
   auto * clip = add_chord_clip (dispatcher, singleton_tracks_->chordTrack ());
@@ -6244,18 +6268,47 @@ TEST_F (
   auto *     chord = clip->ChordObjects::get_children_view ().front ();
   const auto count = undo_stack_->count ();
 
+  for (const auto inversion : { -3, 3 })
+    {
+      SCOPED_TRACE (inversion);
+      const auto report = dispatcher.invoke (
+        chord_set_descriptor_operation (),
+        std::vector<structure::arrangement::ChordObject *>{ chord },
+        dsp::MusicalNote::A, dsp::ChordType::Minor, dsp::ChordAccent::None,
+        std::nullopt, inversion);
+
+      EXPECT_TRUE (report.refused ()) << report.message;
+      EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+      EXPECT_NE (report.message.find ("between -2 and 2"), std::string::npos);
+    }
+  EXPECT_EQ (chord->chordDescriptor ()->rootNote (), dsp::MusicalNote::C);
+  EXPECT_EQ (chord->chordDescriptor ()->inversion (), 0);
+  EXPECT_EQ (undo_stack_->count (), count);
+}
+
+TEST_F (OperationsTest, ChordObjectSetDescriptorTakesANegativeInversion)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto * clip = add_chord_clip (dispatcher, singleton_tracks_->chordTrack ());
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        chord_add_operation (), clip, inside (0.0), dsp::MusicalNote::C,
+        dsp::ChordType::Major, dsp::ChordAccent::None, std::nullopt, 0)
+      .applied ());
+  auto * chord = clip->ChordObjects::get_children_view ().front ();
+
   const auto report = dispatcher.invoke (
     chord_set_descriptor_operation (),
     std::vector<structure::arrangement::ChordObject *>{ chord },
     dsp::MusicalNote::A, dsp::ChordType::Minor, dsp::ChordAccent::None,
-    std::nullopt, 3);
+    std::nullopt, -1);
 
-  ASSERT_TRUE (report.refused ());
-  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
-  EXPECT_NE (report.message.find ("at most 2"), std::string::npos);
-  EXPECT_EQ (chord->chordDescriptor ()->rootNote (), dsp::MusicalNote::C);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (chord->chordDescriptor ()->inversion (), -1);
+
+  undo_stack_->undo ();
   EXPECT_EQ (chord->chordDescriptor ()->inversion (), 0);
-  EXPECT_EQ (undo_stack_->count (), count);
 }
 
 // Two edits of the same chord object in a row are one history entry

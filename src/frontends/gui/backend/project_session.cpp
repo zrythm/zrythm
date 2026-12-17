@@ -4,6 +4,7 @@
 #include <optional>
 #include <string_view>
 
+#include "actions/chord_pad_bank_operator.h"
 #include "dsp/tick_types.h"
 #include "frontends/gui/backend/notification_center.h"
 #include "frontends/gui/backend/project_session.h"
@@ -83,6 +84,9 @@ ProjectSession::ProjectSession (
       clip_operator_ (
         utils::make_qobject_unique<
           actions::ClipOperator> (*operation_dispatcher (), this)),
+      chord_pad_bank_operator_ (
+        utils::make_qobject_unique<
+          actions::ChordPadBankOperator> (*operation_dispatcher (), this)),
       arranger_object_selection_operator_ (
         utils::make_qobject_unique<actions::ArrangerObjectSelectionOperator> (
           *undo_stack (),
@@ -522,6 +526,12 @@ zrythm::actions::ClipOperator *
 ProjectSession::clipOperator () const
 {
   return clip_operator_.get ();
+}
+
+zrythm::actions::ChordPadBankOperator *
+ProjectSession::chordPadBankOperator () const
+{
+  return chord_pad_bank_operator_.get ();
 }
 
 zrythm::actions::TrackCreator *

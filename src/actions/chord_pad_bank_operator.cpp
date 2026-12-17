@@ -1,14 +1,43 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include <cassert>
+#include <optional>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include "actions/chord_pad_bank_operator.h"
 #include "dsp/chord_descriptor.h"
+#include "dsp/chord_preset.h"
 #include "dsp/musical_scale.h"
+#include "utils/logger.h"
+
+#include "operations/chord_pad_operations.h"
+#include "operations/operation_dispatcher.h"
 
 namespace zrythm::actions
 {
+
+namespace
+{
+
+void
+log_refusal (std::string_view action, const operations::OperationReport &report)
+{
+  if (!report.applied ())
+    {
+      z_warning ("refused to {}: {}", action, report.message);
+    }
+}
+
+} // namespace
+
+ChordPadBankOperator::ChordPadBankOperator (
+  operations::OperationDispatcher &operation_dispatcher,
+  QObject *                        parent)
+    : QObject (parent), operation_dispatcher_ (operation_dispatcher)
+{
+}
 
 void
 ChordPadBankOperator::editPad (
@@ -20,15 +49,11 @@ ChordPadBankOperator::editPad (
   bool             hasBass,
   dsp::MusicalNote bassNote)
 {
-  assert (bank_ != nullptr);
-  assert (undo_stack_ != nullptr);
-  commands::ChordPadState after{
-    rootNote, type, accent, inversion,
-    hasBass ? std::optional (bassNote) : std::nullopt
-  };
-  undo_stack_->push (
-    std::make_unique<commands::EditChordPadCommand> (
-      *bank_, index, std::move (after)));
+  const auto bass = hasBass ? std::optional (bassNote) : std::nullopt;
+  const auto report = operation_dispatcher_.invoke (
+    operations::chord_pad_set_descriptor_operation (), index, rootNote, type,
+    accent, bass, inversion);
+  log_refusal ("edit a chord pad", report);
 }
 
 void
@@ -40,58 +65,36 @@ ChordPadBankOperator::addPad (
   bool             hasBass,
   dsp::MusicalNote bassNote)
 {
-  assert (bank_ != nullptr);
-  assert (undo_stack_ != nullptr);
-  commands::ChordPadState state{
-    rootNote, type, accent, inversion,
-    hasBass ? std::optional (bassNote) : std::nullopt
-  };
-  undo_stack_->push (
-    std::make_unique<commands::AddChordPadCommand> (*bank_, std::move (state)));
+  const auto bass = hasBass ? std::optional (bassNote) : std::nullopt;
+  const auto report = operation_dispatcher_.invoke (
+    operations::chord_pad_add_operation (), rootNote, type,
+    std::optional{ accent }, bass, std::optional{ inversion },
+    std::optional<int>{});
+  log_refusal ("add a chord pad", report);
 }
 
 void
 ChordPadBankOperator::removePad (int index)
 {
-  assert (bank_ != nullptr);
-  assert (undo_stack_ != nullptr);
-  undo_stack_->push (
-    std::make_unique<commands::RemoveChordPadCommand> (*bank_, index));
+  const auto report = operation_dispatcher_.invoke (
+    operations::chord_pad_remove_operation (), index);
+  log_refusal ("remove a chord pad", report);
 }
 
 void
 ChordPadBankOperator::movePad (int from, int to)
 {
-  assert (bank_ != nullptr);
-  assert (undo_stack_ != nullptr);
-  undo_stack_->push (
-    std::make_unique<commands::MoveChordPadCommand> (*bank_, from, to));
+  const auto report = operation_dispatcher_.invoke (
+    operations::chord_pad_move_operation (), from, to);
+  log_refusal ("move a chord pad", report);
 }
 
 void
 ChordPadBankOperator::transposePads (bool up)
 {
-  assert (bank_ != nullptr);
-  assert (undo_stack_ != nullptr);
-  const auto count = bank_->rowCount ();
-  if (count == 0)
-    return;
-
-  std::vector<commands::ChordPadState> after;
-  after.reserve (count);
-  for (int i = 0; i < count; ++i)
-    {
-      auto state =
-        commands::ChordPadState::from_descriptor (*bank_->chordAt (i));
-      state.rootNote = dsp::chords::transpose_note (state.rootNote, up);
-      if (state.bass.has_value ())
-        state.bass = dsp::chords::transpose_note (*state.bass, up);
-      after.push_back (std::move (state));
-    }
-
-  undo_stack_->push (
-    std::make_unique<commands::ReplaceAllChordPadsCommand> (
-      *bank_, std::move (after), QObject::tr ("Transpose Chord Pads")));
+  const auto report = operation_dispatcher_.invoke (
+    operations::chord_pad_transpose_operation (), up ? 1 : -1);
+  log_refusal ("transpose the chord pads", report);
 }
 
 void
@@ -99,42 +102,37 @@ ChordPadBankOperator::applyPresetFromScale (
   dsp::MusicalScale::ScaleType scale,
   dsp::MusicalNote             rootNote)
 {
-  assert (bank_ != nullptr);
-  assert (undo_stack_ != nullptr);
-  const auto triads = dsp::MusicalScale::get_diatonic_triads (scale, rootNote);
-
-  std::vector<commands::ChordPadState> after;
-  for (const auto &triad : triads)
-    {
-      after.push_back (
-        commands::ChordPadState{
-          triad.root_note, triad.chord_type, dsp::ChordAccent::None, 0,
-          std::nullopt });
-    }
-
-  undo_stack_->push (
-    std::make_unique<commands::ReplaceAllChordPadsCommand> (
-      *bank_, std::move (after), QObject::tr ("Apply Scale Preset")));
+  const auto report = operation_dispatcher_.invoke (
+    operations::chord_pad_apply_scale_operation (), scale, rootNote);
+  log_refusal ("apply the scale preset", report);
 }
 
 void
 ChordPadBankOperator::applyPreset (ChordPreset * preset)
 {
-  assert (bank_ != nullptr);
-  assert (undo_stack_ != nullptr);
   if (preset == nullptr)
-    return;
-
-  std::vector<commands::ChordPadState> after;
-  after.reserve (preset->descriptors ().size ());
-  for (const auto &descr : preset->descriptors ())
     {
-      after.push_back (commands::ChordPadState::from_descriptor (*descr));
+      return;
     }
-
-  undo_stack_->push (
-    std::make_unique<commands::ReplaceAllChordPadsCommand> (
-      *bank_, std::move (after), QObject::tr ("Apply Chord Preset")));
+  std::vector<operations::ChordPadSpec> pads;
+  pads.reserve (preset->descriptors ().size ());
+  for (const auto &descriptor : preset->descriptors ())
+    {
+      pads.push_back (
+        operations::ChordPadSpec{
+          .root_note = descriptor->rootNote (),
+          .chord_type = descriptor->chordType (),
+          .chord_accent = descriptor->chordAccent (),
+          .bass_note =
+            descriptor->hasBass ()
+              ? std::optional (descriptor->bassNote ())
+              : std::nullopt,
+          .inversion = descriptor->inversion (),
+        });
+    }
+  const auto report = operation_dispatcher_.invoke (
+    operations::chord_pad_set_chords_operation (), std::move (pads));
+  log_refusal ("apply the chord preset", report);
 }
 
-}
+} // namespace zrythm::actions

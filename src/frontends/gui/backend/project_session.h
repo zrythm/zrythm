@@ -8,6 +8,7 @@
 #include <functional>
 
 #include "actions/arranger_object_selection_operator.h"
+#include "actions/chord_pad_bank_operator.h"
 #include "actions/clip_operator.h"
 #include "actions/file_importer.h"
 #include "actions/parameter_operator.h"
@@ -96,6 +97,9 @@ class ProjectSession : public bootstrap::Session
       arrangerObjectCreator CONSTANT FINAL)
   Q_PROPERTY (
     zrythm::actions::ClipOperator * clipOperator READ clipOperator CONSTANT FINAL)
+  Q_PROPERTY (
+    zrythm::actions::ChordPadBankOperator * chordPadBankOperator READ
+      chordPadBankOperator CONSTANT FINAL)
   Q_PROPERTY (
     zrythm::actions::ArrangerObjectSelectionOperator * arrangerObjectSelectionOperator
       READ arrangerObjectSelectionOperator CONSTANT FINAL)
@@ -198,6 +202,7 @@ public:
   EditorFunctionRegistry *                   editorFunctions () const;
   ArrangerObjectCreator *                    arrangerObjectCreator () const;
   zrythm::actions::ClipOperator *            clipOperator () const;
+  zrythm::actions::ChordPadBankOperator *    chordPadBankOperator () const;
   zrythm::actions::TrackCreator *            trackCreator () const;
   zrythm::actions::TrackCollectionOperator * trackCollectionOperator () const;
   actions::PluginImporter *                  pluginImporter () const;
@@ -279,6 +284,7 @@ private:
   // Action handlers for user operations
   utils::QObjectUniquePtr<ArrangerObjectCreator> arranger_object_creator_;
   utils::QObjectUniquePtr<actions::ClipOperator> clip_operator_;
+  utils::QObjectUniquePtr<actions::ChordPadBankOperator> chord_pad_bank_operator_;
   utils::QObjectUniquePtr<actions::ArrangerObjectSelectionOperator>
     arranger_object_selection_operator_;
   utils::QObjectUniquePtr<actions::TrackCreator> track_creator_;

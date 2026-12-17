@@ -81,6 +81,11 @@ from JSON and describes its JSON schema. From the declaration the
 library derives the parameter schema, the tool definition of MCP and
 the function a script calls.
 
+An enumeration parameter takes an enumerator name. A note parameter
+(`root_note`, `bass_note`) also takes a sharp note with the sharp sign
+(`C#`, `D#`, `F#`, `G#`, `A#`) or as the flat of the note above it
+(`Db`, `Eb`, `Gb`, `Ab`, `Bb`). Results name a note by its enumerator.
+
 An id has a group and a function. The group is one lowercase word, the
 function is lowercase snake_case, and so is every parameter name. The
 registry ignores an operation that breaks a rule and says so in the
@@ -411,6 +416,21 @@ position, in one undo step. The new plugin must be of the kind of the
 group of the old one. A failed instantiation fails the job and changes
 nothing.
 
+## Chord Pads
+
+A chord pad has no UUID. It is a position in the chord pad bank of the
+project UI state, counting from 0. `chordpad.add`, `chordpad.set_descriptor`
+and `chordpad.remove` take that position as `index`, and `chordpad.move`
+takes two as `from` and `to`. `chordpad.list` returns the pads in bank
+order with their positions, so a script or MCP client reads the position
+from it. Inserting, removing or moving a pad changes the positions after
+it; the expected revision of an Edit refuses an edit based on a position
+from before such a change.
+
+When the session has a chord pad bank, `OperationEnvironment` carries
+it. A session without one refuses the `chordpad.*` operations with
+`unavailable`.
+
 ## Where to Look
 
 | File | Content |
@@ -426,3 +446,4 @@ nothing.
 | `job.h` | The job tracker, and `call_when_job_ends()` for a caller that acts when a job ended |
 | `job_operations.h` | `job.get` and `job.list` |
 | `plugin_operations.h` | The `plugin.*` and `modulator.list` operations, and the identity of a plugin descriptor |
+| `chord_pad_operations.h` | The `chordpad.*` operations |

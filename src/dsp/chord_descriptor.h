@@ -87,6 +87,21 @@ enum class ChordAccent
 Q_ENUM_NS (ChordAccent)
 
 /**
+ * @brief Transposes a @ref MusicalNote by a number of semitones with
+ * wrap-around within a single octave (0-11).
+ *
+ * @param note The note to transpose.
+ * @param semitones The semitones to transpose by; a negative number
+ * transposes down.
+ */
+constexpr MusicalNote
+transpose_note (MusicalNote note, int semitones) noexcept
+{
+  const auto shifted = (static_cast<int> (note) + semitones) % 12;
+  return static_cast<MusicalNote> (shifted < 0 ? shifted + 12 : shifted);
+}
+
+/**
  * @brief Transposes a @ref MusicalNote by one semitone up or down with
  * wrap-around within a single octave (0-11).
  *
@@ -96,8 +111,7 @@ Q_ENUM_NS (ChordAccent)
 constexpr MusicalNote
 transpose_note (MusicalNote note, bool up) noexcept
 {
-  return static_cast<MusicalNote> (
-    (static_cast<int> (note) + (up ? 1 : 11)) % 12);
+  return transpose_note (note, up ? 1 : -1);
 }
 
 } // namespace zrythm::dsp::chords
@@ -158,6 +172,8 @@ public:
       setChordAccent NOTIFY chordAccentChanged)
   Q_PROPERTY (
     int inversion READ inversion WRITE setInversion NOTIFY inversionChanged)
+  Q_PROPERTY (int minInversion READ minInversion NOTIFY inversionRangeChanged)
+  Q_PROPERTY (int maxInversion READ maxInversion NOTIFY inversionRangeChanged)
   Q_PROPERTY (QString displayName READ displayName NOTIFY displayNameChanged)
 
   MusicalNote rootNote () const { return root_note_; }
@@ -218,6 +234,7 @@ public:
       {
         accent_ = v;
         Q_EMIT chordAccentChanged (v);
+        Q_EMIT inversionRangeChanged ();
         Q_EMIT displayNameChanged ();
         Q_EMIT changed ();
       }
@@ -244,6 +261,8 @@ public:
   Q_SIGNAL void chordTypeChanged (zrythm::dsp::chords::ChordType type);
   Q_SIGNAL void chordAccentChanged (zrythm::dsp::chords::ChordAccent accent);
   Q_SIGNAL void inversionChanged (int inversion);
+  /** The range of inversions the chord takes changed; it follows the accent. */
+  Q_SIGNAL void inversionRangeChanged ();
   Q_SIGNAL void displayNameChanged ();
   Q_SIGNAL void changed ();
 

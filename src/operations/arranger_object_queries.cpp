@@ -8,7 +8,6 @@
 #include <ranges>
 #include <string>
 #include <tuple>
-#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -25,7 +24,6 @@
 #include "structure/arrangement/muteable_object.h"
 #include "structure/tracks/chord_track.h"
 #include "structure/tracks/marker_track.h"
-#include "utils/enum_utils.h"
 
 #include <QColor>
 
@@ -37,15 +35,6 @@ namespace zrythm::operations::detail
 
 namespace
 {
-
-/** The name of the enumerator @p value, as a parameter takes it. */
-template <typename Enum>
-  requires std::is_enum_v<Enum>
-std::string
-enum_name_of (Enum value)
-{
-  return std::string (magic_enum::enum_name (value));
-}
 
 /** The parts of a tick that the key of a list entry counts. */
 constexpr double tick_key_parts = 1000.0;

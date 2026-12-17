@@ -517,12 +517,16 @@ MusicalScale::get_diatonic_triads (ScaleType type, MusicalNote root_note)
       if (!notes[i])
         continue;
 
+      const auto chord_type = triads[cur_chord];
+      ++cur_chord;
+      if (chord_type == ChordType::None)
+        continue;
+
       result.push_back (
         {
           static_cast<MusicalNote> ((root_val + i) % 12),
-          triads[cur_chord],
+          chord_type,
         });
-      ++cur_chord;
     }
   return result;
 }

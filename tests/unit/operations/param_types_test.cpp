@@ -452,6 +452,81 @@ TEST_F (ParamTypesTest, EnumParamSchemaListsAllNames)
   EXPECT_TRUE (found_audio);
 }
 
+TEST_F (ParamTypesTest, MusicalNoteParamTakesTheNamesAndTheSharpAndFlatSpellings)
+{
+  for (const auto &entry : magic_enum::enum_entries<dsp::MusicalNote> ())
+    {
+      const auto named = MusicalNoteParam::parse (
+        nlohmann::json (std::string (entry.second)), environment_);
+      ASSERT_TRUE (named.has_value ()) << entry.second;
+      EXPECT_EQ (named->value (), entry.first);
+    }
+
+  // "C#" and "Db" name the note that "CSharp" names
+  const auto sharp =
+    MusicalNoteParam::parse (nlohmann::json ("C#"), environment_);
+  ASSERT_TRUE (sharp.has_value ());
+  EXPECT_EQ (sharp->value (), dsp::MusicalNote::CSharp);
+  const auto flat =
+    MusicalNoteParam::parse (nlohmann::json ("Db"), environment_);
+  ASSERT_TRUE (flat.has_value ());
+  EXPECT_EQ (flat->value (), dsp::MusicalNote::CSharp);
+  const auto bass =
+    MusicalNoteParam::parse (nlohmann::json ("Bb"), environment_);
+  ASSERT_TRUE (bass.has_value ());
+  EXPECT_EQ (bass->value (), dsp::MusicalNote::ASharp);
+
+  // the spellings are exact: a lowercase name and a number are refused
+  const auto lowercase =
+    MusicalNoteParam::parse (nlohmann::json ("c"), environment_);
+  ASSERT_FALSE (lowercase.has_value ());
+  EXPECT_EQ (lowercase.error ().kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (lowercase.error ().reason.find ("'c'"), std::string::npos);
+  EXPECT_NE (lowercase.error ().reason.find ("Db"), std::string::npos);
+  const auto numeric =
+    MusicalNoteParam::parse (nlohmann::json (1), environment_);
+  ASSERT_FALSE (numeric.has_value ());
+  EXPECT_NE (
+    numeric.error ().reason.find ("expected a note name"), std::string::npos);
+  const auto missing = MusicalNoteParam::parse (nlohmann::json (), environment_);
+  ASSERT_FALSE (missing.has_value ());
+  EXPECT_EQ (missing.error ().kind, utils::RefusalKind::MissingParameter);
+}
+
+TEST_F (ParamTypesTest, MusicalNoteParamSchemaListsEachNoteWithItsOtherSpellings)
+{
+  const auto schema = MusicalNoteParam::describe ();
+  EXPECT_EQ (schema.at ("type").get<std::string> (), "string");
+
+  const auto &names = schema.at ("enum");
+  ASSERT_EQ (names.size (), magic_enum::enum_count<dsp::MusicalNote> () + 10);
+  EXPECT_EQ (names[0].get<std::string> (), "C");
+  EXPECT_EQ (names[1].get<std::string> (), "CSharp");
+  EXPECT_EQ (names[2].get<std::string> (), "C#");
+  EXPECT_EQ (names[3].get<std::string> (), "Db");
+  EXPECT_EQ (names[4].get<std::string> (), "D");
+  EXPECT_EQ (names.back ().get<std::string> (), "B");
+
+  // every listed spelling parses
+  for (const auto &name : names)
+    {
+      EXPECT_TRUE (MusicalNoteParam::parse (name, environment_).has_value ())
+        << name.dump ();
+    }
+}
+
+TEST_F (
+  ParamTypesTest,
+  MusicalNoteParamFromValueRefusesAValueOutsideTheEnumeration)
+{
+  ASSERT_TRUE (MusicalNoteParam::from_value (dsp::MusicalNote::B).has_value ());
+
+  const auto outside =
+    MusicalNoteParam::from_value (static_cast<dsp::MusicalNote> (12));
+  ASSERT_FALSE (outside.has_value ());
+  EXPECT_EQ (outside.error ().kind, utils::RefusalKind::InvalidParameter);
+}
+
 TEST_F (ParamTypesTest, TrackParamRefusesNonUuidInput)
 {
   const auto parsed =
@@ -801,18 +876,33 @@ TEST_F (ParamTypesTest, ChordSpecParamParsesItsFieldsAndValidatesTheChord)
   EXPECT_EQ (unknown.error ().kind, utils::RefusalKind::InvalidParameter);
   EXPECT_NE (unknown.error ().reason.find ("root_note"), std::string::npos);
 
-  // An inversion above the number of notes of the chord is refused on
-  // both paths
-  auto too_high = chord;
-  too_high["inversion"] = 16;
-  const auto high = ChordSpecParam::parse (too_high, environment_);
-  ASSERT_FALSE (high.has_value ());
-  EXPECT_EQ (high.error ().kind, utils::RefusalKind::OutOfRange);
-  auto typed = value;
-  typed.inversion = 16;
-  const auto high_typed = ChordSpecParam::from_value (typed);
-  ASSERT_FALSE (high_typed.has_value ());
-  EXPECT_EQ (high_typed.error ().kind, utils::RefusalKind::OutOfRange);
+  // An inversion outside the range of the chord is refused on both
+  // paths, and a negative one within it is taken (the chord runs from
+  // -3 to 3)
+  for (const auto inversion : { -16, 16 })
+    {
+      SCOPED_TRACE (inversion);
+      auto out_of_range = chord;
+      out_of_range["inversion"] = inversion;
+      const auto refused = ChordSpecParam::parse (out_of_range, environment_);
+      ASSERT_FALSE (refused.has_value ());
+      EXPECT_EQ (refused.error ().kind, utils::RefusalKind::OutOfRange);
+      auto typed = value;
+      typed.inversion = inversion;
+      const auto refused_typed = ChordSpecParam::from_value (typed);
+      ASSERT_FALSE (refused_typed.has_value ());
+      EXPECT_EQ (refused_typed.error ().kind, utils::RefusalKind::OutOfRange);
+    }
+  auto negative = chord;
+  negative["inversion"] = -3;
+  const auto parsed_negative = ChordSpecParam::parse (negative, environment_);
+  ASSERT_TRUE (parsed_negative.has_value ()) << parsed_negative.error ().reason;
+  EXPECT_EQ (parsed_negative->value ().inversion, -3);
+  auto typed_negative = value;
+  typed_negative.inversion = -3;
+  const auto negative_typed = ChordSpecParam::from_value (typed_negative);
+  ASSERT_TRUE (negative_typed.has_value ());
+  EXPECT_EQ (negative_typed->value ().inversion, -3);
 
   // the schema names the required fields
   const auto required = ChordSpecParam::describe ().at ("required");
