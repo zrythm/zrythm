@@ -13,12 +13,13 @@
 
 #include <algorithm>
 
+#include "bootstrap/recording_materializer.h"
+#include "bootstrap/recording_mode.h"
 #include "commands/add_arranger_object_command.h"
 #include "dsp/audio_input_processor.h"
 #include "dsp/graph.h"
 #include "dsp/midi_device_buffer.h"
 #include "engine/recording_coordinator.h"
-#include "engine/recording_materializer.h"
 #include "engine/recording_session.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/project/project.h"
@@ -245,21 +246,21 @@ protected:
   {
     undo_stack_ = zrythm::actions::create_mock_undo_stack ();
 
-    materializer_ = std::make_unique<engine::RecordingMaterializer> (
+    materializer_ = std::make_unique<bootstrap::RecordingMaterializer> (
       *coordinator_, *undo_stack_,
-      engine::RecordingMaterializer::ArrangerObjectCreators{
+      bootstrap::RecordingMaterializer::ArrangerObjectCreators{
         .audio_clip =
           [this] (
             structure::tracks::TrackUuid track_id, units::sample_t start_position,
             const utils::audio::AudioBuffer &initial_frames, size_t lane_index)
-          -> engine::RecordingMaterializer::ClipCreationResult {
+          -> bootstrap::RecordingMaterializer::ClipCreationResult {
           auto clip_ref_opt = create_audio_recording_clip (
             track_id, start_position, initial_frames);
           if (!clip_ref_opt.has_value ())
             return std::nullopt;
           add_clip_to_track_lane<structure::arrangement::AudioClip> (
             track_id, *clip_ref_opt);
-          return engine::RecordingMaterializer::CreatedClip{
+          return bootstrap::RecordingMaterializer::CreatedClip{
             std::move (*clip_ref_opt), lane_index
           };
         },
@@ -267,7 +268,7 @@ protected:
           [this] (
             structure::tracks::TrackUuid track_id,
             units::sample_t start_position, size_t lane_index)
-          -> engine::RecordingMaterializer::ClipCreationResult {
+          -> bootstrap::RecordingMaterializer::ClipCreationResult {
           midi_clip_create_count_++;
           auto clip_ref = utils::create_object<structure::arrangement::MidiClip> (
             project_->get_registry (), *project_->getTempoMap (),
@@ -281,7 +282,7 @@ protected:
           midi_clip_refs_.push_back (clip_ref);
           add_clip_to_track_lane<structure::arrangement::MidiClip> (
             track_id, clip_ref);
-          return engine::RecordingMaterializer::CreatedClip{
+          return bootstrap::RecordingMaterializer::CreatedClip{
             std::move (clip_ref), lane_index
           };
         },
@@ -301,10 +302,10 @@ protected:
               { position, type, channel, controller, value, &clip });
           },
       },
-      [] () { return engine::RecordingMode::Takes; });
+      [] () { return bootstrap::RecordingMode::Takes; });
   }
 
-  std::vector<engine::RecordingAudioPacket>
+  static std::vector<engine::RecordingAudioPacket>
   collect_audio_packets (engine::AudioRecordingSession * session)
   {
     std::vector<engine::RecordingAudioPacket> packets;
@@ -318,7 +319,7 @@ protected:
     return packets;
   }
 
-  std::vector<engine::RecordingMidiPacket>
+  static std::vector<engine::RecordingMidiPacket>
   collect_midi_packets (engine::MidiRecordingSession * session)
   {
     std::vector<engine::RecordingMidiPacket> packets;
@@ -361,7 +362,7 @@ protected:
   std::unique_ptr<structure::project::Project>                project_;
   utils::QObjectUniquePtr<structure::project::ProjectUiState> ui_state_;
   std::unique_ptr<undo::UndoStack>                            undo_stack_;
-  std::unique_ptr<engine::RecordingMaterializer>              materializer_;
+  std::unique_ptr<bootstrap::RecordingMaterializer>           materializer_;
 
   std::vector<structure::arrangement::ArrangerObjectUuidReference>
     audio_clip_refs_;

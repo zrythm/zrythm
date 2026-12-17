@@ -5,6 +5,8 @@
 #include <string_view>
 
 #include "actions/chord_pad_bank_operator.h"
+#include "bootstrap/recording_materializer.h"
+#include "bootstrap/recording_mode.h"
 #include "dsp/tick_types.h"
 #include "frontends/gui/backend/notification_center.h"
 #include "frontends/gui/backend/project_session.h"
@@ -326,14 +328,14 @@ ProjectSession::ProjectSession (
     [report_failure,
      project_guard = QPointer<structure::project::Project> (project ())] (
       const operations::OperationReport &report, std::string_view key,
-      size_t lane_index) -> engine::RecordingMaterializer::ClipCreationResult {
+      size_t lane_index) -> bootstrap::RecordingMaterializer::ClipCreationResult {
     report_failure ("Adding the recorded clip", report);
     if (project_guard.isNull ())
       return std::nullopt;
     const auto uuid = report.added_uuid (key);
     if (!uuid.has_value ())
       return std::nullopt;
-    return engine::RecordingMaterializer::CreatedClip{
+    return bootstrap::RecordingMaterializer::CreatedClip{
       structure::arrangement::ArrangerObjectUuidReference{
                                                           structure::arrangement::ArrangerObject::Uuid{ *uuid },
                                                           project_guard->get_registry () },
@@ -342,14 +344,14 @@ ProjectSession::ProjectSession (
   };
 
   recording_materializer_ = utils::make_qobject_unique<
-    engine::RecordingMaterializer> (
+    bootstrap::RecordingMaterializer> (
     *recording_coordinator_, *undo_stack (),
-    engine::RecordingMaterializer::ArrangerObjectCreators{
+    bootstrap::RecordingMaterializer::ArrangerObjectCreators{
       .audio_clip =
         [dispatcher, to_clip, get_lane_info] (
           structure::tracks::TrackUuid track_id, units::sample_t start_position,
           const utils::audio::AudioBuffer &initial_frames, size_t lane_index)
-        -> engine::RecordingMaterializer::ClipCreationResult {
+        -> bootstrap::RecordingMaterializer::ClipCreationResult {
         auto info = get_lane_info (track_id, start_position, lane_index);
         if (!info.has_value ())
           return std::nullopt;
@@ -378,7 +380,8 @@ ProjectSession::ProjectSession (
       .midi_clip =
         [dispatcher, to_clip, get_lane_info] (
           structure::tracks::TrackUuid track_id, units::sample_t start_position,
-          size_t lane_index) -> engine::RecordingMaterializer::ClipCreationResult {
+          size_t lane_index)
+        -> bootstrap::RecordingMaterializer::ClipCreationResult {
         auto info = get_lane_info (track_id, start_position, lane_index);
         if (!info.has_value ())
           return std::nullopt;
@@ -395,7 +398,7 @@ ProjectSession::ProjectSession (
         [dispatcher, to_clip,
          project_guard = QPointer<structure::project::Project> (project ())] (
           structure::tracks::TrackUuid track_id, units::sample_t start_position)
-        -> engine::RecordingMaterializer::ClipCreationResult {
+        -> bootstrap::RecordingMaterializer::ClipCreationResult {
         if (project_guard.isNull ())
           return std::nullopt;
         auto * track = project_guard->tracklist ()->get_track (track_id);
@@ -476,7 +479,7 @@ ProjectSession::ProjectSession (
         },
     },
     [app_settings_ptr = &app_settings ()] () {
-      using engine::RecordingMode;
+      using bootstrap::RecordingMode;
       return static_cast<RecordingMode> (std::clamp (
         app_settings_ptr->recordingMode (), 0,
         static_cast<int> (RecordingMode::TakesMuted)));

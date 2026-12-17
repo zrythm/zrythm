@@ -18,9 +18,9 @@
 #include "actions/track_collection_operator.h"
 #include "actions/track_creator.h"
 #include "actions/uuid_property_operator.h"
+#include "bootstrap/recording_materializer.h"
 #include "bootstrap/session.h"
 #include "engine/recording_coordinator.h"
-#include "engine/recording_materializer.h"
 #include "frontends/gui/backend/arranger_object_creator.h"
 #include "frontends/gui/backend/editor_arranger_objects_model.h"
 #include "frontends/gui/backend/editor_function_registry.h"
@@ -303,7 +303,8 @@ private:
   utils::QObjectUniquePtr<actions::UuidPropertyOperator> uuid_property_operator_;
   utils::QObjectUniquePtr<TransportController>          transport_controller_;
   utils::QObjectUniquePtr<engine::RecordingCoordinator> recording_coordinator_;
-  utils::QObjectUniquePtr<engine::RecordingMaterializer> recording_materializer_;
+  utils::QObjectUniquePtr<bootstrap::RecordingMaterializer>
+    recording_materializer_;
 
   // The selections of the session's views, read by the selection
   // provider of the session core. The provider runs only inside a

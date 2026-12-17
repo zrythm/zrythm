@@ -7,7 +7,6 @@ target_sources(zrythm_engine_lib
   PRIVATE
     control_room.cpp
     recording_coordinator.cpp
-    recording_materializer.cpp
     recording_session.cpp
   PUBLIC
     FILE_SET HEADERS
@@ -16,9 +15,7 @@ target_sources(zrythm_engine_lib
       control_room.h
       recording_audio_packet.h
       recording_coordinator.h
-      recording_materializer.h
       recording_midi_packet.h
-      recording_mode.h
       recording_session.h
 )
 
@@ -33,14 +30,10 @@ target_include_directories(zrythm_engine_lib
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-target_precompile_headers(zrythm_engine_lib REUSE_FROM zrythm_structure_tracks_lib)
-
 target_link_libraries(zrythm_engine_lib
   PUBLIC
     ${zrythm_link_libs}
     zrythm_dsp_lib
-    zrythm_structure_tracks_lib
-    zrythm_undo_lib
     zrythm::include_dirs
     zrythm::all_compile_options
     Qt6::Core

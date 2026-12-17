@@ -9,7 +9,8 @@ SPDX-License-Identifier: FSFAP
 
 Zrythm records audio and MIDI from hardware inputs into clips on armed tracks. The pipeline has two sides. The audio thread (RT) copies each block of input data into a lock-free queue, and it does not allocate or lock. The main thread drains the queues every 100 ms and creates the clips and their objects through undo commands.
 
-The recording classes live in the namespace `zrythm::engine`.
+The capture classes live in the namespace `zrythm::engine`;
+`RecordingMaterializer` and `RecordingMode` live in `zrythm::bootstrap`.
 
 ## Component Map
 
@@ -34,8 +35,8 @@ graph LR
 | `RecordingCoordinator` | `src/engine/` | Non-RT timer, RT lookup | Own the sessions, publish the snapshot the RT thread reads, drain the queues |
 | `RecordingSession` (`AudioRecordingSession`, `MidiRecordingSession`) | `src/engine/` | RT write, non-RT drain | Lock-free single-producer single-consumer queue per track |
 | `RecordingAudioPacket`, `RecordingMidiPacket` | `src/engine/` | RT write, non-RT read | One block of recorded data with its timeline position |
-| `RecordingMaterializer` | `src/engine/` | Non-RT | Turn packets into clips and clip objects |
-| `RecordingMode` | `src/engine/` | | Where the next clip of a take goes after an interruption |
+| `RecordingMaterializer` | `src/bootstrap/` | Non-RT | Turn packets into clips and clip objects |
+| `RecordingMode` | `src/bootstrap/` | | Where the next clip of a take goes after an interruption |
 | `ProjectSession` | `src/frontends/gui/backend/` | Non-RT | Wire the parts together: the recording callback, arm and disarm, the clip creators |
 
 ## Data Flow
@@ -159,7 +160,7 @@ Each session has pre-allocated packet slots, sized for the block length of the e
 
 ## Undo Integration
 
-One undo macro, named `Record`, wraps a whole take across all tracks. It starts when the materializer creates the first clip of the take and ends when `recordingSessionEnded` arrives. `ArrangerObjectCreator` creates every clip, note, control event and chord object with an add command, so one undo step removes the take.
+One undo macro, named `Record`, wraps a whole take across all tracks. It starts when the materializer creates the first clip of the take and ends when `recordingSessionEnded` arrives. `ProjectSession` creates every clip, note and control event through an operation and every chord object through `ArrangerObjectCreator`. Each goes in with an add command, so one undo step removes the take.
 
 ```
 first clip of the take     beginMacro("Record")
@@ -185,9 +186,10 @@ The `recordingSessionEnded` signal of the coordinator ends the macro, so a take 
 | `src/engine/recording_audio_packet.h` | One block of recorded audio |
 | `src/engine/recording_midi_packet.h` | One block of recorded MIDI events |
 | `src/engine/recording_coordinator.h` | Sessions, RT snapshot and drain timer |
-| `src/engine/recording_materializer.h` | Packets to clips and clip objects |
-| `src/engine/recording_mode.h` | The recording modes |
-| `src/actions/arranger_object_creator.h` | The `add_*_for_recording` creators |
+| `src/bootstrap/recording_materializer.h` | Packets to clips and clip objects |
+| `src/bootstrap/recording_mode.h` | The recording modes |
+| `src/operations/arranger_object_operations.h` | The operations that add the recorded clips, notes and control events |
+| `src/actions/arranger_object_creator.h` | The chord objects of a recorded take |
 | `src/frontends/gui/backend/project_session.cpp` | Composition root: wires the components together |
 | `src/frontends/gui/qml/components/RecordSplitButton.qml` | Recording mode selection on the record button |
 
@@ -197,5 +199,5 @@ The `recordingSessionEnded` signal of the coordinator ends the macro, so a take 
 |------|--------|
 | `tests/unit/engine/recording_coordinator_test.cpp` | Arm and disarm, session lookup, finalization |
 | `tests/unit/engine/recording_session_test.cpp` | Queue writes, drains, overflow and state transitions |
-| `tests/unit/engine/recording_materializer_test.cpp` | Clip creation, discontinuities, recording modes, notes and chord objects |
+| `tests/unit/bootstrap/recording_materializer_test.cpp` | Clip creation, discontinuities, recording modes, notes and chord objects |
 | `tests/integration/recording_pipeline_test.cpp` | Audio, MIDI and mixed recording through a running engine, with the undo stack |

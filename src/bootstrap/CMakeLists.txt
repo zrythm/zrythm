@@ -12,6 +12,7 @@ target_sources(zrythm_bootstrap_lib
     plugin_collections.cpp
     plugin_manager.cpp
     plugin_protocol_paths.cpp
+    recording_materializer.cpp
     session.cpp
     verify_installation.cpp
   PUBLIC
@@ -26,6 +27,8 @@ target_sources(zrythm_bootstrap_lib
       plugin_collections.h
       plugin_manager.h
       plugin_protocol_paths.h
+      recording_materializer.h
+      recording_mode.h
       session.h
       verify_installation.h
 )
@@ -52,14 +55,14 @@ target_link_libraries(zrythm_bootstrap_lib
     zrythm_frontends_scripting_lib
     zrythm_frontends_mcp_lib
     zrythm_operations_lib
+    zrythm_structure_tracks_lib
+    zrythm_undo_lib
     Qt6::Core
     zrythm::include_dirs
     zrythm::all_compile_options
   PRIVATE
     zrythm_services_lib
     zrythm_structure_project_lib
-    zrythm_structure_tracks_lib
-    zrythm_undo_lib
     Qt6::Concurrent
 )
 

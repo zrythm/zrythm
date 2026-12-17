@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "engine/recording_mode.h"
+#include "bootstrap/recording_mode.h"
 
 #include <QObject>
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -35,7 +35,7 @@ class TransportController : public QObject
   Q_OBJECT
   QML_ELEMENT
   QML_UNCREATABLE ("")
-  QML_EXTENDED_NAMESPACE (zrythm::engine)
+  QML_EXTENDED_NAMESPACE (zrythm::bootstrap)
 
 public:
   /**

@@ -8,8 +8,10 @@
 #include <functional>
 #include <unordered_map>
 
+#include "bootstrap/recording_mode.h"
+#include "engine/recording_audio_packet.h"
 #include "engine/recording_coordinator.h"
-#include "engine/recording_mode.h"
+#include "engine/recording_midi_packet.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/tracks/track_fwd.h"
 #include "undo/undo_stack.h"
@@ -19,23 +21,30 @@
 #include <QObject>
 #include <QUuid>
 
-namespace zrythm::engine
+/**
+ * @addtogroup bootstrap
+ *
+ * @{
+ */
+
+namespace zrythm::bootstrap
 {
 
 /**
  * @brief Converts raw recording packets into arrangement clips.
  *
- * Subscribes to RecordingCoordinator::audioDataReady and midiDataReady to
- * create or expand clips for each track. For audio, the first packet for a
- * given continuous range creates a new AudioClip via the audio_clip
- * creator; subsequent packets append frames to the audio source of the
- * clip. For MIDI, note-on/off pairs become MidiNote objects and
- * CC/pitchbend/etc. become MidiControlEvent objects inside a MidiClip.
+ * Subscribes to zrythm::engine::RecordingCoordinator::audioDataReady and
+ * midiDataReady to create or expand clips for each track. For audio, the
+ * first packet for a given continuous range creates a new AudioClip via
+ * the audio_clip creator; subsequent packets append frames to the audio
+ * source of the clip. For MIDI, note-on/off pairs become MidiNote objects
+ * and CC/pitchbend/etc. become MidiControlEvent objects inside a
+ * MidiClip.
  *
  * All clip creations within a single recording take (transport rolling to
  * transport stopped) are wrapped in a single undo macro so the entire take
  * can be undone in one step. The macro is finalized when
- * RecordingCoordinator::recordingSessionEnded fires.
+ * zrythm::engine::RecordingCoordinator::recordingSessionEnded fires.
  *
  * Operates entirely on the non-RT (main) thread. The UndoStack is held via
  * QPointer to guard against unexpected destruction ordering.
@@ -124,11 +133,11 @@ public:
   };
 
   explicit RecordingMaterializer (
-    RecordingCoordinator  &recording_coordinator,
-    undo::UndoStack       &undo_stack,
-    ArrangerObjectCreators creators,
-    RecordingModeProvider  recording_mode_provider,
-    QObject *              parent = nullptr);
+    engine::RecordingCoordinator &recording_coordinator,
+    undo::UndoStack              &undo_stack,
+    ArrangerObjectCreators        creators,
+    RecordingModeProvider         recording_mode_provider,
+    QObject *                     parent = nullptr);
 
   ~RecordingMaterializer () override;
 
@@ -167,14 +176,15 @@ private:
   };
 
   /**
-   * @brief Handles RecordingCoordinator::audioDataReady signal.
+   * @brief Handles zrythm::engine::RecordingCoordinator::audioDataReady
+   * signal.
    *
    * @param track_uuid UUID of the track the packets belong to.
    * @param packets The recorded audio packets.
    */
   void on_audio_data_ready (
-    QUuid                                    track_uuid,
-    const std::vector<RecordingAudioPacket> &packets);
+    QUuid                                            track_uuid,
+    const std::vector<engine::RecordingAudioPacket> &packets);
 
   /** Creates a new AudioClip or returns the existing one for this track. */
   std::optional<structure::arrangement::ArrangerObjectUuidReference>
@@ -193,17 +203,18 @@ private:
    * Called when a recorded clip is finished (gap or session end) so its
    * manifest is complete on disk.
    */
-  void flush_current_clip_tail (TrackRecordingState &state);
+  static void flush_current_clip_tail (TrackRecordingState &state);
 
   /**
-   * @brief Handles RecordingCoordinator::midiDataReady signal.
+   * @brief Handles zrythm::engine::RecordingCoordinator::midiDataReady
+   * signal.
    *
    * @param track_uuid UUID of the track the packets belong to.
    * @param packets The recorded MIDI packets.
    */
   void on_midi_data_ready (
-    QUuid                                   track_uuid,
-    const std::vector<RecordingMidiPacket> &packets);
+    QUuid                                           track_uuid,
+    const std::vector<engine::RecordingMidiPacket> &packets);
 
   /** Creates a MidiClip if none exists for this track. Returns false on
    * failure. */
@@ -235,10 +246,10 @@ private:
   /** Ends the undo macro and clears all per-track state. */
   void finalize_recording_macro ();
 
-  RecordingCoordinator     &recording_coordinator_;
-  QPointer<undo::UndoStack> undo_stack_;
-  ArrangerObjectCreators    creators_;
-  RecordingModeProvider     recording_mode_provider_;
+  engine::RecordingCoordinator &recording_coordinator_;
+  QPointer<undo::UndoStack>     undo_stack_;
+  ArrangerObjectCreators        creators_;
+  RecordingModeProvider         recording_mode_provider_;
 
   /** Per-track recording state, populated on first packet for each track. */
   std::unordered_map<structure::tracks::TrackUuid, TrackRecordingState>
@@ -254,4 +265,8 @@ private:
   bool recording_macro_active_ = false;
 };
 
-}
+} // namespace zrythm::bootstrap
+
+/**
+ * @}
+ */

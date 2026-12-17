@@ -7,7 +7,13 @@
 
 #include <QObject>
 
-namespace zrythm::engine
+/**
+ * @addtogroup bootstrap
+ *
+ * @{
+ */
+
+namespace zrythm::bootstrap
 {
 Q_NAMESPACE
 
@@ -28,4 +34,8 @@ enum class RecordingMode
 };
 Q_ENUM_NS (RecordingMode)
 
-} // namespace zrythm::engine
+} // namespace zrythm::bootstrap
+
+/**
+ * @}
+ */

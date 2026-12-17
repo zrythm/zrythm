@@ -1,12 +1,15 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include "bootstrap/recording_materializer.h"
+#include "bootstrap/recording_mode.h"
 #include "dsp/audio_block_store.h"
 #include "dsp/file_audio_source.h"
 #include "dsp/midi_event.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
-#include "engine/recording_materializer.h"
+#include "engine/recording_coordinator.h"
+#include "engine/recording_session.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/tracks/track_fwd.h"
 #include "utils/app_settings.h"
@@ -21,11 +24,11 @@
 #include "unit/actions/mock_undo_stack.h"
 #include <gtest/gtest.h>
 
-namespace zrythm::engine
+namespace zrythm::bootstrap
 {
 
 using TrackUuid = structure::tracks::TrackUuid;
-using SessionType = RecordingCoordinator::SessionType;
+using SessionType = engine::RecordingCoordinator::SessionType;
 
 class RecordingMaterializerTest : public ::testing::Test
 {
@@ -65,7 +68,7 @@ protected:
     app_settings_ = std::make_unique<utils::AppSettings> (
       std::make_unique<test_helpers::InMemorySettingsBackend> (),
       utils::UserDirectories{});
-    coordinator_ = std::make_unique<RecordingCoordinator> ();
+    coordinator_ = std::make_unique<engine::RecordingCoordinator> ();
     undo_stack_ = zrythm::actions::create_mock_undo_stack ();
     temp_dir_obj_ = utils::io::make_tmp_dir ();
     block_store_ = std::make_shared<dsp::AudioBlockStore> (
@@ -243,8 +246,9 @@ protected:
     int             num_frames = 256)
   {
     auto session = coordinator_->session_for_track (type_safe::get (track_id));
-    ASSERT_TRUE (std::holds_alternative<AudioRecordingSession *> (session));
-    auto * s = std::get<AudioRecordingSession *> (session);
+    ASSERT_TRUE (
+      std::holds_alternative<engine::AudioRecordingSession *> (session));
+    auto * s = std::get<engine::AudioRecordingSession *> (session);
 
     std::vector<float> l (num_frames, 0.5f);
     std::vector<float> r (num_frames, 0.3f);
@@ -259,8 +263,9 @@ protected:
     const dsp::MidiEventBuffer &events)
   {
     auto session = coordinator_->session_for_track (type_safe::get (track_id));
-    ASSERT_TRUE (std::holds_alternative<MidiRecordingSession *> (session));
-    auto * s = std::get<MidiRecordingSession *> (session);
+    ASSERT_TRUE (
+      std::holds_alternative<engine::MidiRecordingSession *> (session));
+    auto * s = std::get<engine::MidiRecordingSession *> (session);
     s->write (position, transport_recording, events, units::samples (256u));
     coordinator_->process_pending ();
   }
@@ -286,10 +291,10 @@ protected:
 
   std::unique_ptr<zrythm::test_helpers::ScopedQCoreApplication> app_;
   std::unique_ptr<dsp::TempoMap>                                tempo_map_;
-  std::unique_ptr<dsp::TempoMapWrapper>  tempo_map_wrapper_;
-  std::unique_ptr<RecordingCoordinator>  coordinator_;
-  std::unique_ptr<undo::UndoStack>       undo_stack_;
-  std::unique_ptr<RecordingMaterializer> materializer_;
+  std::unique_ptr<dsp::TempoMapWrapper>         tempo_map_wrapper_;
+  std::unique_ptr<engine::RecordingCoordinator> coordinator_;
+  std::unique_ptr<undo::UndoStack>              undo_stack_;
+  std::unique_ptr<RecordingMaterializer>        materializer_;
 
   utils::ObjectRegistry                 registry_;
   std::unique_ptr<QTemporaryDir>        temp_dir_obj_;
@@ -1855,4 +1860,4 @@ TEST_F (RecordingMaterializerTest, ChordDiscontinuityCreatesNewClip)
     << "ChordObjects should be in different clips";
 }
 
-}
+} // namespace zrythm::bootstrap

@@ -7,6 +7,7 @@ add_executable(zrythm_bootstrap_unit_tests
   juce_event_loop_bridge_test.cpp
   plugin_manager_test.cpp
   plugin_protocol_paths_test.cpp
+  recording_materializer_test.cpp
   session_test.cpp
 )
 
