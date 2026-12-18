@@ -9,7 +9,6 @@ target_sources(zrythm_actions_lib
     chord_pad_bank_operator.cpp
     clip_operator.cpp
     file_importer.cpp
-    qobject_property_operator.cpp
     parameter_operator.cpp
     plugin_importer.cpp
     plugin_operator.cpp
@@ -17,7 +16,6 @@ target_sources(zrythm_actions_lib
     track_collection_operator.cpp
     track_creator.cpp
     track_operator.cpp
-    uuid_property_operator.cpp
   PUBLIC
     FILE_SET HEADERS
     BASE_DIRS ".."
@@ -26,7 +24,6 @@ target_sources(zrythm_actions_lib
       chord_pad_bank_operator.h
       clip_operator.h
       file_importer.h
-      qobject_property_operator.h
       parameter_operator.h
       plugin_importer.h
       plugin_operator.h
@@ -34,7 +31,6 @@ target_sources(zrythm_actions_lib
       track_collection_operator.h
       track_creator.h
       track_operator.h
-      uuid_property_operator.h
 )
 
 target_include_directories(zrythm_actions_lib

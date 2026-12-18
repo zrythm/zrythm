@@ -139,11 +139,6 @@ ProjectSession::ProjectSession (
           *project ()->tracklist ()->collection (),
           project ()->tempo_map (),
           this)),
-      uuid_property_operator_ (
-        utils::make_qobject_unique<actions::UuidPropertyOperator> (
-          *undo_stack (),
-          project ()->get_registry (),
-          this)),
       transport_controller_ (
         utils::make_qobject_unique<TransportController> (
           *operation_dispatcher (),
@@ -574,12 +569,6 @@ actions::FileImporter *
 ProjectSession::fileImporter () const
 {
   return file_importer_.get ();
-}
-
-actions::UuidPropertyOperator *
-ProjectSession::uuidPropertyOperator () const
-{
-  return uuid_property_operator_.get ();
 }
 
 TransportController *

@@ -17,7 +17,6 @@
 #include "actions/port_connection_operator.h"
 #include "actions/track_collection_operator.h"
 #include "actions/track_creator.h"
-#include "actions/uuid_property_operator.h"
 #include "bootstrap/recording_materializer.h"
 #include "bootstrap/session.h"
 #include "dsp/recording_coordinator.h"
@@ -129,9 +128,6 @@ class ProjectSession : public bootstrap::Session
   Q_PROPERTY (
     zrythm::actions::FileImporter * fileImporter READ fileImporter CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::actions::UuidPropertyOperator * uuidPropertyOperator READ
-      uuidPropertyOperator CONSTANT FINAL)
-  Q_PROPERTY (
     zrythm::frontends::gui::TransportController * transportController READ
       transportController CONSTANT FINAL)
   Q_PROPERTY (
@@ -212,7 +208,6 @@ public:
   qquick::GenericPluginUiController *   genericPluginUiController () const;
   ModularProjectModel *                 modularProjectModel () const;
   actions::FileImporter *               fileImporter () const;
-  actions::UuidPropertyOperator *       uuidPropertyOperator () const;
   TransportController *                 transportController () const;
   dsp::RecordingCoordinator *           recordingCoordinator () const;
 
@@ -298,9 +293,8 @@ private:
   utils::QObjectUniquePtr<actions::ProcessorParameterOperator>
     processor_parameter_operator_;
   utils::QObjectUniquePtr<actions::PortConnectionOperator>
-                                                 port_connection_operator_;
-  utils::QObjectUniquePtr<actions::FileImporter> file_importer_;
-  utils::QObjectUniquePtr<actions::UuidPropertyOperator> uuid_property_operator_;
+                                                     port_connection_operator_;
+  utils::QObjectUniquePtr<actions::FileImporter>     file_importer_;
   utils::QObjectUniquePtr<TransportController>       transport_controller_;
   utils::QObjectUniquePtr<dsp::RecordingCoordinator> recording_coordinator_;
   utils::QObjectUniquePtr<bootstrap::RecordingMaterializer>

@@ -101,12 +101,6 @@ ColumnLayout {
       model: emptyModel
     }
 
-    QObjectPropertyOperator {
-      id: paneFadePropertyOperator
-
-      undoStack: root.session.undoStack
-    }
-
     AudioArranger {
       id: audioArranger
 
@@ -119,7 +113,6 @@ ColumnLayout {
       clipContext: root.clipEditor.clipObject
       clipEditor: root.clipEditor
       selectedTransformEntryIndex: root.selectedTransformEntryIndex
-      fadePropertyOperator: paneFadePropertyOperator
       objectCreator: root.session.arrangerObjectCreator
       ruler: paneRuler
       selectionOperator: root.session.arrangerObjectSelectionOperator

@@ -361,6 +361,99 @@ reset_clip_loop_points (
   structure::arrangement::Clip &clip);
 
 /**
+ * Sets the base tempo of the tempo map under the contract of
+ * tempo_set_base_bpm_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+set_base_bpm (OperationContext &ctx, double bpm);
+
+/**
+ * Sets the base time signature of the tempo map under the contract of
+ * tempo_set_base_time_signature_operation() and returns the report of
+ * the call.
+ */
+[[nodiscard]] OperationReport
+set_base_time_signature (
+  OperationContext  &ctx,
+  std::optional<int> numerator,
+  std::optional<int> denominator);
+
+/**
+ * Sets the tempo of @p tempo_event under the contract of
+ * tempo_set_tempo_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+set_tempo (
+  OperationContext                    &ctx,
+  structure::arrangement::TempoObject &tempo_event,
+  double                               bpm);
+
+/**
+ * Sets the curve of @p tempo_event under the contract of
+ * tempo_set_curve_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+set_tempo_curve (
+  OperationContext                    &ctx,
+  structure::arrangement::TempoObject &tempo_event,
+  dsp::TempoEventWrapper::CurveType    curve);
+
+/**
+ * Sets the time signature of @p event under the contract of
+ * tempo_set_time_signature_operation() and returns the report of the
+ * call.
+ */
+[[nodiscard]] OperationReport
+set_time_signature (
+  OperationContext                            &ctx,
+  structure::arrangement::TimeSignatureObject &event,
+  std::optional<int>                           numerator,
+  std::optional<int>                           denominator);
+
+/**
+ * Sets the root key of @p scale_object under the contract of
+ * scale_set_root_key_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+set_scale_root_key (
+  OperationContext                    &ctx,
+  structure::arrangement::ScaleObject &scale_object,
+  dsp::MusicalNote                     root_key);
+
+/**
+ * Sets the scale type of @p scale_object under the contract of
+ * scale_set_scale_type_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+set_scale_type (
+  OperationContext                    &ctx,
+  structure::arrangement::ScaleObject &scale_object,
+  dsp::MusicalScale::ScaleType         scale_type);
+
+/**
+ * Sets the fade curves of @p clips at @p edge under the contract of
+ * clip_set_fade_curve_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+set_fade_curves (
+  OperationContext                                    &ctx,
+  std::span<structure::arrangement::AudioClip * const> clips,
+  ResizeEdge                                           edge,
+  std::optional<dsp::CurveOptions::Algorithm>          algorithm,
+  std::optional<double>                                curviness);
+
+/**
+ * Sets the curves of @p points under the contract of
+ * automation_set_curve_operation() and returns the report of the call.
+ */
+[[nodiscard]] OperationReport
+set_automation_curves (
+  OperationContext                                          &ctx,
+  std::span<structure::arrangement::AutomationPoint * const> points,
+  std::optional<dsp::CurveOptions::Algorithm>                algorithm,
+  std::optional<double>                                      curviness);
+
+/**
  * Appends an audio transform entry to @p clip under the contract of
  * clip_add_audio_transform_operation() and returns the report of the call.
  */
@@ -456,6 +549,13 @@ accepted_length (
     }
   return length;
 }
+
+/**
+ * The InvalidParameter refusal of a time signature whose @p
+ * denominator is not a power of two, or no value.
+ */
+[[nodiscard]] std::optional<Refusal>
+time_signature_denominator_refusal (int denominator);
 
 /**
  * Returns the lane of @p track where a clip from @p start to @p end
@@ -758,14 +858,13 @@ tempo_add_time_signature_operation ()
           "Note value of one beat: a power of two from 1 to 128" } } },
     [] (
       OperationContext &ctx, detail::TimelineTicksParam ticks,
-      BoundedIntParam<1, 255> numerator,
-      BoundedIntParam<1, 128> denominator) -> OperationReport {
-      const auto den = denominator.value ();
-      if ((den & (den - 1)) != 0)
+      TimeSignatureNumeratorParam   numerator,
+      TimeSignatureDenominatorParam denominator) -> OperationReport {
+      if (
+        auto refusal =
+          detail::time_signature_denominator_refusal (denominator.value ()))
         {
-          return ctx.refused (
-            utils::RefusalKind::InvalidParameter,
-            "denominator must be a power of two from 1 to 128");
+          return ctx.refused (refusal->kind, refusal->reason);
         }
       auto event_ref =
         ctx.environment ()
@@ -776,11 +875,182 @@ tempo_add_time_signature_operation ()
       auto * event =
         event_ref.get_object_as<structure::arrangement::TimeSignatureObject> ();
       event->setNumerator (numerator.value ());
-      event->setDenominator (den);
+      event->setDenominator (denominator.value ());
       constexpr auto key = detail::result_keys::time_signature;
       detail::attach_object<structure::arrangement::TimeSignatureObject> (
         ctx, ctx.environment ().tempo_object_manager (), event_ref, key);
       return detail::added (ctx, event_ref, key);
+    });
+  return operation;
+}
+
+/**
+ * Sets the base tempo of the tempo map. Edit; takes the tempo in BPM
+ * (1 to 1000). The base tempo holds from tick 0 up to the first tempo
+ * event. One call is one undo step, "Change Base Tempo", and merges
+ * with a change of the base tempo that follows within a second. A
+ * tempo the map already has is applied and pushes no command. The
+ * report lists no object: the tempo map has no UUID.
+ */
+inline const auto &
+tempo_set_base_bpm_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit, { "tempo", "set_base_bpm" },
+    "Set the base tempo of the tempo map",
+    std::array<ParamSpec, 1>{
+      { { "bpm",
+          "Tempo from tick 0 up to the first tempo event, in beats per "
+          "minute (1 to 1000)" } } },
+    [] (OperationContext &ctx, BoundedFloatParam<kMinBpm, kMaxBpm> bpm)
+      -> OperationReport { return detail::set_base_bpm (ctx, bpm.value ()); });
+  return operation;
+}
+
+/**
+ * Sets the base time signature of the tempo map. Edit; takes,
+ * optionally, the numerator (1 to 255) and the denominator (a power of
+ * two from 1 to 128); at least one must be given, and a part that is
+ * absent keeps its value. The base time signature holds from tick 0 up
+ * to the first time signature event. A call that changes both parts is
+ * one undo step, "Change Base Time Signature"; a call that changes one
+ * part pushes one command of that name, which merges with a change of
+ * the same part that follows within a second. A call that changes
+ * nothing is applied and pushes no command. The report lists no
+ * object: the tempo map has no UUID.
+ *
+ * Refuses the call, changing nothing, when neither part is given, or
+ * the denominator is not a power of two (InvalidParameter).
+ */
+inline const auto &
+tempo_set_base_time_signature_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "tempo", "set_base_time_signature"
+  },
+    "Set the base time signature of the tempo map",
+    std::array<ParamSpec, 2>{
+      { { "numerator",
+          "Number of beats per bar from tick 0 up to the first time "
+          "signature event (1 to 255); keeps the current value when absent" },
+        { "denominator",
+          "Note value of one beat from tick 0 up to the first time "
+          "signature event: a power of two from 1 to 128; keeps the current "
+          "value when absent" } } },
+    [] (
+      OperationContext &ctx, OptionalParam<TimeSignatureNumeratorParam> numerator,
+      OptionalParam<TimeSignatureDenominatorParam> denominator)
+      -> OperationReport {
+      return detail::set_base_time_signature (
+        ctx, numerator.value (), denominator.value ());
+    });
+  return operation;
+}
+
+/**
+ * Sets the tempo of a tempo event. Edit; takes the tempo event and its
+ * tempo in BPM (1 to 1000). One call is one undo step, "Change Tempo",
+ * and merges with a change of the tempo of the same event that follows
+ * within a second. A tempo the event already has is applied and pushes
+ * no command. The report lists the event when it changes.
+ *
+ * Refuses the call, changing nothing, when no tempo object manager of
+ * the project holds the event (InvalidState).
+ */
+inline const auto &
+tempo_set_tempo_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "tempo", "set_tempo"
+  },
+    "Set the tempo of a tempo event",
+    std::array<ParamSpec, 2>{
+      { { "tempo_event", "UUID of the tempo event" },
+        { "bpm", "Tempo of the event in beats per minute (1 to 1000)" } } },
+    [] (
+      OperationContext &ctx, TempoObjectParam tempo_event,
+      BoundedFloatParam<kMinBpm, kMaxBpm> bpm) -> OperationReport {
+      return detail::set_tempo (ctx, *tempo_event.value (), bpm.value ());
+    });
+  return operation;
+}
+
+/**
+ * Sets the curve from a tempo event to the next one. Edit; takes the
+ * tempo event and the curve, Constant or Linear. One call is one undo
+ * step, "Change Tempo Curve", and merges with a change of the curve of
+ * the same event that follows within a second. A curve the event
+ * already has is applied and pushes no command. The report lists the
+ * event when it changes.
+ *
+ * Refuses the call, changing nothing, when no tempo object manager of
+ * the project holds the event (InvalidState).
+ */
+inline const auto &
+tempo_set_curve_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "tempo", "set_curve"
+  },
+    "Set the curve from a tempo event to the next one",
+    std::array<ParamSpec, 2>{
+      { { "tempo_event", "UUID of the tempo event" },
+        { "curve", "Curve from the event to the next one" } } },
+    [] (
+      OperationContext &ctx, TempoObjectParam tempo_event,
+      EnumParam<dsp::TempoEventWrapper::CurveType> curve) -> OperationReport {
+      return detail::set_tempo_curve (
+        ctx, *tempo_event.value (), curve.value ());
+    });
+  return operation;
+}
+
+/**
+ * Sets the time signature of a time signature event. Edit; takes the
+ * event and, optionally, the numerator (1 to 255) and the denominator
+ * (a power of two from 1 to 128); at least one must be given, and a
+ * part that is absent keeps its value. A call that changes both parts
+ * is one undo step, "Change Time Signature"; a call that changes one
+ * part pushes one command of that name, which merges with a change of
+ * the same part of the same event that follows within a second. A call
+ * that changes nothing is applied and pushes no command. The report
+ * lists the event when it changes.
+ *
+ * Refuses the call, changing nothing, when neither part is given or
+ * the denominator is not a power of two (InvalidParameter), or when no
+ * tempo object manager of the project holds the event (InvalidState).
+ */
+inline const auto &
+tempo_set_time_signature_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "tempo", "set_time_signature"
+  },
+    "Set the time signature of a time signature event",
+    std::array<ParamSpec, 3>{
+      { { "time_signature_event", "UUID of the time signature event" },
+        { "numerator",
+          "Number of beats per bar (1 to 255); keeps the current value when "
+          "absent" },
+        { "denominator",
+          "Note value of one beat: a power of two from 1 to 128; keeps the "
+          "current value when absent" } } },
+    [] (
+      OperationContext &ctx, TimeSignatureObjectParam time_signature_event,
+      OptionalParam<TimeSignatureNumeratorParam>   numerator,
+      OptionalParam<TimeSignatureDenominatorParam> denominator)
+      -> OperationReport {
+      return detail::set_time_signature (
+        ctx, *time_signature_event.value (), numerator.value (),
+        denominator.value ());
     });
   return operation;
 }
@@ -1189,6 +1459,56 @@ clip_resize_fade_operation ()
       TickDeltaParam ticks) -> OperationReport {
       return detail::resize_fades (
         ctx, clips.value (), edge.value (), ticks.value ());
+    });
+  return operation;
+}
+
+/**
+ * Sets the curve of the fade-in or the fade-out of audio clips. Edit;
+ * takes the audio clips (at least one, each named once), the fade
+ * (Start for the fade-in, End for the fade-out) and, optionally, the
+ * curve algorithm and its curviness (-1 to 1); at least one of the two
+ * must be given, and the one that is absent keeps its value. Applies
+ * to audio clips on the timeline and in clip slots. A call that pushes
+ * several commands is one undo step; the commands of the fade-in are
+ * named "Change Fade-in Curve", those of the fade-out "Change Fade-out
+ * Curve". A call that pushes one command lets it merge with a change
+ * of the same property that follows within a second. A call that
+ * changes nothing is applied and pushes no command. The report lists
+ * each clip whose curve changed.
+ *
+ * Refuses the call, changing nothing, when neither the curve algorithm
+ * nor the curviness is given (InvalidParameter), when the list names a
+ * clip twice (InvalidParameter), or names a clip that no lane, no
+ * automation track, no track and no clip slot holds (InvalidState).
+ */
+inline const auto &
+clip_set_fade_curve_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "clip", "set_fade_curve"
+  },
+    "Set the curve of the fade-in or the fade-out of audio clips",
+    std::array<ParamSpec, 4>{
+      { { "clips",
+          "UUIDs of the audio clips whose fade curve changes (1 to 100000)" },
+        { "edge",
+          "The fade whose curve changes: Start for the fade-in, End for the "
+          "fade-out" },
+        { "curve_algorithm",
+          "Curve algorithm; keeps the current value when absent" },
+        { "curviness",
+          "Curviness of the curve, from -1 to 1; keeps the current value "
+          "when absent" } } },
+    [] (
+      OperationContext &ctx, AudioClipsParam clips, EnumParam<ResizeEdge> edge,
+      OptionalParam<EnumParam<dsp::CurveOptions::Algorithm>> curve_algorithm,
+      OptionalParam<CurvinessParam> curviness) -> OperationReport {
+      return detail::set_fade_curves (
+        ctx, clips.value (), edge.value (), curve_algorithm.value (),
+        curviness.value ());
     });
   return operation;
 }
@@ -1720,6 +2040,69 @@ scale_add_operation ()
 }
 
 /**
+ * Sets the root key of a scale object. Edit; takes the scale object
+ * and the root key, spelled as in scale.add. One call is one undo
+ * step, "Edit Scale", and merges with an edit of the root key of the
+ * same scale object that follows within a second. A root key the scale
+ * already has is applied and pushes no command. The report lists the
+ * scale object when it changes.
+ *
+ * Refuses the call, changing nothing, when no track of the project
+ * holds the scale object (InvalidState).
+ */
+inline const auto &
+scale_set_root_key_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "scale", "set_root_key"
+  },
+    "Set the root key of a scale object",
+    std::array<ParamSpec, 2>{
+      { { "scale_object", "UUID of the scale object" },
+        { "root_key", "Root note of the scale" } } },
+    [] (
+      OperationContext &ctx, ScaleObjectParam scale_object,
+      MusicalNoteParam root_key) -> OperationReport {
+      return detail::set_scale_root_key (
+        ctx, *scale_object.value (), root_key.value ());
+    });
+  return operation;
+}
+
+/**
+ * Sets the scale type of a scale object. Edit; takes the scale object
+ * and the scale type. One call is one undo step, "Edit Scale", and
+ * merges with an edit of the scale type of the same scale object that
+ * follows within a second. A type the scale already has is applied and
+ * pushes no command. The report lists the scale object when it changes.
+ *
+ * Refuses the call, changing nothing, when no track of the project
+ * holds the scale object (InvalidState).
+ */
+inline const auto &
+scale_set_scale_type_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "scale", "set_scale_type"
+  },
+    "Set the scale type of a scale object",
+    std::array<ParamSpec, 2>{
+      { { "scale_object", "UUID of the scale object" },
+        { "scale_type", "Type of the scale" } } },
+    [] (
+      OperationContext &ctx, ScaleObjectParam scale_object,
+      EnumParam<dsp::MusicalScale::ScaleType> scale_type) -> OperationReport {
+      return detail::set_scale_type (
+        ctx, *scale_object.value (), scale_type.value ());
+    });
+  return operation;
+}
+
+/**
  * Adds a MIDI note to a MIDI clip. Edit; takes the clip, the start of
  * the note in ticks from the start of the clip, its pitch (0 to 127)
  * and, optionally, its length in ticks from the start of the note, its
@@ -1980,12 +2363,56 @@ automation_shift_values_operation ()
           "UUIDs of the automation points to shift (1 to 100000)" },
         { "value", "Number to add to the value of each point, from -1 to 1" } } },
     [] (
-      OperationContext &ctx,
-      ArrayParam<AutomationPointParam, 1, kMaxAutomationPointsPerCall>
-                                   automation_points,
+      OperationContext &ctx, AutomationPointsParam automation_points,
       BoundedFloatParam<-1.0, 1.0> value) -> OperationReport {
       return detail::shift_automation_values (
         ctx, automation_points.value (), value.value ());
+    });
+  return operation;
+}
+
+/**
+ * Sets the curve from each of the given automation points to the next
+ * one. Edit; takes the automation points (at least one, each named
+ * once) and, optionally, the curve algorithm and its curviness (-1 to
+ * 1); at least one of the two must be given, and the one that is
+ * absent keeps its value. Applies to points inside timeline clips
+ * and clip-slot clips. A call that pushes several commands is one undo
+ * step; each command is named "Change Automation Curve". A call that
+ * pushes one command lets it merge with a change of the same property
+ * that follows within a second. A call that changes nothing is applied
+ * and pushes no command. The report lists each point whose curve
+ * changed.
+ *
+ * Refuses the call, changing nothing, when neither the curve algorithm
+ * nor the curviness is given (InvalidParameter), when the list names a
+ * point twice (InvalidParameter), or names a point that no live clip
+ * holds (InvalidState).
+ */
+inline const auto &
+automation_set_curve_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Edit,
+    {
+      "automation", "set_curve"
+  },
+    "Set the curve from automation points to the next ones",
+    std::array<ParamSpec, 3>{
+      { { "automation_points",
+          "UUIDs of the automation points whose curve changes (1 to 100000)" },
+        { "curve_algorithm",
+          "Curve algorithm; keeps the current value when absent" },
+        { "curviness",
+          "Curviness of the curve, from -1 to 1; keeps the current value "
+          "when absent" } } },
+    [] (
+      OperationContext &ctx, AutomationPointsParam automation_points,
+      OptionalParam<EnumParam<dsp::CurveOptions::Algorithm>> curve_algorithm,
+      OptionalParam<CurvinessParam> curviness) -> OperationReport {
+      return detail::set_automation_curves (
+        ctx, automation_points.value (), curve_algorithm.value (),
+        curviness.value ());
     });
   return operation;
 }
@@ -2016,9 +2443,7 @@ automation_apply_function_operation ()
           "belong to the same clip" },
         { "function", "Function to apply" } } },
     [] (
-      OperationContext &ctx,
-      ArrayParam<AutomationPointParam, 1, kMaxAutomationPointsPerCall>
-                              automation_points,
+      OperationContext &ctx, AutomationPointsParam automation_points,
       AutomationFunctionParam function) -> OperationReport {
       return detail::apply_automation_function (
         ctx, automation_points.value (), function.value ());

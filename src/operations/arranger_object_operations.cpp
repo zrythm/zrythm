@@ -26,6 +26,7 @@
 #include "commands/arranger_object_owner_ref.h"
 #include "commands/bake_audio_clip_command.h"
 #include "commands/change_arranger_object_color_command.h"
+#include "commands/change_qobject_property_command.h"
 #include "commands/change_timebase_override_command.h"
 #include "commands/change_uuid_identifiable_object_property_command.h"
 #include "commands/move_arranger_objects_command.h"
@@ -34,8 +35,11 @@
 #include "commands/set_clip_loop_points_command.h"
 #include "commands/transform_arranger_objects_command.h"
 #include "dsp/content_time_warp.h"
+#include "dsp/curve.h"
 #include "dsp/file_audio_source.h"
 #include "dsp/midi_file.h"
+#include "dsp/musical_scale.h"
+#include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/timebase.h"
 #include "dsp/timestretch_engine.h"
 #include "structure/arrangement/arranger_object_all.h"
@@ -43,7 +47,12 @@
 #include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/audio_source_object.h"
 #include "structure/arrangement/automation_function.h"
+#include "structure/arrangement/automation_point.h"
+#include "structure/arrangement/fadeable_object.h"
 #include "structure/arrangement/midi_function.h"
+#include "structure/arrangement/scale_object.h"
+#include "structure/arrangement/tempo_object.h"
+#include "structure/arrangement/time_signature_object.h"
 #include "structure/scenes/scene.h"
 #include "undo/undo_stack.h"
 #include "utils/color.h"
@@ -52,6 +61,7 @@
 #include "utils/refusal.h"
 #include "utils/typed_uuid_reference.h"
 #include "utils/units.h"
+#include "utils/uuid_identifiable_object.h"
 
 #include <QObject>
 #include <QString>
@@ -941,6 +951,476 @@ set_audio_clips_timestretch_mode (
 namespace
 {
 
+/** A built command and, when it changes an object, a reference to it. */
+struct PendingPropertyEdit
+{
+  std::unique_ptr<commands::Command> command;
+  std::optional<ObjectRef>           affected;
+};
+
+/**
+ * Pushes @p edits and returns the applied report. Several edits form
+ * one undo step named @p macro_text. One edit is pushed on its own, so
+ * it merges with an edit of the same property of the same object that
+ * follows within a second. The report lists each object a pushed edit
+ * changed, once. The loop stops at the first refused push, which the
+ * dispatcher turns into an error report.
+ */
+OperationReport
+push_property_edits (
+  OperationContext                &ctx,
+  std::vector<PendingPropertyEdit> edits,
+  const QString                   &macro_text)
+{
+  if (edits.empty ())
+    {
+      return ctx.applied ();
+    }
+  std::optional<undo::UndoStack::ScopedMacro> macro;
+  if (edits.size () > 1)
+    {
+      macro.emplace (ctx.environment ().undo_stack (), macro_text);
+    }
+  std::vector<ObjectRef> affected;
+  for (PendingPropertyEdit &edit : edits)
+    {
+      if (!ctx.push_command (std::move (edit.command)))
+        {
+          break;
+        }
+      if (
+        edit.affected.has_value ()
+        && !std::ranges::contains (affected, *edit.affected))
+        {
+          affected.push_back (std::move (*edit.affected));
+        }
+    }
+  for (ObjectRef &ref : affected)
+    {
+      ctx.note_affected (std::move (ref.uuid), std::move (ref.kind));
+    }
+  return ctx.applied ();
+}
+
+/**
+ * The command that sets the property @p name of @p target to @p
+ * value, keeping @p owner alive while the command is on the undo
+ * stack, with @p text as the text of its undo step.
+ */
+std::unique_ptr<commands::ChangeUuidIdentifiableObjectPropertyCommand>
+object_property_edit (
+  OperationContext                    &ctx,
+  utils::UuidIdentifiableObject       &owner,
+  QObject                             &target,
+  const QString                       &name,
+  QVariant                             value,
+  commands::Command::EngineRequirement engine_requirement,
+  const QString                       &text)
+{
+  return std::make_unique<commands::ChangeUuidIdentifiableObjectPropertyCommand> (
+    owner, target, ctx.environment ().project_object_registry (), name,
+    std::move (value), engine_requirement, text);
+}
+
+/** The reference of @p object that the reports of the operations
+ * carry under the kind @p kind. */
+ObjectRef
+reference_of (
+  const structure::arrangement::ArrangerObject &object,
+  std::string_view                              kind)
+{
+  return ObjectRef{
+    .uuid = uuid_to_string (object), .kind = std::string (kind)
+  };
+}
+
+/**
+ * The InvalidState refusal of @p object when no owner of the project
+ * holds it, or no value.
+ */
+std::optional<Refusal>
+unowned_refusal_of (
+  OperationContext                       &ctx,
+  structure::arrangement::ArrangerObject &object)
+{
+  return project_object_list_refusal (ctx, std::array{ &object }, "object");
+}
+
+/** The InvalidParameter refusal of a call that gives neither of its
+ * two optional parameters. */
+Refusal
+neither_given_refusal (std::string_view first, std::string_view second)
+{
+  return Refusal{
+    .kind = utils::RefusalKind::InvalidParameter,
+    .reason = fmt::format ("at least one of {} or {} is required", first, second)
+  };
+}
+
+/**
+ * The edit that sets the property @p name of the curve options @p
+ * opts to @p value, with the reference of @p owner, the clip or
+ * automation point that carries @p opts.
+ */
+PendingPropertyEdit
+curve_edit (
+  OperationContext                       &ctx,
+  structure::arrangement::ArrangerObject &owner,
+  dsp::CurveOptionsQmlAdapter            &opts,
+  const QString                          &name,
+  QVariant                                value,
+  const QString                          &text,
+  std::string_view                        kind)
+{
+  return PendingPropertyEdit{
+    .command = object_property_edit (
+      ctx, owner, opts, name, std::move (value),
+      commands::Command::EngineRequirement::None, text),
+    .affected = reference_of (owner, kind)
+  };
+}
+
+/**
+ * Appends to @p edits the edits that set @p algorithm and @p
+ * curviness on @p opts, for the values the call gives that differ from
+ * the current ones.
+ */
+void
+append_curve_edits (
+  OperationContext                           &ctx,
+  structure::arrangement::ArrangerObject     &owner,
+  dsp::CurveOptionsQmlAdapter                &opts,
+  std::optional<dsp::CurveOptions::Algorithm> algorithm,
+  std::optional<double>                       curviness,
+  const QString                              &text,
+  std::string_view                            kind,
+  std::vector<PendingPropertyEdit>           &edits)
+{
+  if (algorithm.has_value () && opts.algorithm () != *algorithm)
+    {
+      edits.push_back (curve_edit (
+        ctx, owner, opts, QStringLiteral ("algorithm"),
+        QVariant::fromValue (*algorithm), text, kind));
+    }
+  if (curviness.has_value () && !qFuzzyCompare (opts.curviness (), *curviness))
+    {
+      edits.push_back (curve_edit (
+        ctx, owner, opts, QStringLiteral ("curviness"), *curviness, text, kind));
+    }
+}
+
+/**
+ * The InvalidParameter refusal of a curve edit that gives neither an
+ * algorithm nor a curviness.
+ */
+std::optional<Refusal>
+no_curve_value_refusal (
+  std::optional<dsp::CurveOptions::Algorithm> algorithm,
+  std::optional<double>                       curviness)
+{
+  if (algorithm.has_value () || curviness.has_value ())
+    {
+      return std::nullopt;
+    }
+  return neither_given_refusal ("curve_algorithm", "curviness");
+}
+
+} // namespace
+
+std::optional<Refusal>
+time_signature_denominator_refusal (int denominator)
+{
+  if ((denominator & (denominator - 1)) == 0)
+    {
+      return std::nullopt;
+    }
+  return Refusal{
+    .kind = utils::RefusalKind::InvalidParameter,
+    .reason = "denominator must be a power of two from 1 to 128"
+  };
+}
+
+OperationReport
+set_base_bpm (OperationContext &ctx, double bpm)
+{
+  auto &tempo_map = ctx.environment ().tempo_map ();
+  if (qFuzzyCompare (tempo_map.baseBpm (), bpm))
+    {
+      return ctx.applied ();
+    }
+  std::vector<PendingPropertyEdit> edits;
+  edits.push_back (
+    { .command = std::make_unique<commands::ChangeQObjectPropertyCommand> (
+        tempo_map, QStringLiteral ("baseBpm"), bpm,
+        commands::Command::EngineRequirement::PauseProcessing,
+        QObject::tr ("Change Base Tempo")),
+      .affected = std::nullopt });
+  return push_property_edits (ctx, std::move (edits), {});
+}
+
+OperationReport
+set_base_time_signature (
+  OperationContext  &ctx,
+  std::optional<int> numerator,
+  std::optional<int> denominator)
+{
+  if (!numerator.has_value () && !denominator.has_value ())
+    {
+      const auto refusal = neither_given_refusal ("numerator", "denominator");
+      return ctx.refused (refusal.kind, refusal.reason);
+    }
+  if (denominator.has_value ())
+    {
+      if (auto refusal = time_signature_denominator_refusal (*denominator))
+        {
+          return ctx.refused (refusal->kind, refusal->reason);
+        }
+    }
+
+  auto      &tempo_map = ctx.environment ().tempo_map ();
+  const auto text = QObject::tr ("Change Base Time Signature");
+  const auto pause = commands::Command::EngineRequirement::PauseProcessing;
+  std::vector<PendingPropertyEdit> edits;
+  if (
+    numerator.has_value ()
+    && *numerator != tempo_map.baseTimeSignatureNumerator ())
+    {
+      edits.push_back (
+        { .command = std::make_unique<commands::ChangeQObjectPropertyCommand> (
+            tempo_map, QStringLiteral ("baseTimeSignatureNumerator"),
+            *numerator, pause, text),
+          .affected = std::nullopt });
+    }
+  if (
+    denominator.has_value ()
+    && *denominator != tempo_map.baseTimeSignatureDenominator ())
+    {
+      edits.push_back (
+        { .command = std::make_unique<commands::ChangeQObjectPropertyCommand> (
+            tempo_map, QStringLiteral ("baseTimeSignatureDenominator"),
+            *denominator, pause, text),
+          .affected = std::nullopt });
+    }
+  return push_property_edits (ctx, std::move (edits), text);
+}
+
+OperationReport
+set_tempo (
+  OperationContext                    &ctx,
+  structure::arrangement::TempoObject &tempo_event,
+  double                               bpm)
+{
+  if (auto refusal = unowned_refusal_of (ctx, tempo_event))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  if (qFuzzyCompare (tempo_event.tempo (), bpm))
+    {
+      return ctx.applied ();
+    }
+  std::vector<PendingPropertyEdit> edits;
+  edits.push_back (
+    { .command = object_property_edit (
+        ctx, tempo_event, tempo_event, QStringLiteral ("tempo"), bpm,
+        commands::Command::EngineRequirement::PauseProcessing,
+        QObject::tr ("Change Tempo")),
+      .affected = reference_of (tempo_event, kinds::tempo) });
+  return push_property_edits (ctx, std::move (edits), {});
+}
+
+OperationReport
+set_tempo_curve (
+  OperationContext                    &ctx,
+  structure::arrangement::TempoObject &tempo_event,
+  dsp::TempoEventWrapper::CurveType    curve)
+{
+  if (auto refusal = unowned_refusal_of (ctx, tempo_event))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  if (tempo_event.curve () == curve)
+    {
+      return ctx.applied ();
+    }
+  std::vector<PendingPropertyEdit> edits;
+  edits.push_back (
+    { .command = object_property_edit (
+        ctx, tempo_event, tempo_event, QStringLiteral ("curve"),
+        QVariant::fromValue (curve),
+        commands::Command::EngineRequirement::PauseProcessing,
+        QObject::tr ("Change Tempo Curve")),
+      .affected = reference_of (tempo_event, kinds::tempo) });
+  return push_property_edits (ctx, std::move (edits), {});
+}
+
+OperationReport
+set_time_signature (
+  OperationContext                            &ctx,
+  structure::arrangement::TimeSignatureObject &event,
+  std::optional<int>                           numerator,
+  std::optional<int>                           denominator)
+{
+  if (!numerator.has_value () && !denominator.has_value ())
+    {
+      const auto refusal = neither_given_refusal ("numerator", "denominator");
+      return ctx.refused (refusal.kind, refusal.reason);
+    }
+  if (auto refusal = unowned_refusal_of (ctx, event))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  if (denominator.has_value ())
+    {
+      if (auto invalid = time_signature_denominator_refusal (*denominator))
+        {
+          return ctx.refused (invalid->kind, invalid->reason);
+        }
+    }
+
+  const auto text = QObject::tr ("Change Time Signature");
+  const auto pause = commands::Command::EngineRequirement::PauseProcessing;
+  std::vector<PendingPropertyEdit> edits;
+  if (numerator.has_value () && *numerator != event.numerator ())
+    {
+      edits.push_back (
+        { .command = object_property_edit (
+            ctx, event, event, QStringLiteral ("numerator"), *numerator, pause,
+            text),
+          .affected = reference_of (event, kinds::time_signature) });
+    }
+  if (denominator.has_value () && *denominator != event.denominator ())
+    {
+      edits.push_back (
+        { .command = object_property_edit (
+            ctx, event, event, QStringLiteral ("denominator"), *denominator,
+            pause, text),
+          .affected = reference_of (event, kinds::time_signature) });
+    }
+  return push_property_edits (ctx, std::move (edits), text);
+}
+
+OperationReport
+set_scale_root_key (
+  OperationContext                    &ctx,
+  structure::arrangement::ScaleObject &scale_object,
+  dsp::MusicalNote                     root_key)
+{
+  if (auto refusal = unowned_refusal_of (ctx, scale_object))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  auto * scale = scale_object.scale ();
+  assert (scale != nullptr);
+  if (scale->rootKey () == root_key)
+    {
+      return ctx.applied ();
+    }
+  std::vector<PendingPropertyEdit> edits;
+  edits.push_back (
+    { .command = object_property_edit (
+        ctx, scale_object, *scale, QStringLiteral ("rootKey"),
+        QVariant::fromValue (root_key),
+        commands::Command::EngineRequirement::None, QObject::tr ("Edit Scale")),
+      .affected = reference_of (scale_object, kinds::scale) });
+  return push_property_edits (ctx, std::move (edits), {});
+}
+
+OperationReport
+set_scale_type (
+  OperationContext                    &ctx,
+  structure::arrangement::ScaleObject &scale_object,
+  dsp::MusicalScale::ScaleType         scale_type)
+{
+  if (auto refusal = unowned_refusal_of (ctx, scale_object))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  auto * scale = scale_object.scale ();
+  assert (scale != nullptr);
+  if (scale->scaleType () == scale_type)
+    {
+      return ctx.applied ();
+    }
+  std::vector<PendingPropertyEdit> edits;
+  edits.push_back (
+    { .command = object_property_edit (
+        ctx, scale_object, *scale, QStringLiteral ("scaleType"),
+        QVariant::fromValue (scale_type),
+        commands::Command::EngineRequirement::None, QObject::tr ("Edit Scale")),
+      .affected = reference_of (scale_object, kinds::scale) });
+  return push_property_edits (ctx, std::move (edits), {});
+}
+
+OperationReport
+set_fade_curves (
+  OperationContext                                    &ctx,
+  std::span<structure::arrangement::AudioClip * const> clips,
+  ResizeEdge                                           edge,
+  std::optional<dsp::CurveOptions::Algorithm>          algorithm,
+  std::optional<double>                                curviness)
+{
+  if (auto refusal = no_curve_value_refusal (algorithm, curviness))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  const auto objects = arranger_objects_of (clips);
+  if (const auto refusal = project_object_list_refusal (ctx, objects, "clips"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+
+  const bool fade_in = edge == ResizeEdge::Start;
+  const auto text =
+    fade_in
+      ? QObject::tr ("Change Fade-in Curve")
+      : QObject::tr ("Change Fade-out Curve");
+  std::vector<PendingPropertyEdit> edits;
+  for (auto * clip : clips)
+    {
+      auto * opts =
+        fade_in
+          ? clip->fadeRange ()->fadeInCurveOpts ()
+          : clip->fadeRange ()->fadeOutCurveOpts ();
+      assert (opts != nullptr);
+      append_curve_edits (
+        ctx, *clip, *opts, algorithm, curviness, text, kinds::audio_clip, edits);
+    }
+  return push_property_edits (ctx, std::move (edits), text);
+}
+
+OperationReport
+set_automation_curves (
+  OperationContext                                          &ctx,
+  std::span<structure::arrangement::AutomationPoint * const> points,
+  std::optional<dsp::CurveOptions::Algorithm>                algorithm,
+  std::optional<double>                                      curviness)
+{
+  if (auto refusal = no_curve_value_refusal (algorithm, curviness))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+  const auto objects = arranger_objects_of (points);
+  if (const auto refusal = project_object_list_refusal (ctx, objects, "points"))
+    {
+      return ctx.refused (refusal->kind, refusal->reason);
+    }
+
+  const auto text = QObject::tr ("Change Automation Curve");
+  std::vector<PendingPropertyEdit> edits;
+  for (auto * point : points)
+    {
+      auto * opts = point->curveOpts ();
+      assert (opts != nullptr);
+      append_curve_edits (
+        ctx, *point, *opts, algorithm, curviness, text, kinds::automation_point,
+        edits);
+    }
+  return push_property_edits (ctx, std::move (edits), text);
+}
+
+namespace
+{
+
 std::optional<Refusal>
 clip_owner_refusal (
   OperationContext                   &ctx,
@@ -1369,12 +1849,18 @@ make_arranger_object_operations ()
     Operation{ marker_add_operation () },
     Operation{ tempo_add_operation () },
     Operation{ tempo_add_time_signature_operation () },
+    Operation{ tempo_set_base_bpm_operation () },
+    Operation{ tempo_set_base_time_signature_operation () },
+    Operation{ tempo_set_tempo_operation () },
+    Operation{ tempo_set_curve_operation () },
+    Operation{ tempo_set_time_signature_operation () },
     Operation{ clip_add_midi_operation () },
     Operation{ clip_add_audio_operation () },
     Operation{ clip_add_chord_operation () },
     Operation{ clip_add_automation_operation () },
     Operation{ clip_resize_loop_operation () },
     Operation{ clip_resize_fade_operation () },
+    Operation{ clip_set_fade_curve_operation () },
     Operation{ clip_set_color_operation () },
     Operation{ clip_unset_color_operation () },
     Operation{ clip_set_timebase_operation () },
@@ -1390,12 +1876,15 @@ make_arranger_object_operations ()
     Operation{ clip_split_contents_operation () },
     Operation{ clip_paste_contents_operation () },
     Operation{ scale_add_operation () },
+    Operation{ scale_set_root_key_operation () },
+    Operation{ scale_set_scale_type_operation () },
     Operation{ note_add_operation () },
     Operation{ note_transpose_operation () },
     Operation{ note_shift_velocities_operation () },
     Operation{ note_ramp_velocities_operation () },
     Operation{ automation_add_point_operation () },
     Operation{ automation_shift_values_operation () },
+    Operation{ automation_set_curve_operation () },
     Operation{ automation_apply_function_operation () },
     Operation{ chord_add_operation () },
     Operation{ chord_set_descriptor_operation () },

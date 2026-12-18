@@ -27,7 +27,6 @@ RowLayout {
   readonly property int ticksPerSixteenth: tempoMap.getPpq() / 4
   required property Transport transport
   required property TransportController transportController
-  required property UndoStack undoStack
 
   // Moves the playhead so that it differs from its current position by the
   // number of units (each unit being ticksPerUnit ticks) implied by newValue,
@@ -175,7 +174,7 @@ RowLayout {
           }
           onValueModified: function (newValue) {
             valueChangedDuringDrag = true;
-            bpmPropertyOperator.setValueAffectingTempoMap("baseBpm", newValue);
+            root.transportController.setBaseBpm(newValue);
           }
         }
 
@@ -230,7 +229,7 @@ RowLayout {
         }
 
         onAboutToShow: bpmSpinBox.value = root.tempoMap.baseBpm
-        onAccepted: bpmPropertyOperator.setValueAffectingTempoMap("baseBpm", bpmSpinBox.value)
+        onAccepted: root.transportController.setBaseBpm(bpmSpinBox.value)
       }
     }
 
@@ -397,7 +396,7 @@ RowLayout {
             const numerator = Math.round(newValue);
             if (numerator !== root.tempoMap.baseTimeSignatureNumerator) {
               valueChangedDuringDrag = true;
-              bpmPropertyOperator.setValueAffectingTempoMap("baseTimeSignatureNumerator", numerator);
+              root.transportController.setBaseTimeSignature(numerator, root.tempoMap.baseTimeSignatureDenominator);
             }
           }
         }
@@ -436,7 +435,7 @@ RowLayout {
             const denominator = root.sigDenominatorOptions[Math.round(newValue)];
             if (denominator !== undefined && denominator !== root.tempoMap.baseTimeSignatureDenominator) {
               valueChangedDuringDrag = true;
-              bpmPropertyOperator.setValueAffectingTempoMap("baseTimeSignatureDenominator", denominator);
+              root.transportController.setBaseTimeSignature(root.tempoMap.baseTimeSignatureNumerator, denominator);
             }
           }
         }
@@ -490,18 +489,8 @@ RowLayout {
           const idx = sigDenominatorComboBox.model.indexOf(root.tempoMap.baseTimeSignatureDenominator);
           sigDenominatorComboBox.currentIndex = idx >= 0 ? idx : 1;
         }
-        onAccepted: {
-          bpmPropertyOperator.setValueAffectingTempoMap("baseTimeSignatureNumerator", sigNumeratorSpinBox.value);
-          bpmPropertyOperator.setValueAffectingTempoMap("baseTimeSignatureDenominator", sigDenominatorComboBox.currentValue);
-        }
+        onAccepted: root.transportController.setBaseTimeSignature(sigNumeratorSpinBox.value, sigDenominatorComboBox.currentValue)
       }
     }
-  }
-
-  QObjectPropertyOperator {
-    id: bpmPropertyOperator
-
-    currentObject: root.tempoMap
-    undoStack: root.undoStack
   }
 }

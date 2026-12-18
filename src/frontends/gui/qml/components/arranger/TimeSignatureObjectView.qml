@@ -15,6 +15,7 @@ ArrangerObjectBaseView {
   colorRole: ArrangerObjectBaseView.ColorRole.Label
 
   property TimeSignatureObject timeSignatureObject: root.arrangerObject as TimeSignatureObject
+  required property TransportController transportController
 
   width: textMetrics.width + 2 * ZrythmTheme.buttonPadding
 
@@ -31,7 +32,7 @@ ArrangerObjectBaseView {
 
           text: beatsPerBar
 
-          onTriggered: propertyOperator.setValueAffectingTempoMap("numerator", beatsPerBar)
+          onTriggered: root.transportController.setTimeSignature(root.timeSignatureObject, beatsPerBar, root.timeSignatureObject.denominator)
         }
       }
     }
@@ -48,19 +49,8 @@ ArrangerObjectBaseView {
 
           text: beatUnit
 
-          onTriggered: propertyOperator.setValueAffectingTempoMap("denominator", beatUnit)
+          onTriggered: root.transportController.setTimeSignature(root.timeSignatureObject, root.timeSignatureObject.numerator, beatUnit)
         }
-      }
-    }
-  }
-
-  QObjectPropertyOperator {
-    id: propertyOperator
-
-    Component.onCompleted: {
-      if (root.arrangerObject && root.undoStack) {
-        propertyOperator.currentObject = root.arrangerObject;
-        propertyOperator.undoStack = root.undoStack;
       }
     }
   }
@@ -138,9 +128,6 @@ ArrangerObjectBaseView {
       denominatorComboBox.currentIndex = idx >= 0 ? idx : 1;
     }
 
-    onAccepted: {
-      propertyOperator.setValueAffectingTempoMap("numerator", numeratorSpinBox.value);
-      propertyOperator.setValueAffectingTempoMap("denominator", denominatorComboBox.currentValue);
-    }
+    onAccepted: root.transportController.setTimeSignature(root.timeSignatureObject, numeratorSpinBox.value, denominatorComboBox.currentValue)
   }
 }

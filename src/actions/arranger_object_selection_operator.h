@@ -9,13 +9,17 @@
 #include <vector>
 
 #include "commands/resize_arranger_objects_command.h"
+#include "dsp/curve.h"
+#include "dsp/musical_scale.h"
 #include "dsp/timebase.h"
 #include "dsp/timestretch_engine.h"
 #include "services/clipboard.h"
 #include "structure/arrangement/arranger_object.h"
 #include "structure/arrangement/audio_clip.h"
+#include "structure/arrangement/automation_point.h"
 #include "structure/arrangement/clip.h"
 #include "structure/arrangement/midi_clip.h"
+#include "structure/arrangement/scale_object.h"
 #include "structure/tracks/track.h"
 #include "undo/undo_stack.h"
 
@@ -476,6 +480,68 @@ public:
   /// clip).
   Q_INVOKABLE static bool
   selectionHasTimebaseProviders (QItemSelectionModel * selectionModel);
+
+  /**
+   * @brief Sets the root key and the scale type of @p scaleObject
+   * through scale.set_root_key and scale.set_scale_type.
+   *
+   * A part equal to the current one keeps its value. A call that
+   * changes both parts is one undo step, "Edit Scale".
+   *
+   * @return false if @p scaleObject is null or an edit did not apply;
+   * a refusal or a failure is logged.
+   */
+  Q_INVOKABLE bool setScale (
+    structure::arrangement::ScaleObject * scaleObject,
+    dsp::MusicalNote                      rootKey,
+    dsp::MusicalScale::ScaleType          scaleType);
+
+  /**
+   * @brief Sets the curve of the fade-in or the fade-out of @p clip
+   * through clip.set_fade_curve.
+   *
+   * @p edge selects the fade. A value equal to the current one keeps
+   * the algorithm or the curviness.
+   *
+   * @return false if @p clip is null or the edit did not apply; a
+   * refusal or a failure is logged.
+   */
+  Q_INVOKABLE bool setFadeCurve (
+    structure::arrangement::AudioClip * clip,
+    commands::ResizeDirection           edge,
+    dsp::CurveOptions::Algorithm        algorithm,
+    double                              curviness);
+
+  /**
+   * @brief Makes the fade-in or the fade-out of @p clip longer or
+   * shorter through clip.resize_fade.
+   *
+   * @p edge selects the fade. @p delta is the number of ticks the fade
+   * gets longer by; a negative number makes it shorter. A delta of
+   * zero returns true and pushes no command.
+   *
+   * @return false if @p clip is null or the resize did not apply; a
+   * refusal or a failure is logged.
+   */
+  Q_INVOKABLE bool resizeFade (
+    structure::arrangement::AudioClip * clip,
+    commands::ResizeDirection           edge,
+    double                              delta);
+
+  /**
+   * @brief Sets the curve from @p point to the next automation point
+   * through automation.set_curve.
+   *
+   * A value equal to the current one keeps the algorithm or the
+   * curviness.
+   *
+   * @return false if @p point is null or the edit did not apply; a
+   * refusal or a failure is logged.
+   */
+  Q_INVOKABLE bool setAutomationCurve (
+    structure::arrangement::AutomationPoint * point,
+    dsp::CurveOptions::Algorithm              algorithm,
+    double                                    curviness);
 
 private:
   static auto

@@ -102,7 +102,6 @@ GridLayout {
     automationEditor: root.automationEditor
     clipContext: root.clipEditor.clipObject
     clipEditor: root.clipEditor
-    uuidPropertyOperator: root.session.uuidPropertyOperator
     objectCreator: root.session.arrangerObjectCreator
     ruler: paneRuler
     selectionOperator: root.selectionOperator

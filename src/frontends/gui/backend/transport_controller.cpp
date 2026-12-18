@@ -10,6 +10,7 @@
 #include "utils/logger.h"
 #include "utils/units.h"
 
+#include "operations/arranger_object_operations.h"
 #include "operations/operation_dispatcher.h"
 #include "operations/transport_operations.h"
 
@@ -129,6 +130,60 @@ TransportController::pause ()
   log_failed (
     "Pausing",
     operation_dispatcher_.invoke (operations::transport_pause_operation ()));
+}
+
+void
+TransportController::setBaseBpm (double bpm)
+{
+  log_failed (
+    "Setting the base tempo",
+    operation_dispatcher_.invoke (
+      operations::tempo_set_base_bpm_operation (), bpm));
+}
+
+void
+TransportController::setBaseTimeSignature (int numerator, int denominator)
+{
+  log_failed (
+    "Setting the base time signature",
+    operation_dispatcher_.invoke (
+      operations::tempo_set_base_time_signature_operation (), numerator,
+      denominator));
+}
+
+void
+TransportController::setTempo (
+  structure::arrangement::TempoObject * tempoEvent,
+  double                                bpm)
+{
+  log_failed (
+    "Setting the tempo",
+    operation_dispatcher_.invoke (
+      operations::tempo_set_tempo_operation (), tempoEvent, bpm));
+}
+
+void
+TransportController::setTempoCurve (
+  structure::arrangement::TempoObject * tempoEvent,
+  dsp::TempoEventWrapper::CurveType     curve)
+{
+  log_failed (
+    "Setting the tempo curve",
+    operation_dispatcher_.invoke (
+      operations::tempo_set_curve_operation (), tempoEvent, curve));
+}
+
+void
+TransportController::setTimeSignature (
+  structure::arrangement::TimeSignatureObject * timeSignatureEvent,
+  int                                           numerator,
+  int                                           denominator)
+{
+  log_failed (
+    "Setting the time signature",
+    operation_dispatcher_.invoke (
+      operations::tempo_set_time_signature_operation (), timeSignatureEvent,
+      numerator, denominator));
 }
 
 } // namespace zrythm::frontends::gui

@@ -21,6 +21,7 @@
 #include "commands/rename_track_command.h"
 #include "dsp/audio_pool.h"
 #include "dsp/content_time_warp.h"
+#include "dsp/curve.h"
 #include "dsp/cv_port.h"
 #include "dsp/fader.h"
 #include "dsp/midi_port.h"
@@ -618,6 +619,11 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "marker",     "list"                      },
     { "tempo",      "add"                       },
     { "tempo",      "add_time_signature"        },
+    { "tempo",      "set_base_bpm"              },
+    { "tempo",      "set_base_time_signature"   },
+    { "tempo",      "set_tempo"                 },
+    { "tempo",      "set_curve"                 },
+    { "tempo",      "set_time_signature"        },
     { "tempo",      "list"                      },
     { "clip",       "add_midi"                  },
     { "clip",       "add_audio"                 },
@@ -625,11 +631,15 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "clip",       "add_automation"            },
     { "clip",       "split_contents"            },
     { "clip",       "paste_contents"            },
+    { "clip",       "set_fade_curve"            },
     { "clip",       "get"                       },
     { "scale",      "add"                       },
     { "scale",      "list"                      },
+    { "scale",      "set_root_key"              },
+    { "scale",      "set_scale_type"            },
     { "note",       "add"                       },
     { "automation", "add_point"                 },
+    { "automation", "set_curve"                 },
     { "chord",      "add"                       },
     { "chord",      "set_descriptor"            },
     { "midi",       "add_control_event"         },
@@ -12349,6 +12359,778 @@ TEST_F (OperationsTest, TrackGetListsFaderParameters)
     nlohmann::json{ { "track", uuid_of (*singleton_tracks_->markerTrack ()) } });
   ASSERT_TRUE (marker.applied ()) << marker.message;
   EXPECT_TRUE (marker.result.at ("fader_parameters").is_null ());
+}
+
+// ============================================================================
+// Property edits: tempo.set_base_bpm, tempo.set_base_time_signature,
+// tempo.set_tempo, tempo.set_curve, tempo.set_time_signature,
+// scale.set_root_key, scale.set_scale_type, clip.set_fade_curve,
+// automation.set_curve
+// ============================================================================
+
+namespace
+{
+
+/** The curve options of the fade @p fade_in of @p clip. */
+dsp::CurveOptionsQmlAdapter &
+fade_opts (structure::arrangement::AudioClip &clip, bool fade_in)
+{
+  return fade_in ? *clip.fadeRange ()->fadeInCurveOpts ()
+                 : *clip.fadeRange ()->fadeOutCurveOpts ();
+}
+
+} // namespace
+
+// tempo.set_base_bpm changes the base tempo as one undo step, pauses
+// the engine while it does, and merges with the change before it
+TEST_F (OperationsTest, TempoSetBaseBpmChangesTheBaseTempo)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  const double        before = tempo_map_wrapper_.baseBpm ();
+  const int           count = undo_stack_->count ();
+
+  int requests = engine_request_count_;
+  const auto report = dispatcher.invoke (tempo_set_base_bpm_operation (), 140.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_DOUBLE_EQ (tempo_map_wrapper_.baseBpm (), 140.0);
+  EXPECT_TRUE (report.affected_objects.empty ());
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Change Base Tempo");
+  EXPECT_GT (engine_request_count_, requests);
+
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (tempo_map_wrapper_.baseBpm (), before);
+  undo_stack_->redo ();
+  EXPECT_DOUBLE_EQ (tempo_map_wrapper_.baseBpm (), 140.0);
+
+  // The tempo the map already has pushes no command
+  const auto same = dispatcher.invoke (tempo_set_base_bpm_operation (), 140.0);
+  ASSERT_TRUE (same.applied ()) << same.message;
+  EXPECT_TRUE (same.command_texts.empty ());
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+
+  // Two changes in a row form one history entry
+  undo_stack_->undo ();
+  const int before_changes = undo_stack_->count ();
+  for (const auto bpm : { 130.0, 150.0 })
+    {
+      ASSERT_TRUE (
+        dispatcher.invoke (tempo_set_base_bpm_operation (), bpm).applied ());
+    }
+  EXPECT_DOUBLE_EQ (tempo_map_wrapper_.baseBpm (), 150.0);
+  EXPECT_EQ (undo_stack_->count (), before_changes);
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (tempo_map_wrapper_.baseBpm (), before);
+}
+
+TEST_F (OperationsTest, TempoSetBaseBpmRefusesABpmOutsideItsRange)
+{
+  const auto report = dispatch (
+    {
+      "tempo", "set_base_bpm"
+  },
+    nlohmann::json{ { "bpm", 0.5 } });
+  ASSERT_TRUE (report.refused ());
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_NE (report.message.find ("bpm"), std::string::npos);
+}
+
+// tempo.set_base_time_signature changes the parts it is given, one
+// command per changed part, and gives no command for the parts that
+// stay
+TEST_F (OperationsTest, TempoSetBaseTimeSignatureChangesThePartsItIsGiven)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  const auto before_num = tempo_map_wrapper_.baseTimeSignatureNumerator ();
+  const auto before_den = tempo_map_wrapper_.baseTimeSignatureDenominator ();
+  ASSERT_EQ (before_num, 4);
+  ASSERT_EQ (before_den, 4);
+  const int count = undo_stack_->count ();
+
+  // Both parts change: one undo step
+  int        requests = engine_request_count_;
+  const auto both = dispatcher.invoke (
+    tempo_set_base_time_signature_operation (), std::optional{ 6 },
+    std::optional{ 8 });
+  ASSERT_TRUE (both.applied ()) << both.message;
+  EXPECT_EQ (tempo_map_wrapper_.baseTimeSignatureNumerator (), 6);
+  EXPECT_EQ (tempo_map_wrapper_.baseTimeSignatureDenominator (), 8);
+  EXPECT_TRUE (both.affected_objects.empty ());
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Change Base Time Signature");
+  EXPECT_GT (engine_request_count_, requests);
+  undo_stack_->undo ();
+  EXPECT_EQ (tempo_map_wrapper_.baseTimeSignatureNumerator (), before_num);
+  EXPECT_EQ (tempo_map_wrapper_.baseTimeSignatureDenominator (), before_den);
+  undo_stack_->redo ();
+  EXPECT_EQ (tempo_map_wrapper_.baseTimeSignatureNumerator (), 6);
+  EXPECT_EQ (tempo_map_wrapper_.baseTimeSignatureDenominator (), 8);
+
+  // The parts the map already has push no command
+  const auto kept = dispatcher.invoke (
+    tempo_set_base_time_signature_operation (), std::optional{ 6 },
+    std::optional{ 8 });
+  ASSERT_TRUE (kept.applied ()) << kept.message;
+  EXPECT_TRUE (kept.command_texts.empty ());
+
+  // One part changes; the other keeps its value
+  undo_stack_->undo ();
+  const auto numerator_only = dispatcher.invoke (
+    tempo_set_base_time_signature_operation (), std::optional{ 5 },
+    std::nullopt);
+  ASSERT_TRUE (numerator_only.applied ()) << numerator_only.message;
+  EXPECT_EQ (tempo_map_wrapper_.baseTimeSignatureNumerator (), 5);
+  EXPECT_EQ (tempo_map_wrapper_.baseTimeSignatureDenominator (), before_den);
+  EXPECT_EQ (numerator_only.command_texts.size (), 1u);
+  undo_stack_->undo ();
+  const auto denominator_only = dispatcher.invoke (
+    tempo_set_base_time_signature_operation (), std::nullopt,
+    std::optional{ 16 });
+  ASSERT_TRUE (denominator_only.applied ()) << denominator_only.message;
+  EXPECT_EQ (tempo_map_wrapper_.baseTimeSignatureNumerator (), before_num);
+  EXPECT_EQ (tempo_map_wrapper_.baseTimeSignatureDenominator (), 16);
+  EXPECT_EQ (denominator_only.command_texts.size (), 1u);
+  undo_stack_->undo ();
+  EXPECT_EQ (tempo_map_wrapper_.baseTimeSignatureNumerator (), before_num);
+  EXPECT_EQ (tempo_map_wrapper_.baseTimeSignatureDenominator (), before_den);
+}
+
+TEST_F (OperationsTest, TempoSetBaseTimeSignatureRefusesInvalidParts)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  const auto before_num = tempo_map_wrapper_.baseTimeSignatureNumerator ();
+  const auto before_den = tempo_map_wrapper_.baseTimeSignatureDenominator ();
+  const int  count = undo_stack_->count ();
+
+  // Neither part
+  const auto none = dispatcher.invoke (
+    tempo_set_base_time_signature_operation (), std::nullopt, std::nullopt);
+  ASSERT_TRUE (none.refused ()) << none.message;
+  EXPECT_EQ (none.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (none.message.find ("numerator"), std::string::npos);
+
+  // A denominator that is not a power of two
+  const auto bad_den = dispatch (
+    {
+      "tempo", "set_base_time_signature"
+  },
+    nlohmann::json{ { "denominator", 5 } });
+  ASSERT_TRUE (bad_den.refused ()) << bad_den.message;
+  EXPECT_EQ (bad_den.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (bad_den.message.find ("power of two"), std::string::npos);
+
+  // A numerator out of range
+  const auto bad_num = dispatch (
+    {
+      "tempo", "set_base_time_signature"
+  },
+    nlohmann::json{ { "numerator", 0 } });
+  ASSERT_TRUE (bad_num.refused ()) << bad_num.message;
+  EXPECT_EQ (bad_num.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  EXPECT_EQ (tempo_map_wrapper_.baseTimeSignatureNumerator (), before_num);
+  EXPECT_EQ (tempo_map_wrapper_.baseTimeSignatureDenominator (), before_den);
+  EXPECT_EQ (undo_stack_->count (), count);
+}
+
+// tempo.set_tempo and tempo.set_curve edit the event they name as one
+// undo step each and pause the engine while they do
+TEST_F (OperationsTest, TempoSetTempoAndCurveEditTheTempoEvent)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        tempo_add_operation (), at (1920.0), 140.0,
+        dsp::TempoEventWrapper::CurveType::Linear)
+      .applied ());
+  auto * tempo =
+    arranger_parts_->tempo_object_manager ()
+      .TempoObjects::get_children_view ()
+      .front ();
+  ASSERT_DOUBLE_EQ (tempo->tempo (), 140.0);
+  ASSERT_EQ (tempo->curve (), dsp::TempoEventWrapper::CurveType::Linear);
+  const int                    count = undo_stack_->count ();
+  const std::vector<ObjectRef> expected_affected{
+    { id_of (*tempo), "tempo" }
+  };
+
+  int        requests = engine_request_count_;
+  const auto tempo_report =
+    dispatcher.invoke (tempo_set_tempo_operation (), tempo, 120.0);
+  ASSERT_TRUE (tempo_report.applied ()) << tempo_report.message;
+  EXPECT_DOUBLE_EQ (tempo->tempo (), 120.0);
+  EXPECT_EQ (tempo_report.affected_objects, expected_affected);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Change Tempo");
+  EXPECT_GT (engine_request_count_, requests);
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (tempo->tempo (), 140.0);
+  undo_stack_->redo ();
+  EXPECT_DOUBLE_EQ (tempo->tempo (), 120.0);
+
+  const auto same_tempo =
+    dispatcher.invoke (tempo_set_tempo_operation (), tempo, 120.0);
+  ASSERT_TRUE (same_tempo.applied ()) << same_tempo.message;
+  EXPECT_TRUE (same_tempo.command_texts.empty ());
+
+  requests = engine_request_count_;
+  const auto curve_report = dispatcher.invoke (
+    tempo_set_curve_operation (), tempo,
+    dsp::TempoEventWrapper::CurveType::Constant);
+  ASSERT_TRUE (curve_report.applied ()) << curve_report.message;
+  EXPECT_EQ (tempo->curve (), dsp::TempoEventWrapper::CurveType::Constant);
+  EXPECT_EQ (curve_report.affected_objects, expected_affected);
+  EXPECT_EQ (undo_stack_->count (), count + 2);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Change Tempo Curve");
+  EXPECT_GT (engine_request_count_, requests);
+  undo_stack_->undo ();
+  EXPECT_EQ (tempo->curve (), dsp::TempoEventWrapper::CurveType::Linear);
+  undo_stack_->redo ();
+  EXPECT_EQ (tempo->curve (), dsp::TempoEventWrapper::CurveType::Constant);
+
+  const auto same_curve = dispatcher.invoke (
+    tempo_set_curve_operation (), tempo,
+    dsp::TempoEventWrapper::CurveType::Constant);
+  ASSERT_TRUE (same_curve.applied ()) << same_curve.message;
+  EXPECT_TRUE (same_curve.command_texts.empty ());
+}
+
+// tempo.set_tempo, tempo.set_curve and tempo.set_time_signature refuse
+// a UUID of another kind, an event that no manager holds and
+// parameters outside their ranges
+TEST_F (OperationsTest, TempoEventEditsRefuseObjectsOutsideTheProject)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  using MarkerType = structure::arrangement::Marker::MarkerType;
+  auto * marker = add_marker_of_type (MarkerType::Custom);
+  auto   unowned_tempo_ref = utils::create_object<
+    structure::arrangement::TempoObject> (registry_, tempo_map_wrapper_);
+  auto * unowned_tempo = unowned_tempo_ref.get ();
+  auto   unowned_ts_ref = utils::create_object<
+    structure::arrangement::TimeSignatureObject> (registry_, tempo_map_wrapper_);
+  auto * unowned_ts = unowned_ts_ref.get ();
+
+  // A UUID that names no tempo event
+  auto report = dispatch (
+    {
+      "tempo", "set_tempo"
+  },
+    nlohmann::json{ { "tempo_event", id_of (*marker) }, { "bpm", 140 } });
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
+  EXPECT_NE (
+    report.message.find ("no tempo event with UUID"), std::string::npos);
+
+  // A UUID that names no time signature event
+  report = dispatch (
+    {
+      "tempo", "set_time_signature"
+  },
+    nlohmann::json{
+      { "time_signature_event", id_of (*marker) }, { "numerator", 6 } });
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
+  EXPECT_NE (
+    report.message.find ("no time signature event with UUID"),
+    std::string::npos);
+
+  // A tempo event that no manager holds
+  report =
+    dispatcher.invoke (tempo_set_tempo_operation (), unowned_tempo, 140.0);
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+  report = dispatcher.invoke (
+    tempo_set_curve_operation (), unowned_tempo,
+    dsp::TempoEventWrapper::CurveType::Linear);
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+
+  // A time signature event that no manager holds
+  report = dispatcher.invoke (
+    tempo_set_time_signature_operation (), unowned_ts, 6, std::nullopt);
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+
+  // A tempo outside its range
+  report = dispatch (
+    {
+      "tempo", "set_tempo"
+  },
+    nlohmann::json{ { "tempo_event", id_of (*unowned_tempo) }, { "bpm", 0.5 } });
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::OutOfRange);
+}
+
+// tempo.set_time_signature changes the parts it is given as one undo
+// step and refuses invalid parts
+TEST_F (OperationsTest, TempoSetTimeSignatureEditsTheEvent)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  ASSERT_TRUE (
+    dispatcher.invoke (tempo_add_time_signature_operation (), at (3840.0), 4, 4)
+      .applied ());
+  auto * event =
+    arranger_parts_->tempo_object_manager ()
+      .TimeSignatureObjects::get_children_view ()
+      .front ();
+  const int                    count = undo_stack_->count ();
+  const std::vector<ObjectRef> expected_affected{
+    { id_of (*event), "time_signature" }
+  };
+
+  // Both parts change: one undo step
+  int        requests = engine_request_count_;
+  const auto both = dispatcher.invoke (
+    tempo_set_time_signature_operation (), event, std::optional{ 6 },
+    std::optional{ 8 });
+  ASSERT_TRUE (both.applied ()) << both.message;
+  EXPECT_EQ (event->numerator (), 6);
+  EXPECT_EQ (event->denominator (), 8);
+  EXPECT_EQ (both.affected_objects, expected_affected);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Change Time Signature");
+  EXPECT_GT (engine_request_count_, requests);
+  undo_stack_->undo ();
+  EXPECT_EQ (event->numerator (), 4);
+  EXPECT_EQ (event->denominator (), 4);
+  undo_stack_->redo ();
+  EXPECT_EQ (event->numerator (), 6);
+  EXPECT_EQ (event->denominator (), 8);
+
+  // The parts the event already has push no command
+  const auto kept = dispatcher.invoke (
+    tempo_set_time_signature_operation (), event, std::optional{ 6 },
+    std::optional{ 8 });
+  ASSERT_TRUE (kept.applied ()) << kept.message;
+  EXPECT_TRUE (kept.command_texts.empty ());
+
+  // One part changes; the other keeps its value
+  undo_stack_->undo ();
+  const auto numerator_only = dispatcher.invoke (
+    tempo_set_time_signature_operation (), event, std::optional{ 5 },
+    std::nullopt);
+  ASSERT_TRUE (numerator_only.applied ()) << numerator_only.message;
+  EXPECT_EQ (event->numerator (), 5);
+  EXPECT_EQ (event->denominator (), 4);
+  EXPECT_EQ (numerator_only.command_texts.size (), 1u);
+  undo_stack_->undo ();
+  const auto denominator_only = dispatcher.invoke (
+    tempo_set_time_signature_operation (), event, std::nullopt,
+    std::optional{ 16 });
+  ASSERT_TRUE (denominator_only.applied ()) << denominator_only.message;
+  EXPECT_EQ (event->numerator (), 4);
+  EXPECT_EQ (event->denominator (), 16);
+  EXPECT_EQ (denominator_only.command_texts.size (), 1u);
+  undo_stack_->undo ();
+  EXPECT_EQ (event->numerator (), 4);
+  EXPECT_EQ (event->denominator (), 4);
+
+  // Neither part, a bad denominator and an out-of-range numerator
+  auto refused = dispatcher.invoke (
+    tempo_set_time_signature_operation (), event, std::nullopt, std::nullopt);
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidParameter);
+  refused = dispatcher.invoke (
+    tempo_set_time_signature_operation (), event, std::nullopt,
+    std::optional{ 5 });
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidParameter);
+  refused = dispatch (
+    {
+      "tempo", "set_time_signature"
+  },
+    nlohmann::json{
+      { "time_signature_event", id_of (*event) }, { "numerator", 256 } });
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::OutOfRange);
+  EXPECT_EQ (event->numerator (), 4);
+  EXPECT_EQ (event->denominator (), 4);
+}
+
+// scale.set_root_key and scale.set_scale_type edit the scale of the
+// object they name as one undo step each, without pausing the engine
+TEST_F (OperationsTest, ScaleSetRootKeyAndTypeEditTheScaleObject)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              chord_track = singleton_tracks_->chordTrack ();
+  ASSERT_TRUE (
+    dispatcher
+      .invoke (
+        scale_add_operation (), chord_track, at (1920.0), dsp::MusicalNote::D,
+        dsp::MusicalScale::ScaleType::Dorian)
+      .applied ());
+  auto * scale_object = chord_track->ScaleObjects::get_children_view ().front ();
+  auto * scale = scale_object->scale ();
+  ASSERT_EQ (scale->rootKey (), dsp::MusicalNote::D);
+  ASSERT_EQ (scale->scaleType (), dsp::MusicalScale::ScaleType::Dorian);
+  const int                    count = undo_stack_->count ();
+  const std::vector<ObjectRef> expected_affected{
+    { id_of (*scale_object), "scale" }
+  };
+
+  int        requests = engine_request_count_;
+  const auto root_report = dispatcher.invoke (
+    scale_set_root_key_operation (), scale_object, dsp::MusicalNote::A);
+  ASSERT_TRUE (root_report.applied ()) << root_report.message;
+  EXPECT_EQ (scale->rootKey (), dsp::MusicalNote::A);
+  EXPECT_EQ (scale->scaleType (), dsp::MusicalScale::ScaleType::Dorian);
+  EXPECT_EQ (root_report.affected_objects, expected_affected);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Edit Scale");
+  EXPECT_EQ (engine_request_count_, requests);
+  undo_stack_->undo ();
+  EXPECT_EQ (scale->rootKey (), dsp::MusicalNote::D);
+  undo_stack_->redo ();
+  EXPECT_EQ (scale->rootKey (), dsp::MusicalNote::A);
+
+  const auto same_root = dispatcher.invoke (
+    scale_set_root_key_operation (), scale_object, dsp::MusicalNote::A);
+  ASSERT_TRUE (same_root.applied ()) << same_root.message;
+  EXPECT_TRUE (same_root.command_texts.empty ());
+
+  const auto type_report = dispatcher.invoke (
+    scale_set_scale_type_operation (), scale_object,
+    dsp::MusicalScale::ScaleType::Aeolian);
+  ASSERT_TRUE (type_report.applied ()) << type_report.message;
+  EXPECT_EQ (scale->scaleType (), dsp::MusicalScale::ScaleType::Aeolian);
+  EXPECT_EQ (scale->rootKey (), dsp::MusicalNote::A);
+  EXPECT_EQ (type_report.affected_objects, expected_affected);
+  EXPECT_EQ (undo_stack_->count (), count + 2);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Edit Scale");
+  undo_stack_->undo ();
+  EXPECT_EQ (scale->scaleType (), dsp::MusicalScale::ScaleType::Dorian);
+  undo_stack_->redo ();
+  EXPECT_EQ (scale->scaleType (), dsp::MusicalScale::ScaleType::Aeolian);
+
+  const auto same_type = dispatcher.invoke (
+    scale_set_scale_type_operation (), scale_object,
+    dsp::MusicalScale::ScaleType::Aeolian);
+  ASSERT_TRUE (same_type.applied ()) << same_type.message;
+  EXPECT_TRUE (same_type.command_texts.empty ());
+}
+
+TEST_F (OperationsTest, ScaleEditsRefuseObjectsOutsideTheProject)
+{
+  using MarkerType = structure::arrangement::Marker::MarkerType;
+  auto * marker = add_marker_of_type (MarkerType::Custom);
+  auto unowned_ref = utils::create_object<structure::arrangement::ScaleObject> (
+    registry_, tempo_map_wrapper_);
+  auto * unowned = unowned_ref.get ();
+
+  // A UUID that names no scale object
+  auto report = dispatch (
+    {
+      "scale", "set_root_key"
+  },
+    nlohmann::json{ { "scale_object", id_of (*marker) }, { "root_key", "A" } });
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
+  EXPECT_NE (
+    report.message.find ("no scale object with UUID"), std::string::npos);
+
+  // A root key that is not a note
+  report = dispatch (
+    {
+      "scale", "set_root_key"
+  },
+    nlohmann::json{ { "scale_object", id_of (*unowned) }, { "root_key", "H" } });
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (report.message.find ("root_key"), std::string::npos);
+
+  // A scale object that no track holds
+  report = dispatch (
+    {
+      "scale", "set_root_key"
+  },
+    nlohmann::json{ { "scale_object", id_of (*unowned) }, { "root_key", "A" } });
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+  report = dispatch (
+    {
+      "scale", "set_scale_type"
+  },
+    nlohmann::json{
+      { "scale_object", id_of (*unowned) }, { "scale_type", "Major" } });
+  ASSERT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+}
+
+// clip.set_fade_curve sets the curve of the fade at the edge it names
+// and leaves the other fade alone
+TEST_F (OperationsTest, ClipSetFadeCurveSetsTheFadeCurveAtTheEdge)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto * clip = add_audio_clip (dispatcher, *track_factory_, *track_collection_);
+  ASSERT_NE (clip, nullptr);
+  auto &fade_in = fade_opts (*clip, true);
+  auto &fade_out = fade_opts (*clip, false);
+  ASSERT_EQ (fade_in.algorithm (), dsp::CurveOptions::Algorithm::Exponent);
+  ASSERT_DOUBLE_EQ (fade_in.curviness (), 0.0);
+  ASSERT_EQ (fade_out.algorithm (), dsp::CurveOptions::Algorithm::Exponent);
+  ASSERT_DOUBLE_EQ (fade_out.curviness (), 0.0);
+  const int                    count = undo_stack_->count ();
+  const std::vector<ObjectRef> expected_affected{
+    { id_of (*clip), "audio_clip" }
+  };
+
+  // Both the algorithm and the curviness of the fade-in change: one step
+  const auto both = dispatcher.invoke (
+    clip_set_fade_curve_operation (), std::vector{ clip }, ResizeEdge::Start,
+    std::optional{ dsp::CurveOptions::Algorithm::SuperEllipse },
+    std::optional{ 0.5 });
+  ASSERT_TRUE (both.applied ()) << both.message;
+  EXPECT_EQ (fade_in.algorithm (), dsp::CurveOptions::Algorithm::SuperEllipse);
+  EXPECT_DOUBLE_EQ (fade_in.curviness (), 0.5);
+  EXPECT_EQ (fade_out.algorithm (), dsp::CurveOptions::Algorithm::Exponent);
+  EXPECT_DOUBLE_EQ (fade_out.curviness (), 0.0);
+  EXPECT_EQ (both.affected_objects, expected_affected);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Change Fade-in Curve");
+  undo_stack_->undo ();
+  EXPECT_EQ (fade_in.algorithm (), dsp::CurveOptions::Algorithm::Exponent);
+  EXPECT_DOUBLE_EQ (fade_in.curviness (), 0.0);
+  undo_stack_->redo ();
+  EXPECT_EQ (fade_in.algorithm (), dsp::CurveOptions::Algorithm::SuperEllipse);
+  EXPECT_DOUBLE_EQ (fade_in.curviness (), 0.5);
+
+  // The fade-out with a curviness only
+  const auto curviness_only = dispatcher.invoke (
+    clip_set_fade_curve_operation (), std::vector{ clip }, ResizeEdge::End,
+    std::nullopt, std::optional{ -0.25 });
+  ASSERT_TRUE (curviness_only.applied ()) << curviness_only.message;
+  EXPECT_DOUBLE_EQ (fade_out.curviness (), -0.25);
+  EXPECT_EQ (fade_out.algorithm (), dsp::CurveOptions::Algorithm::Exponent);
+  EXPECT_DOUBLE_EQ (fade_in.curviness (), 0.5);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Change Fade-out Curve");
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (fade_out.curviness (), 0.0);
+
+  // The curve algorithm only, by its wire name
+  const auto algorithm_only = dispatch (
+    {
+      "clip", "set_fade_curve"
+  },
+    nlohmann::json{
+      { "clips", nlohmann::json::array ({ id_of (*clip) }) },
+      { "edge", "Start" },
+      { "curve_algorithm", "Vital" } });
+  ASSERT_TRUE (algorithm_only.applied ()) << algorithm_only.message;
+  EXPECT_EQ (fade_in.algorithm (), dsp::CurveOptions::Algorithm::Vital);
+  EXPECT_DOUBLE_EQ (fade_in.curviness (), 0.5);
+  undo_stack_->undo ();
+
+  // Values the fades already have push no command
+  const auto kept = dispatcher.invoke (
+    clip_set_fade_curve_operation (), std::vector{ clip }, ResizeEdge::Start,
+    std::optional{ dsp::CurveOptions::Algorithm::SuperEllipse },
+    std::optional{ 0.5 });
+  ASSERT_TRUE (kept.applied ()) << kept.message;
+  EXPECT_TRUE (kept.command_texts.empty ());
+
+  // Two clips change at one edge: one undo step that names both
+  auto * other =
+    add_audio_clip (dispatcher, *track_factory_, *track_collection_);
+  ASSERT_NE (other, nullptr);
+  const int  before_two = undo_stack_->count ();
+  const auto two = dispatcher.invoke (
+    clip_set_fade_curve_operation (), std::vector{ clip, other },
+    ResizeEdge::End, std::nullopt, std::optional{ 0.75 });
+  ASSERT_TRUE (two.applied ()) << two.message;
+  const std::vector<ObjectRef> expected_two{
+    { id_of (*clip),  "audio_clip" },
+    { id_of (*other), "audio_clip" }
+  };
+  EXPECT_EQ (two.affected_objects, expected_two);
+  EXPECT_EQ (undo_stack_->count (), before_two + 1);
+  EXPECT_DOUBLE_EQ (fade_out.curviness (), 0.75);
+  EXPECT_DOUBLE_EQ (fade_opts (*other, false).curviness (), 0.75);
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (fade_out.curviness (), 0.0);
+  EXPECT_DOUBLE_EQ (fade_opts (*other, false).curviness (), 0.0);
+}
+
+// automation.set_curve sets the curves of the points it names and
+// leaves the other points alone
+TEST_F (OperationsTest, AutomationSetCurveSetsThePointCurves)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              clip = add_clip_with_points (
+    dispatcher, *track_factory_, *track_collection_, { 0.5, 0.25 });
+  ASSERT_NE (clip, nullptr);
+  const auto points = clip->AutomationPoints::get_children_view ();
+  ASSERT_EQ (points.size (), 2u);
+  auto * first = points[0];
+  auto * second = points[1];
+  ASSERT_EQ (
+    first->curveOpts ()->algorithm (), dsp::CurveOptions::Algorithm::Exponent);
+  ASSERT_DOUBLE_EQ (first->curveOpts ()->curviness (), 0.0);
+  const int count = undo_stack_->count ();
+
+  // One point changes its algorithm and curviness: one undo step
+  const auto one = dispatcher.invoke (
+    automation_set_curve_operation (), std::vector{ first },
+    std::optional{ dsp::CurveOptions::Algorithm::Vital }, std::optional{ 0.6 });
+  ASSERT_TRUE (one.applied ()) << one.message;
+  EXPECT_EQ (
+    first->curveOpts ()->algorithm (), dsp::CurveOptions::Algorithm::Vital);
+  EXPECT_DOUBLE_EQ (first->curveOpts ()->curviness (), 0.6);
+  EXPECT_DOUBLE_EQ (second->curveOpts ()->curviness (), 0.0);
+  const std::vector<ObjectRef> expected_affected{
+    { id_of (*first), "automation_point" }
+  };
+  EXPECT_EQ (one.affected_objects, expected_affected);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Change Automation Curve");
+  undo_stack_->undo ();
+  EXPECT_EQ (
+    first->curveOpts ()->algorithm (), dsp::CurveOptions::Algorithm::Exponent);
+  EXPECT_DOUBLE_EQ (first->curveOpts ()->curviness (), 0.0);
+  undo_stack_->redo ();
+  EXPECT_DOUBLE_EQ (first->curveOpts ()->curviness (), 0.6);
+
+  // Two points change their curviness: one undo step that names both
+  const int  before_two = undo_stack_->count ();
+  const auto two = dispatcher.invoke (
+    automation_set_curve_operation (), std::vector{ first, second },
+    std::nullopt, std::optional{ -0.5 });
+  ASSERT_TRUE (two.applied ()) << two.message;
+  EXPECT_DOUBLE_EQ (first->curveOpts ()->curviness (), -0.5);
+  EXPECT_DOUBLE_EQ (second->curveOpts ()->curviness (), -0.5);
+  const std::vector<ObjectRef> expected_two{
+    { id_of (*first),  "automation_point" },
+    { id_of (*second), "automation_point" }
+  };
+  EXPECT_EQ (two.affected_objects, expected_two);
+  EXPECT_EQ (undo_stack_->count (), before_two + 1);
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (first->curveOpts ()->curviness (), 0.6);
+  EXPECT_DOUBLE_EQ (second->curveOpts ()->curviness (), 0.0);
+
+  // Values the points already have push no command
+  const auto kept = dispatcher.invoke (
+    automation_set_curve_operation (), std::vector{ first },
+    std::optional{ dsp::CurveOptions::Algorithm::Vital }, std::optional{ 0.6 });
+  ASSERT_TRUE (kept.applied ()) << kept.message;
+  EXPECT_TRUE (kept.command_texts.empty ());
+}
+
+// clip.set_fade_curve and automation.set_curve refuse a call with
+// neither a curve algorithm nor a curviness, a curviness outside its
+// range, a duplicated object and an object without an owner
+TEST_F (OperationsTest, CurveEditsRefuseInvalidArguments)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto * clip = add_audio_clip (dispatcher, *track_factory_, *track_collection_);
+  ASSERT_NE (clip, nullptr);
+  auto * automation_clip = add_clip_with_points (
+    dispatcher, *track_factory_, *track_collection_, { 0.5 });
+  ASSERT_NE (automation_clip, nullptr);
+  auto * point =
+    automation_clip->AutomationPoints::get_children_view ().front ();
+  auto unowned_clip_ref =
+    utils::create_object<structure::arrangement::AudioClip> (
+      registry_, tempo_map_wrapper_, registry_);
+  auto * unowned_clip = unowned_clip_ref.get ();
+  auto   unowned_point_ref = utils::create_object<
+    structure::arrangement::AutomationPoint> (registry_, tempo_map_wrapper_);
+  auto *    unowned_point = unowned_point_ref.get ();
+  const int count = undo_stack_->count ();
+
+  // Neither an algorithm nor a curviness
+  auto refused = dispatcher.invoke (
+    clip_set_fade_curve_operation (), std::vector{ clip }, ResizeEdge::Start,
+    std::nullopt, std::nullopt);
+  ASSERT_TRUE (refused.refused ()) << refused.message;
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (
+    refused.message.find ("curve_algorithm or curviness"), std::string::npos);
+  refused = dispatcher.invoke (
+    automation_set_curve_operation (), std::vector{ point }, std::nullopt,
+    std::nullopt);
+  ASSERT_TRUE (refused.refused ()) << refused.message;
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (
+    refused.message.find ("curve_algorithm or curviness"), std::string::npos);
+
+  // A curviness outside -1 to 1
+  refused = dispatch (
+    {
+      "clip", "set_fade_curve"
+  },
+    nlohmann::json{
+      { "clips", nlohmann::json::array ({ id_of (*clip) }) },
+      { "edge", "Start" },
+      { "curviness", 1.5 } });
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::OutOfRange);
+  refused = dispatch (
+    {
+      "automation", "set_curve"
+  },
+    nlohmann::json{
+      { "automation_points", nlohmann::json::array ({ id_of (*point) }) },
+      { "curviness", -1.5 } });
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::OutOfRange);
+
+  // A clip and a point that no owner holds
+  refused = dispatcher.invoke (
+    clip_set_fade_curve_operation (), std::vector{ unowned_clip },
+    ResizeEdge::Start, std::nullopt, std::optional{ 0.5 });
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidState);
+  refused = dispatcher.invoke (
+    automation_set_curve_operation (), std::vector{ unowned_point },
+    std::nullopt, std::optional{ 0.5 });
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidState);
+
+  // A UUID of another kind names no audio clip or automation point
+  refused = dispatch (
+    {
+      "clip", "set_fade_curve"
+  },
+    nlohmann::json{
+      { "clips", nlohmann::json::array ({ id_of (*point) }) },
+      { "edge", "Start" },
+      { "curviness", 0.5 } });
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::NotFound);
+  EXPECT_NE (
+    refused.message.find ("no audio clip with UUID"), std::string::npos);
+  refused = dispatch (
+    {
+      "automation", "set_curve"
+  },
+    nlohmann::json{
+      { "automation_points", nlohmann::json::array ({ id_of (*clip) }) },
+      { "curviness", 0.5 } });
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::NotFound);
+  EXPECT_NE (
+    refused.message.find ("no automation point with UUID"), std::string::npos);
+
+  // A list that names the same object twice
+  refused = dispatcher.invoke (
+    clip_set_fade_curve_operation (), std::vector{ clip, clip },
+    ResizeEdge::Start, std::nullopt, std::optional{ 0.5 });
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (
+    refused.message.find ("clips names an object twice"), std::string::npos);
+  refused = dispatcher.invoke (
+    automation_set_curve_operation (), std::vector{ point, point },
+    std::nullopt, std::optional{ 0.5 });
+  ASSERT_TRUE (refused.refused ());
+  EXPECT_EQ (refused.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (
+    refused.message.find ("points names an object twice"), std::string::npos);
+
+  EXPECT_EQ (undo_stack_->count (), count);
+  EXPECT_DOUBLE_EQ (fade_opts (*clip, true).curviness (), 0.0);
+  EXPECT_DOUBLE_EQ (point->curveOpts ()->curviness (), 0.0);
 }
 
 } // namespace zrythm::operations

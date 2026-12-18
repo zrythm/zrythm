@@ -34,7 +34,6 @@ Arranger {
   // over looped copies (which are not draggable).
   property AutomationPoint hoveredCurvePoint: null
   readonly property Track track: clipEditor.track
-  required property UuidPropertyOperator uuidPropertyOperator
 
   beginObjectCreation: root.beginAutomationPointCreation
   createObjectAt: root.createAutomationPointAt
@@ -278,8 +277,10 @@ Arranger {
         const opts = root.curveEditTarget.curveOpts;
         if (opts !== null && opts !== undefined) {
           const finalVal = opts.curviness;
+          const algorithm = opts.algorithm;
+          // Restore the pre-drag curviness so the edit starts from it
           opts.curviness = root.curveEditStartCurviness;
-          root.uuidPropertyOperator.setValueOnSubObject(root.curveEditTarget, opts, "curviness", finalVal);
+          root.selectionOperator.setAutomationCurve(root.curveEditTarget, algorithm, finalVal);
         }
         root.curveEditTarget = null;
         root.hoveredCursorX = -1;

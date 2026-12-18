@@ -717,6 +717,145 @@
       "summary": "Add a time signature event to the tempo map"
     },
     {
+      "id": "tempo.set_base_bpm",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "bpm",
+          "required": true,
+          "schema": {
+            "description": "Tempo from tick 0 up to the first tempo event, in beats per minute (1 to 1000)",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set the base tempo of the tempo map"
+    },
+    {
+      "id": "tempo.set_base_time_signature",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "numerator",
+          "required": false,
+          "schema": {
+            "description": "Number of beats per bar from tick 0 up to the first time signature event (1 to 255); keeps the current value when absent",
+            "maximum": 255,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "denominator",
+          "required": false,
+          "schema": {
+            "description": "Note value of one beat from tick 0 up to the first time signature event: a power of two from 1 to 128; keeps the current value when absent",
+            "maximum": 128,
+            "minimum": 1,
+            "type": "integer"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set the base time signature of the tempo map"
+    },
+    {
+      "id": "tempo.set_tempo",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "tempo_event",
+          "required": true,
+          "schema": {
+            "description": "UUID of the tempo event",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "bpm",
+          "required": true,
+          "schema": {
+            "description": "Tempo of the event in beats per minute (1 to 1000)",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set the tempo of a tempo event"
+    },
+    {
+      "id": "tempo.set_curve",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "tempo_event",
+          "required": true,
+          "schema": {
+            "description": "UUID of the tempo event",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "curve",
+          "required": true,
+          "schema": {
+            "description": "Curve from the event to the next one",
+            "enum": [
+              "Constant",
+              "Linear"
+            ],
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set the curve from a tempo event to the next one"
+    },
+    {
+      "id": "tempo.set_time_signature",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "time_signature_event",
+          "required": true,
+          "schema": {
+            "description": "UUID of the time signature event",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "numerator",
+          "required": false,
+          "schema": {
+            "description": "Number of beats per bar (1 to 255); keeps the current value when absent",
+            "maximum": 255,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "denominator",
+          "required": false,
+          "schema": {
+            "description": "Note value of one beat: a power of two from 1 to 128; keeps the current value when absent",
+            "maximum": 128,
+            "minimum": 1,
+            "type": "integer"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set the time signature of a time signature event"
+    },
+    {
       "id": "clip.add_midi",
       "kind": "edit",
       "parameters": [
@@ -1190,6 +1329,65 @@
       ],
       "requires_expected_revision": true,
       "summary": "Make the fade-in or the fade-out of audio clips longer or shorter"
+    },
+    {
+      "id": "clip.set_fade_curve",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clips",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the audio clips whose fade curve changes (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "edge",
+          "required": true,
+          "schema": {
+            "description": "The fade whose curve changes: Start for the fade-in, End for the fade-out",
+            "enum": [
+              "Start",
+              "End"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "curve_algorithm",
+          "required": false,
+          "schema": {
+            "description": "Curve algorithm; keeps the current value when absent",
+            "enum": [
+              "Exponent",
+              "SuperEllipse",
+              "Vital",
+              "Pulse",
+              "Logarithmic"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "curviness",
+          "required": false,
+          "schema": {
+            "description": "Curviness of the curve, from -1 to 1; keeps the current value when absent",
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set the curve of the fade-in or the fade-out of audio clips"
     },
     {
       "id": "clip.set_color",
@@ -1922,6 +2120,152 @@
       "summary": "Add a scale to the chord track"
     },
     {
+      "id": "scale.set_root_key",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "scale_object",
+          "required": true,
+          "schema": {
+            "description": "UUID of the scale object",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "root_key",
+          "required": true,
+          "schema": {
+            "description": "Root note of the scale",
+            "enum": [
+              "C",
+              "CSharp",
+              "C#",
+              "Db",
+              "D",
+              "DSharp",
+              "D#",
+              "Eb",
+              "E",
+              "F",
+              "FSharp",
+              "F#",
+              "Gb",
+              "G",
+              "GSharp",
+              "G#",
+              "Ab",
+              "A",
+              "ASharp",
+              "A#",
+              "Bb",
+              "B"
+            ],
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set the root key of a scale object"
+    },
+    {
+      "id": "scale.set_scale_type",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "scale_object",
+          "required": true,
+          "schema": {
+            "description": "UUID of the scale object",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "scale_type",
+          "required": true,
+          "schema": {
+            "description": "Type of the scale",
+            "enum": [
+              "Chromatic",
+              "Major",
+              "Minor",
+              "Ionian",
+              "Dorian",
+              "Phrygian",
+              "Lydian",
+              "Mixolydian",
+              "Aeolian",
+              "Locrian",
+              "MelodicMinor",
+              "HarmonicMinor",
+              "WholeTone",
+              "MajorPentatonic",
+              "MinorPentatonic",
+              "OctatonicHalfWhole",
+              "OctatonicWholeHalf",
+              "Acoustic",
+              "HarmonicMajor",
+              "PhrygianDominant",
+              "MajorLocrian",
+              "Algerian",
+              "Augmented",
+              "DoubleHarmonic",
+              "Chinese",
+              "Diminished",
+              "DominantDiminished",
+              "Egyptian",
+              "EightToneSpanish",
+              "Enigmatic",
+              "Geez",
+              "Hindu",
+              "Hirajoshi",
+              "HungarianGypsy",
+              "Insen",
+              "NeapolitanMajor",
+              "NeapolitanMinor",
+              "Oriental",
+              "RomanianMinor",
+              "Altered",
+              "Maqam",
+              "Yo",
+              "BebopLocrian",
+              "BebopDominant",
+              "BebopMajor",
+              "SuperLocrian",
+              "EnigmaticMinor",
+              "Composite",
+              "Bhairav",
+              "HungarianMinor",
+              "Persian",
+              "Iwato",
+              "Kumoi",
+              "Pelog",
+              "Prometheus",
+              "PrometheusNeapolitan",
+              "PrometheusLiszt",
+              "Balinese",
+              "Ragatodi",
+              "Japanese1",
+              "Japanese2",
+              "Blues",
+              "Flamenco",
+              "Gypsy",
+              "HalfDiminished",
+              "In",
+              "Istrian",
+              "LydianAugmented",
+              "Tritone",
+              "UkranianDorian"
+            ],
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set the scale type of a scale object"
+    },
+    {
       "id": "note.add",
       "kind": "edit",
       "parameters": [
@@ -2182,6 +2526,53 @@
       ],
       "requires_expected_revision": true,
       "summary": "Shift the values of automation points"
+    },
+    {
+      "id": "automation.set_curve",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "automation_points",
+          "required": true,
+          "schema": {
+            "description": "UUIDs of the automation points whose curve changes (1 to 100000)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "curve_algorithm",
+          "required": false,
+          "schema": {
+            "description": "Curve algorithm; keeps the current value when absent",
+            "enum": [
+              "Exponent",
+              "SuperEllipse",
+              "Vital",
+              "Pulse",
+              "Logarithmic"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "name": "curviness",
+          "required": false,
+          "schema": {
+            "description": "Curviness of the curve, from -1 to 1; keeps the current value when absent",
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "type": "number"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Set the curve from automation points to the next ones"
     },
     {
       "id": "automation.apply_function",

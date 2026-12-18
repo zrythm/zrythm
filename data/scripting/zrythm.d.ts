@@ -239,6 +239,46 @@ interface ZrythmTempoAddTimeSignatureArgs {
   denominator: number;
 }
 
+/** The arguments of `tempo.set_base_bpm`. */
+interface ZrythmTempoSetBaseBpmArgs {
+  /** Tempo from tick 0 up to the first tempo event, in beats per minute (1 to 1000) */
+  bpm: number;
+}
+
+/** The arguments of `tempo.set_base_time_signature`. */
+interface ZrythmTempoSetBaseTimeSignatureArgs {
+  /** Number of beats per bar from tick 0 up to the first time signature event (1 to 255); keeps the current value when absent */
+  numerator?: number;
+  /** Note value of one beat from tick 0 up to the first time signature event: a power of two from 1 to 128; keeps the current value when absent */
+  denominator?: number;
+}
+
+/** The arguments of `tempo.set_tempo`. */
+interface ZrythmTempoSetTempoArgs {
+  /** UUID of the tempo event */
+  tempo_event: string;
+  /** Tempo of the event in beats per minute (1 to 1000) */
+  bpm: number;
+}
+
+/** The arguments of `tempo.set_curve`. */
+interface ZrythmTempoSetCurveArgs {
+  /** UUID of the tempo event */
+  tempo_event: string;
+  /** Curve from the event to the next one */
+  curve: "Constant" | "Linear";
+}
+
+/** The arguments of `tempo.set_time_signature`. */
+interface ZrythmTempoSetTimeSignatureArgs {
+  /** UUID of the time signature event */
+  time_signature_event: string;
+  /** Number of beats per bar (1 to 255); keeps the current value when absent */
+  numerator?: number;
+  /** Note value of one beat: a power of two from 1 to 128; keeps the current value when absent */
+  denominator?: number;
+}
+
 /** The arguments of `clip.add_midi`. */
 interface ZrythmClipAddMidiArgs {
   /** UUID of the track, the lane or the clip slot that receives the clip */
@@ -307,6 +347,18 @@ interface ZrythmClipResizeFadeArgs {
   edge: "Start" | "End";
   /** Number of ticks to make the fade longer by; a negative number makes it shorter; 960 ticks per quarter note */
   ticks: number;
+}
+
+/** The arguments of `clip.set_fade_curve`. */
+interface ZrythmClipSetFadeCurveArgs {
+  /** UUIDs of the audio clips whose fade curve changes (1 to 100000) */
+  clips: string[];
+  /** The fade whose curve changes: Start for the fade-in, End for the fade-out */
+  edge: "Start" | "End";
+  /** Curve algorithm; keeps the current value when absent */
+  curve_algorithm?: "Exponent" | "SuperEllipse" | "Vital" | "Pulse" | "Logarithmic";
+  /** Curviness of the curve, from -1 to 1; keeps the current value when absent */
+  curviness?: number;
 }
 
 /** The arguments of `clip.set_color`. */
@@ -461,6 +513,22 @@ interface ZrythmScaleAddArgs {
   scale_type: "Chromatic" | "Major" | "Minor" | "Ionian" | "Dorian" | "Phrygian" | "Lydian" | "Mixolydian" | "Aeolian" | "Locrian" | "MelodicMinor" | "HarmonicMinor" | "WholeTone" | "MajorPentatonic" | "MinorPentatonic" | "OctatonicHalfWhole" | "OctatonicWholeHalf" | "Acoustic" | "HarmonicMajor" | "PhrygianDominant" | "MajorLocrian" | "Algerian" | "Augmented" | "DoubleHarmonic" | "Chinese" | "Diminished" | "DominantDiminished" | "Egyptian" | "EightToneSpanish" | "Enigmatic" | "Geez" | "Hindu" | "Hirajoshi" | "HungarianGypsy" | "Insen" | "NeapolitanMajor" | "NeapolitanMinor" | "Oriental" | "RomanianMinor" | "Altered" | "Maqam" | "Yo" | "BebopLocrian" | "BebopDominant" | "BebopMajor" | "SuperLocrian" | "EnigmaticMinor" | "Composite" | "Bhairav" | "HungarianMinor" | "Persian" | "Iwato" | "Kumoi" | "Pelog" | "Prometheus" | "PrometheusNeapolitan" | "PrometheusLiszt" | "Balinese" | "Ragatodi" | "Japanese1" | "Japanese2" | "Blues" | "Flamenco" | "Gypsy" | "HalfDiminished" | "In" | "Istrian" | "LydianAugmented" | "Tritone" | "UkranianDorian";
 }
 
+/** The arguments of `scale.set_root_key`. */
+interface ZrythmScaleSetRootKeyArgs {
+  /** UUID of the scale object */
+  scale_object: string;
+  /** Root note of the scale */
+  root_key: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B";
+}
+
+/** The arguments of `scale.set_scale_type`. */
+interface ZrythmScaleSetScaleTypeArgs {
+  /** UUID of the scale object */
+  scale_object: string;
+  /** Type of the scale */
+  scale_type: "Chromatic" | "Major" | "Minor" | "Ionian" | "Dorian" | "Phrygian" | "Lydian" | "Mixolydian" | "Aeolian" | "Locrian" | "MelodicMinor" | "HarmonicMinor" | "WholeTone" | "MajorPentatonic" | "MinorPentatonic" | "OctatonicHalfWhole" | "OctatonicWholeHalf" | "Acoustic" | "HarmonicMajor" | "PhrygianDominant" | "MajorLocrian" | "Algerian" | "Augmented" | "DoubleHarmonic" | "Chinese" | "Diminished" | "DominantDiminished" | "Egyptian" | "EightToneSpanish" | "Enigmatic" | "Geez" | "Hindu" | "Hirajoshi" | "HungarianGypsy" | "Insen" | "NeapolitanMajor" | "NeapolitanMinor" | "Oriental" | "RomanianMinor" | "Altered" | "Maqam" | "Yo" | "BebopLocrian" | "BebopDominant" | "BebopMajor" | "SuperLocrian" | "EnigmaticMinor" | "Composite" | "Bhairav" | "HungarianMinor" | "Persian" | "Iwato" | "Kumoi" | "Pelog" | "Prometheus" | "PrometheusNeapolitan" | "PrometheusLiszt" | "Balinese" | "Ragatodi" | "Japanese1" | "Japanese2" | "Blues" | "Flamenco" | "Gypsy" | "HalfDiminished" | "In" | "Istrian" | "LydianAugmented" | "Tritone" | "UkranianDorian";
+}
+
 /** The arguments of `note.add`. */
 interface ZrythmNoteAddArgs {
   /** UUID of the MIDI clip */
@@ -523,6 +591,16 @@ interface ZrythmAutomationShiftValuesArgs {
   automation_points: string[];
   /** Number to add to the value of each point, from -1 to 1 */
   value: number;
+}
+
+/** The arguments of `automation.set_curve`. */
+interface ZrythmAutomationSetCurveArgs {
+  /** UUIDs of the automation points whose curve changes (1 to 100000) */
+  automation_points: string[];
+  /** Curve algorithm; keeps the current value when absent */
+  curve_algorithm?: "Exponent" | "SuperEllipse" | "Vital" | "Pulse" | "Logarithmic";
+  /** Curviness of the curve, from -1 to 1; keeps the current value when absent */
+  curviness?: number;
 }
 
 /** The arguments of `automation.apply_function`. */
@@ -1065,6 +1143,8 @@ declare const zrythm: {
     add_point (args: ZrythmAutomationAddPointArgs, expectedRevision: number): ZrythmOperationReport;
     /** Shift the values of automation points. Kind: edit. */
     shift_values (args: ZrythmAutomationShiftValuesArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Set the curve from automation points to the next ones. Kind: edit. */
+    set_curve (args: ZrythmAutomationSetCurveArgs, expectedRevision: number): ZrythmOperationReport;
     /** Apply an editor function to automation points. Kind: edit. */
     apply_function (args: ZrythmAutomationApplyFunctionArgs, expectedRevision: number): ZrythmOperationReport;
   };
@@ -1108,6 +1188,8 @@ declare const zrythm: {
     resize_loop (args: ZrythmClipResizeLoopArgs, expectedRevision: number): ZrythmOperationReport;
     /** Make the fade-in or the fade-out of audio clips longer or shorter. Kind: edit. */
     resize_fade (args: ZrythmClipResizeFadeArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Set the curve of the fade-in or the fade-out of audio clips. Kind: edit. */
+    set_fade_curve (args: ZrythmClipSetFadeCurveArgs, expectedRevision: number): ZrythmOperationReport;
     /** Set the color of one or more clips. Kind: edit. */
     set_color (args: ZrythmClipSetColorArgs, expectedRevision: number): ZrythmOperationReport;
     /** Reset the color of one or more clips to their owner's color. Kind: edit. */
@@ -1242,6 +1324,10 @@ declare const zrythm: {
   scale: {
     /** Add a scale to the chord track. Kind: edit. */
     add (args: ZrythmScaleAddArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Set the root key of a scale object. Kind: edit. */
+    set_root_key (args: ZrythmScaleSetRootKeyArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Set the scale type of a scale object. Kind: edit. */
+    set_scale_type (args: ZrythmScaleSetScaleTypeArgs, expectedRevision: number): ZrythmOperationReport;
     /** List the scale objects of the project. Kind: query. */
     list (args?: ZrythmScaleListArgs): ZrythmOperationReport;
   };
@@ -1256,6 +1342,16 @@ declare const zrythm: {
     add (args: ZrythmTempoAddArgs, expectedRevision: number): ZrythmOperationReport;
     /** Add a time signature event to the tempo map. Kind: edit. */
     add_time_signature (args: ZrythmTempoAddTimeSignatureArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Set the base tempo of the tempo map. Kind: edit. */
+    set_base_bpm (args: ZrythmTempoSetBaseBpmArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Set the base time signature of the tempo map. Kind: edit. */
+    set_base_time_signature (args: ZrythmTempoSetBaseTimeSignatureArgs | undefined, expectedRevision: number): ZrythmOperationReport;
+    /** Set the tempo of a tempo event. Kind: edit. */
+    set_tempo (args: ZrythmTempoSetTempoArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Set the curve from a tempo event to the next one. Kind: edit. */
+    set_curve (args: ZrythmTempoSetCurveArgs, expectedRevision: number): ZrythmOperationReport;
+    /** Set the time signature of a time signature event. Kind: edit. */
+    set_time_signature (args: ZrythmTempoSetTimeSignatureArgs, expectedRevision: number): ZrythmOperationReport;
     /** List the tempo events and the time signature events of the project. Kind: query. */
     list (args?: ZrythmTempoListArgs): ZrythmOperationReport;
   };

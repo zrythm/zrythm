@@ -825,6 +825,10 @@ private:
   double value_;
 };
 
+/** A required curviness of a curve, from -1 (tilting downwards) to 1
+ * (tilting upwards); 0 is a straight line. */
+using CurvinessParam = BoundedFloatParam<-1.0, 1.0>;
+
 /**
  * The largest position, on the timeline or inside a clip, that a
  * parameter takes, in ticks.
@@ -1650,6 +1654,11 @@ private:
 
 /** A position inside a container, counting from 0. */
 using IndexParam = BoundedIntParam<0, (std::numeric_limits<int>::max) ()>;
+
+/** A required number of beats per bar of a time signature. */
+using TimeSignatureNumeratorParam = BoundedIntParam<1, 255>;
+/** A required note value of one beat of a time signature. */
+using TimeSignatureDenominatorParam = BoundedIntParam<1, 128>;
 
 /** A half-open content range inside a clip, in ticks from the clip's start. */
 struct ContentTickRange
@@ -3406,6 +3415,18 @@ template <> struct ObjectLabel<structure::arrangement::AutomationPoint>
 {
   static constexpr std::string_view value = "automation point";
 };
+template <> struct ObjectLabel<structure::arrangement::TempoObject>
+{
+  static constexpr std::string_view value = "tempo event";
+};
+template <> struct ObjectLabel<structure::arrangement::TimeSignatureObject>
+{
+  static constexpr std::string_view value = "time signature event";
+};
+template <> struct ObjectLabel<structure::arrangement::ScaleObject>
+{
+  static constexpr std::string_view value = "scale object";
+};
 template <> struct ObjectLabel<structure::tracks::TrackLane>
 {
   static constexpr std::string_view value = "track lane";
@@ -3521,12 +3542,22 @@ using ChordObjectParam =
 using MidiNoteParam = RegistryObjectParam<structure::arrangement::MidiNote>;
 using AutomationPointParam =
   RegistryObjectParam<structure::arrangement::AutomationPoint>;
+using TempoObjectParam =
+  RegistryObjectParam<structure::arrangement::TempoObject>;
+using TimeSignatureObjectParam =
+  RegistryObjectParam<structure::arrangement::TimeSignatureObject>;
+using ScaleObjectParam =
+  RegistryObjectParam<structure::arrangement::ScaleObject>;
 using TrackLaneParam = RegistryObjectParam<structure::tracks::TrackLane>;
 using AutomationTrackParam =
   RegistryObjectParam<structure::tracks::AutomationTrack>;
 using ClipSlotParam = RegistryObjectParam<structure::scenes::ClipSlot>;
 using ArrangerObjectParam =
   RegistryObjectParam<structure::arrangement::ArrangerObject>;
+
+/** The automation points one call takes; at least one. */
+using AutomationPointsParam =
+  ArrayParam<AutomationPointParam, 1, kMaxAutomationPointsPerCall>;
 
 /** The arranger objects one call takes; at least one. */
 using ArrangerObjectsParam =

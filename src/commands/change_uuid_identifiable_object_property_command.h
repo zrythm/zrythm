@@ -42,18 +42,22 @@ public:
    * @param property_name The Q_PROPERTY name to change.
    * @param value The new value.
    * @param engine_requirement Engine cooperation the change needs.
+   * @param text The text of the undo step; "Change <property name>" when
+   * empty.
    */
   ChangeUuidIdentifiableObjectPropertyCommand (
     utils::UuidIdentifiableObject &uuid_object,
     utils::IObjectRegistry        &registry,
     QString                        property_name,
     QVariant                       value,
-    EngineRequirement              engine_requirement)
+    EngineRequirement              engine_requirement,
+    QString                        text = {})
       : ChangeQObjectPropertyCommand (
           uuid_object,
           std::move (property_name),
           std::move (value),
-          engine_requirement),
+          engine_requirement,
+          std::move (text)),
         uuid_ref_ (uuid_object.raw_uuid (), registry)
   {
   }
@@ -71,6 +75,8 @@ public:
    * @param property_name The Q_PROPERTY name to change.
    * @param value The new value.
    * @param engine_requirement Engine cooperation the change needs.
+   * @param text The text of the undo step; "Change <property name>" when
+   * empty.
    */
   ChangeUuidIdentifiableObjectPropertyCommand (
     utils::UuidIdentifiableObject &uuid_lifecycle_object,
@@ -78,8 +84,14 @@ public:
     utils::IObjectRegistry        &registry,
     QString                        property_name,
     QVariant                       value,
-    EngineRequirement              engine_requirement)
-      : ChangeQObjectPropertyCommand (target, property_name, value, engine_requirement),
+    EngineRequirement              engine_requirement,
+    QString                        text = {})
+      : ChangeQObjectPropertyCommand (
+          target,
+          std::move (property_name),
+          std::move (value),
+          engine_requirement,
+          std::move (text)),
         uuid_ref_ (uuid_lifecycle_object.raw_uuid (), registry)
   {
   }

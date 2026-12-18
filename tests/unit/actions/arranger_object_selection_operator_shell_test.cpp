@@ -63,6 +63,7 @@ using structure::arrangement::ChordObject;
 using structure::arrangement::Marker;
 using structure::arrangement::MidiClip;
 using structure::arrangement::MidiNote;
+using structure::arrangement::ScaleObject;
 using structure::tracks::Track;
 
 using AutomationClips = ArrangerObjectOwner<AutomationClip>;
@@ -270,6 +271,20 @@ protected:
           dsp::TimelineTick{ units::ticks (0.0) }, std::nullopt)
         .applied ());
     return lane->ArrangerObjectOwner<AudioClip>::get_children_view ().front ();
+  }
+
+  /** Adds a scale object to the chord track and returns it. */
+  ScaleObject * add_scale_object ()
+  {
+    object_refs_.push_back (
+      utils::create_object<ScaleObject> (
+        project_->get_registry (), *project_->getTempoMap ()));
+    auto * scale_object = object_refs_.back ().get_object_as<ScaleObject> ();
+    project_->tracklist ()
+      ->singletonTracks ()
+      ->chordTrack ()
+      ->ArrangerObjectOwner<ScaleObject>::add_object (object_refs_.back ());
+    return scale_object;
   }
 
   /** A reference that keeps @p object registered for the test. */
@@ -1602,6 +1617,158 @@ TEST_F (
       ->audio_source_ref ()
       .id (),
     source_before);
+}
+
+// setScale changes the root key and the scale type as one undo step
+TEST_F (
+  ArrangerObjectSelectionOperatorShellTest,
+  SetScaleChangesBothPartsAsOneUndoStep)
+{
+  auto * scale_object = add_scale_object ();
+  ASSERT_EQ (scale_object->scale ()->rootKey (), dsp::MusicalNote::A);
+  ASSERT_EQ (
+    scale_object->scale ()->scaleType (), dsp::MusicalScale::ScaleType::Aeolian);
+  const int count = undo_stack_->count ();
+
+  ASSERT_TRUE (operator_->setScale (
+    scale_object, dsp::MusicalNote::D, dsp::MusicalScale::ScaleType::Dorian));
+  EXPECT_EQ (scale_object->scale ()->rootKey (), dsp::MusicalNote::D);
+  EXPECT_EQ (
+    scale_object->scale ()->scaleType (), dsp::MusicalScale::ScaleType::Dorian);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (
+    undo_stack_->text (undo_stack_->count () - 1),
+    QStringLiteral ("Edit Scale"));
+  undo_stack_->undo ();
+  EXPECT_EQ (scale_object->scale ()->rootKey (), dsp::MusicalNote::A);
+  EXPECT_EQ (
+    scale_object->scale ()->scaleType (), dsp::MusicalScale::ScaleType::Aeolian);
+  undo_stack_->redo ();
+  EXPECT_EQ (
+    scale_object->scale ()->scaleType (), dsp::MusicalScale::ScaleType::Dorian);
+
+  // One part that changes is one undo step; a part that stays keeps its value
+  const int before_one = undo_stack_->count ();
+  ASSERT_TRUE (operator_->setScale (
+    scale_object, dsp::MusicalNote::D, dsp::MusicalScale::ScaleType::Major));
+  EXPECT_EQ (
+    scale_object->scale ()->scaleType (), dsp::MusicalScale::ScaleType::Major);
+  EXPECT_EQ (scale_object->scale ()->rootKey (), dsp::MusicalNote::D);
+  EXPECT_EQ (undo_stack_->count (), before_one + 1);
+  undo_stack_->undo ();
+
+  // A null scale object is refused and pushes nothing
+  const int before_null = undo_stack_->count ();
+  EXPECT_FALSE (operator_->setScale (
+    nullptr, dsp::MusicalNote::D, dsp::MusicalScale::ScaleType::Major));
+  EXPECT_EQ (undo_stack_->count (), before_null);
+}
+
+// setFadeCurve sets the curve of the fade at the chosen edge and
+// resizeFade makes the fade longer or shorter
+TEST_F (ArrangerObjectSelectionOperatorShellTest, FadeEditsChangeTheFadeOfTheClip)
+{
+  auto * clip = add_audio_clip ();
+  ASSERT_NE (clip, nullptr);
+  auto     &fade_in = *clip->fadeRange ()->fadeInCurveOpts ();
+  auto     &fade_out = *clip->fadeRange ()->fadeOutCurveOpts ();
+  const int count = undo_stack_->count ();
+
+  ASSERT_TRUE (operator_->setFadeCurve (
+    clip, commands::ResizeDirection::FromStart,
+    dsp::CurveOptions::Algorithm::Vital, 0.25));
+  EXPECT_EQ (fade_in.algorithm (), dsp::CurveOptions::Algorithm::Vital);
+  EXPECT_DOUBLE_EQ (fade_in.curviness (), 0.25);
+  EXPECT_EQ (fade_out.algorithm (), dsp::CurveOptions::Algorithm::Exponent);
+  EXPECT_DOUBLE_EQ (fade_out.curviness (), 0.0);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (
+    undo_stack_->text (undo_stack_->count () - 1),
+    QStringLiteral ("Change Fade-in Curve"));
+  undo_stack_->undo ();
+  EXPECT_EQ (fade_in.algorithm (), dsp::CurveOptions::Algorithm::Exponent);
+  undo_stack_->redo ();
+  EXPECT_EQ (fade_in.algorithm (), dsp::CurveOptions::Algorithm::Vital);
+
+  // The curve at the end edge is the fade-out
+  const int before_out = undo_stack_->count ();
+  ASSERT_TRUE (operator_->setFadeCurve (
+    clip, commands::ResizeDirection::FromEnd,
+    dsp::CurveOptions::Algorithm::Exponent, -0.5));
+  EXPECT_DOUBLE_EQ (fade_out.curviness (), -0.5);
+  EXPECT_DOUBLE_EQ (fade_in.curviness (), 0.25);
+  EXPECT_EQ (undo_stack_->count (), before_out + 1);
+  EXPECT_EQ (
+    undo_stack_->text (undo_stack_->count () - 1),
+    QStringLiteral ("Change Fade-out Curve"));
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (fade_out.curviness (), 0.0);
+
+  // resizeFade adds ticks to the fade at the chosen edge
+  clip->fadeRange ()->fadeInLength ()->setTicks (300.0);
+  ASSERT_TRUE (
+    operator_->resizeFade (clip, commands::ResizeDirection::FromStart, 100.0));
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeInLength ()->ticks (), 400.0);
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeInLength ()->ticks (), 300.0);
+  undo_stack_->redo ();
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeInLength ()->ticks (), 400.0);
+  undo_stack_->undo ();
+
+  ASSERT_TRUE (
+    operator_->resizeFade (clip, commands::ResizeDirection::FromEnd, 50.0));
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeOutLength ()->ticks (), 50.0);
+  undo_stack_->undo ();
+  EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeOutLength ()->ticks (), 0.0);
+
+  // A resize by zero ticks pushes no command
+  const int before_zero = undo_stack_->count ();
+  EXPECT_TRUE (
+    operator_->resizeFade (clip, commands::ResizeDirection::FromStart, 0.0));
+  EXPECT_EQ (undo_stack_->count (), before_zero);
+
+  // A null clip is refused and pushes nothing
+  EXPECT_FALSE (operator_->setFadeCurve (
+    nullptr, commands::ResizeDirection::FromStart,
+    dsp::CurveOptions::Algorithm::Vital, 0.25));
+  EXPECT_FALSE (operator_->resizeFade (
+    nullptr, commands::ResizeDirection::FromStart, 100.0));
+  EXPECT_EQ (undo_stack_->count (), before_zero);
+}
+
+// setAutomationCurve sets the curve of the point and leaves the other
+// points alone
+TEST_F (ArrangerObjectSelectionOperatorShellTest, SetAutomationCurveEditsThePoint)
+{
+  auto * point = add_automation_point ();
+  ASSERT_NE (point, nullptr);
+  auto *     opts = point->curveOpts ();
+  const auto initial_algorithm = opts->algorithm ();
+  const auto target_algorithm =
+    initial_algorithm == dsp::CurveOptions::Algorithm::Logarithmic
+      ? dsp::CurveOptions::Algorithm::Vital
+      : dsp::CurveOptions::Algorithm::Logarithmic;
+  ASSERT_DOUBLE_EQ (opts->curviness (), 0.0);
+  const int count = undo_stack_->count ();
+
+  ASSERT_TRUE (operator_->setAutomationCurve (point, target_algorithm, 0.4));
+  EXPECT_EQ (opts->algorithm (), target_algorithm);
+  EXPECT_DOUBLE_EQ (opts->curviness (), 0.4);
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_EQ (
+    undo_stack_->text (undo_stack_->count () - 1),
+    QStringLiteral ("Change Automation Curve"));
+  undo_stack_->undo ();
+  EXPECT_EQ (opts->algorithm (), initial_algorithm);
+  EXPECT_DOUBLE_EQ (opts->curviness (), 0.0);
+  undo_stack_->redo ();
+  EXPECT_DOUBLE_EQ (opts->curviness (), 0.4);
+
+  // A null point is refused and pushes nothing
+  const int before_null = undo_stack_->count ();
+  EXPECT_FALSE (operator_->setAutomationCurve (
+    nullptr, dsp::CurveOptions::Algorithm::Vital, 0.5));
+  EXPECT_EQ (undo_stack_->count (), before_null);
 }
 
 } // namespace zrythm::actions

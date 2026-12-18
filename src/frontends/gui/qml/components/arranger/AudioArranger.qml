@@ -29,7 +29,6 @@ Arranger {
     root.audioClip && root.audioClip.color.useColor
       ? root.audioClip.color.color : TrackColors.effectiveColor(root.track, ZrythmTheme.darkMode),
       false)
-  property QObjectPropertyOperator fadePropertyOperator: null
   readonly property Track track: clipEditor.track
 
   getObjectY: root.getAudioObjectY
@@ -268,6 +267,8 @@ Arranger {
     required property int fadeType
     required property int lengthAction
     required property Position lengthObj
+    // The edge of the clip the fade is at, as the fade operations name it
+    readonly property int fadeDirection: fadeType === FadeOverlayCanvas.FadeIn ? ArrangerObjectSelectionOperator.FromStart : ArrangerObjectSelectionOperator.FromEnd
 
     height: contentItem.height
     width: Math.max(fadePx, 20)
@@ -324,13 +325,12 @@ Arranger {
         }
         onReleased: mouse => {
           mouse.accepted = true;
-          const op = root.fadePropertyOperator;
-          if (op !== null) {
-            const finalVal = fadeOverlayControl.curveOptsObj.curviness;
-            fadeOverlayControl.curveOptsObj.curviness = startCurviness;
-            op.currentObject = fadeOverlayControl.curveOptsObj;
-            op.setValue("curviness", finalVal);
-          }
+          const opts = fadeOverlayControl.curveOptsObj;
+          const finalVal = opts.curviness;
+          const algorithm = opts.algorithm;
+          // Restore the pre-drag curviness so the edit starts from it
+          opts.curviness = startCurviness;
+          root.selectionOperator.setFadeCurve(root.audioClip, fadeOverlayControl.fadeDirection, algorithm, finalVal);
           root.currentAction = Arranger.None;
           CursorManager.unsetCursor();
         }
@@ -374,13 +374,10 @@ Arranger {
         }
         onReleased: mouse => {
           mouse.accepted = true;
-          const op = root.fadePropertyOperator;
-          if (op !== null) {
-            const finalVal = fadeOverlayControl.lengthObj.ticks;
-            fadeOverlayControl.lengthObj.ticks = startFadeTicks;
-            op.currentObject = fadeOverlayControl.lengthObj;
-            op.setValue("ticks", finalVal);
-          }
+          const finalVal = fadeOverlayControl.lengthObj.ticks;
+          // Restore the pre-drag length so the edit starts from it
+          fadeOverlayControl.lengthObj.ticks = startFadeTicks;
+          root.selectionOperator.resizeFade(root.audioClip, fadeOverlayControl.fadeDirection, finalVal - startFadeTicks);
           root.currentAction = Arranger.None;
         }
       }

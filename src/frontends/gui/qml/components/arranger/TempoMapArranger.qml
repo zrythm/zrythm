@@ -126,6 +126,7 @@ Arranger {
             isSelected: tempoObjectLoader.selectionTracker.isSelected
             track: null
             undoStack: root.undoStack
+            transportController: root.transportController
 
             onHoveredChanged: {
               root.handleObjectHover(tempoObjectView.hovered, tempoObjectView);
@@ -170,6 +171,7 @@ Arranger {
             isSelected: timeSignatureObjectLoader.selectionTracker.isSelected
             track: null
             undoStack: root.undoStack
+            transportController: root.transportController
 
             onHoveredChanged: {
               root.handleObjectHover(timeSignatureObjectView.hovered, timeSignatureObjectView);

@@ -15,6 +15,7 @@ ArrangerObjectBaseView {
   colorRole: ArrangerObjectBaseView.ColorRole.Label
 
   property TempoObject tempoObject: root.arrangerObject as TempoObject
+  required property TransportController transportController
 
   width: textMetrics.width + 2 * ZrythmTheme.buttonPadding
 
@@ -31,7 +32,7 @@ ArrangerObjectBaseView {
 
           text: bpm
 
-          onTriggered: propertyOperator.setValueAffectingTempoMap("tempo", bpm)
+          onTriggered: root.transportController.setTempo(root.tempoObject, bpm)
         }
       }
     }
@@ -42,24 +43,13 @@ ArrangerObjectBaseView {
       MenuItem {
         text: qsTr("Constant")
 
-        onTriggered: propertyOperator.setValueAffectingTempoMap("curve", TempoEventWrapper.Constant)
+        onTriggered: root.transportController.setTempoCurve(root.tempoObject, TempoEventWrapper.Constant)
       }
 
       MenuItem {
         text: qsTr("Linear")
 
-        onTriggered: propertyOperator.setValueAffectingTempoMap("curve", TempoEventWrapper.Linear)
-      }
-    }
-  }
-
-  QObjectPropertyOperator {
-    id: propertyOperator
-
-    Component.onCompleted: {
-      if (root.arrangerObject && root.undoStack) {
-        propertyOperator.currentObject = root.arrangerObject;
-        propertyOperator.undoStack = root.undoStack;
+        onTriggered: root.transportController.setTempoCurve(root.tempoObject, TempoEventWrapper.Linear)
       }
     }
   }
@@ -147,8 +137,8 @@ ArrangerObjectBaseView {
     }
 
     onAccepted: {
-      propertyOperator.setValueAffectingTempoMap("tempo", tempoSpinBox.value);
-      propertyOperator.setValueAffectingTempoMap("curve", curveComboBox.currentValue);
+      root.transportController.setTempo(root.tempoObject, tempoSpinBox.value);
+      root.transportController.setTempoCurve(root.tempoObject, curveComboBox.currentValue);
     }
   }
 }

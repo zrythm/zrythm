@@ -951,6 +951,15 @@ colorable_objects_of (const auto &object_refs)
     }
   return colorable;
 }
+
+/** The edge @p direction moves, as the clip operations name it. */
+operations::ResizeEdge
+fade_edge_of (commands::ResizeDirection direction)
+{
+  return direction == commands::ResizeDirection::FromStart
+           ? operations::ResizeEdge::Start
+           : operations::ResizeEdge::End;
+}
 }
 
 bool
@@ -1106,6 +1115,103 @@ ArrangerObjectSelectionOperator::clearTimebaseOverride (
   if (report.applied ())
     return true;
   log_edit_problem ("Clearing clip timebase", report);
+  return false;
+}
+
+bool
+ArrangerObjectSelectionOperator::setScale (
+  structure::arrangement::ScaleObject * scaleObject,
+  dsp::MusicalNote                      rootKey,
+  dsp::MusicalScale::ScaleType          scaleType)
+{
+  if (scaleObject == nullptr)
+    {
+      z_warning ("Refusing to edit the scale of a null scale object");
+      return false;
+    }
+  const auto *                                scale = scaleObject->scale ();
+  std::optional<undo::UndoStack::ScopedMacro> macro;
+  if (
+    scale != nullptr && scale->rootKey () != rootKey
+    && scale->scaleType () != scaleType)
+    {
+      macro.emplace (undo_stack_, QObject::tr ("Edit Scale"));
+    }
+  const auto root_key_report = operation_dispatcher_.invoke (
+    operations::scale_set_root_key_operation (), scaleObject, rootKey);
+  const auto type_report = operation_dispatcher_.invoke (
+    operations::scale_set_scale_type_operation (), scaleObject, scaleType);
+  log_edit_problem ("Editing scale", root_key_report);
+  log_edit_problem ("Editing scale", type_report);
+  return root_key_report.applied () && type_report.applied ();
+}
+
+bool
+ArrangerObjectSelectionOperator::setFadeCurve (
+  structure::arrangement::AudioClip * clip,
+  commands::ResizeDirection           edge,
+  dsp::CurveOptions::Algorithm        algorithm,
+  double                              curviness)
+{
+  if (clip == nullptr)
+    {
+      z_warning ("Refusing to set the fade curve of a null clip");
+      return false;
+    }
+
+  const auto report = operation_dispatcher_.invoke (
+    operations::clip_set_fade_curve_operation (), std::vector{ clip },
+    fade_edge_of (edge), std::optional{ algorithm }, std::optional{ curviness });
+  if (report.applied ())
+    return true;
+  log_edit_problem ("Setting the fade curve", report);
+  return false;
+}
+
+bool
+ArrangerObjectSelectionOperator::resizeFade (
+  structure::arrangement::AudioClip * clip,
+  commands::ResizeDirection           edge,
+  double                              delta)
+{
+  if (clip == nullptr)
+    {
+      z_warning ("Refusing to resize the fade of a null clip");
+      return false;
+    }
+  if (utils::math::floats_equal (delta, 0.0))
+    {
+      // No resize needed
+      return true;
+    }
+
+  const auto report = operation_dispatcher_.invoke (
+    operations::clip_resize_fade_operation (), std::vector{ clip },
+    fade_edge_of (edge), units::ticks (delta));
+  if (report.applied ())
+    return true;
+  log_edit_problem ("Resizing fade", report);
+  return false;
+}
+
+bool
+ArrangerObjectSelectionOperator::setAutomationCurve (
+  structure::arrangement::AutomationPoint * point,
+  dsp::CurveOptions::Algorithm              algorithm,
+  double                                    curviness)
+{
+  if (point == nullptr)
+    {
+      z_warning ("Refusing to set the curve of a null automation point");
+      return false;
+    }
+
+  const auto report = operation_dispatcher_.invoke (
+    operations::automation_set_curve_operation (), std::vector{ point },
+    std::optional{ algorithm }, std::optional{ curviness });
+  if (report.applied ())
+    return true;
+  log_edit_problem ("Setting the automation curve", report);
   return false;
 }
 

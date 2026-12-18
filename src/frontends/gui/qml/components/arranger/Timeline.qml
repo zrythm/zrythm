@@ -578,6 +578,7 @@ Arranger {
                   isSelected: scaleLoader.selectionTracker.isSelected
                   track: trackDelegate.track
                   undoStack: root.undoStack
+                  selectionOperator: root.selectionOperator
 
                   onHoveredChanged: {
                     root.handleObjectHover(scaleItem.hovered, scaleItem);

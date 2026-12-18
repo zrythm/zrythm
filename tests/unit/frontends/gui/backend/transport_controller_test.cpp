@@ -1,14 +1,20 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/tick_types.h"
 #include "dsp/transport.h"
 #include "frontends/gui/backend/project_session.h"
 #include "frontends/gui/backend/transport_controller.h"
+#include "structure/arrangement/tempo_object.h"
+#include "structure/arrangement/tempo_object_manager.h"
+#include "structure/arrangement/time_signature_object.h"
 #include "structure/project/project.h"
 #include "utils/qt.h"
 #include "utils/units.h"
 
+#include "operations/arranger_object_operations.h"
+#include "operations/operation_dispatcher.h"
 #include "unit/frontends/gui/backend/project_session_test.h"
 #include <gtest/gtest.h>
 
@@ -226,6 +232,101 @@ TEST_F (TransportControllerTest, PauseRequestsPause)
 
   EXPECT_EQ (
     transport ()->playState (), dsp::Transport::PlayState::PauseRequested);
+}
+
+// The base tempo and the base time signature of the tempo map are set
+// through the tempo operations and undo with the history
+TEST_F (TransportControllerTest, SetBaseTempoAndTimeSignatureEditTheTempoMap)
+{
+  auto *       tempo_map = session_->project ()->getTempoMap ();
+  auto *       undo_stack = session_->undoStack ();
+  const double before_bpm = tempo_map->baseBpm ();
+  const int    count = undo_stack->count ();
+
+  session_->transportController ()->setBaseBpm (140.0);
+  EXPECT_DOUBLE_EQ (tempo_map->baseBpm (), 140.0);
+  EXPECT_EQ (undo_stack->count (), count + 1);
+  undo_stack->undo ();
+  EXPECT_DOUBLE_EQ (tempo_map->baseBpm (), before_bpm);
+
+  session_->transportController ()->setBaseTimeSignature (6, 8);
+  EXPECT_EQ (tempo_map->baseTimeSignatureNumerator (), 6);
+  EXPECT_EQ (tempo_map->baseTimeSignatureDenominator (), 8);
+  EXPECT_EQ (undo_stack->count (), count + 1);
+  undo_stack->undo ();
+  EXPECT_EQ (tempo_map->baseTimeSignatureNumerator (), 4);
+  EXPECT_EQ (tempo_map->baseTimeSignatureDenominator (), 4);
+
+  // A denominator that is not a power of two changes nothing and pushes
+  // no command
+  const int before_invalid = undo_stack->count ();
+  session_->transportController ()->setBaseTimeSignature (6, 5);
+  EXPECT_EQ (tempo_map->baseTimeSignatureNumerator (), 4);
+  EXPECT_EQ (tempo_map->baseTimeSignatureDenominator (), 4);
+  EXPECT_EQ (undo_stack->count (), before_invalid);
+}
+
+// The tempo events of the tempo map are edited through the tempo
+// operations and undo with the history
+TEST_F (TransportControllerTest, SetTempoAndTimeSignatureEditTheTempoEvents)
+{
+  auto * undo_stack = session_->undoStack ();
+  ASSERT_TRUE (
+    session_->operationDispatcher ()
+      ->invoke (
+        operations::tempo_add_operation (),
+        dsp::TimelineTick{ units::ticks (1920.0) }, 140.0,
+        dsp::TempoEventWrapper::CurveType::Linear)
+      .applied ());
+  auto * tempo_event =
+    session_->project ()
+      ->tempoObjectManager ()
+      ->structure::arrangement::ArrangerObjectOwner<
+        structure::arrangement::TempoObject>::get_children_view ()
+      .front ();
+  ASSERT_DOUBLE_EQ (tempo_event->tempo (), 140.0);
+  ASSERT_EQ (tempo_event->curve (), dsp::TempoEventWrapper::CurveType::Linear);
+  ASSERT_TRUE (
+    session_->operationDispatcher ()
+      ->invoke (
+        operations::tempo_add_time_signature_operation (),
+        dsp::TimelineTick{ units::ticks (3840.0) }, 4, 4)
+      .applied ());
+  auto * time_signature_event =
+    session_->project ()
+      ->tempoObjectManager ()
+      ->structure::arrangement::ArrangerObjectOwner<
+        structure::arrangement::TimeSignatureObject>::get_children_view ()
+      .front ();
+
+  const int count = undo_stack->count ();
+  session_->transportController ()->setTempo (tempo_event, 120.0);
+  EXPECT_DOUBLE_EQ (tempo_event->tempo (), 120.0);
+  EXPECT_EQ (undo_stack->count (), count + 1);
+  undo_stack->undo ();
+  EXPECT_DOUBLE_EQ (tempo_event->tempo (), 140.0);
+
+  session_->transportController ()->setTempoCurve (
+    tempo_event, dsp::TempoEventWrapper::CurveType::Constant);
+  EXPECT_EQ (tempo_event->curve (), dsp::TempoEventWrapper::CurveType::Constant);
+  undo_stack->undo ();
+  EXPECT_EQ (tempo_event->curve (), dsp::TempoEventWrapper::CurveType::Linear);
+
+  session_->transportController ()->setTimeSignature (
+    time_signature_event, 6, 8);
+  EXPECT_EQ (time_signature_event->numerator (), 6);
+  EXPECT_EQ (time_signature_event->denominator (), 8);
+  undo_stack->undo ();
+  EXPECT_EQ (time_signature_event->numerator (), 4);
+  EXPECT_EQ (time_signature_event->denominator (), 4);
+
+  // A null event changes nothing and pushes no command
+  const int before_null = undo_stack->count ();
+  session_->transportController ()->setTempo (nullptr, 100.0);
+  session_->transportController ()->setTempoCurve (
+    nullptr, dsp::TempoEventWrapper::CurveType::Constant);
+  session_->transportController ()->setTimeSignature (nullptr, 3, 4);
+  EXPECT_EQ (undo_stack->count (), before_null);
 }
 
 } // namespace zrythm::frontends::gui

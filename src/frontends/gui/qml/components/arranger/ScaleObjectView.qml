@@ -17,6 +17,7 @@ ArrangerObjectBaseView {
   readonly property real ribbonWidth: 4
   property string scaleName: ""
   readonly property ScaleObject scaleObject: arrangerObject as ScaleObject
+  required property ArrangerObjectSelectionOperator selectionOperator
 
   height: textMetrics.height + 2 * ZrythmTheme.buttonPadding
   // Ribbon plus a gap, then the name
@@ -84,23 +85,13 @@ ArrangerObjectBaseView {
     text: nameText.text
   }
 
-  QObjectPropertyOperator {
-    id: scalePropertyOp
-
-    undoStack: root.undoStack
-  }
-
   ScaleSelectorDialog {
     id: scaleDialog
 
     musicalScale: root.scaleObject.scale
 
     onScaleSelected: (rootKey, scaleType) => {
-      scalePropertyOp.currentObject = root.scaleObject.scale;
-      root.undoStack.beginMacro(qsTr("Edit Scale"));
-      scalePropertyOp.setValue("rootKey", rootKey);
-      scalePropertyOp.setValue("scaleType", scaleType);
-      root.undoStack.endMacro();
+      root.selectionOperator.setScale(root.scaleObject, rootKey, scaleType);
     }
   }
 }

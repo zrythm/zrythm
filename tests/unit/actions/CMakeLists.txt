@@ -9,7 +9,6 @@ add_executable(zrythm_actions_unit_tests
   clip_operator_test.cpp
   file_importer_test.cpp
   mock_undo_stack.h
-  qobject_property_operator_test.cpp
   parameter_operator_test.cpp
   plugin_importer_test.cpp
   plugin_operator_test.cpp
@@ -17,7 +16,6 @@ add_executable(zrythm_actions_unit_tests
   track_collection_operator_test.cpp
   track_creator_test.cpp
   track_operator_test.cpp
-  uuid_property_operator_test.cpp
 )
 
 set_target_properties(zrythm_actions_unit_tests PROPERTIES
