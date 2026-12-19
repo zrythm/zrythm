@@ -30,6 +30,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <unordered_map>
+#include <utility>
 
 #include "dsp/fork_join_executor.h"
 #include "dsp/graph_node.h"
@@ -61,6 +63,14 @@ struct GraphGeneration;
  * starts the next cycle, so a running cycle finishes on the generation it
  * started with. A replaced generation is retired, and
  * drain_retired_generations() frees it once no thread touches it.
+ *
+ * A live generation is one that was not freed yet: the installed one,
+ * the pending one, or a retired one that waits for
+ * @ref drain_retired_generations(). A processable is prepared once per
+ * format (a sample rate and a block length): a generation published
+ * while a live one holds the processable prepared for the same format
+ * does not prepare it again. The processable is released when the last
+ * live generation that holds it is freed.
  *
  * publish_generation(), replace_generation_while_suspended(),
  * drain_retired_generations(), start_threads() and terminate_threads()
@@ -110,23 +120,23 @@ public:
    * @brief Prepares @p graph for processing and publishes it as the next
    * generation.
    *
-   * Each node is prepared through the function given to the constructor,
-   * and the latencies of the graph are updated. The thread that starts the
-   * next cycle installs the generation, whether or not a cycle is running
-   * when this function is called. A generation published earlier that was
-   * not installed yet is discarded: its nodes are released and it is freed.
+   * A processable that a live generation holds prepared for the same
+   * format stays as it is. Every other processable of @p graph is prepared
+   * through the function given to the constructor, and the latencies of
+   * the graph are updated. The thread that starts the next cycle installs
+   * the generation, whether or not a cycle is running when this function
+   * is called. A generation published earlier that was not installed yet
+   * is discarded and freed.
    *
-   * @pre No processable of @p graph is in another live generation: the
-   * installed one, the pending one, or one that waits for
-   * @ref drain_retired_generations(). The resources of a processable
-   * belong to one generation at a time. To publish a graph that shares
-   * a processable with the installed generation, use @ref
+   * @pre A processable of @p graph that a live generation holds prepared
+   * is prepared for @p sample_rate and @p max_block_length. A processable
+   * is prepared for one format at a time: to change the format, use @ref
    * replace_generation_while_suspended(). An assertion checks this
    * precondition in debug builds.
    *
-   * If preparing a node throws, the exception propagates. The nodes
-   * prepared before the throw are released, the new generation is
-   * discarded, and the installed generation stays installed.
+   * If preparing a processable throws, the exception propagates. The
+   * processables prepared before the throw are released, the new
+   * generation is discarded, and the installed generation stays installed.
    *
    * @param graph Graph to publish. It owns no nodes afterwards.
    * @param sample_rate The sample rate to prepare the nodes for.
@@ -138,19 +148,41 @@ public:
     units::sample_u32_t  max_block_length) [[clang::blocking]];
 
   /**
+   * @brief Publishes a copy of the latest generation with the latencies
+   * read again from the processables.
+   *
+   * For latencies that processables reported since the latest generation
+   * was published. The latest generation is the pending one, or else the
+   * installed one. The copy has its nodes, edges and wiring records, is
+   * prepared for the same format, and prepares nothing again. Its
+   * latencies are those of a graph finalized with the latencies the
+   * processables report now. The thread that starts the next cycle
+   * installs the copy. The installed generation is not modified.
+   *
+   * The generations that were replaced before this call are freed first,
+   * as in @ref drain_retired_generations().
+   *
+   * Cycles may run while this function runs. It allocates, so it must not
+   * run on a graph thread.
+   *
+   * @throw std::bad_alloc when the copy cannot be allocated.
+   */
+  void publish_generation_with_updated_latencies () [[clang::blocking]];
+
+  /**
    * @brief Replaces the installed generation while no cycle runs.
    *
    * Frees the generations that were replaced and not freed yet, and a
    * generation that waits for its installation. Releases the resources of
-   * the nodes of the installed generation, then publishes @p graph and
-   * installs it at once. The replaced generation is freed before this
+   * each processable of the installed generation, then publishes @p graph
+   * and installs it at once. The replaced generation is freed before this
    * function returns. A processable that is in the installed generation
    * or in a freed one and in @p graph has its resources released before
    * it is prepared again.
    *
-   * If preparing a node throws, the exception propagates and the installed
-   * generation is prepared again. If that fails as well, a generation
-   * without nodes is installed and the exception propagates.
+   * If preparing a processable throws, the exception propagates and the
+   * installed generation is prepared again. If that fails as well, a
+   * generation without nodes is installed and the exception propagates.
    *
    * @pre No cycle runs and none starts during this call.
    *
@@ -166,9 +198,10 @@ public:
   /**
    * @brief Frees the generations that were replaced.
    *
-   * Releases the resources of their nodes, unless they were released
-   * already, and frees them. A generation is freed only once no graph
-   * thread touches it: a thread that looked for work when the generation
+   * Releases the resources of the processables that no live generation
+   * holds prepared at that point, unless they were released already, and
+   * frees the generations. A generation is freed only once no graph thread
+   * touches it: a thread that looked for work when the generation
    * was replaced may still be reading its trigger queue. This function
    * therefore waits until every graph thread touches another generation or
    * waits for work. A running cycle delays it by at most its own duration.
@@ -269,14 +302,6 @@ public:
   }
 
 private:
-  /**
-   * @brief Checks the precondition of @ref publish_generation().
-   */
-#ifndef NDEBUG
-  void assert_no_shared_processable (const FinalizedGraph &graph) const
-    [[clang::blocking]];
-#endif
-
   /**
    * @brief The generation the threads process.
    *
@@ -389,11 +414,12 @@ private:
     [[clang::nonblocking]];
 
   /**
-   * @brief Prepares the nodes of @p generation for @p sample_rate and
-   * @p max_block_length, then updates the latencies of its graph.
+   * @brief Prepares each processable of @p generation that is not prepared
+   * yet for @p sample_rate and @p max_block_length, once, then updates the
+   * latencies of its graph.
    *
-   * @throw Whatever preparing a node throws. The nodes prepared before
-   * the throw are released then.
+   * @throw Whatever preparing a processable throws. The processables
+   * prepared before the throw are released then.
    */
   void prepare_generation (
     GraphGeneration     &generation,
@@ -401,41 +427,64 @@ private:
     units::sample_u32_t  max_block_length) [[clang::blocking]];
 
   /**
-   * @brief Releases the resources of the nodes of @p generation.
+   * @brief Releases the resources of each processable of @p generation
+   * that no other live generation holds prepared, once.
+   *
+   * @param generation The generation whose nodes are released. It counts
+   * as live when it is installed or pending, and not when it is being
+   * freed.
+   * @param freed_afterwards The generations that @ref free_retired_list()
+   * frees after @p generation, or null. They left the list of retired
+   * generations and are not freed yet, so they count as live.
    */
-  void
-  release_generation_nodes (GraphGeneration &generation) [[clang::blocking]];
+  void release_generation_nodes (
+    GraphGeneration        &generation,
+    const GraphGeneration * freed_afterwards = nullptr) [[clang::blocking]];
 
   /**
    * @brief Releases the resources of the nodes of @p generation unless
    * they were released already, then frees @p generation.
    *
    * Does nothing when @p generation is null.
+   *
+   * @param freed_afterwards The generations that are freed after @p
+   * generation, or null (see @ref release_generation_nodes()).
    */
-  void free_generation (std::unique_ptr<GraphGeneration> generation)
-    [[clang::blocking]];
+  void free_generation (
+    std::unique_ptr<GraphGeneration> generation,
+    const GraphGeneration * freed_afterwards = nullptr) [[clang::blocking]];
 
   /**
-   * @brief Calls @ref free_generation() on a list of generations joined
-   * by their next retired generation.
+   * @brief Calls @ref free_generation() on every generation of a list
+   * joined by their next retired generation.
+   *
+   * The generations of the list can share processables: each one is freed
+   * with the rest of the list counted as live, so a processable is
+   * released once, when the last generation of the list that holds it is
+   * freed.
    *
    * @pre No graph thread touches a generation of the list.
    */
   void free_retired_list (GraphGeneration * list) [[clang::blocking]];
 
+private:
+  /** The sample rate and the block length a processable is prepared for. */
+  using ProcessingFormat = std::pair<units::sample_rate_t, units::sample_u32_t>;
+
   /**
-   * @brief Prepares @p graph for processing and publishes it as the next
-   * generation, without checking the precondition of
-   * @ref publish_generation().
+   * @brief The processables that the live generations hold prepared, with
+   * the format of each.
    *
-   * @param graph Graph to publish. It owns no nodes afterwards.
-   * @param sample_rate The sample rate to prepare the nodes for.
-   * @param max_block_length The block length to prepare the nodes for.
+   * The live generations are the installed one, the pending one, those of
+   * the list of retired generations and those of the list that starts at
+   * @p freed_afterwards, or none when it is null. A generation that
+   * released its nodes holds nothing prepared. @p except is left out: it
+   * is the generation that is prepared or freed.
    */
-  void publish_generation_unchecked (
-    FinalizedGraph     &&graph,
-    units::sample_rate_t sample_rate,
-    units::sample_u32_t  max_block_length) [[clang::blocking]];
+  std::unordered_map<const IProcessable *, ProcessingFormat>
+  prepared_processables (
+    const GraphGeneration * freed_afterwards,
+    const GraphGeneration * except) const;
 
 private:
   struct ThreadSet;

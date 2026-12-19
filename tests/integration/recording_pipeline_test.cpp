@@ -181,7 +181,7 @@ protected:
   void start_engine_and_wait_for_cycles (size_t min_cycles = 2)
   {
     project_->engine ()->activate ();
-    project_->engine ()->graph_dispatcher ().recalc_graph (false);
+    project_->engine ()->graph_dispatcher ().rebuild_graph ();
     project_->engine ()->set_running (true);
     project_->getTransport ()->set_play_state (
       dsp::ITransport::PlayState::RollRequested);
@@ -206,7 +206,7 @@ protected:
         { device_identifier, std::move (buffer) }
     });
 
-    project_->engine ()->graph_dispatcher ().recalc_graph (false);
+    project_->engine ()->graph_dispatcher ().rebuild_graph ();
     project_->engine ()->set_running (true);
     project_->getTransport ()->set_play_state (
       dsp::ITransport::PlayState::RollRequested);

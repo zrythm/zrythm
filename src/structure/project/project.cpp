@@ -91,8 +91,8 @@ Project::Project (
       main_thread_dispatcher_ (*this, std::chrono::milliseconds{ 20 }),
       main_thread_callbacks_ (
         plugins::PluginHostMainThreadCallbacks{
-          .latency_recalc_ = [this] { graph_dispatcher_.recalc_graph (true); },
-          .graph_recalc_ = [this] { graph_dispatcher_.recalc_graph (false); },
+          .update_latencies_ = [this] { graph_dispatcher_.update_latencies (); },
+          .rebuild_graph_ = [this] { graph_dispatcher_.rebuild_graph (); },
           .with_paused_processing_ =
             [this] (std::function<void ()> func) {
               audio_engine_->with_paused_processing (std::move (func), false);
@@ -257,7 +257,7 @@ Project::Project (
         {
           playback_graph_endpoints_.push_back (observer);
         }
-      graph_dispatcher_.recalc_graph (false);
+      graph_dispatcher_.rebuild_graph ();
     });
 
   // Keep up-to-date realtime caches of the tracks and of the channel

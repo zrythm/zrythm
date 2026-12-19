@@ -627,20 +627,23 @@ TEST_F (JucePluginTest, LatencyChangeNotifiesHost)
   createTestConfiguration ();
   setupMockPlugin ();
 
+  // A latency reported before the instance has a listener
+  mock_plugin_->setLatencySamples (512);
+
   // mock_plugin_ will be moved so keep its pointer for later use
   auto * mock_plugin = mock_plugin_.get ();
 
   setupJucePlugin (true);
 
-  bool                               latency_recalc_called = false;
+  bool                               update_latencies_called = false;
   QObject                            dispatcher_context;
   utils::MainThreadClosureDispatcher dispatcher (
     dispatcher_context, std::chrono::seconds{ 10 });
   plugin_->set_main_thread_services (
     dispatcher,
     PluginHostMainThreadCallbacks{
-      .latency_recalc_ =
-        [&latency_recalc_called] { latency_recalc_called = true; },
+      .update_latencies_ =
+        [&update_latencies_called] { update_latencies_called = true; },
       .with_paused_processing_ = {} });
 
   bool instantiation_finished = false;
@@ -651,13 +654,14 @@ TEST_F (JucePluginTest, LatencyChangeNotifiesHost)
   plugin_->set_configuration (*config_);
 
   ASSERT_TRUE (QTest::qWaitFor ([&] () { return instantiation_finished; }));
-  ASSERT_FALSE (latency_recalc_called);
+  ASSERT_FALSE (update_latencies_called);
+  EXPECT_EQ (plugin_->get_single_playback_latency (), units::samples (512));
 
-  mock_plugin->updateHostDisplay (
-    juce::AudioProcessorListener::ChangeDetails{}.withLatencyChanged (true));
+  mock_plugin->setLatencySamples (256);
+  EXPECT_EQ (plugin_->get_single_playback_latency (), units::samples (256));
 
   dispatcher.process_pending ();
-  EXPECT_TRUE (latency_recalc_called);
+  EXPECT_TRUE (update_latencies_called);
 }
 
 TEST_F (JucePluginTest, PluginOnlyParamChangesAreNotOverwrittenOnFirstCycle)

@@ -165,7 +165,7 @@ AudioEngine::AudioEngine (
             });
             auto removed_midi_processors =
               update_midi_processors (midi_interface_.device_buffers ());
-            graph_dispatcher_.recalc_graph (false);
+            graph_dispatcher_.rebuild_graph ();
             Q_EMIT sampleRateChanged (info.sample_rate.in (units::sample_rate));
             Q_EMIT blockLengthChanged (
               info.block_length.in<int> (units::samples));
@@ -819,7 +819,7 @@ AudioEngine::OfflineRenderSession::finish () noexcept
     {
       // FIXME: the resources of the processables are not per graph: the
       // renderer released them, so the graph is built and prepared again
-      engine_.graph_dispatcher_.recalc_graph (false);
+      engine_.graph_dispatcher_.rebuild_graph ();
     }
   catch (...)
     {
@@ -853,7 +853,7 @@ AudioEngine::with_paused_processing (
   func ();
   if (recalculate_graph)
     {
-      graph_dispatcher_.recalc_graph (false);
+      graph_dispatcher_.rebuild_graph ();
     }
 }
 

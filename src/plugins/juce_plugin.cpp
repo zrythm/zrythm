@@ -125,6 +125,11 @@ JucePlugin::initialize_juce_plugin_async (bool generateNewPluginPortsAndParams)
         }
 
       juce_plugin_ = std::move (instance);
+      // The constructor of a plugin reports a latency before a listener
+      // exists
+      latency_.store (
+        units::samples (juce_plugin_->getLatencySamples ()),
+        std::memory_order_release);
       processor_listener_ = std::make_unique<JuceProcessorListener> (*this);
       juce_plugin_->addListener (processor_listener_.get ());
 
@@ -333,11 +338,11 @@ JucePlugin::create_parameters_from_juce_plugin ()
 units::sample_u32_t
 JucePlugin::get_single_playback_latency () const
 {
-  if (juce_plugin_)
+  if (!juce_plugin_)
     {
-      return units::samples (juce_plugin_->getLatencySamples ());
+      return units::samples (0);
     }
-  return units::samples (0);
+  return latency_.load (std::memory_order_acquire);
 }
 
 void
@@ -648,6 +653,10 @@ JucePlugin::JuceProcessorListener::audioProcessorChanged (
 {
   if (details.latencyChanged)
     {
+      // Runs on the thread that changed the latency
+      parent_.latency_.store (
+        units::samples (processor->getLatencySamples ()),
+        std::memory_order_release);
       parent_.notify_latency_changed ();
     }
 }

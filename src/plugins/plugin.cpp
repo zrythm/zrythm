@@ -582,9 +582,9 @@ void
 Plugin::notify_latency_changed () noexcept
 {
   post_main_thread_action_deferred ([this] {
-    if (main_thread_callbacks_.latency_recalc_)
+    if (main_thread_callbacks_.update_latencies_)
       {
-        main_thread_callbacks_.latency_recalc_ ();
+        main_thread_callbacks_.update_latencies_ ();
       }
     Q_EMIT latencySamplesChanged (latencySamples ());
   });

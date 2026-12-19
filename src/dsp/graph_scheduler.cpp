@@ -30,6 +30,7 @@
 #include <memory>
 #include <ranges>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -138,35 +139,6 @@ GraphScheduler::installed_generation () const noexcept
 {
   return *installed_.load ();
 }
-
-#ifndef NDEBUG
-void
-GraphScheduler::assert_no_shared_processable (const FinalizedGraph &graph) const
-{
-  std::unordered_set<const IProcessable *> live_processables;
-  const auto add_generation = [&] (const GraphGeneration &generation) {
-    for (const auto &node : generation.graph_.nodes ())
-      {
-        live_processables.insert (&node->get_processable ());
-      }
-  };
-  add_generation (installed_generation ());
-  if (const auto * pending = pending_.load (std::memory_order_acquire))
-    {
-      add_generation (*pending);
-    }
-  for (
-    auto * retired = retired_head_.load (std::memory_order_acquire);
-    retired != nullptr; retired = retired->next_retired_)
-    {
-      add_generation (*retired);
-    }
-  for (const auto &node : graph.nodes ())
-    {
-      assert (!live_processables.contains (&node->get_processable ()));
-    }
-}
-#endif
 
 FinalizedGraph &
 GraphScheduler::get_installed_graph () noexcept
@@ -361,6 +333,35 @@ GraphScheduler::retire_generation (GraphGeneration &generation) noexcept
     }
 }
 
+std::unordered_map<const IProcessable *, GraphScheduler::ProcessingFormat>
+GraphScheduler::prepared_processables (
+  const GraphGeneration * freed_afterwards,
+  const GraphGeneration * except) const
+{
+  std::unordered_map<const IProcessable *, ProcessingFormat> prepared;
+  const auto add_list = [&] (const GraphGeneration * generation) {
+    for (; generation != nullptr; generation = generation->next_retired_)
+      {
+        if (generation == except || generation->nodes_released_)
+          {
+            continue;
+          }
+        const ProcessingFormat format{
+          generation->sample_rate_, generation->max_block_length_
+        };
+        for (const auto &node : generation->graph_.nodes ())
+          {
+            prepared.try_emplace (&node->get_processable (), format);
+          }
+      }
+  };
+  add_list (installed_.load ());
+  add_list (pending_.load (std::memory_order_acquire));
+  add_list (retired_head_.load (std::memory_order_acquire));
+  add_list (freed_afterwards);
+  return prepared;
+}
+
 void
 GraphScheduler::prepare_generation (
   GraphGeneration     &generation,
@@ -368,27 +369,47 @@ GraphScheduler::prepare_generation (
   units::sample_u32_t  max_block_length)
 {
   z_debug (
-    "preparing nodes for processing with sample rate {} and max block length {}",
+    "preparing the processables that are not prepared yet, for sample rate "
+    "{} and max block length {}",
     sample_rate, max_block_length);
+
+  /* A processable that a live generation holds prepared for this format
+   * stays as it is: it is prepared once per format */
+  auto prepared = prepared_processables (nullptr, nullptr);
+
   run_on_main_thread_func_ ([&] () {
-    const auto &nodes = generation.graph_.nodes ();
-    std::size_t prepared = 0;
+    const auto                 &nodes = generation.graph_.nodes ();
+    std::vector<IProcessable *> prepared_here;
     try
       {
         for (const auto &node : nodes)
           {
-            node->get_processable ().prepare_for_processing (
-              sample_rate, max_block_length);
-            ++prepared;
+            auto &processable = node->get_processable ();
+            if (
+              const auto it = prepared.find (&processable);
+              it != prepared.end ())
+              {
+                assert (
+                  it->second == ProcessingFormat{ sample_rate, max_block_length }
+                  && "a processable of a live generation is prepared for "
+                     "another format");
+                continue;
+              }
+            processable.prepare_for_processing (sample_rate, max_block_length);
+            /* The other nodes of this graph that process it do not prepare
+             * it again */
+            prepared.emplace (
+              &processable, ProcessingFormat{ sample_rate, max_block_length });
+            prepared_here.push_back (&processable);
           }
       }
     catch (...)
       {
-        /* The contract of publish_generation(): the nodes prepared
+        /* The contract of publish_generation(): the processables prepared
          * before a throw are released */
-        for (const auto &node : nodes | std::views::take (prepared))
+        for (auto * processable : prepared_here)
           {
-            node->get_processable ().release_resources ();
+            processable->release_resources ();
           }
         throw;
       }
@@ -399,19 +420,37 @@ GraphScheduler::prepare_generation (
 }
 
 void
-GraphScheduler::release_generation_nodes (GraphGeneration &generation)
+GraphScheduler::release_generation_nodes (
+  GraphGeneration        &generation,
+  const GraphGeneration * freed_afterwards)
 {
+  /* A processable that another live generation holds prepared stays
+   * prepared: it is released when the last one is freed */
+  const auto still_prepared =
+    prepared_processables (freed_afterwards, &generation);
+  /* Each processable is released once, whatever its number of nodes */
+  std::unordered_set<const IProcessable *> released;
+
   run_on_main_thread_func_ ([&] () {
     for (const auto &node : generation.graph_.nodes ())
       {
-        node->get_processable ().release_resources ();
+        auto &processable = node->get_processable ();
+        if (
+          still_prepared.contains (&processable)
+          || !released.emplace (&processable).second)
+          {
+            continue;
+          }
+        processable.release_resources ();
       }
   });
   generation.nodes_released_ = true;
 }
 
 void
-GraphScheduler::free_generation (std::unique_ptr<GraphGeneration> generation)
+GraphScheduler::free_generation (
+  std::unique_ptr<GraphGeneration> generation,
+  const GraphGeneration *          freed_afterwards)
 {
   if (generation == nullptr)
     {
@@ -419,7 +458,7 @@ GraphScheduler::free_generation (std::unique_ptr<GraphGeneration> generation)
     }
   if (!generation->nodes_released_)
     {
-      release_generation_nodes (*generation);
+      release_generation_nodes (*generation, freed_afterwards);
     }
 }
 
@@ -429,26 +468,13 @@ GraphScheduler::free_retired_list (GraphGeneration * list)
   while (list != nullptr)
     {
       auto * next = list->next_retired_;
-      free_generation (std::unique_ptr<GraphGeneration> (list));
+      free_generation (std::unique_ptr<GraphGeneration> (list), next);
       list = next;
     }
 }
 
 void
 GraphScheduler::publish_generation (
-  FinalizedGraph     &&graph,
-  units::sample_rate_t sample_rate,
-  units::sample_u32_t  max_block_length)
-{
-#ifndef NDEBUG
-  assert_no_shared_processable (graph);
-#endif
-  publish_generation_unchecked (
-    std::move (graph), sample_rate, max_block_length);
-}
-
-void
-GraphScheduler::publish_generation_unchecked (
   FinalizedGraph     &&graph,
   units::sample_rate_t sample_rate,
   units::sample_u32_t  max_block_length)
@@ -475,6 +501,30 @@ GraphScheduler::publish_generation_unchecked (
 }
 
 void
+GraphScheduler::publish_generation_with_updated_latencies ()
+{
+  /* The latest generation is the pending one, if any: it replaces the
+   * installed one at the next cycle start */
+  const auto * source = pending_.load (std::memory_order_acquire);
+  if (source == nullptr)
+    {
+      source = &installed_generation ();
+    }
+  assert (!source->nodes_released_);
+
+  /* The generations that were replaced earlier are not needed any more */
+  drain_retired_generations ();
+
+  /* Only the copy is written: cycles may run on the source, whose nodes
+   * and wiring records do not change */
+  auto graph = source->graph_.clone ();
+  graph.update_latencies ();
+  const auto sample_rate = source->sample_rate_;
+  const auto max_block_length = source->max_block_length_;
+  publish_generation (std::move (graph), sample_rate, max_block_length);
+}
+
+void
 GraphScheduler::replace_generation_while_suspended (
   FinalizedGraph     &&graph,
   units::sample_rate_t sample_rate,
@@ -498,8 +548,7 @@ GraphScheduler::replace_generation_while_suspended (
 
   try
     {
-      publish_generation_unchecked (
-        std::move (graph), sample_rate, max_block_length);
+      publish_generation (std::move (graph), sample_rate, max_block_length);
     }
   catch (...)
     {

@@ -92,13 +92,24 @@ protected:
     tempo_map_ = std::make_unique<dsp::TempoMap> (units::sample_rate (48000));
   }
 
+  /** Runs @p func as the engine would on the main thread, then posts the
+   * re-entrant request the test asked for. */
+  void run_on_main_thread (std::function<void ()> func)
+  {
+    func ();
+    if (std::exchange (trigger_reentrant_rebuild_, false))
+      {
+        dispatcher_->rebuild_graph ();
+      }
+  }
+
   void create_dispatcher ()
   {
     dispatcher_ = std::make_unique<DspGraphDispatcher> (
       std::move (mock_graph_builder_),
       [this] () { return std::span (terminal_processables_); }, *hw_interface_,
       run_function_with_engine_lock_,
-      [] (std::function<void ()> func) { func (); });
+      [this] (std::function<void ()> func) { run_on_main_thread (func); });
   }
 
   std::vector<std::unique_ptr<MockProcessable>> processables_;
@@ -108,8 +119,11 @@ protected:
   DspGraphDispatcher::RunFunctionWithEngineLock run_function_with_engine_lock_;
   bool                                          engine_lock_held_ = false;
   int                                           engine_lock_acquisitions_ = 0;
-  bool trigger_reentrant_soft_recalc_ = false;
-  bool trigger_reentrant_hard_recalc_ = false;
+  /** Releases of a node counted by a test. It outlives the dispatcher,
+   * which releases the installed nodes when it is destroyed. */
+  int  releases_ = 0;
+  bool trigger_reentrant_latency_update_ = false;
+  bool trigger_reentrant_rebuild_ = false;
   std::unique_ptr<dsp::IHardwareAudioInterface> hw_interface_;
   std::unique_ptr<DspGraphDispatcher>           dispatcher_;
   std::unique_ptr<dsp::TempoMap>                tempo_map_;
@@ -131,7 +145,9 @@ TEST_F (
   EXPECT_EQ (dispatcher_->get_max_route_playback_latency (), units::samples (0));
 }
 
-TEST_F (DspGraphDispatcherTest, RecalcGraphWithSoftFalse)
+TEST_F (
+  DspGraphDispatcherTest,
+  RebuildGraphPreparesTheNodesAndReadsTheirLatencies)
 {
   EXPECT_CALL (*mock_graph_builder_, build_graph_impl (_))
     .Times (1)
@@ -168,15 +184,15 @@ TEST_F (DspGraphDispatcherTest, RecalcGraphWithSoftFalse)
   ON_CALL (*processables_[0], get_single_playback_latency ())
     .WillByDefault (Return (units::samples (128)));
 
-  dispatcher_->recalc_graph (false);
+  dispatcher_->rebuild_graph ();
 
   // Should have non-zero latency after graph is built
   EXPECT_GT (dispatcher_->get_max_route_playback_latency (), units::samples (0));
 }
 
-TEST_F (DspGraphDispatcherTest, RecalcGraphWithSoftTrue)
+TEST_F (DspGraphDispatcherTest, UpdateLatenciesDoesNotBuildTheGraph)
 {
-  // First do a full recalculation
+  // First build the graph
   EXPECT_CALL (*mock_graph_builder_, build_graph_impl (_))
     .Times (1)
     .WillOnce ([this] (graph::Graph &graph) {
@@ -189,13 +205,77 @@ TEST_F (DspGraphDispatcherTest, RecalcGraphWithSoftTrue)
     });
 
   create_dispatcher ();
-  dispatcher_->recalc_graph (false);
+  dispatcher_->rebuild_graph ();
 
-  // Now do a soft recalculation (should not call build_graph_impl)
-  dispatcher_->recalc_graph (true);
+  // A latency update publishes a copy of the graph: it is not built again
+  dispatcher_->update_latencies ();
 }
 
-TEST_F (DspGraphDispatcherTest, ReentrantSoftRecalcIsSubsumedByInProgressRecalc)
+// A latency update publishes a copy with the latencies read again, without
+// the engine lock and without preparing or releasing a node
+TEST_F (DspGraphDispatcherTest, UpdateLatenciesPublishesACopyWithoutTheEngineLock)
+{
+  run_function_with_engine_lock_ = [this] (std::function<void ()> func) {
+    ++engine_lock_acquisitions_;
+    func ();
+  };
+  EXPECT_CALL (*mock_graph_builder_, build_graph_impl (_))
+    .Times (1)
+    .WillOnce ([this] (graph::Graph &graph) {
+      auto * node1 = graph.add_node_for_processable (*processables_[0]);
+      auto * node2 = graph.add_node_for_processable (*processables_[1]);
+      auto * node3 = graph.add_node_for_processable (*processables_[2]);
+
+      graph.connect (*node1, *node2);
+      graph.connect (*node2, *node3);
+    });
+
+  create_dispatcher ();
+  dispatcher_->rebuild_graph ();
+  ASSERT_EQ (dispatcher_->get_max_route_playback_latency (), units::samples (0));
+
+  // A plugin reports a latency
+  ON_CALL (*processables_[0], get_single_playback_latency ())
+    .WillByDefault (Return (units::samples (128)));
+  // Nothing is prepared again; the releases are counted
+  releases_ = 0;
+  for (auto &processable : processables_)
+    {
+      EXPECT_CALL (*processable, prepare_for_processing_impl (_, _)).Times (0);
+      ON_CALL (*processable, release_resources ()).WillByDefault ([this] {
+        ++releases_;
+      });
+    }
+  const auto acquisitions_before = engine_lock_acquisitions_;
+
+  dispatcher_->update_latencies ();
+
+  // Processing was not paused, nothing was released, and the installed
+  // generation is unchanged until the next cycle installs the copy
+  EXPECT_EQ (engine_lock_acquisitions_, acquisitions_before);
+  EXPECT_EQ (releases_, 0);
+  EXPECT_EQ (dispatcher_->get_max_route_playback_latency (), units::samples (0));
+
+  EXPECT_CALL (*processables_[0], process_block (_, _, _, _)).Times (1);
+  EXPECT_CALL (*processables_[1], process_block (_, _, _, _)).Times (1);
+  EXPECT_CALL (*processables_[2], process_block (_, _, _, _)).Times (1);
+  const auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
+    units::samples (0), units::samples (256));
+  dispatcher_->start_cycle (
+    *transport_, time_info, units::samples (0), true, *tempo_map_);
+
+  EXPECT_EQ (
+    dispatcher_->get_max_route_playback_latency (), units::samples (128));
+}
+
+TEST_F (DspGraphDispatcherTest, UpdateLatenciesBeforeTheFirstRebuildDoesNothing)
+{
+  create_dispatcher ();
+  EXPECT_NO_THROW (dispatcher_->update_latencies ());
+  EXPECT_EQ (dispatcher_->get_max_route_playback_latency (), units::samples (0));
+}
+
+TEST_F (DspGraphDispatcherTest, LatencyUpdateRequestedDuringARebuildIsCoveredByIt)
 {
   // The production engine processing lock is non-recursive; model it here
   // so nested acquisitions fail (without deadlocking the test)
@@ -216,33 +296,33 @@ TEST_F (DspGraphDispatcherTest, ReentrantSoftRecalcIsSubsumedByInProgressRecalc)
       graph.connect (
         *node2, *graph.add_node_for_processable (*processables_[2]));
       graph.connect (*node1, *node2);
-      if (trigger_reentrant_soft_recalc_)
+      if (trigger_reentrant_latency_update_)
         {
-          trigger_reentrant_soft_recalc_ = false;
-          // A plugin reporting a latency change from within activation
-          // surfaces here as a re-entrant soft recalculation request
-          dispatcher_->recalc_graph (true);
+          trigger_reentrant_latency_update_ = false;
+          // A plugin reporting a latency change while it is activated
+          // surfaces here as a re-entrant latency update
+          dispatcher_->update_latencies ();
         }
     });
 
   create_dispatcher ();
 
-  // First recalculation creates the scheduler (bypasses the lock runner)
-  dispatcher_->recalc_graph (false);
+  // The first rebuild creates the scheduler, without the lock
+  dispatcher_->rebuild_graph ();
   ASSERT_EQ (build_count, 1);
   ASSERT_EQ (engine_lock_acquisitions_, 0);
 
-  trigger_reentrant_soft_recalc_ = true;
-  dispatcher_->recalc_graph (false);
+  trigger_reentrant_latency_update_ = true;
+  dispatcher_->rebuild_graph ();
 
-  // The in-progress hard recalculation already re-prepares all nodes and
-  // refreshes their latencies, so the re-entrant soft request must be
-  // subsumed: no nested lock acquisition, no extra recalculation pass
+  // The rebuild in progress reads the latency of every node, so the
+  // re-entrant latency update is covered by it: no nested lock
+  // acquisition, no extra pass
   EXPECT_EQ (engine_lock_acquisitions_, 1);
   EXPECT_EQ (build_count, 2);
 }
 
-TEST_F (DspGraphDispatcherTest, ReentrantHardRecalcIsSkipped)
+TEST_F (DspGraphDispatcherTest, RebuildRequestedDuringARebuildIsIgnored)
 {
   run_function_with_engine_lock_ = [this] (std::function<void ()> func) {
     ++engine_lock_acquisitions_;
@@ -261,38 +341,34 @@ TEST_F (DspGraphDispatcherTest, ReentrantHardRecalcIsSkipped)
       graph.connect (
         *node2, *graph.add_node_for_processable (*processables_[2]));
       graph.connect (*node1, *node2);
-      if (trigger_reentrant_hard_recalc_)
+      if (trigger_reentrant_rebuild_)
         {
-          trigger_reentrant_hard_recalc_ = false;
-          dispatcher_->recalc_graph (false);
+          trigger_reentrant_rebuild_ = false;
+          dispatcher_->rebuild_graph ();
         }
     });
 
   create_dispatcher ();
 
-  dispatcher_->recalc_graph (false);
+  dispatcher_->rebuild_graph ();
   ASSERT_EQ (build_count, 1);
   ASSERT_EQ (engine_lock_acquisitions_, 0);
 
-  trigger_reentrant_hard_recalc_ = true;
-  dispatcher_->recalc_graph (false);
+  trigger_reentrant_rebuild_ = true;
+  dispatcher_->rebuild_graph ();
 
   // Re-entrant requests must not nest or trigger a follow-up rebuild
   EXPECT_EQ (engine_lock_acquisitions_, 1);
   EXPECT_EQ (build_count, 2);
 }
 
-TEST_F (DspGraphDispatcherTest, HardRecalcRequestedDuringSoftRecalcRunsAfter)
+TEST_F (DspGraphDispatcherTest, RebuildRequestedDuringALatencyUpdateRunsAfter)
 {
   run_function_with_engine_lock_ = [this] (std::function<void ()> func) {
     ++engine_lock_acquisitions_;
     EXPECT_FALSE (engine_lock_held_) << "engine lock acquired re-entrantly";
     engine_lock_held_ = true;
     func ();
-    if (std::exchange (trigger_reentrant_hard_recalc_, false))
-      {
-        dispatcher_->recalc_graph (false);
-      }
     engine_lock_held_ = false;
   };
 
@@ -309,18 +385,20 @@ TEST_F (DspGraphDispatcherTest, HardRecalcRequestedDuringSoftRecalcRunsAfter)
 
   create_dispatcher ();
 
-  // First recalculation creates the scheduler (bypasses the lock runner)
-  dispatcher_->recalc_graph (false);
+  // The first rebuild creates the scheduler, without the lock
+  dispatcher_->rebuild_graph ();
   ASSERT_EQ (build_count, 1);
   ASSERT_EQ (engine_lock_acquisitions_, 0);
 
-  // A soft recalculation only refreshes latencies, so a rebuild requested
-  // from within one must still happen once it finishes
-  trigger_reentrant_hard_recalc_ = true;
-  dispatcher_->recalc_graph (true);
+  // A rebuild requested while a latency update is in progress runs after
+  // it. The request is posted from the main-thread function of the
+  // latency update
+  trigger_reentrant_rebuild_ = true;
+  dispatcher_->update_latencies ();
 
   EXPECT_EQ (build_count, 2) << "the deferred rebuild did not run";
-  EXPECT_EQ (engine_lock_acquisitions_, 2);
+  // Only the deferred rebuild takes the engine lock
+  EXPECT_EQ (engine_lock_acquisitions_, 1);
 }
 
 TEST_F (DspGraphDispatcherTest, StartCycleInRealtimeContext)
@@ -337,7 +415,7 @@ TEST_F (DspGraphDispatcherTest, StartCycleInRealtimeContext)
     });
 
   create_dispatcher ();
-  dispatcher_->recalc_graph (false);
+  dispatcher_->rebuild_graph ();
 
   // Expect process_block to be called for each node
   EXPECT_CALL (*processables_[0], process_block (_, _, _, _)).Times (1);
@@ -368,7 +446,7 @@ TEST_F (DspGraphDispatcherTest, StartCycleInNonRealtimeContext)
     });
 
   create_dispatcher ();
-  dispatcher_->recalc_graph (false);
+  dispatcher_->rebuild_graph ();
 
   // Expect process_block to be called for each node
   EXPECT_CALL (*processables_[0], process_block (_, _, _, _)).Times (1);
@@ -407,7 +485,7 @@ TEST_F (DspGraphDispatcherTest, StartCycleWithLatencyPreroll)
     .WillByDefault (Return (units::samples (32)));
 
   create_dispatcher ();
-  dispatcher_->recalc_graph (false);
+  dispatcher_->rebuild_graph ();
 
   EXPECT_CALL (*processables_[0], process_block (_, _, _, _)).Times (1);
   EXPECT_CALL (*processables_[1], process_block (_, _, _, _)).Times (1);
@@ -437,7 +515,7 @@ TEST_F (DspGraphDispatcherTest, CurrentTriggerNodesAccess)
     });
 
   create_dispatcher ();
-  dispatcher_->recalc_graph (false);
+  dispatcher_->rebuild_graph ();
 
   // Should be able to access current trigger nodes
   auto &trigger_nodes = dispatcher_->current_trigger_nodes ();
@@ -458,7 +536,7 @@ TEST_F (DspGraphDispatcherTest, ProcessingThreadDetection)
     });
 
   create_dispatcher ();
-  dispatcher_->recalc_graph (false);
+  dispatcher_->rebuild_graph ();
 
   // Initially should not be a processing thread
   EXPECT_FALSE (dispatcher_->is_processing_thread ());
@@ -479,7 +557,7 @@ TEST_F (DspGraphDispatcherTest, ProcessingThreadDetection)
   [[maybe_unused]] bool is_processing = dispatcher_->is_processing_thread ();
 }
 
-TEST_F (DspGraphDispatcherTest, MultipleRecalcGraphCalls)
+TEST_F (DspGraphDispatcherTest, MultipleRebuildsReleaseAndPrepareTheNodes)
 {
   EXPECT_CALL (*mock_graph_builder_, build_graph_impl (_))
     .Times (2)
@@ -494,7 +572,7 @@ TEST_F (DspGraphDispatcherTest, MultipleRecalcGraphCalls)
 
   create_dispatcher ();
 
-  // First recalculation
+  // First rebuild
   EXPECT_CALL (
     *processables_[0],
     prepare_for_processing_impl (
@@ -511,9 +589,9 @@ TEST_F (DspGraphDispatcherTest, MultipleRecalcGraphCalls)
       units::sample_rate (48000), units::samples (256u)))
     .Times (1);
 
-  dispatcher_->recalc_graph (false);
+  dispatcher_->rebuild_graph ();
 
-  // Second recalculation (should release old resources and prepare new ones)
+  // Second rebuild: the nodes are released and prepared again
   EXPECT_CALL (*processables_[0], release_resources ()).Times (1);
   EXPECT_CALL (*processables_[1], release_resources ()).Times (1);
   EXPECT_CALL (*processables_[2], release_resources ()).Times (1);
@@ -534,7 +612,7 @@ TEST_F (DspGraphDispatcherTest, MultipleRecalcGraphCalls)
       units::sample_rate (48000), units::samples (256u)))
     .Times (1);
 
-  dispatcher_->recalc_graph (false);
+  dispatcher_->rebuild_graph ();
 
   // These will be called again on destruction
   EXPECT_CALL (*processables_[0], release_resources ()).Times (1);
@@ -578,7 +656,7 @@ TEST_F (DspGraphDispatcherTest, DynamicTerminalProviderAffectsPruning)
   EXPECT_CALL (*processables_[0], prepare_for_processing_impl (_, _)).Times (1);
   EXPECT_CALL (*processables_[1], prepare_for_processing_impl (_, _)).Times (1);
   EXPECT_CALL (*processables_[2], prepare_for_processing_impl (_, _)).Times (1);
-  dispatcher_->recalc_graph (false);
+  dispatcher_->rebuild_graph ();
 
   const auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -589,7 +667,7 @@ TEST_F (DspGraphDispatcherTest, DynamicTerminalProviderAffectsPruning)
   dispatcher_->start_cycle (
     *transport_, time_info, units::samples (0), true, *tempo_map_);
 
-  // Change terminal to B — C should be pruned on next recalc
+  // Terminal B: C is left out of the next rebuild
   terminal_processables_ = { processables_[1].get () };
 
   EXPECT_CALL (*processables_[0], release_resources ()).Times (1);
@@ -597,7 +675,7 @@ TEST_F (DspGraphDispatcherTest, DynamicTerminalProviderAffectsPruning)
   EXPECT_CALL (*processables_[2], release_resources ()).Times (1);
   EXPECT_CALL (*processables_[0], prepare_for_processing_impl (_, _)).Times (1);
   EXPECT_CALL (*processables_[1], prepare_for_processing_impl (_, _)).Times (1);
-  dispatcher_->recalc_graph (false);
+  dispatcher_->rebuild_graph ();
 
   EXPECT_CALL (*processables_[0], process_block (_, _, _, _)).Times (1);
   EXPECT_CALL (*processables_[1], process_block (_, _, _, _)).Times (1);

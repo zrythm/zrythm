@@ -50,17 +50,20 @@ class PluginCatalog;
  */
 struct PluginHostMainThreadCallbacks
 {
-  /** Requests a recalculation of the processing graph (latency changes). */
-  std::function<void ()> latency_recalc_;
+  /**
+   * @brief Requests an update of the latencies of the processing graph.
+   *
+   * For a playback latency of the plugin that changed.
+   */
+  std::function<void ()> update_latencies_;
 
   /**
-   * @brief Requests a hard rebuild of the processing graph (port topology
-   * changes).
+   * @brief Requests a rebuild of the processing graph.
    *
-   * Unlike latency_recalc_, this re-prepares all nodes; required after a
-   * bus reconciliation created, detached or reconfigured ports.
+   * For ports of the plugin that were created, detached or reconfigured.
+   * Unlike update_latencies_, the rebuild prepares every node again.
    */
-  std::function<void ()> graph_recalc_;
+  std::function<void ()> rebuild_graph_;
 
   /**
    * @brief Runs the given function with audio processing paused, resuming
@@ -670,7 +673,7 @@ public:
    * @brief Notifies the host that the plugin's playback latency changed.
    *
    * Safe to call from any thread: the request is posted to the main thread
-   * via the shared dispatcher, which invokes the latency-recalc callback
+   * via the shared dispatcher, which invokes the latency update callback
    * (if installed) and emits latencySamplesChanged(). The request is
    * dropped if the plugin no longer exists when the request runs.
    */

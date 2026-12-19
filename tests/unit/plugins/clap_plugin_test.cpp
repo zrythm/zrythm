@@ -170,8 +170,8 @@ protected:
     std::function<void (int, const std::function<void ()> &)> pause_hook = {})
   {
     PluginHostMainThreadCallbacks callbacks{};
-    callbacks.graph_recalc_ = [this] {
-      ++graph_recalc_calls_;
+    callbacks.rebuild_graph_ = [this] {
+      ++rebuild_graph_calls_;
       plugin_->prepare_for_processing (
         units::sample_rate (48000), units::samples (256));
       rebuild_graph ();
@@ -244,7 +244,7 @@ protected:
   std::shared_ptr<test_helpers::MockPluginHostWindowState> window_state_;
   dsp::graph::FinalizedGraph                               graph_;
   int paused_processing_calls_ = 0;
-  int graph_recalc_calls_ = 0;
+  int rebuild_graph_calls_ = 0;
 
   void expect_note_on_produces_audio ()
   {
@@ -853,7 +853,7 @@ TEST_F (ClapPluginTest, RescanNamesSyncsLabelsWithoutGraphRecalc)
   }));
 
   EXPECT_EQ (attached_audio_ports (false).at (0)->get_label (), u8"Renamed Out");
-  EXPECT_EQ (graph_recalc_calls_, 0);
+  EXPECT_EQ (rebuild_graph_calls_, 0);
 }
 
 // An untrustworthy port report refuses activation; a repeated prepare (as a

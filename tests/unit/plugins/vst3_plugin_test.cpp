@@ -1426,7 +1426,7 @@ TEST_F (Vst3PluginTest, IoChangeLeavesPortBuffersPreparedBeforeResume)
   PluginHostMainThreadCallbacks callbacks{};
   // Stand in for the graph recalculation: it re-prepares the plugin,
   // reallocating the port buffers, and rebuilds the plugin's graph
-  callbacks.graph_recalc_ = [this] {
+  callbacks.rebuild_graph_ = [this] {
     plugin_->prepare_for_processing (
       units::sample_rate (48000), units::samples (256));
     rebuild_graph ();

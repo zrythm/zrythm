@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <unordered_map>
 #include <utility>
 
 #include "dsp/graph.h"
@@ -377,6 +378,55 @@ FinalizedGraph::get_max_route_playback_latency () const
     trigger_nodes_ | std::views::transform ([] (const auto &node) {
       return node.get ().wiring ().route_playback_latency_;
     }));
+}
+
+FinalizedGraph
+FinalizedGraph::clone () const
+{
+  FinalizedGraph copy;
+  if (initial_processor_ != nullptr)
+    {
+      copy.initial_processor_ = std::make_unique<InitialProcessor> ();
+    }
+
+  /* The node of the copy for a node of this graph, and the record of the
+   * copy for a record of this graph */
+  std::unordered_map<const GraphNode *, GraphNode *>         node_of;
+  std::unordered_map<const NodeWiring *, const NodeWiring *> record_of;
+  node_of.reserve (graph_nodes_.size ());
+  record_of.reserve (graph_nodes_.size ());
+  for (const auto &node : graph_nodes_)
+    {
+      auto * processable = &node->get_processable ();
+      if (
+        initial_processor_ != nullptr
+        && processable == initial_processor_.get ())
+        {
+          processable = copy.initial_processor_.get ();
+        }
+      auto &copied = copy.graph_nodes_.emplace_back (
+        std::make_unique<GraphNode> (node->node_id_, *processable));
+      node_of.emplace (node.get (), copied.get ());
+      record_of.emplace (&node->wiring (), &copied->wiring ());
+    }
+
+  const auto record_in_copy = [&record_of] (const NodeWiring * record) {
+    return record != nullptr ? record_of.at (record) : nullptr;
+  };
+  for (const auto &node : graph_nodes_)
+    {
+      auto &copied = *node_of.at (node.get ());
+      copied.bypass_ = node->bypass_;
+      copied.wiring_.copy_from (node->wiring (), record_in_copy);
+      for (const auto &parent : node->parentnodes_)
+        {
+          node_of.at (&parent.get ())
+            ->connect_to (copied, node->connection_for_dependency (parent));
+        }
+    }
+
+  copy.set_initial_and_terminal_nodes ();
+  return copy;
 }
 
 void

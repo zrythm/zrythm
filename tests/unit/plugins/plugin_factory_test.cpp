@@ -516,7 +516,7 @@ TEST_F (PluginFactoryTest, MainThreadServicesAreWiredByBuilder)
   QObject                            context;
   utils::MainThreadClosureDispatcher dispatcher (
     context, std::chrono::milliseconds{ 10 });
-  bool latency_recalc_called = false;
+  bool update_latencies_called = false;
 
   auto factory_deps = PluginFactory::CommonFactoryDependencies{
     .registry = *registry_,
@@ -528,8 +528,8 @@ TEST_F (PluginFactoryTest, MainThreadServicesAreWiredByBuilder)
     .main_thread_dispatcher_ = dispatcher,
     .main_thread_callbacks_ =
       PluginHostMainThreadCallbacks{
-                                        .latency_recalc_ =
-          [&latency_recalc_called] { latency_recalc_called = true; },
+                                        .update_latencies_ =
+          [&update_latencies_called] { update_latencies_called = true; },
                                         .with_paused_processing_ = {} }
   };
   auto factory = std::make_unique<PluginFactory> (std::move (factory_deps));
@@ -546,7 +546,7 @@ TEST_F (PluginFactoryTest, MainThreadServicesAreWiredByBuilder)
 
   plugin->notify_latency_changed ();
   dispatcher.process_pending ();
-  EXPECT_TRUE (latency_recalc_called);
+  EXPECT_TRUE (update_latencies_called);
 }
 
 TEST_F (PluginFactoryTest, LatencyNotifyFromOtherThreadIsPosted)
@@ -554,7 +554,7 @@ TEST_F (PluginFactoryTest, LatencyNotifyFromOtherThreadIsPosted)
   QObject                            context;
   utils::MainThreadClosureDispatcher dispatcher (
     context, std::chrono::milliseconds{ 10 });
-  std::atomic<bool> latency_recalc_called{ false };
+  std::atomic<bool> update_latencies_called{ false };
 
   auto factory_deps = PluginFactory::CommonFactoryDependencies{
     .registry = *registry_,
@@ -566,8 +566,8 @@ TEST_F (PluginFactoryTest, LatencyNotifyFromOtherThreadIsPosted)
     .main_thread_dispatcher_ = dispatcher,
     .main_thread_callbacks_ =
       PluginHostMainThreadCallbacks{
-                                        .latency_recalc_ =
-          [&latency_recalc_called] { latency_recalc_called.store (true); },
+                                        .update_latencies_ =
+          [&update_latencies_called] { update_latencies_called.store (true); },
                                         .with_paused_processing_ = {} }
   };
   auto factory = std::make_unique<PluginFactory> (std::move (factory_deps));
@@ -588,7 +588,8 @@ TEST_F (PluginFactoryTest, LatencyNotifyFromOtherThreadIsPosted)
 
   EXPECT_TRUE (
     QTest::qWaitFor (
-      [&latency_recalc_called] { return latency_recalc_called.load (); }, 2000));
+      [&update_latencies_called] { return update_latencies_called.load (); },
+      2000));
 }
 
 TEST_F (PluginFactoryTest, LatencyNotifyInvokesCallback)
@@ -596,19 +597,19 @@ TEST_F (PluginFactoryTest, LatencyNotifyInvokesCallback)
   QObject                            context;
   utils::MainThreadClosureDispatcher dispatcher (
     context, std::chrono::seconds{ 10 });
-  bool latency_recalc_called = false;
+  bool update_latencies_called = false;
 
   auto plugin = std::make_unique<FaustPlugin> (*registry_);
   plugin->set_main_thread_services (
     dispatcher,
     PluginHostMainThreadCallbacks{
-      .latency_recalc_ =
-        [&latency_recalc_called] { latency_recalc_called = true; },
+      .update_latencies_ =
+        [&update_latencies_called] { update_latencies_called = true; },
       .with_paused_processing_ = {} });
 
   plugin->notify_latency_changed ();
   dispatcher.process_pending ();
-  EXPECT_TRUE (latency_recalc_called);
+  EXPECT_TRUE (update_latencies_called);
 }
 
 TEST_F (PluginFactoryTest, PendingActionRunsWhilePluginIsAlive)

@@ -177,7 +177,7 @@ ActiveSessionManager::adopt_session (
     }
 
   report (kStageRebuildGraph, tr ("Rebuilding audio graph..."));
-  session_ptr->project ()->engine ()->graph_dispatcher ().recalc_graph (false);
+  session_ptr->project ()->engine ()->graph_dispatcher ().rebuild_graph ();
 
   report (kStageStartEngine, tr ("Starting engine..."));
   session_ptr->project ()->engine ()->set_running (true);

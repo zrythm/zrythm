@@ -53,9 +53,10 @@ make_processor_graph (
   dsp::ProcessorGraphBuilder::add_connections (graph, processor);
   for (const auto &edge : extra_edges)
     {
-      graph.connect (
-        *graph.add_node_for_processable (edge.source),
-        *graph.add_node_for_processable (edge.destination), edge.config);
+      auto * source_node = graph.add_node_for_processable (edge.source);
+      auto * destination_node =
+        graph.add_node_for_processable (edge.destination);
+      graph.connect (*source_node, *destination_node, edge.config);
     }
   return std::move (graph).finalize ();
 }
@@ -94,19 +95,16 @@ make_graph_with_edge (
   std::optional<dsp::graph::ConnectionConfig> config = std::nullopt)
 {
   dsp::graph::Graph graph;
-  graph.connect (
-    *graph.add_node_for_processable (source),
-    *graph.add_node_for_processable (destination), config);
+  auto *            source_node = graph.add_node_for_processable (source);
+  auto * destination_node = graph.add_node_for_processable (destination);
+  graph.connect (*source_node, *destination_node, config);
   return std::move (graph).finalize ();
 }
 
-/**
- * @brief The node of @p processable in @p graph.
- *
- * @throw std::runtime_error If @p graph has no node for @p processable.
- */
-inline const dsp::graph::GraphNode &
-node_of (
+namespace detail
+{
+inline dsp::graph::GraphNode &
+find_node (
   const dsp::graph::FinalizedGraph &graph,
   const dsp::graph::IProcessable   &processable)
 {
@@ -120,6 +118,33 @@ node_of (
       throw std::runtime_error ("The graph has no node for the processable");
     }
   return **it;
+}
+}
+
+/**
+ * @brief The node of @p processable in @p graph.
+ *
+ * @throw std::runtime_error If @p graph has no node for @p processable.
+ */
+inline const dsp::graph::GraphNode &
+node_of (
+  const dsp::graph::FinalizedGraph &graph,
+  const dsp::graph::IProcessable   &processable)
+{
+  return detail::find_node (graph, processable);
+}
+
+/**
+ * @brief The node of @p processable in @p graph, to change it.
+ *
+ * @throw std::runtime_error If @p graph has no node for @p processable.
+ */
+inline dsp::graph::GraphNode &
+node_of (
+  dsp::graph::FinalizedGraph     &graph,
+  const dsp::graph::IProcessable &processable)
+{
+  return detail::find_node (graph, processable);
 }
 
 /**

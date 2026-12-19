@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <ranges>
 #include <utility>
 #include <variant>
 
@@ -273,6 +274,179 @@ TEST_F (GraphWiringTest, ParameterReadsModulationSourcesFromTheProcessorRecord)
     *mock_transport_, *tempo_map_);
 
   EXPECT_FLOAT_EQ (param->currentValue (), 0.9f);
+}
+
+// A copy has the same processables, edges and records, and its records
+// refer to the nodes of the copy
+TEST_F (GraphWiringTest, CopyHasTheSameRecordsAndRefersToItsOwnNodes)
+{
+  dsp::ProcessorBase processor (*registry_, u8"Test");
+  auto               in_ref = utils::create_object<dsp::AudioPort> (
+    *registry_, u8"In", dsp::PortFlow::Input, dsp::SpeakerArrangement::mono ());
+  auto out_ref = utils::create_object<dsp::AudioPort> (
+    *registry_, u8"Out", dsp::PortFlow::Output,
+    dsp::SpeakerArrangement::mono ());
+  processor.add_input_port (in_ref);
+  processor.add_output_port (out_ref);
+  auto param_ref = utils::create_object<dsp::ProcessorParameter> (
+    *registry_, *registry_, dsp::ProcessorParameter::UniqueId (u8"param"),
+    dsp::ParameterRange{ dsp::ParameterRange::Type::Linear, 0.f, 1.f, 0.f, 0.5f },
+    u8"Param");
+  processor.add_parameter (param_ref);
+
+  auto * in_port = in_ref.get ();
+  auto * out_port = out_ref.get ();
+  auto * param = param_ref.get ();
+  auto * mod_port =
+    param->get_modulation_input_port_ref ().get_object_as<dsp::CVPort> ();
+  mod_port->set_detached (false);
+  auto * audio_source = make_audio_port (u8"Source", dsp::PortFlow::Output);
+  auto * cv_source =
+    make_port<dsp::CVPort> (u8"CV Source", dsp::PortFlow::Output);
+
+  auto graph = test_helpers::make_processor_graph (
+    processor,
+    std::array{
+      test_helpers::Edge{ .source = *audio_source, .destination = *in_port },
+      test_helpers::Edge{
+                         .source = *cv_source,
+                         .destination = *mod_port,
+                         .config = dsp::graph::ConnectionConfig{ .multiplier_ = 0.5f } }
+  });
+
+  // A cycle counted the node of the input port down
+  test_helpers::wiring_of (graph, *in_port).refcount_.fetch_sub (1);
+
+  const auto copy = graph.clone ();
+
+  // The same processables, in the same order, each in a new node with
+  // the same edges
+  ASSERT_EQ (copy.nodes ().size (), graph.nodes ().size ());
+  for (const auto i : std::views::iota (0uz, graph.nodes ().size ()))
+    {
+      const auto &node = *graph.nodes ()[i];
+      const auto &copied = *copy.nodes ()[i];
+      EXPECT_NE (&copied, &node);
+      EXPECT_EQ (copied.get_id (), node.get_id ());
+      EXPECT_EQ (&copied.get_processable (), &node.get_processable ());
+      // A copied node counts the same incoming edges, and starts a cycle
+      // at that count
+      EXPECT_EQ (copied.wiring ().init_refcount_, node.wiring ().init_refcount_);
+      EXPECT_EQ (
+        copied.wiring ().refcount_.load (), node.wiring ().init_refcount_);
+      ASSERT_EQ (copied.feeds ().size (), node.feeds ().size ());
+      for (
+        const auto &[feed, copied_feed] :
+        std::views::zip (node.feeds (), copied.feeds ()))
+        {
+          EXPECT_EQ (
+            &copied_feed.get ().get_processable (),
+            &feed.get ().get_processable ());
+        }
+      ASSERT_EQ (copied.depends ().size (), node.depends ().size ());
+      for (
+        const auto &[depend, copied_depend] :
+        std::views::zip (node.depends (), copied.depends ()))
+        {
+          EXPECT_EQ (
+            &copied_depend.get ().get_processable (),
+            &depend.get ().get_processable ());
+        }
+    }
+
+  // The record of the processor refers to the records of the copy
+  const auto &wiring = test_helpers::wiring_of (copy, processor);
+  ASSERT_EQ (wiring.inputs ().size (), 1u);
+  EXPECT_EQ (std::get<dsp::AudioPort *> (wiring.inputs ()[0].port), in_port);
+  EXPECT_EQ (
+    wiring.inputs ()[0].wiring, &test_helpers::wiring_of (copy, *in_port));
+  EXPECT_NE (
+    wiring.inputs ()[0].wiring, &test_helpers::wiring_of (graph, *in_port));
+  ASSERT_EQ (wiring.outputs ().size (), 1u);
+  EXPECT_EQ (std::get<dsp::AudioPort *> (wiring.outputs ()[0]), out_port);
+
+  ASSERT_EQ (wiring.parameters ().size (), 1u);
+  EXPECT_EQ (wiring.parameters ()[0].parameter, param);
+  const auto * mod_input = wiring.parameters ()[0].modulation_input;
+  ASSERT_NE (mod_input, nullptr);
+  EXPECT_EQ (mod_input, &test_helpers::wiring_of (copy, *mod_port));
+  const auto mod_sources = mod_input->sources<dsp::CVPort> ();
+  ASSERT_EQ (mod_sources.size (), 1u);
+  EXPECT_EQ (mod_sources[0].port, cv_source);
+  EXPECT_FLOAT_EQ (mod_sources[0].config.multiplier_, 0.5f);
+
+  // The sources of an input port keep their configuration
+  const auto in_sources = wiring.input_sources<dsp::AudioPort> (*in_port);
+  ASSERT_EQ (in_sources.size (), 1u);
+  EXPECT_EQ (in_sources[0].port, audio_source);
+  EXPECT_TRUE (in_sources[0].config.enabled_);
+
+  // The trigger and terminal nodes are nodes of the copy
+  const auto same_processables = [] (const auto &nodes, const auto &copied) {
+    ASSERT_EQ (copied.size (), nodes.size ());
+    for (const auto &[node, copied_node] : std::views::zip (nodes, copied))
+      {
+        EXPECT_EQ (
+          &copied_node.get ().get_processable (),
+          &node.get ().get_processable ());
+      }
+  };
+  same_processables (graph.trigger_nodes (), copy.trigger_nodes ());
+  same_processables (graph.terminal_nodes (), copy.terminal_nodes ());
+}
+
+// The copy keeps the skip flag of a node
+TEST_F (GraphWiringTest, CopyKeepsTheSkipFlagOfANode)
+{
+  ON_CALL (*mock_transport_, play_state ())
+    .WillByDefault (testing::Return (dsp::ITransport::PlayState::Paused));
+  ON_CALL (*mock_transport_, playhead_position_in_audio_thread ())
+    .WillByDefault (testing::Return (units::samples (0)));
+  ON_CALL (*mock_transport_, loop_enabled ())
+    .WillByDefault (testing::Return (false));
+
+  graph_test::MockProcessable source;
+  graph_test::MockProcessable dest;
+  auto graph = test_helpers::make_graph_with_edge (source, dest);
+  test_helpers::node_of (graph, source).set_skip_processing (true);
+
+  const auto copy = graph.clone ();
+
+  EXPECT_CALL (
+    source, process_block (testing::_, testing::_, testing::_, testing::_))
+    .Times (0);
+  EXPECT_CALL (
+    dest, process_block (testing::_, testing::_, testing::_, testing::_))
+    .Times (1);
+  for (const auto &node : copy.nodes ())
+    {
+      node->process (
+        whole_block (), units::samples (0), *mock_transport_, *tempo_map_);
+    }
+}
+
+// A copy has its own initial processor as its trigger node
+TEST_F (GraphWiringTest, CopyHasItsOwnInitialProcessor)
+{
+  graph_test::MockProcessable dest;
+  Graph                       graph;
+  auto *                      initial_node = graph.add_initial_processor ();
+  auto * initial_processor = &initial_node->get_processable ();
+  graph.connect (*initial_node, *graph.add_node_for_processable (dest));
+  auto finalized = std::move (graph).finalize ();
+
+  const auto copy = finalized.clone ();
+
+  ASSERT_EQ (copy.trigger_nodes ().size (), 1u);
+  const auto &copy_initial_node = copy.trigger_nodes ().front ().get ();
+  const auto &copy_initial_processor = copy_initial_node.get_processable ();
+  EXPECT_NE (&copy_initial_processor, initial_processor);
+  EXPECT_NE (
+    dynamic_cast<const InitialProcessor *> (&copy_initial_processor), nullptr);
+  // It feeds the same node as the one of the original graph
+  ASSERT_EQ (copy_initial_node.feeds ().size (), 1u);
+  EXPECT_EQ (
+    &copy_initial_node.feeds ().front ().get ().get_processable (), &dest);
 }
 
 } // namespace zrythm::dsp::graph

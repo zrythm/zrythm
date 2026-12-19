@@ -395,21 +395,21 @@ public:
         return ui_state_->find_midi_input_selection (uuid);
       });
 
-    auto recalc_graph = [this] {
-      project_->engine ()->graph_dispatcher ().recalc_graph (false);
+    auto rebuild_graph = [this] {
+      project_->engine ()->graph_dispatcher ().rebuild_graph ();
     };
     QObject::connect (
       ui_state_.get (),
       &structure::project::ProjectUiState::audioInputSelectionChanged,
-      ui_state_.get (), recalc_graph);
+      ui_state_.get (), rebuild_graph);
     QObject::connect (
       ui_state_.get (),
       &structure::project::ProjectUiState::midiInputDeviceChanged,
-      ui_state_.get (), recalc_graph);
+      ui_state_.get (), rebuild_graph);
     QObject::connect (
       project_->port_connections_manager_.get (),
       &structure::project::PortConnectionsManager::connectionsChanged,
-      project_->port_connections_manager_.get (), recalc_graph);
+      project_->port_connections_manager_.get (), rebuild_graph);
 
     wire_midi_input_selections_to_tracks ();
     wire_chord_track_to_pad_bank ();

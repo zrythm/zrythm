@@ -20,10 +20,10 @@ namespace zrythm::dsp
  * audio engine.
  *
  * The DspGraphDispatcher class is responsible for maintaining the active
- * processing graph, handling graph setup and recalculation, and managing the
- * processing cycle. It provides methods for starting a new processing cycle,
- * retrieving the maximum playback latency, and checking the current processing
- * thread.
+ * processing graph, handling graph rebuilds and latency updates, and
+ * managing the processing cycle. It provides methods for starting a new
+ * processing cycle, retrieving the maximum playback latency, and checking
+ * the current processing thread.
  */
 class DspGraphDispatcher final
 {
@@ -42,30 +42,47 @@ public:
     std::optional<juce::AudioWorkgroup>        workgroup = std::nullopt);
 
   /**
-   * Recalculates the process acyclic directed graph.
+   * @brief Builds the processing graph again from the project and
+   * installs it.
+   *
+   * Processing is paused for the build: it runs with the engine lock
+   * held. Every processable of the new graph is prepared, and the new
+   * graph takes the place of the installed one before this function
+   * returns.
    *
    * Non-reentrant (main thread only): nesting would deadlock on the
    * non-recursive engine processing lock, so a request arriving while a
-   * recalculation is in progress is never run inline.
+   * rebuild or a latency update is in progress is never run inline.
    *
-   * A hard recalculation builds a graph from the current state of the
-   * project, prepares its nodes and installs it in place of the installed
-   * one, so it covers both nested soft and nested hard requests: they are
-   * dropped. A soft recalculation only refreshes the latencies of the
-   * installed graph, so it cannot stand in for a rebuild: a hard request
-   * arriving during one is run once it finishes.
+   * A rebuild requested during a rebuild needs nothing more: the rebuild
+   * that runs reads the project as it is when it builds. A rebuild
+   * requested during a latency update runs once that update finishes.
    *
-   * Soft re-entrant requests are an expected pattern (e.g., a plugin
-   * reporting a latency change from within activation).
-   *
-   * @param soft If true, only readjusts latencies.
+   * A latency update requested during a rebuild needs nothing more: the
+   * rebuild reads the latency of every node.
    */
-  void recalc_graph (bool soft) [[clang::blocking]];
+  void rebuild_graph () [[clang::blocking]];
 
   /**
-   * Releases resources held by the current graph nodes and clears the graph.
-   * Unlike recalc_graph(), does not rebuild — safe to call during shutdown
-   * when external state (providers, selections) may already be destroyed.
+   * @brief Publishes a copy of the latest graph generation with the
+   * latencies read again from the processables.
+   *
+   * For a playback latency that a processable reported in the meantime.
+   * Processing is not paused: the next cycle installs the copy, and the
+   * installed generation is not modified.
+   *
+   * Does nothing before the first rebuild: that rebuild reads the latency
+   * of every node.
+   */
+  void update_latencies () [[clang::blocking]];
+
+  /**
+   * @brief Releases the resources of the processables of the installed
+   * graph and installs a graph without nodes.
+   *
+   * Nothing is read from the project, so this is safe to call during
+   * shutdown when external state (providers, selections) may already be
+   * destroyed.
    */
   void clear_graph () [[clang::blocking]];
 
@@ -201,15 +218,16 @@ private:
 
   graph::GraphScheduler::RunOnMainThreadFunc run_on_main_thread_;
 
-  /** Whether a recalculation is currently in progress (main thread only). */
-  std::atomic<bool> recalc_in_progress_{ false };
+  /** Whether a rebuild or a latency update is in progress (main thread
+   * only). */
+  std::atomic<bool> update_in_progress_{ false };
 
-  /** Whether the in-progress recalculation is a soft one. */
-  bool soft_recalc_in_progress_ = false;
+  /** Whether the update in progress is a latency update. */
+  bool latency_update_in_progress_ = false;
 
-  /** Whether a hard recalculation was requested during a soft one, to be
-   * run once it finishes. */
-  bool hard_recalc_pending_ = false;
+  /** Whether a rebuild was requested during a latency update, to be run
+   * once it finishes. */
+  bool rebuild_pending_ = false;
 };
 
 }

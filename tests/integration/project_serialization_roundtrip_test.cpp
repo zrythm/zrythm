@@ -152,7 +152,7 @@ protected:
   {
     auto &dummy_hw = *hw_interface_;
     project.engine ()->activate ();
-    project.engine ()->graph_dispatcher ().recalc_graph (false);
+    project.engine ()->graph_dispatcher ().rebuild_graph ();
     project.engine ()->set_running (true);
 
     const auto initial_count = dummy_hw.processed_block_count ();

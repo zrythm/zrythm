@@ -132,47 +132,40 @@ DspGraphDispatcher::start_cycle (
 }
 
 void
-DspGraphDispatcher::recalc_graph (bool soft)
+DspGraphDispatcher::rebuild_graph ()
 {
-  // A recalculation in progress handles the re-entrant requests it covers
-  // (see the header for the contract)
-  if (recalc_in_progress_.load (std::memory_order_acquire))
+  // The update in progress covers the requests it can (see the header)
+  if (update_in_progress_.load (std::memory_order_acquire))
     {
-      if (soft)
+      if (latency_update_in_progress_)
         {
+          // A latency update publishes a copy of the current graph, so it
+          // cannot stand in for a rebuild
           z_debug (
-            "Subsuming re-entrant soft graph recalculation into the "
-            "in-progress recalculation");
-        }
-      else if (soft_recalc_in_progress_)
-        {
-          // A soft recalculation only refreshes latencies, so it cannot
-          // stand in for a rebuild
-          z_debug (
-            "Deferring re-entrant hard graph recalculation until the "
-            "in-progress soft recalculation finishes");
-          hard_recalc_pending_ = true;
+            "Deferring re-entrant graph rebuild until the in-progress "
+            "latency update finishes");
+          rebuild_pending_ = true;
         }
       else
         {
           z_warning (
-            "Ignoring re-entrant graph recalculation request: a hard "
-            "recalculation is already in progress");
+            "Ignoring re-entrant graph rebuild request: a rebuild is "
+            "already in progress");
         }
       return;
     }
 
   {
-    const AtomicBoolRAII recalc_guard (recalc_in_progress_);
-    soft_recalc_in_progress_ = soft;
+    const AtomicBoolRAII update_guard (update_in_progress_);
+    latency_update_in_progress_ = false;
 
-    z_info ("Recalculating processing graph{}...", soft ? " (soft)" : "");
+    z_info ("Rebuilding the processing graph...");
 
     const auto device_info = hw_interface_.get_device_info ();
     const auto sample_rate = device_info.sample_rate;
     const auto buffer_size = device_info.block_length;
 
-    const auto rebuild_graph = [&] () {
+    const auto build_and_install = [&] () {
       graph::Graph graph;
 
       // Build graph
@@ -199,35 +192,66 @@ DspGraphDispatcher::recalc_graph (bool soft)
         std::move (graph).finalize (), sample_rate, buffer_size);
     };
 
-    if (!scheduler_ && !soft)
+    if (!scheduler_)
       {
+        // No cycle can run before the threads start, so no lock is needed
         scheduler_ = std::make_unique<graph::GraphScheduler> (
           run_on_main_thread_, sample_rate, buffer_size, true, workgroup_);
-        rebuild_graph ();
+        build_and_install ();
         scheduler_->start_threads ();
       }
     else
       {
-        run_function_with_engine_lock_ ([&] () {
-          if (soft)
-            {
-              scheduler_->get_installed_graph ().update_latencies ();
-            }
-          else
-            {
-              rebuild_graph ();
-            }
-        });
+        run_function_with_engine_lock_ ([&] () { build_and_install (); });
 
         z_info ("Processing graph ready");
       }
   }
 
-  // Run a rebuild that was requested while a soft recalculation held the
-  // guard, now that it has been released
-  if (std::exchange (hard_recalc_pending_, false))
+  // A rebuild requested while a latency update was in progress runs now
+  if (std::exchange (rebuild_pending_, false))
     {
-      recalc_graph (false);
+      rebuild_graph ();
+    }
+}
+
+void
+DspGraphDispatcher::update_latencies ()
+{
+  // The update in progress covers the request: a rebuild reads the
+  // latency of every node, and a latency update in progress reads them
+  // when it copies the graph
+  if (update_in_progress_.load (std::memory_order_acquire))
+    {
+      z_debug (
+        "A latency update requested during a graph update is covered by "
+        "the update in progress");
+      return;
+    }
+
+  if (!scheduler_)
+    {
+      // The first rebuild reads the latency of every node
+      z_debug ("No graph is installed yet: the latency update does nothing");
+      return;
+    }
+
+  {
+    const AtomicBoolRAII update_guard (update_in_progress_);
+    latency_update_in_progress_ = true;
+
+    z_info ("Updating the latencies of the processing graph...");
+
+    // Processing keeps running: the next cycle installs the copy
+    scheduler_->publish_generation_with_updated_latencies ();
+
+    z_info ("Processing graph ready");
+  }
+
+  // A rebuild requested while this update held the guard runs now
+  if (std::exchange (rebuild_pending_, false))
+    {
+      rebuild_graph ();
     }
 }
 

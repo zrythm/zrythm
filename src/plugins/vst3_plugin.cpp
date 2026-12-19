@@ -1541,19 +1541,19 @@ Vst3Plugin::load_plugin (
                 }
               if (graph_changed)
                 {
-                  if (main_thread_callbacks_.graph_recalc_ != nullptr)
+                  if (main_thread_callbacks_.rebuild_graph_ != nullptr)
                     {
                       // Reconciling drops the buffers of ports whose
                       // arrangement changed and creates new ports unprepared;
-                      // the recalculation's node preparation reallocates
+                      // the rebuild's node preparation reallocates
                       // them, and must happen before processing resumes
-                      main_thread_callbacks_.graph_recalc_ ();
+                      main_thread_callbacks_.rebuild_graph_ ();
                     }
                   else
                     {
                       z_warning (
                         "VST3: ports of '{}' changed but the host cannot "
-                        "recalculate the processing graph; reload the plugin",
+                        "rebuild the processing graph; reload the plugin",
                         get_node_name ());
                     }
                 }
@@ -2039,8 +2039,8 @@ Vst3Plugin::restore_saved_bus_arrangements ()
         get_node_name ());
     }
 
-  // Sync the ports to the accepted (live) configuration. No graph recalc
-  // request here: loading always recalculates the graph afterwards
+  // Sync the ports to the accepted (live) configuration. No graph rebuild
+  // request here: loading always rebuilds the graph afterwards
   bool ports_changed = false;
   for (const auto flow : { dsp::PortFlow::Input, dsp::PortFlow::Output })
     {

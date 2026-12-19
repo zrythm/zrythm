@@ -2761,13 +2761,13 @@ ClapPlugin::apply_audio_ports_rescan ()
         std::exchange (pimpl_->pending_audio_port_configs_for (flow), {});
     }
 
-  if (main_thread_callbacks_.graph_recalc_ == nullptr)
+  if (main_thread_callbacks_.rebuild_graph_ == nullptr)
     {
       // Reconciling drops the buffers of ports whose arrangement changed
-      // and creates new ports unprepared, and only a graph recalculation
+      // and creates new ports unprepared, and only a graph rebuild
       // reallocates them: without one the current topology keeps running
       z_warning (
-        "CLAP: ports of '{}' changed but the host cannot recalculate the "
+        "CLAP: ports of '{}' changed but the host cannot rebuild the "
         "processing graph; keeping the current port topology",
         get_name ());
       return;
@@ -2787,11 +2787,11 @@ ClapPlugin::apply_audio_ports_rescan ()
       }
     if (result.graph_changed)
       {
-        // The recalculation's node preparation reallocates the dropped and
+        // The rebuild's node preparation reallocates the dropped and
         // new port buffers, and must happen before processing resumes.
         // Metadata-only changes (labels, id adoption) need neither the
-        // recalculation nor the plugin restart it would cause
-        main_thread_callbacks_.graph_recalc_ ();
+        // rebuild nor the plugin restart it would cause
+        main_thread_callbacks_.rebuild_graph_ ();
       }
   };
   if (main_thread_callbacks_.with_paused_processing_)

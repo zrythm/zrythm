@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <atomic>
+
 #include "plugins/plugin.h"
 
 #include <juce_audio_processors_headless/juce_audio_processors_headless.h>
@@ -124,6 +126,14 @@ private:
   CreatePluginInstanceAsyncFunc create_plugin_instance_async_func_;
 
   std::unique_ptr<juce::AudioPluginInstance> juce_plugin_;
+
+  /**
+   * @brief The latency the plugin reported last.
+   *
+   * The plugin reports a change from any thread, and the engine reads the
+   * latency while the plugin processes.
+   */
+  std::atomic<units::sample_u32_t> latency_{ units::samples (0u) };
 
   std::function<units::sample_rate_t ()> sample_rate_provider_;
   std::function<units::sample_u32_t ()>  buffer_size_provider_;

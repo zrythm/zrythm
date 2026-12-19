@@ -184,6 +184,17 @@ protected:
     return std::move (graph).finalize ();
   }
 
+  /** A chain of two nodes: @p first feeds @p second. */
+  static FinalizedGraph create_pair (IProcessable &first, IProcessable &second)
+  {
+    Graph  graph;
+    auto * first_node = graph.add_node (std::make_unique<GraphNode> (0, first));
+    auto * second_node =
+      graph.add_node (std::make_unique<GraphNode> (1, second));
+    graph.connect (*first_node, *second_node);
+    return std::move (graph).finalize ();
+  }
+
   /** Publishes a chain of @p num_nodes nodes that process @p processable. */
   void publish (IProcessable &processable, int num_nodes)
   {
@@ -413,14 +424,14 @@ TEST_F (GraphSchedulerTest, PublishedGenerationRunsFromTheNextCycle)
 
 TEST_F (GraphSchedulerTest, PublishDiscardsGenerationThatWasNotInstalled)
 {
-  EXPECT_CALL (*processable_, prepare_for_processing_impl (_, _)).Times (2);
-  EXPECT_CALL (*processable_, release_resources ()).Times (2);
+  EXPECT_CALL (*processable_, prepare_for_processing_impl (_, _)).Times (1);
+  EXPECT_CALL (*processable_, release_resources ()).Times (1);
   EXPECT_CALL (*processable_, process_block (_, _, _, _)).Times (0);
   EXPECT_CALL (*other_processable_, process_block (_, _, _, _)).Times (2);
 
   publish (*processable_, 2);
   // The first generation is not installed by a cycle before this one
-  // replaces it: its nodes are released
+  // replaces it: its processable is released
   publish (*other_processable_, 2);
   EXPECT_EQ (scheduler_->get_installed_graph ().nodes ().size (), 0u);
 
@@ -492,16 +503,19 @@ TEST_F (GraphSchedulerTest, PublishThatThrowsKeepsTheInstalledGeneration)
 
 TEST_F (GraphSchedulerTest, PublishThatThrowsReleasesThePreparedNodes)
 {
-  // The first node is prepared, preparing the second one throws
+  // Preparing the processable of the second node throws
   EXPECT_CALL (*other_processable_, prepare_for_processing_impl (_, _))
-    .WillOnce (Return ())
     .WillOnce (Throw (ZrythmException ("prepare failed")));
-  EXPECT_CALL (*other_processable_, release_resources ()).Times (1);
+  // The processable prepared before the throw is released
+  EXPECT_CALL (*processable_, release_resources ()).Times (1);
+  EXPECT_CALL (*processable_, process_block (_, _, _, _)).Times (0);
   EXPECT_CALL (*other_processable_, process_block (_, _, _, _)).Times (0);
 
   try
     {
-      publish (*other_processable_, 2);
+      scheduler_->publish_generation (
+        create_pair (*processable_, *other_processable_), sample_rate_,
+        block_length_);
       FAIL () << "The publish was expected to throw";
     }
   catch (const ZrythmException &)
@@ -509,28 +523,206 @@ TEST_F (GraphSchedulerTest, PublishThatThrowsReleasesThePreparedNodes)
     }
 }
 
-TEST_F (GraphSchedulerTest, PublishRejectsAProcessableOfALiveGeneration)
+TEST_F (GraphSchedulerTest, ProcessableOfALiveGenerationIsNotPreparedAgain)
 {
-  // The processable is in the installed generation
+  log_calls ();
   replace_while_suspended (*processable_, 2);
-  EXPECT_DEATH ({ publish (*processable_, 2); }, "live_processables");
+  calls_.clear ();
 
-  // The processable is in the pending generation
-  publish (*other_processable_, 2);
-  EXPECT_DEATH ({ publish (*other_processable_, 2); }, "live_processables");
+  // The published generation shares the processable with the installed
+  // one
+  publish (*processable_, 2);
+  scheduler_->start_threads (2);
+
+  // The next cycle installs the published generation and retires the
+  // installed one
+  run_cycle ();
+  scheduler_->drain_retired_generations ();
+  EXPECT_THAT (calls_, ElementsAre ());
+
+  // The processable is released when the last generation that holds it
+  // is freed
+  scheduler_->terminate_threads ();
+  scheduler_.reset ();
+  EXPECT_THAT (calls_, ElementsAre ("release"));
+}
+
+TEST_F (GraphSchedulerTest, PublishPreparesOnlyTheProcessablesThatAreNotPrepared)
+{
+  log_calls ();
+  ON_CALL (*other_processable_, prepare_for_processing_impl (_, _))
+    .WillByDefault ([this] { calls_.push_back ("prepare other"); });
+  replace_while_suspended (*processable_, 1);
+  calls_.clear ();
+
+  scheduler_->publish_generation (
+    create_pair (*processable_, *other_processable_), sample_rate_,
+    block_length_);
+  EXPECT_THAT (calls_, ElementsAre ("prepare other"));
+
+  scheduler_->start_threads (2);
+  scheduler_->terminate_threads ();
+}
+
+TEST_F (GraphSchedulerTest, ProcessableThatLeavesTheGraphIsReleasedAtTheDrain)
+{
+  log_calls ();
+  ON_CALL (*other_processable_, release_resources ()).WillByDefault ([this] {
+    calls_.push_back ("release other");
+  });
+  scheduler_->replace_generation_while_suspended (
+    create_pair (*processable_, *other_processable_), sample_rate_,
+    block_length_);
+  calls_.clear ();
+  scheduler_->start_threads (2);
+
+  // The published generation has the first processable only
+  publish (*processable_, 1);
+  run_cycle ();
+
+  // The replaced generation waits for the drain
+  EXPECT_THAT (calls_, ElementsAre ());
+
+  scheduler_->drain_retired_generations ();
+  EXPECT_THAT (calls_, ElementsAre ("release other"));
+
+  scheduler_->terminate_threads ();
+}
+
+TEST_F (GraphSchedulerTest, ProcessableOfTwoReplacedGenerationsIsReleasedOnce)
+{
+  log_calls ();
+  ON_CALL (*other_processable_, release_resources ()).WillByDefault ([this] {
+    calls_.push_back ("release other");
+  });
+  scheduler_->replace_generation_while_suspended (
+    create_pair (*processable_, *other_processable_), sample_rate_,
+    block_length_);
+  calls_.clear ();
+  scheduler_->start_threads (2);
+
+  // Two generations that hold both processables are replaced, then a
+  // generation that holds the first one only
+  scheduler_->publish_generation (
+    create_pair (*processable_, *other_processable_), sample_rate_,
+    block_length_);
+  run_cycle ();
+  publish (*processable_, 1);
+  run_cycle ();
+
+  scheduler_->drain_retired_generations ();
+  EXPECT_THAT (calls_, ElementsAre ("release other"));
+
+  scheduler_->terminate_threads ();
+}
+
+TEST_F (GraphSchedulerTest, SharedProcessableCannotBePublishedForAnotherFormat)
+{
+  replace_while_suspended (*processable_, 2);
+  EXPECT_DEATH (
+    {
+      scheduler_->publish_generation (
+        create_chain (*processable_, 1), units::sample_rate (96000),
+        block_length_);
+    },
+    "another format");
+}
+
+TEST_F (GraphSchedulerTest, PublishThatThrowsKeepsASharedProcessablePrepared)
+{
+  log_calls ();
+  replace_while_suspended (*processable_, 1);
+  calls_.clear ();
+
+  // Preparing the new processable fails
+  EXPECT_CALL (*other_processable_, prepare_for_processing_impl (_, _))
+    .WillOnce (Throw (ZrythmException ("prepare failed")));
+  // A processable is released only when its preparation completed
+  EXPECT_CALL (*other_processable_, release_resources ()).Times (0);
+  try
+    {
+      scheduler_->publish_generation (
+        create_pair (*processable_, *other_processable_), sample_rate_,
+        block_length_);
+      FAIL () << "The publish was expected to throw";
+    }
+  catch (const ZrythmException &)
+    {
+    }
+
+  // The shared processable is neither prepared again nor released
+  EXPECT_THAT (calls_, ElementsAre ());
+
+  scheduler_->start_threads (2);
+  scheduler_->terminate_threads ();
+}
+
+TEST_F (GraphSchedulerTest, LatencyUpdatePublishesACopyAndKeepsTheInstalledOne)
+{
+  log_calls ();
+  publish (*processable_, 3);
+  scheduler_->start_threads (2);
+  run_cycle ();
+  calls_.clear ();
+  const auto trigger_route_latency = [&] {
+    return scheduler_->get_installed_graph ()
+      .trigger_nodes ()
+      .front ()
+      .get ()
+      .wiring ()
+      .route_playback_latency_;
+  };
+  ASSERT_EQ (trigger_route_latency (), units::samples (0));
+
+  // The processable reports a latency
+  ON_CALL (*processable_, get_single_playback_latency ())
+    .WillByDefault (Return (units::samples (128)));
+  scheduler_->publish_generation_with_updated_latencies ();
+
+  // The installed generation is not modified, and nothing is prepared
+  EXPECT_EQ (trigger_route_latency (), units::samples (0));
+  EXPECT_EQ (scheduler_->get_installed_graph ().nodes ().size (), 3u);
+
+  // The copy runs from the next cycle
+  run_cycle ();
+  EXPECT_EQ (trigger_route_latency (), units::samples (128));
+  EXPECT_EQ (scheduler_->get_installed_graph ().nodes ().size (), 3u);
+  EXPECT_THAT (calls_, ElementsAre ());
+
+  // The copy holds the processable, so it is released once at the end
+  scheduler_->terminate_threads ();
+  scheduler_.reset ();
+  EXPECT_THAT (calls_, ElementsAre ("release"));
+}
+
+TEST_F (GraphSchedulerTest, LatencyUpdateCopiesTheGenerationThatIsNotInstalledYet)
+{
+  publish (*processable_, 2);
+  scheduler_->start_threads (2);
+  run_cycle ();
+  publish (*other_processable_, 5);
+
+  scheduler_->publish_generation_with_updated_latencies ();
+  run_cycle ();
+
+  auto &graph = scheduler_->get_installed_graph ();
+  ASSERT_EQ (graph.nodes ().size (), 5u);
+  EXPECT_EQ (&graph.nodes ().front ()->get_processable (), other_processable_);
+
+  scheduler_->terminate_threads ();
 }
 
 TEST_F (GraphSchedulerTest, ResourceManagement)
 {
-  // Expect prepare to be called for each node
+  // The three nodes process the same processable: it is prepared once
   EXPECT_CALL (
     *processable_,
     prepare_for_processing_impl (
       units::sample_rate (48000), units::samples (256u)))
-    .Times (3);
+    .Times (1);
 
   // Expect release to be called when scheduler is destroyed
-  EXPECT_CALL (*processable_, release_resources ()).Times (3);
+  EXPECT_CALL (*processable_, release_resources ()).Times (1);
 
   publish (*processable_, 3);
   scheduler_->start_threads (2);
@@ -657,7 +849,7 @@ TEST_F (GraphSchedulerTest, ReplaceWithLargerBufferSize)
     *processable_,
     prepare_for_processing_impl (
       units::sample_rate (48000), units::samples (256u)))
-    .Times (3);
+    .Times (1);
   publish (*processable_, 3);
 
   // Replace with larger buffer size and different sample rate
@@ -667,7 +859,7 @@ TEST_F (GraphSchedulerTest, ReplaceWithLargerBufferSize)
   EXPECT_CALL (
     *processable_,
     prepare_for_processing_impl (new_sample_rate, new_block_length))
-    .Times (3);
+    .Times (1);
   scheduler_->replace_generation_while_suspended (
     create_chain (*processable_, 3), new_sample_rate, new_block_length);
 
@@ -895,6 +1087,24 @@ protected:
       }
   }
 
+  /**
+   * @brief Waits until the first node of the installed generation is
+   * another one than @p node.
+   */
+  void wait_until_first_node_is_not (const GraphNode * node)
+  {
+    const auto deadline = std::chrono::steady_clock::now () + 10s;
+    while (scheduler_->get_installed_graph ().nodes ().front ().get () == node)
+      {
+        if (std::chrono::steady_clock::now () >= deadline)
+          {
+            ADD_FAILURE () << "the published copy was never installed";
+            return;
+          }
+        std::this_thread::yield ();
+      }
+  }
+
   /** Generations published by the test. */
   static constexpr std::size_t kGenerations = 200;
   /** Nodes per generation. */
@@ -958,6 +1168,56 @@ TEST_P (GraphSchedulerGaplessTest, PublishAndDrainWhileCyclesRun)
       EXPECT_GE (processable->processed_.load (), 1);
       EXPECT_TRUE (processable->released_.load ());
       EXPECT_EQ (processable->processed_after_release_.load (), 0);
+    }
+}
+
+TEST_P (GraphSchedulerGaplessTest, LatencyUpdatesWhileCyclesRun)
+{
+  publish_generation (0);
+  scheduler_->start_threads (GetParam ());
+
+  std::atomic<int>  incomplete_cycles{ 0 };
+  std::atomic<bool> stop{ false };
+  // The audio callback: cycles back to back
+  std::jthread callback ([&] {
+    while (!stop.load ())
+      {
+        processed_in_cycle_.store (0);
+        run_cycle ();
+        if (processed_in_cycle_.load () != static_cast<int> (kNodes))
+          {
+            ++incomplete_cycles;
+          }
+      }
+  });
+
+  // The first generation runs before any copy of it is published
+  wait_until_generation_runs (0);
+  for (const auto _ : std::views::iota (1uz, kGenerations))
+    {
+      // Every copy shares the processables of the generation it replaces
+      const auto * replaced_first_node =
+        scheduler_->get_installed_graph ().nodes ().front ().get ();
+      scheduler_->publish_generation_with_updated_latencies ();
+      wait_until_first_node_is_not (replaced_first_node);
+    }
+
+  stop.store (true);
+  callback.join ();
+  scheduler_->drain_retired_generations ();
+  scheduler_->terminate_threads ();
+  // Releases the nodes of the installed generation
+  scheduler_.reset ();
+
+  EXPECT_EQ (incomplete_cycles.load (), 0);
+  // Every copy holds the processables of the first generation
+  for (const auto node : std::views::iota (0uz, kNodes))
+    {
+      const auto &first_generation_node = processable (0, node);
+      EXPECT_EQ (first_generation_node.prepared_.load (), 1);
+      EXPECT_GE (first_generation_node.processed_.load (), 1);
+      EXPECT_TRUE (first_generation_node.released_.load ());
+      EXPECT_EQ (first_generation_node.processed_after_release_.load (), 0);
     }
 }
 

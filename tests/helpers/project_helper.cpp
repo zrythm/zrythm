@@ -158,7 +158,7 @@ BootstrapTimelineFixture::SetUp ()
     P_TEMPO_TRACK->get_beats_per_bar (), P_TEMPO_TRACK->get_current_bpm (),
     AUDIO_ENGINE->sample_rate_, true, true, false);
 
-  ROUTER->recalc_graph (false);
+  ROUTER->rebuild_graph ();
 
   AUDIO_ENGINE->resume (state);
 

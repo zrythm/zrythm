@@ -109,9 +109,9 @@ template <typename PortT> struct PortSource
  * two generations with a different record in each.
  *
  * The sources, ports and parameters are fixed when the graph is finalized.
- * The latencies are written by FinalizedGraph::update_latencies(): before
- * the generation is published, and again on a soft recalculation. The
- * reference count changes in every processing cycle.
+ * The latencies are written by FinalizedGraph::update_latencies(), before
+ * the generation is published. The reference count changes in every
+ * processing cycle.
  */
 class NodeWiring
 {
@@ -217,6 +217,45 @@ public:
     const NodeWiring *        modulation_input)
   {
     parameters_.push_back ({ parameter, modulation_input });
+  }
+
+  /**
+   * @brief Makes this record a copy of @p other, for a copy of a graph.
+   *
+   * The ports and the parameters stay the ones of the processables. A
+   * record of the graph of @p other becomes the record that @p record_of
+   * gives for it: the wiring of an input port and the modulation input of
+   * a parameter then point into the copy. The latencies are copied as they
+   * are. The reference count is left alone: it counts the incoming edges,
+   * which GraphNode::connect_to() adds to the copied node.
+   *
+   * @param other The record to copy.
+   * @param record_of Gives the record of the copy for a record of the
+   * graph of @p other, and null for null.
+   */
+  void copy_from (const NodeWiring &other, const auto &record_of)
+  {
+    audio_sources_ = other.audio_sources_;
+    cv_sources_ = other.cv_sources_;
+    midi_sources_ = other.midi_sources_;
+    outputs_ = other.outputs_;
+    playback_latency_ = other.playback_latency_;
+    capture_latency_ = other.capture_latency_;
+    route_playback_latency_ = other.route_playback_latency_;
+
+    inputs_.clear ();
+    inputs_.reserve (other.inputs_.size ());
+    for (const auto &input : other.inputs_)
+      {
+        inputs_.push_back ({ input.port, record_of (input.wiring) });
+      }
+    parameters_.clear ();
+    parameters_.reserve (other.parameters_.size ());
+    for (const auto &parameter : other.parameters_)
+      {
+        parameters_.push_back (
+          { parameter.parameter, record_of (parameter.modulation_input) });
+      }
   }
 
   /** @} */
@@ -706,6 +745,21 @@ public:
    * @brief Updates the latencies of all nodes.
    */
   void update_latencies ();
+
+  /**
+   * @brief A copy of the graph for the same processables.
+   *
+   * Every node, edge, edge configuration and wiring record is copied,
+   * and the copy has its own initial processor. A record of this graph
+   * that a copied record refers to, the wiring of an input port or the
+   * modulation input of a parameter, becomes the record of the copied
+   * node. The latencies are copied as they are. The reference count of
+   * a copied node counts the incoming edges of the copy. No processable
+   * is called: the copy neither builds nor prepares anything.
+   *
+   * Cycles may run on this graph while it is copied.
+   */
+  [[nodiscard]] FinalizedGraph clone () const;
 
   /**
    * @brief All nodes in the collection.
