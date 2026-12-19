@@ -337,7 +337,8 @@ private:
           utils::RefusalReason{
             utils::RefusalKind::InvalidState,
             utils::Utf8String::from_utf8_encoded_string (
-              "an undo macro or transaction is open") });
+              "an undo group is open (a macro, a transaction or a step of "
+              "a script)") });
       }
     if (!(undoing ? stack.canUndo () : stack.canRedo ()))
       {

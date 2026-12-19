@@ -281,6 +281,18 @@ OperationEnvironment::load_request () const
   return hooks_.load_request;
 }
 
+const ScriptRunRequest &
+OperationEnvironment::script_run_request () const
+{
+  return hooks_.script_run_request;
+}
+
+const ScriptCheckRequest &
+OperationEnvironment::script_check_request () const
+{
+  return hooks_.script_check_request;
+}
+
 std::optional<utils::RefusalReason>
 OperationEnvironment::send_destination_refusal_reason (
   const structure::tracks::ChannelSend &send,

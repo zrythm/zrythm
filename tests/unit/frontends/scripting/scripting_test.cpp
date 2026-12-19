@@ -46,6 +46,7 @@
 #include "helpers/job_helpers.h"
 #include "helpers/scoped_qcoreapplication.h"
 
+#include "operations/app_operations.h"
 #include "operations/builtin_operations.h"
 #include "operations/job.h"
 #include "operations/operation_dispatcher.h"
@@ -152,6 +153,7 @@ protected:
       std::make_unique<structure::project::PortConnectionsManager> ();
     arranger_parts_ = std::make_unique<test_helpers::ArrangerObjectParts> (
       tempo_map_wrapper_, registry_, *track_collection_);
+    service_ = std::make_unique<ScriptService> ();
     environment_ = std::make_unique<operations::OperationEnvironment> (
       composite_registry_, registry_, *undo_stack_, *track_collection_,
       *track_factory_, *track_routing_, *channel_send_routing_,
@@ -160,14 +162,22 @@ protected:
       arranger_parts_->tempo_object_manager (), tempo_map_wrapper_,
       arranger_parts_->scenes (), transport_.get (),
       operations::SessionHooks{
-        .status_message_sink = [this] (const utils::Utf8String &message) {
-          messages_.push_back (message);
-        } });
+        .status_message_sink =
+          [this] (const utils::Utf8String &message) {
+            messages_.push_back (message);
+          },
+        // the session runs its scripts with the service of the fixture
+        .script_run_request =
+          [this] (std::string_view source, std::string_view name)
+          -> std::expected<operations::ScriptRunStart, utils::RefusalReason> {
+          return make_script_run_starter (*service_) (
+            *dispatcher_, source, name);
+        },
+        .script_check_request = make_script_check_request () });
 
     operations::register_builtin_operations (operation_registry_);
     dispatcher_ = std::make_unique<operations::OperationDispatcher> (
       operation_registry_, *environment_);
-    service_ = std::make_unique<ScriptService> ();
   }
 
   structure::tracks::Track * add_audio_track ()
@@ -202,6 +212,15 @@ protected:
         ScriptOutcome::Interrupted, "the run reported no result", 0 });
   }
 
+  /** Waits until the job @p id ended and returns its report. */
+  operations::OperationReport wait_for_job (const std::string &id)
+  {
+    EXPECT_TRUE (test_helpers::wait_for_job_end (environment_->jobs (), id))
+      << "the job did not end";
+    // The tracker holds the job once a call started it
+    return environment_->jobs ().report_of (id).value ();
+  }
+
   /** Runs @p script against the session of the fixture. */
   ScriptRunResult run (std::string_view script)
   {
@@ -213,16 +232,6 @@ protected:
   ScriptRunResult run_for (std::string_view script, const std::string &uuid)
   {
     return run (fill_track_id (std::string (script), uuid));
-  }
-
-  /** Runs the script file @p file against the session of the fixture. */
-  ScriptRunResult run_file (const std::filesystem::path &file)
-  {
-    result_.reset ();
-    service_->run_file (*dispatcher_, file, [this] (ScriptRunResult result) {
-      result_ = result;
-    });
-    return wait_for_end ();
   }
 
   /** The JSON that the script sent with zrythm.app.notify. */
@@ -353,7 +362,7 @@ TEST_F (ScriptingTest, ScriptEditEntersTheUndoHistoryAndTheJournal)
   const auto original_name = track->name ();
   const auto uuid = uuid_of (*track);
 
-  // renames the track through an operation, checks what it sees, undoes
+  // renames the track through an operation and checks what it sees
   const auto result = run_for (
     R"js(
     (function () {
@@ -367,14 +376,7 @@ TEST_F (ScriptingTest, ScriptEditEntersTheUndoHistoryAndTheJournal)
         { track: "@id@", new_name: "Intro" }, revision);
       if (edited.status !== "applied")
         throw new Error ("the edit was refused: " + edited.message);
-      const after_edit = name_of ("@id@");
-      const undone = zrythm.history.undo (edited.revision_after);
-      if (undone.status !== "applied")
-        throw new Error ("the undo was refused: " + undone.message);
-      zrythm.app.notify ({
-        message: [ before, after_edit, name_of ("@id@"), undone.result.undone ]
-                  .join ("|")
-      });
+      zrythm.app.notify ({ message: [ before, name_of ("@id@") ].join ("|") });
     }) ()
   )js",
     uuid);
@@ -384,23 +386,354 @@ TEST_F (ScriptingTest, ScriptEditEntersTheUndoHistoryAndTheJournal)
   EXPECT_EQ (
     std::string (messages_.front ().view ()),
     std::string (utils::Utf8String::from_qstring (original_name).view ())
-      + "|Intro|"
-      + std::string (utils::Utf8String::from_qstring (original_name).view ())
-      + "|Rename Track");
+      + "|Intro");
 
-  // the edit was one history step, and the undo moved back over it
-  EXPECT_EQ (undo_stack_->count (), 1);
+  // the run was one history step under the name of the script
+  ASSERT_EQ (undo_stack_->count (), 1);
+  EXPECT_EQ (undo_stack_->text (0), QString ("Run Script 'test.js'"));
+  // the undo moved back over it
+  ASSERT_TRUE (undo_stack_->undo ());
   EXPECT_EQ (undo_stack_->index (), 0);
   EXPECT_EQ (track->name (), original_name);
-  // the journal holds the push and the undo
+  // the journal holds the push of the edit and the undo of the step
   ASSERT_EQ (journal_entries_.size (), 2);
   EXPECT_EQ (
     journal_kinds (),
     (std::vector<undo::JournalEntryKind>{
       undo::JournalEntryKind::Push, undo::JournalEntryKind::Undo }));
   EXPECT_EQ (journal_entries_.at (0).command_texts.front (), "Rename Track");
-  EXPECT_EQ (journal_entries_.at (1).command_texts.front (), "Rename Track");
+  EXPECT_EQ (
+    journal_entries_.at (1).command_texts.front (), "Run Script 'test.js'");
   EXPECT_GT (journal_entries_.at (1).revision, journal_entries_.at (0).revision);
+}
+
+// A run is one undo step: the edits of the script form one entry named
+// after the script, and one undo reverts them all
+TEST_F (ScriptingTest, ARunIsOneUndoStep)
+{
+  auto *     first = add_audio_track ();
+  auto *     second = add_audio_track ();
+  const auto first_name = first->name ();
+  const auto second_name = second->name ();
+
+  const auto result = run (replace_marker (
+    replace_marker (
+      R"js(
+      (function () {
+        const revision = zrythm.track.list ().revision_after;
+        const a = zrythm.track.set_name (
+          { track: "@first@", new_name: "Intro" }, revision);
+        if (a.status !== "applied")
+          throw new Error ("the edit was refused: " + a.message);
+        const b = zrythm.track.set_name (
+          { track: "@second@", new_name: "Verse" }, a.revision_after);
+        if (b.status !== "applied")
+          throw new Error ("the edit was refused: " + b.message);
+      }) ()
+    )js",
+      "@first@", uuid_of (*first)),
+    "@second@", uuid_of (*second)));
+
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  EXPECT_EQ (first->name (), QString ("Intro"));
+  EXPECT_EQ (second->name (), QString ("Verse"));
+  ASSERT_EQ (undo_stack_->count (), 1);
+  EXPECT_EQ (undo_stack_->text (0), QString ("Run Script 'test.js'"));
+  EXPECT_TRUE (undo_stack_->undo ());
+  EXPECT_EQ (first->name (), first_name);
+  EXPECT_EQ (second->name (), second_name);
+}
+
+// A step that fails is reverted: the history and the project hold what
+// they held before the step, and the journal records the abort
+TEST_F (ScriptingTest, AFailingStepIsReverted)
+{
+  auto *     track = add_audio_track ();
+  const auto original_name = track->name ();
+
+  const auto result = run_for (
+    R"js(
+    (function () {
+      const revision = zrythm.track.list ().revision_after;
+      zrythm.track.set_name ({ track: "@id@", new_name: "Intro" }, revision);
+      throw new Error ("after the edit");
+    }) ()
+  )js",
+    uuid_of (*track));
+
+  ASSERT_EQ (result.outcome, ScriptOutcome::Failed);
+  EXPECT_NE (result.message.find ("after the edit"), std::string::npos);
+  EXPECT_EQ (track->name (), original_name);
+  EXPECT_EQ (undo_stack_->count (), 0);
+  EXPECT_FALSE (undo_stack_->canRedo ());
+  EXPECT_EQ (
+    journal_kinds (),
+    (std::vector<undo::JournalEntryKind>{
+      undo::JournalEntryKind::Push, undo::JournalEntryKind::Abort }));
+}
+
+// An operation that leaves an undo macro open makes the step of the
+// script impossible to commit: the run fails and the step is reverted
+TEST_F (ScriptingTest, AStepThatCannotBeCommittedFailsTheRunAndIsReverted)
+{
+  operation_registry_.register_operation (
+    operations::Operation (
+      operations::TypedOperation (
+        operations::OperationKind::Control,
+        operations::OperationId{ "test", "leave_macro_open" },
+        "Begin an undo macro and leave it open",
+        std::array<operations::ParamSpec, 0>{},
+        [] (operations::OperationContext &ctx) -> operations::OperationReport {
+          ctx.environment ().undo_stack ().beginMacro (
+            QStringLiteral ("Left open"));
+          return ctx.applied ();
+        })));
+  auto *     track = add_audio_track ();
+  const auto original_name = track->name ();
+
+  const auto result = run_for (
+    R"js(
+    zrythm.test.leave_macro_open ();
+    const listed = zrythm.track.list ();
+    zrythm.track.set_name (
+      { track: "@id@", new_name: "Doomed" }, listed.revision_after);
+    return 1;
+    )js",
+    uuid_of (*track));
+
+  ASSERT_EQ (result.outcome, ScriptOutcome::Failed) << result.message;
+  EXPECT_NE (result.message.find ("could not be committed"), std::string::npos);
+  EXPECT_FALSE (undo_stack_->macroActive ());
+  EXPECT_EQ (undo_stack_->count (), 0);
+  EXPECT_EQ (track->name (), original_name);
+  EXPECT_EQ (
+    journal_kinds (),
+    (std::vector<undo::JournalEntryKind>{
+      undo::JournalEntryKind::Push, undo::JournalEntryKind::Abort }));
+}
+
+// A step that pushes nothing adds nothing to the history
+TEST_F (ScriptingTest, AStepThatPushesNothingAddsNothing)
+{
+  const auto result = run (R"js(
+    zrythm.app.notify ({ message: "nothing to undo" });
+  )js");
+
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  EXPECT_EQ (undo_stack_->count (), 0);
+  EXPECT_TRUE (journal_entries_.empty ());
+}
+
+// The steps before and after a wait for a job are separate undo steps
+TEST_F (ScriptingTest, TheStepsAroundAWaitAreSeparateUndoSteps)
+{
+  auto *     track = add_audio_track ();
+  const auto original_name = track->name ();
+  const auto job_id = start_job ();
+  start (replace_marker (
+    fill_track_id (
+      R"js(
+      const listed = zrythm.track.list ();
+      const a = zrythm.track.set_name (
+        { track: "@id@", new_name: "Intro" }, listed.revision_after);
+      const saved = yield zrythm.job.get ({ id: "@job@" });
+      const b = zrythm.track.set_name (
+        { track: "@id@", new_name: "Verse" }, a.revision_after);
+      if (b.status !== "applied")
+        throw new Error ("the edit was refused: " + b.message);
+    )js",
+      uuid_of (*track)),
+    "@job@", job_id));
+
+  // The run waits after the first step
+  EXPECT_EQ (undo_stack_->count (), 1);
+  EXPECT_EQ (track->name (), QString ("Intro"));
+  end_with_success ();
+  const auto result = wait_for_end ();
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  EXPECT_EQ (track->name (), QString ("Verse"));
+  ASSERT_EQ (undo_stack_->count (), 2);
+  EXPECT_EQ (undo_stack_->text (1), QString ("Run Script 'test.js'"));
+  EXPECT_TRUE (undo_stack_->undo ());
+  EXPECT_EQ (track->name (), QString ("Intro"));
+  EXPECT_TRUE (undo_stack_->undo ());
+  EXPECT_EQ (track->name (), original_name);
+}
+
+// A script cannot undo or redo: its step is an open transaction
+TEST_F (ScriptingTest, AStepCannotUndoOrRedo)
+{
+  const auto result = run (R"js(
+    const revision = zrythm.track.list ().revision_after;
+    zrythm.app.notify ({
+      message: JSON.stringify (
+        [ zrythm.history.undo (revision), zrythm.history.redo (revision) ]) });
+  )js");
+
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  const auto reports = notified_json ();
+  ASSERT_EQ (reports.size (), 2);
+  for (const auto &report : reports)
+    {
+      EXPECT_EQ (report.at ("status"), "refused") << report.dump ();
+      EXPECT_EQ (report.at ("refusal_kind"), "invalid_state") << report.dump ();
+    }
+}
+
+// A script that calls app.run_script gets the refusal of a run while
+// another one is in progress: scripts do not nest
+TEST_F (ScriptingTest, AScriptCannotRunAScript)
+{
+  const auto result = run (R"js(
+    zrythm.app.notify ({
+      message: JSON.stringify (
+        zrythm.app.run_script ({ source: "return 1;", name: "inner.js" })) });
+    )js");
+
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  const auto inner = notified_json ();
+  EXPECT_EQ (inner.at ("status"), "refused") << inner.dump ();
+  EXPECT_EQ (inner.at ("refusal_kind"), "invalid_state") << inner.dump ();
+}
+
+// What the script returns at the top level is the value of the run, as
+// plain data. A return of nothing gives no value, and a value that is
+// not plain data fails the step
+TEST_F (ScriptingTest, TheReturnValueOfTheScriptIsPlainData)
+{
+  auto result = run (R"js(
+    return { tracks: 2, names: ["Intro", "Verse"] };
+  )js");
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  EXPECT_EQ (
+    nlohmann::json::parse (result.return_value_json),
+    (nlohmann::json{
+      { "tracks", 2                    },
+      { "names",  { "Intro", "Verse" } }
+  }));
+
+  result = run ("return undefined;");
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  EXPECT_TRUE (result.return_value_json.empty ());
+
+  // an empty script does nothing and returns nothing
+  result = run ("");
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  EXPECT_TRUE (result.return_value_json.empty ());
+
+  result = run ("return zrythm.track.list;");
+  ASSERT_EQ (result.outcome, ScriptOutcome::Failed) << result.message;
+  EXPECT_NE (result.message.find ("not plain data"), std::string::npos);
+
+  result = run ("const cycle = {}; cycle.self = cycle; return cycle;");
+  ASSERT_EQ (result.outcome, ScriptOutcome::Failed) << result.message;
+  EXPECT_NE (result.message.find ("not plain data"), std::string::npos);
+}
+
+// check_script_syntax gives the first syntax error of a script and
+// nothing for a script that parses
+TEST_F (ScriptingTest, CheckScriptSyntaxReportsTheFirstSyntaxError)
+{
+  EXPECT_FALSE (
+    check_script_syntax ("zrythm.app.log ({ message: \"hi\" });").has_value ());
+  EXPECT_FALSE (
+    check_script_syntax ("yield zrythm.track.list ();").has_value ());
+  const auto error = check_script_syntax ("const = 1;\nreturn 2;");
+  ASSERT_TRUE (error.has_value ());
+  EXPECT_EQ (error->line, 1);
+  EXPECT_FALSE (error->message.empty ());
+}
+
+// app.run_script starts the run as a job, and the report of the job
+// holds the value the script returned
+TEST_F (ScriptingTest, RunScriptOperationGivesTheValueOfTheScriptInTheJob)
+{
+  const auto report = dispatcher_->dispatch (
+    operations::kAppRunScriptId,
+    {
+      { "source", "return { count: 2 };" },
+      { "name",   "count.js"             }
+  });
+  ASSERT_FALSE (report.refused ()) << report.message;
+  ASSERT_FALSE (report.failed ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+  EXPECT_EQ (report.job->kind, "app.run_script");
+  EXPECT_EQ (
+    environment_->jobs ().report_of (report.job->id)->job->state,
+    operations::JobState::Running);
+
+  const auto ended = wait_for_job (report.job->id);
+  EXPECT_FALSE (ended.failed ()) << ended.message;
+  EXPECT_EQ (ended.result.at ("value").at ("count"), 2);
+}
+
+// app.run_script fails the job when the script fails, with a message
+// that names the script and the line
+TEST_F (ScriptingTest, RunScriptOperationFailsTheJobWhenTheScriptFails)
+{
+  const auto report = dispatcher_->dispatch (
+    operations::kAppRunScriptId,
+    {
+      { "source", "throw new Error (\"boom\");" },
+      { "name",   "boom.js"                     }
+  });
+  ASSERT_TRUE (report.job.has_value ());
+
+  const auto ended = wait_for_job (report.job->id);
+  EXPECT_TRUE (ended.failed ());
+  EXPECT_NE (ended.message.find ("boom.js"), std::string::npos);
+  EXPECT_NE (ended.message.find ("line 1"), std::string::npos);
+  EXPECT_NE (ended.message.find ("boom"), std::string::npos);
+}
+
+// app.run_script refuses a run while another one is in progress
+TEST_F (ScriptingTest, RunScriptOperationRefusesARunWhileOneIsInProgress)
+{
+  const auto job_id = start_job ();
+  const auto first = dispatcher_->dispatch (
+    operations::kAppRunScriptId,
+    {
+      { "source",
+       replace_marker (
+          "yield zrythm.job.get ({ id: \"@job@\" });", "@job@", job_id) }
+  });
+  ASSERT_TRUE (first.job.has_value ()) << first.message;
+
+  const auto second = dispatcher_->dispatch (
+    operations::kAppRunScriptId,
+    {
+      { "source", "return 1;" }
+  });
+  EXPECT_TRUE (second.refused ());
+  EXPECT_EQ (second.refusal_kind, utils::RefusalKind::InvalidState);
+
+  end_with_success ();
+  const auto ended = wait_for_job (first.job->id);
+  EXPECT_FALSE (ended.failed ()) << ended.message;
+}
+
+// app.check_script reports the first syntax error of a script, as a
+// list with at most one element
+TEST_F (ScriptingTest, CheckScriptOperationReportsTheFirstSyntaxError)
+{
+  const operations::OperationId check_script{ "app", "check_script" };
+  const auto                    valid = dispatcher_->dispatch (
+    check_script,
+    {
+      { "source", "return 1;" }
+  });
+  ASSERT_FALSE (valid.refused ()) << valid.message;
+  EXPECT_TRUE (valid.result.at ("errors").empty ());
+
+  const auto invalid = dispatcher_->dispatch (
+    check_script,
+    {
+      { "source", "const = 1;\nreturn 2;" }
+  });
+  ASSERT_EQ (invalid.result.at ("errors").size (), 1);
+  EXPECT_EQ (invalid.result.at ("errors").at (0).at ("line"), 1);
+  EXPECT_FALSE (
+    invalid.result.at ("errors").at (0).at ("message").get<std::string> ().empty ());
 }
 
 TEST_F (ScriptingTest, ScriptEditNeedsTheCurrentRevision)
@@ -933,8 +1266,8 @@ TEST_F (ScriptingTest, AWaitLongerThanTheTimeoutDoesNotStopTheRun)
 }
 
 // The service is busy from the call that starts a run until its
-// callback ran: the report of a run waits for the event loop, also the
-// report of a file that cannot be read
+// callback ran: the report of a run that ended inside the call waits
+// for the event loop
 TEST_F (ScriptingTest, TheServiceIsBusyUntilTheCallbackRan)
 {
   start ("1");
@@ -942,16 +1275,6 @@ TEST_F (ScriptingTest, TheServiceIsBusyUntilTheCallbackRan)
   EXPECT_TRUE (service_->running ());
   EXPECT_FALSE (result_.has_value ());
   wait_for_end ();
-  EXPECT_FALSE (service_->running ());
-
-  result_.reset ();
-  service_->run_file (
-    *dispatcher_, "/no/such/script.js",
-    [this] (ScriptRunResult result) { result_ = result; });
-  EXPECT_TRUE (service_->running ());
-  EXPECT_FALSE (result_.has_value ());
-  const auto unread = wait_for_end ();
-  EXPECT_EQ (unread.outcome, ScriptOutcome::NotRead);
   EXPECT_FALSE (service_->running ());
 }
 
@@ -1120,67 +1443,26 @@ TEST_F (ScriptingTest, ScriptErrorsReportTheLineAndTheMessage)
     ScriptOutcome::Completed);
 }
 
-TEST_F (ScriptingTest, ScriptFileIsReadOrReported)
-{
-  const auto tmp_dir = utils::io::make_tmp_dir ();
-  const auto dir = utils::Utf8String::from_qstring (tmp_dir->path ()).to_path ();
-
-  const auto script_file = dir / "rename.js";
-  auto *     track = add_audio_track ();
-  const auto script = fill_track_id (
-    R"js(
-    const revision = zrythm.track.list ().revision_after;
-    zrythm.track.set_name ({ track: "@id@", new_name: "From a file" }, revision);
-  )js",
-    uuid_of (*track));
-  const auto script_text = utils::Utf8String::from_utf8_encoded_string (script);
-  utils::io::set_file_contents (
-    script_file, script_text.c_str (), script_text.view ().size ());
-
-  const auto result = run_file (script_file);
-  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
-  EXPECT_EQ (track->name (), QString ("From a file"));
-  EXPECT_NE (
-    result.describe (script_file).find ("ran to its end"), std::string::npos);
-
-  // a file that does not exist
-  const auto missing_file = dir / "missing.js";
-  const auto missing = run_file (missing_file);
-  ASSERT_EQ (missing.outcome, ScriptOutcome::NotRead);
-  EXPECT_FALSE (missing.message.empty ());
-  EXPECT_NE (
-    missing.describe (missing_file).find ("missing.js"), std::string::npos);
-
-  // a file that is not UTF-8 text
-  const auto        binary_file = dir / "binary.js";
-  const std::string bytes ("\xff\xfe\x00\x01", 4);
-  utils::io::set_file_contents (binary_file, bytes.data (), bytes.size ());
-  const auto binary = run_file (binary_file);
-  ASSERT_EQ (binary.outcome, ScriptOutcome::NotRead);
-  EXPECT_NE (binary.message.find ("UTF-8"), std::string::npos);
-}
-
 TEST_F (ScriptingTest, RunResultsDescribeEachOutcome)
 {
-  const std::filesystem::path file =
-    std::filesystem::path ("scripts") / "demo.js";
+  const auto file =
+    utils::Utf8String::from_utf8_encoded_string ("scripts/demo.js");
 
   const ScriptRunResult completed;
-  EXPECT_NE (completed.describe (file).find ("demo.js"), std::string::npos);
   EXPECT_NE (
-    completed.describe (file).find ("ran to its end"), std::string::npos);
+    completed.describe (file.view ()).find ("demo.js"), std::string::npos);
+  EXPECT_NE (
+    completed.describe (file.view ()).find ("ran to its end"),
+    std::string::npos);
 
   const ScriptRunResult failed{ ScriptOutcome::Failed, "boom", 7 };
-  const auto            failure = failed.describe (file);
+  const auto            failure = failed.describe (file.view ());
   EXPECT_NE (failure.find ("line 7"), std::string::npos);
   EXPECT_NE (failure.find ("boom"), std::string::npos);
 
   const ScriptRunResult interrupted{ ScriptOutcome::Interrupted, "too long" };
-  EXPECT_NE (interrupted.describe (file).find ("stopped"), std::string::npos);
-
-  const ScriptRunResult not_read{ ScriptOutcome::NotRead, "missing" };
   EXPECT_NE (
-    not_read.describe (file).find ("could not be read"), std::string::npos);
+    interrupted.describe (file.view ()).find ("stopped"), std::string::npos);
 }
 
 } // namespace zrythm::frontends::scripting

@@ -41,6 +41,8 @@
 #include <QPointer>
 #include <QTimer>
 
+#include "operations/app_operations.h"
+#include "operations/job.h"
 #include <backward.hpp>
 #include <fmt/format.h>
 
@@ -108,6 +110,9 @@ public:
    * failed to open.
    */
   QString script_file_;
+
+  /** Whether the job of the requested script run is in progress. */
+  bool script_run_in_progress_{};
 
   /**
    * EXIT_FAILURE when the requested project failed to load or to be
@@ -298,7 +303,10 @@ HeadlessHost::make_session (const std::filesystem::path &project_dir)
         -> std::expected<void, QString> {
         return impl_->active_session_manager_->replace_active_session (
           replacement_dir);
-      } },
+      },
+      .script_run_starter =
+        frontends::scripting::make_script_run_starter (core.script_service ()),
+      .script_check_request = frontends::scripting::make_script_check_request () },
     *plugin_manager.getPluginDescriptors ());
   // A save that fails ends the run with a failure
   QObject::connect (
@@ -391,28 +399,66 @@ HeadlessHost::run_requested_script (
   bootstrap::Session          &session,
   const std::filesystem::path &script_file)
 {
-  impl_->application_core_->script_service ().run_file (
-    *session.operation_dispatcher (), script_file,
-    [guard = QPointer (this),
-     script_file] (const frontends::scripting::ScriptRunResult &result) {
-      // The host may be gone when the run ends
-      if (guard == nullptr)
-        {
-          return;
-        }
+  // app.run_script takes the source of the script, so the host reads
+  // the file
+  auto source = frontends::scripting::read_script_source (script_file);
+  if (!source.has_value ())
+    {
+      z_warning (
+        "script file '{}' could not be read: {}",
+        utils::Utf8String::from_path (script_file).view (),
+        source.error ().view ());
+      impl_->exit_status_ = EXIT_FAILURE;
+      request_quit ();
+      quit_when_work_ends ();
+      return;
+    }
+
+  auto      &dispatcher = *session.operation_dispatcher ();
+  const auto report = dispatcher.invoke (
+    operations::app_run_script_operation (),
+    utils::Utf8String::from_utf8_encoded_string (*source),
+    std::optional{ utils::Utf8String::from_path (script_file.filename ()) });
+  // A run that ended inside the call carries no job
+  if (report.refused () || !report.job.has_value ())
+    {
+      finish_script_run (report, script_file);
+      return;
+    }
+  impl_->script_run_in_progress_ = true;
+  operations::call_when_job_ends (
+    dispatcher.environment ().jobs (), report.job->id, *this,
+    [this, script_file] (const operations::OperationReport &ended) {
+      impl_->script_run_in_progress_ = false;
+      finish_script_run (ended, script_file);
+    });
+}
+
+void
+HeadlessHost::finish_script_run (
+  const operations::OperationReport &report,
+  const std::filesystem::path       &script_file)
+{
+  if (report.failed () || report.refused ())
+    {
+      // the message names the script, the line and the reason
+      z_warning ("{}", report.message);
+      impl_->exit_status_ = EXIT_FAILURE;
+    }
+  else
+    {
       z_info (
         "{}",
-        utils::Utf8String::from_utf8_encoded_string (
-          result.describe (script_file)));
-      if (result.outcome != frontends::scripting::ScriptOutcome::Completed)
-        {
-          guard->impl_->exit_status_ = EXIT_FAILURE;
-        }
-      // The end of the script ends the run. The second call goes on
-      // with a quit that waited for the outcome.
-      guard->request_quit ();
-      guard->quit_when_work_ends ();
-    });
+        utils::Utf8String::from_qstring (
+          tr ("script '%1' ran to its end")
+            .arg (
+              utils::Utf8String::from_path (script_file.filename ()).to_qstring ()))
+          .view ());
+    }
+  // The end of the script ends the run. The second call goes on with
+  // a quit that waited for the outcome.
+  request_quit ();
+  quit_when_work_ends ();
 }
 
 void
@@ -501,8 +547,10 @@ HeadlessHost::request_quit ()
 void
 HeadlessHost::quit_when_work_ends ()
 {
-  // The callback of the script run calls this again
-  if (impl_->application_core_->script_service ().running ())
+  // The end of the script run calls this again
+  if (
+    impl_->script_run_in_progress_
+    || impl_->application_core_->script_service ().running ())
     {
       return;
     }

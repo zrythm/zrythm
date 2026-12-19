@@ -64,9 +64,9 @@ kinds_of_entries_naming (const QJsonArray &journal, const QString &text)
   return kinds;
 }
 
-/** Reads the journal until it holds the undo of a "Rename Track". */
+/** Reads the journal until it holds the push of a "Rename Track". */
 bool
-wait_for_the_undone_rename (quint16 port, McpRunResult &result)
+wait_for_the_rename (quint16 port, McpRunResult &result)
 {
   const auto answer = call_read_journal (port);
   if (!answer)
@@ -81,7 +81,7 @@ wait_for_the_undone_rename (quint16 port, McpRunResult &result)
     }
   result.journal = *entries;
   return kinds_of_entries_naming (*entries, QStringLiteral ("Rename Track"))
-    .contains (QStringLiteral ("undo"));
+    .contains (QStringLiteral ("push"));
 }
 
 } // namespace
@@ -93,9 +93,9 @@ protected:
 };
 
 // --script runs the script once the requested project is loaded: the
-// edit of the script enters the undo history, and the script undoes it
-// through an operation
-TEST_F (ScriptTest, EditsTheProjectAndUndoesTheEdit)
+// edit of the script enters the undo history, and the history.undo of
+// the script is refused because the step of the script is open
+TEST_F (ScriptTest, EditsTheProjectAndCannotUndoInsideTheRun)
 {
   const auto parent_dir = launcher_.make_directory (QStringLiteral ("projects"));
   const auto script = write_script (
@@ -105,12 +105,13 @@ const track = tracks.result.items[0];
 const renamed = zrythm.track.set_name (
   { track: track.uuid, new_name: "Renamed by the script" },
   tracks.revision_after);
-zrythm.history.undo (renamed.revision_after);
+const undone = zrythm.history.undo (renamed.revision_after);
+if (undone.status !== "refused")
+  throw new Error ("the undo inside the run was not refused");
 )js"));
 
   const auto run = run_with_mcp (
-    launcher_, script_arguments (parent_dir, script),
-    wait_for_the_undone_rename);
+    launcher_, script_arguments (parent_dir, script), wait_for_the_rename);
 
   expect_exit_code (run.run, EXIT_SUCCESS);
   EXPECT_EQ (
@@ -118,9 +119,10 @@ zrythm.history.undo (renamed.revision_after);
       run.run.standard_output, QStringLiteral ("ran to its end")),
     1)
     << run.run.describe ();
+  // the journal holds the push of the edit and no undo
   EXPECT_EQ (
     kinds_of_entries_naming (run.journal, QStringLiteral ("Rename Track")),
-    (QStringList{ QStringLiteral ("push"), QStringLiteral ("undo") }))
+    (QStringList{ QStringLiteral ("push") }))
     << run.run.describe () << run.describe_journal ();
 }
 

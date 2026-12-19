@@ -39,8 +39,11 @@ protected:
     ProjectSessionTestFixture::SetUp ();
     script_dir_ = utils::io::make_tmp_dir ();
     service_ = std::make_unique<frontends::scripting::ScriptService> ();
-    runner_ = utils::make_qobject_unique<ScriptRunner> (*service_, *center_);
-    session_ = make_session ();
+    runner_ = utils::make_qobject_unique<ScriptRunner> (*center_);
+    // The session runs its scripts with the service of the fixture
+    session_ = make_session (
+      {}, {}, frontends::scripting::make_script_run_starter (*service_),
+      frontends::scripting::make_script_check_request ());
   }
 
   /**
@@ -161,26 +164,26 @@ TEST_F (ScriptRunnerTest, RunFileShowsTheOutcomeAndRemembersTheScript)
   EXPECT_NE (posted_detail (0).find ("missing.js"), std::string::npos);
 }
 
-// A run reports how the script ended to the callback it was given. The
-// callback runs from the event loop, after the notification was posted
-// and before the runner is free again, and the script becomes the last
-// script
-TEST_F (ScriptRunnerTest, RunFileReportsTheOutcomeToItsCallback)
+// A run reports its report to the callback it was given: the job report
+// of the app.run_script call, or its refused or error report when no
+// run started. The callback runs from the event loop, after the
+// notification was posted and before the runner is free again, and the
+// script becomes the last script
+TEST_F (ScriptRunnerTest, RunFileReportsTheReportToItsCallback)
 {
   auto      &dispatcher = *session_->operationDispatcher ();
   QSignalSpy posted (center_.get (), &NotificationCenter::notificationPosted);
 
-  int                                   callbacks = 0;
-  frontends::scripting::ScriptRunResult reported;
-  qsizetype                             posts_when_reported = -1;
-  bool                                  busy_when_reported = false;
-  const auto                            on_ended =
-    [&] (const frontends::scripting::ScriptRunResult &result) {
-      ++callbacks;
-      reported = result;
-      posts_when_reported = posted.size ();
-      busy_when_reported = runner_->running ();
-    };
+  int                         callbacks = 0;
+  operations::OperationReport reported;
+  qsizetype                   posts_when_reported = -1;
+  bool                        busy_when_reported = false;
+  const auto on_ended = [&] (const operations::OperationReport &report) {
+    ++callbacks;
+    reported = report;
+    posts_when_reported = posted.size ();
+    busy_when_reported = runner_->running ();
+  };
 
   const auto notify_file = script_file (
     "notify.js", "zrythm.app.notify ({ message: \"from the script\" });");
@@ -188,7 +191,7 @@ TEST_F (ScriptRunnerTest, RunFileReportsTheOutcomeToItsCallback)
   // The callback never runs inside the call that started the run
   EXPECT_EQ (callbacks, 0);
   ASSERT_TRUE (QTest::qWaitFor ([&] { return callbacks == 1; }));
-  EXPECT_EQ (reported.outcome, frontends::scripting::ScriptOutcome::Completed);
+  EXPECT_EQ (reported.status, operations::OperationStatus::Applied);
   // The message of the script and the outcome of the run were posted
   EXPECT_EQ (posts_when_reported, 2);
   EXPECT_TRUE (busy_when_reported);
@@ -202,8 +205,8 @@ TEST_F (ScriptRunnerTest, RunFileReportsTheOutcomeToItsCallback)
     dispatcher, script_file ("throws.js", "throw new Error (\"boom\");"),
     on_ended);
   ASSERT_TRUE (QTest::qWaitFor ([&] { return callbacks == 2; }));
-  EXPECT_EQ (reported.outcome, frontends::scripting::ScriptOutcome::Failed);
-  EXPECT_EQ (reported.line, 1);
+  EXPECT_EQ (reported.status, operations::OperationStatus::Error);
+  EXPECT_NE (reported.message.find ("line 1"), std::string::npos);
 
   runner_->runFile (
     dispatcher,
@@ -211,12 +214,13 @@ TEST_F (ScriptRunnerTest, RunFileReportsTheOutcomeToItsCallback)
       / "missing.js",
     on_ended);
   ASSERT_TRUE (QTest::qWaitFor ([&] { return callbacks == 3; }));
-  EXPECT_EQ (reported.outcome, frontends::scripting::ScriptOutcome::NotRead);
+  EXPECT_EQ (reported.status, operations::OperationStatus::Error);
+  EXPECT_NE (reported.message.find ("could not be read"), std::string::npos);
   EXPECT_EQ (posts_when_reported, 4);
 }
 
 // A script that does not end is stopped at the timeout of the service,
-// and the run says so
+// and the run reports it as a failure that says why
 TEST_F (ScriptRunnerTest, AScriptThatDoesNotEndIsStoppedAndReported)
 {
   service_->set_timeout (std::chrono::milliseconds{ 200 });
@@ -232,9 +236,9 @@ TEST_F (ScriptRunnerTest, AScriptThatDoesNotEndIsStoppedAndReported)
   ASSERT_TRUE (wait_for_posts (posted, 1));
   ASSERT_EQ (posted.size (), 1);
   EXPECT_FALSE (runner_->running ());
-  EXPECT_EQ (posted_at (0)->severity (), Notification::Warning);
-  EXPECT_EQ (posted_title (0), "Script Stopped");
-  EXPECT_NE (posted_detail (0).find ("stopped"), std::string::npos);
+  EXPECT_EQ (posted_at (0)->severity (), Notification::Error);
+  EXPECT_EQ (posted_title (0), "Script Failed");
+  EXPECT_NE (posted_detail (0).find ("was stopped"), std::string::npos);
 }
 
 // A run that waits for a job keeps the runner busy: a second run in

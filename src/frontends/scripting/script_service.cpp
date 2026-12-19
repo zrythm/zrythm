@@ -14,12 +14,14 @@
 #include "frontends/scripting/script_watchdog.h"
 #include "utils/exceptions.h"
 #include "utils/io_utils.h"
+#include "utils/logger.h"
 #include "utils/utf8_string.h"
 
 #include <QByteArray>
 #include <QJSEngine>
 #include <QJSValueList>
 #include <QObject>
+#include <QPromise>
 #include <QString>
 #include <QThread>
 #include <QTimer>
@@ -120,10 +122,31 @@ ScriptRunResult
 failed (const QJSValue &error)
 {
   return {
-    ScriptOutcome::Failed,
-    utils::Utf8String::from_qstring (error.toString ()).str (),
-    error.isError () ? error.property (QStringLiteral ("lineNumber")).toInt () : 0
+    .outcome = ScriptOutcome::Failed,
+    .message = utils::Utf8String::from_qstring (error.toString ()).str (),
+    .line =
+      error.isError () ? error.property (QStringLiteral ("lineNumber")).toInt () : 0
   };
+}
+
+/**
+ * The JSON text of the plain data @p value holds, or the reason when
+ * @p value is not plain data. An undefined value, what a script
+ * returns when it returns nothing, gives empty text.
+ */
+std::expected<std::string, std::string>
+returned_json_text (QJSEngine &engine, const QJSValue &value)
+{
+  if (value.isUndefined ())
+    {
+      return std::string{};
+    }
+  auto json = scripting_detail::script_value_to_json (engine, value);
+  if (!json.has_value ())
+    {
+      return std::unexpected (json.error ());
+    }
+  return json->dump ();
 }
 
 } // namespace
@@ -251,6 +274,35 @@ private:
     return dispatcher_.environment ().jobs ();
   }
 
+  /** The label of the undo step of the run. */
+  [[nodiscard]] QString undo_label () const
+  {
+    return QObject::tr ("Run Script '%1'").arg (file_name_);
+  }
+
+  /** The failed run whose undo step could not be committed. */
+  [[nodiscard]] static ScriptRunResult step_not_committed ()
+  {
+    return {
+      .outcome = ScriptOutcome::Failed,
+      .message =
+        utils::Utf8String::from_qstring (
+          QObject::tr (
+            "the undo step of the script could not be committed, so the run ended"))
+          .str (),
+      .line = 0
+    };
+  }
+
+  /** Why a run ended before its first step: the undo history is
+   * composing another group. */
+  [[nodiscard]] static std::string busy_history_message ()
+  {
+    return utils::Utf8String::from_qstring (
+             QObject::tr ("the undo history is busy, so the script did not run"))
+      .str ();
+  }
+
   /** The timer that bounds the wait of the run. */
   [[nodiscard]] QTimer &wait_timer () const { return service_.wait_timer; }
 
@@ -299,8 +351,9 @@ private:
   [[nodiscard]] ScriptRunResult stopped_for_running_time () const
   {
     return {
-      ScriptOutcome::Interrupted,
-      stopped_for_running_time_message (service_.timeout), 0
+      .outcome = ScriptOutcome::Interrupted,
+      .message = stopped_for_running_time_message (service_.timeout),
+      .line = 0
     };
   }
 
@@ -309,12 +362,43 @@ private:
    * JSON text @p json, and each step that follows at once, until the
    * script ends or waits for a job.
    *
+   * The steps of the call form one undo step. It is committed when the
+   * script ends or waits, and reverted when the script fails or is
+   * stopped in the call.
+   *
    * A yield of the report of a job the session knows evaluates to the
    * report of the job after the job ended. Any other yielded value
    * evaluates to itself.
+   *
+   * A step that could not be committed ends the run as failed. Its
+   * transaction is still open when the run ends, and reverts the step
+   * when the call returns.
    */
   void resume_with (QJSValue value, QString json)
   {
+    auto &stack = dispatcher_.environment ().undo_stack ();
+    auto  transaction = stack.begin_transaction (undo_label ());
+    if (!transaction.has_value ())
+      {
+        finish (
+          { .outcome = ScriptOutcome::Failed,
+            .message = busy_history_message (),
+            .line = 0 });
+        return;
+      }
+    // Ends the undo step. A step that did not end stays open until
+    // this call returns.
+    const auto end_undo_step = [&] (bool succeeded) {
+      const bool ended =
+        succeeded ? transaction->commit () : transaction->abort ();
+      if (!ended)
+        {
+          z_critical (
+            "The undo step of the script '{}' could not be {}", file_name_,
+            succeeded ? "committed" : "reverted");
+        }
+      return ended;
+    };
     while (true)
       {
         auto stepped = under_watch ([&] {
@@ -324,43 +408,109 @@ private:
         });
         if (!stepped.has_value ())
           {
+            end_undo_step (false);
             finish (stepped.error ());
             return;
           }
         assert (stepped->isObject ());
         if (stepped->hasProperty (QStringLiteral ("thrown")))
           {
+            end_undo_step (false);
             finish (failed (stepped->property (QStringLiteral ("thrown"))));
             return;
           }
         if (stepped->property (QStringLiteral ("done")).toBool ())
           {
-            finish (ScriptRunResult{});
+            finish_with_returned (
+              stepped->property (QStringLiteral ("value")), end_undo_step);
             return;
           }
-        const QJSValue yielded = stepped->property (QStringLiteral ("value"));
-        const auto     job_id = job_id_of (yielded);
-        if (job_id.has_value ())
+        if (wait_when_a_job_runs (*stepped, value, json, end_undo_step))
           {
-            const auto report = report_of (*job_id);
-            if (report.has_value ())
+            return;
+          }
+      }
+  }
+
+  /**
+   * Ends the undo step with the value the script returned at its top
+   * level, and the run with it. A value that is not plain data reverts
+   * the step and fails the run. A step that could not be committed
+   * fails the run too.
+   *
+   * @p end_undo_step ends the undo step of the call.
+   */
+  template <typename EndUndoStep>
+  void
+  finish_with_returned (const QJSValue &returned_value, EndUndoStep end_undo_step)
+  {
+    auto       returned = returned_json_text (*engine_, returned_value);
+    const bool plain_data = returned.has_value ();
+    const bool step_ended = end_undo_step (plain_data);
+    if (!plain_data)
+      {
+        finish (
+          { .outcome = ScriptOutcome::Failed,
+            .message =
+              "the script returned a value that is not plain data ("
+              + returned.error () + ")",
+            .line = 0 });
+        return;
+      }
+    if (!step_ended)
+      {
+        finish (step_not_committed ());
+        return;
+      }
+    ScriptRunResult result;
+    result.return_value_json = std::move (*returned);
+    finish (std::move (result));
+  }
+
+  /**
+   * Goes on with the run at the value the step @p stepped yielded, or
+   * makes the run wait when that value is the report of a job that
+   * still runs. Returns whether the run waits.
+   *
+   * @p end_undo_step ends the undo step of the call before the wait.
+   */
+  template <typename EndUndoStep>
+  bool wait_when_a_job_runs (
+    const QJSValue &stepped,
+    QJSValue       &value,
+    QString        &json,
+    EndUndoStep     end_undo_step)
+  {
+    const QJSValue yielded = stepped.property (QStringLiteral ("value"));
+    const auto     job_id = job_id_of (yielded);
+    if (job_id.has_value ())
+      {
+        const auto report = report_of (*job_id);
+        if (report.has_value ())
+          {
+            // report_of() carries the job in its current state
+            if (!report->job->ended ())
               {
-                // report_of() carries the job in its current state
-                if (!report->job->ended ())
+                if (end_undo_step (true))
                   {
                     wait_for (*job_id);
-                    return;
                   }
-                value = QJSValue ();
-                json = json_text (operations::report_to_json (*report));
-                continue;
+                else
+                  {
+                    finish (step_not_committed ());
+                  }
+                return true;
               }
+            value = QJSValue ();
+            json = json_text (operations::report_to_json (*report));
+            return false;
           }
-        // Any other value evaluates to itself: also a report of a job
-        // the session does not know
-        value = yielded;
-        json = QString ();
       }
+    // Any other value evaluates to itself: also a report of a job
+    // the session does not know
+    value = yielded;
+    json = QString ();
+    return false;
   }
 
   /** Waits for the end of the job with the id @p job_id. */
@@ -396,12 +546,13 @@ private:
   void wait_ended ()
   {
     finish (
-      { ScriptOutcome::Interrupted,
-        utils::Utf8String::from_qstring (
-          QObject::tr ("it waited longer than %1 milliseconds for a job")
-            .arg (service_.wait_timeout.count ()))
-          .str (),
-        0 });
+      { .outcome = ScriptOutcome::Interrupted,
+        .message =
+          utils::Utf8String::from_qstring (
+            QObject::tr ("it waited longer than %1 milliseconds for a job")
+              .arg (service_.wait_timeout.count ()))
+            .str (),
+        .line = 0 });
   }
 
   /**
@@ -411,11 +562,12 @@ private:
   void session_ended ()
   {
     finish (
-      { ScriptOutcome::Interrupted,
-        utils::Utf8String::from_qstring (
-          QObject::tr ("the session ended while it waited for a job"))
-          .str (),
-        0 });
+      { .outcome = ScriptOutcome::Interrupted,
+        .message =
+          utils::Utf8String::from_qstring (
+            QObject::tr ("the session ended while it waited for a job"))
+            .str (),
+        .line = 0 });
   }
 
   /** Ends the run with @p result. The call destroys this run. */
@@ -527,71 +679,31 @@ ScriptService::check_start (const ScriptRunCallback &on_ended) const
 }
 
 std::string
-ScriptRunResult::describe (const std::filesystem::path &file) const
+ScriptRunResult::describe (std::string_view name) const
 {
-  const auto name = utils::Utf8String::from_path (file).to_qstring ();
+  const auto name_text =
+    utils::Utf8String::from_utf8_encoded_string (name).to_qstring ();
   const auto text =
     utils::Utf8String::from_utf8_encoded_string (message).to_qstring ();
   QString sentence;
   switch (outcome)
     {
     case ScriptOutcome::Completed:
-      sentence = QObject::tr ("script '%1' ran to its end").arg (name);
+      sentence = QObject::tr ("script '%1' ran to its end").arg (name_text);
       break;
     case ScriptOutcome::Failed:
       sentence =
         line > 0
           ? QObject::tr ("script '%1' failed at line %2: %3")
-              .arg (name, QString::number (line), text)
-          : QObject::tr ("script '%1' failed: %2").arg (name, text);
+              .arg (name_text, QString::number (line), text)
+          : QObject::tr ("script '%1' failed: %2").arg (name_text, text);
       break;
     case ScriptOutcome::Interrupted:
-      sentence = QObject::tr ("script '%1' was stopped: %2").arg (name, text);
-      break;
-    case ScriptOutcome::NotRead:
       sentence =
-        QObject::tr ("script file '%1' could not be read: %2").arg (name, text);
+        QObject::tr ("script '%1' was stopped: %2").arg (name_text, text);
       break;
     }
   return utils::Utf8String::from_qstring (sentence).str ();
-}
-
-void
-ScriptService::run_file (
-  const operations::OperationDispatcher &dispatcher,
-  const std::filesystem::path           &file,
-  ScriptRunCallback                      on_ended)
-{
-  check_start (on_ended);
-  QByteArray bytes;
-  try
-    {
-      bytes = utils::io::read_file_contents (file);
-    }
-  catch (const utils::ZrythmException &e)
-    {
-      const auto reason = e.what_string ();
-      impl_->report_later (
-        std::move (on_ended),
-        { ScriptOutcome::NotRead, std::string (reason.view ()), 0 });
-      return;
-    }
-  const std::string_view source{
-    bytes.constData (), static_cast<std::size_t> (bytes.size ())
-  };
-  if (!operations::is_valid_utf8 (source))
-    {
-      impl_->report_later (
-        std::move (on_ended),
-        { ScriptOutcome::NotRead,
-          utils::Utf8String::from_qstring (
-            QObject::tr ("the file is not UTF-8 text"))
-            .str (),
-          0 });
-      return;
-    }
-  const auto file_name = utils::Utf8String::from_path (file);
-  run (dispatcher, source, file_name.view (), std::move (on_ended));
 }
 
 void
@@ -610,6 +722,98 @@ ScriptService::run (
   // loop then
   impl_->run->start (
     utils::Utf8String::from_utf8_encoded_string (source).to_qstring ());
+}
+
+std::optional<operations::ScriptSyntaxError>
+check_script_syntax (std::string_view source)
+{
+  QJSEngine engine;
+  // Evaluating the wrapped source creates the function and reports the
+  // syntax errors; nothing in the body runs
+  const auto compiled = engine.evaluate (
+    wrapped (utils::Utf8String::from_utf8_encoded_string (source).to_qstring ()),
+    QStringLiteral ("script"), kBaseLine);
+  if (!compiled.isError ())
+    {
+      return std::nullopt;
+    }
+  return operations::ScriptSyntaxError{
+    .message =
+      utils::Utf8String::from_qstring (
+        compiled.property (QStringLiteral ("message")).toString ())
+        .str (),
+    .line = compiled.property (QStringLiteral ("lineNumber")).toInt ()
+  };
+}
+
+operations::ScriptRunStarter
+make_script_run_starter (ScriptService &service)
+{
+  return
+    [&service] (
+      const operations::OperationDispatcher &dispatcher,
+      std::string_view source, std::string_view name)
+      -> std::expected<operations::ScriptRunStart, utils::RefusalReason> {
+      if (service.running ())
+        {
+          return std::unexpected (
+            utils::RefusalReason{
+              .kind = utils::RefusalKind::InvalidState,
+              .text = utils::Utf8String::from_utf8_encoded_string (
+                "a script is running already") });
+        }
+      auto promise = std::make_shared<QPromise<QString>> ();
+      promise->start ();
+      auto future = promise->future ();
+      service.run (
+        dispatcher, source, name,
+        [promise, name = std::string (name)] (const ScriptRunResult &result) {
+          if (result.outcome == ScriptOutcome::Completed)
+            {
+              promise->addResult (
+                utils::Utf8String::from_utf8_encoded_string (
+                  result.return_value_json)
+                  .to_qstring ());
+            }
+          else
+            {
+              promise->setException (
+                std::make_exception_ptr (
+                  utils::ZrythmException (result.describe (name))));
+            }
+          promise->finish ();
+        });
+      return operations::ScriptRunStart{ .end = std::move (future) };
+    };
+}
+
+operations::ScriptCheckRequest
+make_script_check_request ()
+{
+  return [] (std::string_view source) { return check_script_syntax (source); };
+}
+
+std::expected<std::string, utils::Utf8String>
+read_script_source (const std::filesystem::path &file)
+{
+  try
+    {
+      const auto             bytes = utils::io::read_file_contents (file);
+      const std::string_view text{
+        bytes.constData (), static_cast<std::size_t> (bytes.size ())
+      };
+      if (!operations::is_valid_utf8 (text))
+        {
+          return std::unexpected (
+            utils::Utf8String::from_qstring (
+              QObject::tr ("the file is not UTF-8 text")));
+        }
+      return std::string (text);
+    }
+  catch (const utils::ZrythmException &e)
+    {
+      return std::unexpected (e.what_string ());
+    }
 }
 
 } // namespace zrythm::frontends::scripting

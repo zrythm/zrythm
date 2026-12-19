@@ -248,8 +248,7 @@ ZrythmApplication::initialize ()
   impl_->notification_center_ =
     utils::make_qobject_unique<NotificationCenter> (this);
   impl_->script_runner_ = utils::make_qobject_unique<ScriptRunner> (
-    impl_->application_core_->script_service (), *impl_->notification_center_,
-    this);
+    *impl_->notification_center_, this);
   impl_->project_manager_ = utils::make_qobject_unique<ProjectManager> (
     impl_->application_core_->app_settings (), this);
   if (impl_->request_.script_file)
@@ -491,6 +490,13 @@ ZrythmApplication::load_request ()
     };
 }
 
+operations::ScriptRunStarter
+ZrythmApplication::script_run_starter () const
+{
+  return frontends::scripting::make_script_run_starter (
+    impl_->application_core_->script_service ());
+}
+
 void
 ZrythmApplication::setup_device_manager ()
 {
@@ -647,16 +653,10 @@ ZrythmApplication::run_requested_script (
 {
   impl_->script_runner_->runFile (
     *session.operationDispatcher (), script_file,
-    [guard = QPointer (this)] (
-      const frontends::scripting::ScriptRunResult &result) {
-      // The application may be gone when the run ends
-      if (guard == nullptr)
+    [this] (const operations::OperationReport &report) {
+      if (!report.applied ())
         {
-          return;
-        }
-      if (result.outcome != frontends::scripting::ScriptOutcome::Completed)
-        {
-          guard->impl_->exit_status_ = EXIT_FAILURE;
+          impl_->exit_status_ = EXIT_FAILURE;
         }
     });
 }

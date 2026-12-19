@@ -32,6 +32,8 @@
 #include <QThread>
 #include <QtConcurrentRun>
 
+#include "operations/job.h"
+#include "operations/operation_dispatcher.h"
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
@@ -625,9 +627,14 @@ ActiveSessionManager::replace_active_session (
     }
 
   pending_project_dir_ = project_dir;
-  // A save that starts later queues the slot again when it ends
+  // A save or a script run that is in progress queues the slot again
+  // when it ends
   QObject::connect (
     active_session_.get (), &Session::savingChanged, this,
+    &ActiveSessionManager::loadPendingProject, Qt::QueuedConnection);
+  QObject::connect (
+    &active_session_->operation_dispatcher ()->environment ().jobs (),
+    &operations::JobTracker::jobChanged, this,
     &ActiveSessionManager::loadPendingProject, Qt::QueuedConnection);
   // Both calls are queued. The slot ends the session whose
   // savingChanged() it handles, so it must not run inside that
@@ -642,7 +649,9 @@ ActiveSessionManager::loadPendingProject ()
 {
   if (
     !pending_project_dir_.has_value ()
-    || (active_session_ != nullptr && active_session_->is_saving ()))
+    || (active_session_ != nullptr
+        && (active_session_->is_saving ()
+            || active_session_->is_running_a_script ())))
     return;
 
   const auto project_dir = *pending_project_dir_;
@@ -706,6 +715,13 @@ ActiveSessionManager::set_active_session (Session * session)
       QObject::connect (
         active_session_.get (), &Session::savingChanged, this,
         &ActiveSessionManager::reportProjectWorkMayHaveEnded);
+      // Queued, so that the callbacks that wait for the end of a job
+      // run before a quit that waited for the job goes on
+      QObject::connect (
+        &active_session_->operation_dispatcher ()->environment ().jobs (),
+        &operations::JobTracker::jobChanged, this,
+        &ActiveSessionManager::reportProjectWorkMayHaveEnded,
+        Qt::QueuedConnection);
     }
 
   Q_EMIT activeSessionChanged (active_session_.get ());
@@ -718,7 +734,9 @@ bool
 ActiveSessionManager::is_project_work_in_progress () const
 {
   return is_project_operation_in_progress ()
-         || (active_session_ != nullptr && active_session_->is_saving ());
+         || (active_session_ != nullptr
+             && (active_session_->is_saving ()
+                 || active_session_->is_running_a_script ()));
 }
 
 bool

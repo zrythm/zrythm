@@ -17,6 +17,7 @@
 #include "frontends/gui/backend/qt_plugin_host_window.h"
 #include "frontends/gui/backend/x11_plugin_host_window.h"
 #include "frontends/gui/backend/zrythm_application.h"
+#include "frontends/scripting/script_service.h"
 #include "plugins/plugin.h"
 #include "plugins/plugin_protocol.h"
 #include "structure/project/project_directory.h"
@@ -362,6 +363,8 @@ ProjectManager::make_session (const std::filesystem::path &project_dir)
   return utils::make_qobject_unique<ProjectSession> (
     app_settings_, *clipboard_, zapp->appScope ().registry (), std::move (prj),
     *zapp->notificationCenter (), zapp->quit_request (), zapp->load_request (),
+    zapp->script_run_starter (),
+    frontends::scripting::make_script_check_request (),
     *zapp->pluginManager ()->getPluginDescriptors ());
 }
 

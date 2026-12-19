@@ -4,16 +4,17 @@
 #pragma once
 
 #include <chrono>
+#include <expected>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
-namespace zrythm::operations
-{
-class OperationDispatcher;
-} // namespace zrythm::operations
+#include "utils/utf8_string.h"
+
+#include "operations/operation_dispatcher.h"
 
 namespace zrythm::frontends::scripting
 {
@@ -31,8 +32,6 @@ enum class ScriptOutcome
    * while it waited for a job.
    */
   Interrupted,
-  /** The script file could not be read. */
-  NotRead,
 };
 
 /** The outcome of one script run. */
@@ -40,20 +39,24 @@ struct ScriptRunResult
 {
   ScriptOutcome outcome{ ScriptOutcome::Completed };
 
-  /**
-   * The exception's message, why the script was stopped, or why the
-   * file could not be read.
-   */
+  /** The exception's message, or why the script was stopped. */
   std::string message;
 
   /** The line of the exception in the script, or 0. */
   int line{};
 
   /**
-   * One sentence that says what happened to the script in @p file, for
-   * the log and the user.
+   * The JSON text of the value the script returned at its top level,
+   * or empty when it returned nothing. A run that did not complete
+   * carries nothing.
    */
-  [[nodiscard]] std::string describe (const std::filesystem::path &file) const;
+  std::string return_value_json;
+
+  /**
+   * One sentence that says what happened to the script named @p name,
+   * for the log and the user.
+   */
+  [[nodiscard]] std::string describe (std::string_view name) const;
 };
 
 /** Receives the result of a script run. */
@@ -83,6 +86,13 @@ using ScriptRunCallback = std::function<void (ScriptRunResult)>;
  * calling thread resumes the run. The steps of a run may take
  * timeout() together before the watchdog thread interrupts the engine,
  * and one wait may take wait_timeout().
+ *
+ * Everything the script edits from the start of the run or from a wait
+ * to the next wait is one undo step, "Run Script '<name>'". A step that
+ * pushes nothing adds nothing to the history. A step that fails, because
+ * the script threw, returned a value that is not plain data, or was
+ * stopped, is reverted: the history then holds what it held before the
+ * step. A step that went before a wait stays.
  *
  * The source is the body of a generator function: a return at the top
  * level ends the script, and what the script declares at its top level
@@ -132,19 +142,6 @@ public:
   [[nodiscard]] bool running () const;
 
   /**
-   * Runs the JavaScript file @p file against the operations that @p
-   * dispatcher dispatches, as run() does. The file must hold UTF-8
-   * text.
-   *
-   * @p on_ended receives the result of the run: the outcome NotRead
-   * when the file could not be read.
-   */
-  void run_file (
-    const operations::OperationDispatcher &dispatcher,
-    const std::filesystem::path           &file,
-    ScriptRunCallback                      on_ended);
-
-  /**
    * Runs @p source as a script against the operations that @p
    * dispatcher dispatches. @p file_name appears in error positions.
    *
@@ -172,5 +169,32 @@ private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
+
+/**
+ * Checks the syntax of the script @p source without running it.
+ * Returns no value when the script parses, and its first syntax error
+ * otherwise.
+ */
+[[nodiscard]] std::optional<operations::ScriptSyntaxError>
+check_script_syntax (std::string_view source);
+
+/**
+ * Reads the source of the script file @p file, or returns the reason
+ * when the file cannot be read or is not UTF-8 text.
+ */
+[[nodiscard]] std::expected<std::string, utils::Utf8String>
+read_script_source (const std::filesystem::path &file);
+
+/**
+ * The operations::ScriptRunStarter that runs the scripts with @p
+ * service. A run while the service is busy is refused with
+ * InvalidState.
+ */
+[[nodiscard]] operations::ScriptRunStarter
+make_script_run_starter (ScriptService &service);
+
+/** The request that checks scripts with check_script_syntax(). */
+[[nodiscard]] operations::ScriptCheckRequest
+make_script_check_request ();
 
 } // namespace zrythm::frontends::scripting

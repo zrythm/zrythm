@@ -1065,6 +1065,37 @@ TEST_F (TransactionTest, DestructorAbortsAnOpenTransaction)
   EXPECT_EQ (journal_entries_[1].kind, JournalEntryKind::Abort);
 }
 
+// The destructor of a transaction closes a macro that was left open
+// inside it and then aborts, so the history stays usable
+TEST_F (TransactionTest, DestructorClosesAMacroLeftOpenInsideTheTransaction)
+{
+  bool flag_before = false;
+  undo_stack_->push (
+    std::make_unique<ToggleCommand> (flag_before, QStringLiteral ("Before")));
+  bool flag = false;
+  {
+    auto tx = undo_stack_->begin_transaction (QStringLiteral ("Scoped"));
+    ASSERT_TRUE (tx.has_value ());
+    undo_stack_->beginMacro (QStringLiteral ("Left open"));
+    undo_stack_->push (
+      std::make_unique<ToggleCommand> (flag, QStringLiteral ("Cmd")));
+  }
+
+  EXPECT_FALSE (flag);
+  EXPECT_TRUE (flag_before);
+  EXPECT_FALSE (undo_stack_->macroActive ());
+  EXPECT_TRUE (undo_stack_->canUndo ());
+  ASSERT_EQ (undo_stack_->count (), 1);
+  ASSERT_EQ (journal_entries_.size (), 3);
+  EXPECT_EQ (journal_entries_[2].kind, JournalEntryKind::Abort);
+  EXPECT_TRUE (undo_stack_->undo ());
+  EXPECT_FALSE (flag_before);
+
+  auto next = undo_stack_->begin_transaction (QStringLiteral ("Next"));
+  ASSERT_TRUE (next.has_value ());
+  ASSERT_TRUE (next->abort ());
+}
+
 TEST_F (TransactionTest, AbortingInnerTransactionKeepsOuterCommands)
 {
   bool flag_outer = false;
@@ -1192,20 +1223,88 @@ TEST_F (TransactionTest, BeginTransactionRefusedWhilePlainMacroOpen)
   EXPECT_FALSE (undo_stack_->macroActive ());
 }
 
-TEST_F (TransactionTest, PlainMacrosRefusedWhileTransactionOpen)
+// A plain macro begun inside a transaction nests inside it, so the
+// group of the transaction stays one undo step
+TEST_F (TransactionTest, PlainMacroInsideTransactionNestsAsAChild)
 {
   auto tx = undo_stack_->begin_transaction (QStringLiteral ("Tx"));
   ASSERT_TRUE (tx.has_value ());
+  bool inner_flag = false;
+  bool outer_flag = false;
 
-  undo_stack_->beginMacro (QStringLiteral ("Refused"));
+  undo_stack_->beginMacro (QStringLiteral ("Inner"));
+  undo_stack_->push (
+    std::make_unique<ToggleCommand> (inner_flag, QStringLiteral ("Inner Cmd")));
+  undo_stack_->endMacro ();
+  undo_stack_->push (
+    std::make_unique<ToggleCommand> (outer_flag, QStringLiteral ("Outer Cmd")));
+  EXPECT_TRUE (undo_stack_->macroActive ());
+  ASSERT_TRUE (tx->commit ());
+
+  EXPECT_FALSE (undo_stack_->macroActive ());
+  ASSERT_EQ (undo_stack_->count (), 1);
+  EXPECT_EQ (undo_stack_->text (0), QStringLiteral ("Tx"));
+  EXPECT_TRUE (undo_stack_->undo ());
+  EXPECT_FALSE (inner_flag);
+  EXPECT_FALSE (outer_flag);
+  EXPECT_TRUE (undo_stack_->redo ());
+  EXPECT_TRUE (inner_flag);
+  EXPECT_TRUE (outer_flag);
+}
+
+// An abort of a transaction reverts the commands of the plain macros
+// begun inside it too
+TEST_F (TransactionTest, AbortRevertsTheCommandsOfInnerMacros)
+{
+  auto tx = undo_stack_->begin_transaction (QStringLiteral ("Tx"));
+  bool flag = false;
+  undo_stack_->beginMacro (QStringLiteral ("Inner"));
+  undo_stack_->push (
+    std::make_unique<ToggleCommand> (flag, QStringLiteral ("Cmd")));
+  undo_stack_->endMacro ();
+  ASSERT_TRUE (tx->abort ());
+  EXPECT_FALSE (flag);
+  EXPECT_EQ (undo_stack_->count (), 0);
+}
+
+// commit() and abort() are refused while a macro begun inside the
+// transaction is open, and go through once it ended
+TEST_F (TransactionTest, CommitAndAbortRefusedWhileInnerMacroOpen)
+{
+  auto tx = undo_stack_->begin_transaction (QStringLiteral ("Tx"));
+  ASSERT_TRUE (tx.has_value ());
+  bool flag = false;
+  undo_stack_->beginMacro (QStringLiteral ("Inner"));
+  EXPECT_FALSE (tx->commit ());
+  EXPECT_TRUE (tx->is_open ());
+  EXPECT_FALSE (tx->abort ());
+  EXPECT_TRUE (tx->is_open ());
+  undo_stack_->push (
+    std::make_unique<ToggleCommand> (flag, QStringLiteral ("Cmd")));
+  EXPECT_FALSE (tx->abort ());
+  EXPECT_TRUE (flag);
+  undo_stack_->endMacro ();
+  ASSERT_TRUE (tx->abort ());
+  EXPECT_FALSE (flag);
+}
+
+// endMacro() is refused while the innermost open group is the
+// transaction itself
+TEST_F (TransactionTest, EndMacroRefusedWhileTransactionIsInnermostGroup)
+{
+  auto tx = undo_stack_->begin_transaction (QStringLiteral ("Tx"));
+  ASSERT_TRUE (tx.has_value ());
   undo_stack_->endMacro ();
   EXPECT_TRUE (undo_stack_->macroActive ());
-
+  undo_stack_->beginMacro (QStringLiteral ("Inner"));
+  undo_stack_->endMacro ();
+  undo_stack_->endMacro ();
+  EXPECT_TRUE (undo_stack_->macroActive ());
   bool flag = false;
   undo_stack_->push (
     std::make_unique<ToggleCommand> (flag, QStringLiteral ("Cmd")));
   ASSERT_TRUE (tx->commit ());
-
+  EXPECT_FALSE (undo_stack_->macroActive ());
   ASSERT_EQ (undo_stack_->count (), 1);
   EXPECT_EQ (undo_stack_->text (0), QStringLiteral ("Tx"));
 }

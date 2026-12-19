@@ -150,6 +150,10 @@ public:
    * asks for it.
    * @param load_request Opens another project in place of this one
    * when a session operation asks for it.
+   * @param script_run_starter Runs the scripts of the session's
+   * app.run_script calls.
+   * @param script_check_request Checks the syntax of the scripts of
+   * the session's app.check_script calls.
    * @param plugin_catalog The catalog of the installed plugins, which
    * the plugin operations of the session read.
    */
@@ -161,6 +165,8 @@ public:
     NotificationCenter                                    &notification_center,
     operations::QuitRequest                                quit_request,
     bootstrap::Session::ProjectLoadRequest                 load_request,
+    operations::ScriptRunStarter                           script_run_starter,
+    operations::ScriptCheckRequest                         script_check_request,
     plugins::discovery::PluginCatalog                     &plugin_catalog);
 
   ~ProjectSession () override;

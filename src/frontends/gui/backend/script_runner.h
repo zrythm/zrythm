@@ -6,7 +6,7 @@
 #include <filesystem>
 #include <functional>
 
-#include "frontends/scripting/script_service.h"
+#include "frontends/gui/backend/notification_center.h"
 
 #include <QObject>
 #include <QPointer>
@@ -14,10 +14,7 @@
 #include <QUrl>
 #include <QtQmlIntegration/qqmlintegration.h>
 
-namespace zrythm::frontends::gui
-{
-class NotificationCenter;
-}
+#include "operations/operation.h"
 
 namespace zrythm::operations
 {
@@ -28,17 +25,26 @@ namespace zrythm::frontends::gui
 {
 
 /**
- * Runs script files for the user and shows the outcome of each run as
- * a notification.
+ * Receives the report of a run once it ended: the report of the job
+ * of the app.run_script call, or an error or refusal report when no
+ * run started.
+ */
+using ScriptRunEndCallback =
+  std::function<void (const operations::OperationReport &report)>;
+
+/**
+ * Runs script files for the user through app.run_script and shows the
+ * outcome of each run as a notification.
  *
- * A run takes place in steps on the event loop of the thread of the
- * runner. It ends when the script ends, when the script service stops
- * the script, or when the session of the script ends while the script
- * waits for a job.
+ * The runner reads the file and dispatches app.run_script against the
+ * operations of the session; the run is the job of that call. It ends
+ * when the script ends, when the script service stops the script, or
+ * when the session of the script ends while the script waits for a
+ * job.
  *
- * The runner is busy from the start of a run to its end and refuses a
- * second run in that time. It remembers the script of the last run,
- * whatever the outcome of that run was.
+ * The runner is busy from the dispatch to the end of the job and
+ * refuses a second run in that time. It remembers the script of the
+ * last run, whatever the outcome of that run was.
  */
 class ScriptRunner : public QObject
 {
@@ -55,15 +61,11 @@ class ScriptRunner : public QObject
 
 public:
   /**
-   * @param service Runs the scripts.
    * @param center Shows the outcome of each run. The runner keeps no
    * ownership of it.
    * @param parent The parent object of the runner.
    */
-  ScriptRunner (
-    frontends::scripting::ScriptService &service,
-    NotificationCenter                  &center,
-    QObject *                            parent = nullptr);
+  ScriptRunner (NotificationCenter &center, QObject * parent = nullptr);
 
   /** The script of the last run, or an empty URL before the first run. */
   [[nodiscard]] QUrl lastScript () const;
@@ -76,14 +78,17 @@ public:
 
   /**
    * Runs the script file @p file against the operations that @p
-   * dispatcher dispatches, and shows the outcome as one notification.
-   * @p file becomes the last script.
+   * dispatcher dispatches, through app.run_script, and shows the
+   * outcome as one notification. @p file becomes the last script.
    *
    * The function returns before the run ended. @p on_ended, when
-   * given, runs with the result of the run after the run ended and the
+   * given, runs with the report of the run after the run ended and the
    * notification was posted, from the event loop of the thread of the
    * runner. It runs before running becomes false, so a handler of
-   * runningChanged() sees what the callback did.
+   * runningChanged() sees what the callback did. The report is the
+   * report of the job when the run started, and otherwise the report
+   * that says why no run started: the file could not be read, the
+   * session cannot run scripts, or a run is in progress.
    *
    * A run while another one is in progress is refused with a warning
    * notification: nothing runs and the last script stays.
@@ -91,7 +96,7 @@ public:
   void runFile (
     const zrythm::operations::OperationDispatcher &dispatcher,
     const std::filesystem::path                   &file,
-    frontends::scripting::ScriptRunCallback        on_ended = {});
+    ScriptRunEndCallback                           on_ended = {});
 
   /**
    * Runs the local file that @p file names, as the overload above
@@ -109,15 +114,31 @@ Q_SIGNALS:
   void runningChanged ();
 
 private:
-  /** Posts the notification that reports @p result of the run of @p file. */
-  void post_outcome (
-    const frontends::scripting::ScriptRunResult &result,
-    const std::filesystem::path                 &file) const;
+  /** The notification that reports the end of a run. */
+  struct Outcome
+  {
+    Notification::Severity severity{};
+    QString                title;
+    QString                detail;
+  };
 
-  frontends::scripting::ScriptService &service_;
-  QPointer<NotificationCenter>         center_;
-  QUrl                                 last_script_;
-  bool                                 running_{};
+  /**
+   * Ends a run from the event loop: posts @p outcome, runs @p on_ended
+   * with @p report, and frees the runner.
+   */
+  void end_run (
+    const Outcome                     &outcome,
+    const operations::OperationReport &report,
+    ScriptRunEndCallback               on_ended);
+
+  /** The notification that reports @p report of the run of @p file. */
+  [[nodiscard]] static Outcome outcome_of (
+    const operations::OperationReport &report,
+    const std::filesystem::path       &file);
+
+  QPointer<NotificationCenter> center_;
+  QUrl                         last_script_;
+  bool                         running_{};
 };
 
 } // namespace zrythm::frontends::gui

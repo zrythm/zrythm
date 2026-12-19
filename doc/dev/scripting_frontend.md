@@ -30,7 +30,7 @@ library and on Qt Qml for the script engine. It has four parts.
 
 ```mermaid
 flowchart LR
-    CALLER["Caller<br/>--script, the Tools menu"]
+    CALLER["Caller<br/>--script, the Tools menu, app.run_script"]
     SCRIPT["script"]
 
     subgraph lib["zrythm_frontends_scripting_lib"]
@@ -58,7 +58,8 @@ steps, the event loop of that thread runs.
 
 ## Entry Points
 
-Two entry points run a script file, and both go through `ScriptRunner`:
+Three entry points run a script, and all of them dispatch
+`app.run_script`:
 
 - The **Tools** menu of the project window. It has two actions:
   - **Run Script…** opens a file dialog and runs the chosen JavaScript
@@ -69,24 +70,50 @@ Two entry points run a script file, and both go through `ScriptRunner`:
   on the command line (`--new-project`, `--project` or a project
   argument). The script runs once, when that project is loaded at
   startup. A failed load or creation drops the script.
+- The `app_run_script` tool of the [MCP frontend](mcp_frontend.md),
+  which takes the source of the script.
 
 `ScriptRunner` in
 [`src/frontends/gui/backend/`](../../src/frontends/gui/backend/)
-runs the file and posts one notification per run: the script finished,
-failed, was stopped, or could not be read. A run of `--script` is the
-last script too, so **Run Last Script** runs it again. The application
-owns one runner and one `ScriptService`.
+backs the two entry points of the application. It reads the file and
+dispatches `app.run_script` against the dispatcher of the session, so
+the run is the job of that call, and it posts one notification per
+run: the script finished, failed or was stopped, or the run could not
+start or the file could not be read.
+A run of `--script` is the last script too, so **Run Last Script**
+runs it again. The application owns one runner and one `ScriptService`.
 
-A run takes place in steps on the event loop, so the runner returns
-before the run ended. Its property `running` is true from the start of
-a run to its end, the two actions are disabled in that time, and a run
-that is asked for in that time is refused with a warning.
+A run takes place in steps on the event loop, so the operation applies
+before the run ended. The runner is busy from the dispatch to the end
+of the job: its property `running` is true in that time, the two
+actions are disabled in that time, and a run that is asked for in that
+time is refused with a warning. `app.run_script` refuses a call while a
+run is in progress with `invalid_state`, so a script cannot start a
+script.
+
+The session waits for the job of a run before it ends, so the job
+reports its end to the application. A project load that is asked for
+while a run is in progress, also by the script itself, waits for the
+job of the run.
 
 With `--quit-after-startup`, the application exits with status 1 when
 the script failed, was stopped or could not be read. A quit waits for
 a running script as it waits for project work, for 30 seconds at most.
 Work that is still in progress then makes the application exit with
 status 1.
+
+## Undo Steps
+
+Everything a script edits from the start of the run, or from a wait for
+a job, to the next wait is one undo step, "Run Script '<name>'". A
+step that pushes nothing adds nothing to the history. A step that
+fails, because the script threw, returned a value that is not plain
+data, or was stopped, is reverted: the history and the project hold
+what they held before the step, and the journal records the abort. A
+step that went before a wait stays.
+
+A step is an open transaction of the undo stack, so `history.undo` and
+`history.redo` refuse with `invalid_state` inside a script.
 
 ## The Script Surface
 
@@ -111,6 +138,12 @@ The sandbox surface of a script is the registry.
   the bridge throws: an id not written as `group.function`,
   arguments that are not an object or hold something other than plain
   data, or an expected revision that is not a non-negative integer.
+- What the script returns at its top level is the value of the run, as
+  plain data. The report of the job of `app.run_script` holds it in
+  `result.value`. A return of nothing gives no value, and a value that
+  is not plain data fails the step.
+- `zrythm.app.check_script` checks the syntax of a script without
+  running it and reports the first syntax error, if there is one.
 
 No model object reaches a script. The bridge is the only QObject the
 engine wraps. It has one method, scripts cannot reach it, and every

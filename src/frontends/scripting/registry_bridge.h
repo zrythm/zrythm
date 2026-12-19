@@ -3,6 +3,9 @@
 
 #pragma once
 
+#include <expected>
+#include <string>
+
 #include <QJSEngine>
 #include <QJSValue>
 #include <QObject>
@@ -10,12 +13,21 @@
 
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_registry.h"
+#include <nlohmann/json.hpp>
 
 namespace zrythm::frontends::scripting
 {
 
 namespace scripting_detail
 {
+
+/**
+ * Returns the plain data that @p value holds, as JSON, or a
+ * description of @p value when it is not plain data, for example a
+ * function or an object with a cycle.
+ */
+[[nodiscard]] std::expected<nlohmann::json, std::string>
+script_value_to_json (QJSEngine &engine, const QJSValue &value);
 
 /**
  * The native call under every function of a script's zrythm object.

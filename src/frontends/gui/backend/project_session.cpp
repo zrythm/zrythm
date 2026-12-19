@@ -58,6 +58,8 @@ ProjectSession::ProjectSession (
   NotificationCenter                                    &notification_center,
   operations::QuitRequest                                quit_request,
   bootstrap::Session::ProjectLoadRequest                 load_request,
+  operations::ScriptRunStarter                           script_run_starter,
+  operations::ScriptCheckRequest                         script_check_request,
   plugins::discovery::PluginCatalog                     &plugin_catalog)
     : bootstrap::Session (
         settings,
@@ -71,7 +73,9 @@ ProjectSession::ProjectSession (
             },
           .status_message_sink = make_status_message_sink (notification_center),
           .quit_request = std::move (quit_request),
-          .load_request = std::move (load_request) },
+          .load_request = std::move (load_request),
+          .script_run_starter = std::move (script_run_starter),
+          .script_check_request = std::move (script_check_request) },
         plugin_catalog),
       clipboard_ (clipboard),
       quantize_opts_editor_ (

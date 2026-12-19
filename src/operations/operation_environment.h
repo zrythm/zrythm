@@ -159,6 +159,7 @@ to_string (SelectionScope scope);
 selection_scope_from_string (std::string_view name);
 
 class OperationEnvironment;
+class OperationDispatcher;
 
 /**
  * Returns the objects the user selected in a scope, in view order.
@@ -226,6 +227,57 @@ using LoadRequest = std::function<std::expected<void, utils::RefusalReason> (
  * which survives reloads and is regenerated on Save As).
  */
 using ProjectIdProvider = std::function<QString ()>;
+
+/** A syntax error of a script. */
+struct ScriptSyntaxError
+{
+  /** The message of the error. */
+  std::string message;
+  /** The line of the error in the script, or 0 when the engine named
+   * no line. */
+  int line{};
+};
+
+/**
+ * Checks the syntax of the script @p source without running it.
+ * Returns no value when the script parses, and its first syntax error
+ * otherwise.
+ */
+using ScriptCheckRequest =
+  std::function<std::optional<ScriptSyntaxError> (std::string_view source)>;
+
+/** A run of a script that started. */
+struct ScriptRunStart
+{
+  /**
+   * The future of the run. It ends when the run ended. Its result is
+   * the JSON text of the value the script returned, or empty when the
+   * script returned nothing. It fails with the message of a script
+   * that failed or was stopped.
+   */
+  QFuture<QString> end;
+};
+
+/**
+ * Starts a run of the script @p source against the operations of the
+ * session, under the name @p name. Returns the run that started, or
+ * the reason when no run started, for example while another run is in
+ * progress. The run is asynchronous work: it ends after the hook
+ * returned.
+ */
+using ScriptRunRequest = std::function<std::expected<
+  ScriptRunStart,
+  utils::RefusalReason> (std::string_view source, std::string_view name)>;
+
+/**
+ * A ScriptRunRequest that also takes the dispatcher of the session it
+ * runs against, so that one starter serves every session of a host.
+ */
+using ScriptRunStarter =
+  std::function<std::expected<ScriptRunStart, utils::RefusalReason> (
+    const OperationDispatcher &dispatcher,
+    std::string_view           source,
+    std::string_view           name)>;
 
 /**
  * The clipboard services a session gives its operations.
@@ -350,6 +402,8 @@ struct SessionHooks
   SaveRequest           save_request{};
   SaveAsRequest         save_as_request{};
   LoadRequest           load_request{};
+  ScriptRunRequest      script_run_request{};
+  ScriptCheckRequest    script_check_request{};
 };
 
 /**
@@ -450,6 +504,13 @@ public:
   /** The session's way to open another project in place of its own,
    * or an empty function. */
   const LoadRequest &load_request () const;
+
+  /** The session's way to run a script, or an empty function. */
+  const ScriptRunRequest &script_run_request () const;
+
+  /** The session's way to check the syntax of a script, or an empty
+   * function. */
+  const ScriptCheckRequest &script_check_request () const;
 
   /**
    * The session transport, or null in hosts that run without one.

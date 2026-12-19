@@ -76,12 +76,6 @@ UndoStack::execute_with_engine_pause_if_needed (
 void
 UndoStack::beginMacro (const QString &text)
 {
-  if (transaction_depth_ > 0)
-    {
-      z_warning (
-        "Refusing beginMacro() while a transaction is open: group commands inside the transaction instead");
-      return;
-    }
   ++open_macro_count_;
   pending_macros_.emplace_back (text);
   // opening a macro disables undo/redo while it is open
@@ -96,10 +90,12 @@ UndoStack::endMacro ()
       z_warning ("endMacro() called without a matching beginMacro()");
       return;
     }
-  if (transaction_depth_ > 0)
+  // every open transaction counts as one open group: a larger count
+  // means the innermost open group is a plain macro
+  if (open_macro_count_ <= transaction_depth_)
     {
       z_warning (
-        "Refusing endMacro() while a transaction is open: use commit() or abort() on the transaction");
+        "Refusing endMacro() while the innermost open group is a transaction: use commit() or abort() on the transaction");
       return;
     }
   ScopedExecution executing (executing_depth_);
@@ -627,7 +623,21 @@ UndoStack::Transaction::Transaction (Transaction &&other) noexcept
 
 UndoStack::Transaction::~Transaction ()
 {
-  if (state_ == State::Open && !abort ())
+  if (state_ != State::Open)
+    {
+      return;
+    }
+  // Closing a macro that is still open inside the transaction lets the
+  // abort go through
+  while (stack_.open_macro_count_ > stack_.transaction_depth_)
+    {
+      z_critical (
+        "Transaction '{}': closing a macro that was left open inside it",
+        label_);
+      ScopedExecution executing (stack_.executing_depth_);
+      stack_.close_one_open_macro ();
+    }
+  if (!abort ())
     {
       z_critical (
         "Transaction '{}' could not be aborted on destruction; the stack is left with an open transaction",
@@ -650,6 +660,13 @@ UndoStack::Transaction::commit ()
         label_);
       return false;
     }
+  if (stack_.open_macro_count_ != stack_.transaction_depth_)
+    {
+      z_warning (
+        "Refusing to commit transaction '{}': a macro begun inside it is still open",
+        label_);
+      return false;
+    }
   state_ = State::Committed;
   --stack_.transaction_depth_;
   ScopedExecution executing (stack_.executing_depth_);
@@ -669,6 +686,13 @@ UndoStack::Transaction::abort ()
     {
       z_warning (
         "Refusing to abort transaction '{}': an inner transaction is still open",
+        label_);
+      return false;
+    }
+  if (stack_.open_macro_count_ != stack_.transaction_depth_)
+    {
+      z_warning (
+        "Refusing to abort transaction '{}': a macro begun inside it is still open",
         label_);
       return false;
     }

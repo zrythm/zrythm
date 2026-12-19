@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <chrono>
+#include <optional>
+#include <string>
 #include <utility>
 
 #include "frontends/gui/backend/notification_center.h"
@@ -9,6 +12,10 @@
 #include "utils/logger.h"
 #include "utils/utf8_string.h"
 
+#include <QTimer>
+
+#include "operations/app_operations.h"
+#include "operations/job.h"
 #include "operations/operation_dispatcher.h"
 
 namespace zrythm::frontends::gui
@@ -17,50 +24,59 @@ namespace zrythm::frontends::gui
 namespace
 {
 
-using frontends::scripting::ScriptOutcome;
-
-/** The severity of the notification that reports @p outcome. */
-Notification::Severity
-outcome_severity (ScriptOutcome outcome)
+/**
+ * The error report of a run that did not start because the file @p
+ * file could not be read, for the reason @p reason.
+ */
+operations::OperationReport
+not_read_report (
+  const std::filesystem::path &file,
+  const utils::Utf8String     &reason)
 {
-  switch (outcome)
-    {
-    case ScriptOutcome::Completed:
-      return Notification::Info;
-    case ScriptOutcome::Interrupted:
-      return Notification::Warning;
-    case ScriptOutcome::Failed:
-    case ScriptOutcome::NotRead:
-      return Notification::Error;
-    }
-  std::unreachable ();
-}
-
-/** The title of the notification that reports @p outcome. */
-QString
-outcome_title (ScriptOutcome outcome)
-{
-  switch (outcome)
-    {
-    case ScriptOutcome::Completed:
-      return ScriptRunner::tr ("Script Finished");
-    case ScriptOutcome::Failed:
-      return ScriptRunner::tr ("Script Failed");
-    case ScriptOutcome::Interrupted:
-      return ScriptRunner::tr ("Script Stopped");
-    case ScriptOutcome::NotRead:
-      return ScriptRunner::tr ("Script File Not Read");
-    }
-  std::unreachable ();
+  return operations::OperationContext::error (
+    utils::Utf8String::from_qstring (
+      ScriptRunner::tr ("script file '%1' could not be read: %2")
+        .arg (
+          utils::Utf8String::from_path (file).to_qstring (), reason.to_qstring ()))
+      .str ());
 }
 
 } // namespace
 
-ScriptRunner::ScriptRunner (
-  frontends::scripting::ScriptService &service,
-  NotificationCenter                  &center,
-  QObject *                            parent)
-    : QObject (parent), service_ (service), center_ (&center)
+ScriptRunner::Outcome
+ScriptRunner::outcome_of (
+  const operations::OperationReport &report,
+  const std::filesystem::path       &file)
+{
+  const auto name =
+    utils::Utf8String::from_path (file.filename ()).to_qstring ();
+  const auto message =
+    utils::Utf8String::from_utf8_encoded_string (report.message).to_qstring ();
+  if (report.refused ())
+    {
+      return {
+        .severity = Notification::Warning,
+        .title = tr ("Script Not Run"),
+        .detail = tr ("script '%1' was not run: %2").arg (name, message)
+      };
+    }
+  if (report.failed ())
+    {
+      return {
+        .severity = Notification::Error,
+        .title = tr ("Script Failed"),
+        .detail = message
+      };
+    }
+  return {
+    .severity = Notification::Info,
+    .title = tr ("Script Finished"),
+    .detail = tr ("script '%1' ran to its end").arg (name)
+  };
+}
+
+ScriptRunner::ScriptRunner (NotificationCenter &center, QObject * parent)
+    : QObject (parent), center_ (&center)
 {
 }
 
@@ -106,14 +122,14 @@ void
 ScriptRunner::runFile (
   const zrythm::operations::OperationDispatcher &dispatcher,
   const std::filesystem::path                   &file,
-  frontends::scripting::ScriptRunCallback        on_ended)
+  ScriptRunEndCallback                           on_ended)
 {
   if (running_)
     {
       if (center_ != nullptr)
         {
           center_->post (
-            Notification::Warning, ScriptRunner::tr ("Script Already Running"),
+            Notification::Warning, tr ("Script Already Running"),
             tr ("A script is running already; '%1' was not run")
               .arg (utils::Utf8String::from_path (file).to_qstring ()));
         }
@@ -127,41 +143,73 @@ ScriptRunner::runFile (
   last_script_ =
     QUrl::fromLocalFile (utils::Utf8String::from_path (file).to_qstring ());
   Q_EMIT lastScriptChanged ();
-  service_.run_file (
-    dispatcher, file,
-    [guard = QPointer<ScriptRunner> (this), file,
-     callback = std::move (on_ended)] (
-      const frontends::scripting::ScriptRunResult &result) {
-      // The runner may be gone when the run ends
-      if (guard != nullptr)
+
+  // app.run_script takes the source of the script, so the runner reads
+  // the file
+  auto source = frontends::scripting::read_script_source (file);
+  std::optional<Outcome>      outcome;
+  operations::OperationReport report;
+  if (!source.has_value ())
+    {
+      report = not_read_report (file, source.error ());
+      outcome = Outcome{
+        .severity = Notification::Error,
+        .title = tr ("Script File Not Read"),
+        .detail =
+          utils::Utf8String::from_utf8_encoded_string (report.message)
+            .to_qstring ()
+      };
+    }
+  else
+    {
+      report = dispatcher.invoke (
+        operations::app_run_script_operation (),
+        utils::Utf8String::from_utf8_encoded_string (*source),
+        std::optional{ utils::Utf8String::from_path (file.filename ()) });
+      // A call that refused carries no job: its report is the end
+      if (report.refused () || !report.job.has_value ())
         {
-          guard->post_outcome (result, file);
+          outcome = outcome_of (report, file);
         }
-      if (callback)
-        {
-          callback (result);
-        }
-      // Last: a handler of runningChanged sees what the callbacks did
-      if (guard != nullptr)
-        {
-          guard->running_ = false;
-          Q_EMIT guard->runningChanged ();
-        }
+    }
+
+  if (outcome.has_value ())
+    {
+      // The report waits for the event loop, like the report of a job.
+      // The runner is the context of the timer, so the call ends with it
+      QTimer::singleShot (
+        std::chrono::milliseconds{ 0 }, this,
+        [this, report, ended = std::move (*outcome), on_ended] () mutable {
+          end_run (ended, report, std::move (on_ended));
+        });
+      return;
+    }
+
+  // The connection of the wait ends with the runner
+  operations::call_when_job_ends (
+    dispatcher.environment ().jobs (), report.job->id, *this,
+    [this, file, on_ended] (const operations::OperationReport &ended_report) {
+      end_run (outcome_of (ended_report, file), ended_report, on_ended);
     });
 }
 
 void
-ScriptRunner::post_outcome (
-  const frontends::scripting::ScriptRunResult &result,
-  const std::filesystem::path                 &file) const
+ScriptRunner::end_run (
+  const Outcome                     &outcome,
+  const operations::OperationReport &report,
+  ScriptRunEndCallback               on_ended)
 {
   if (center_ != nullptr)
     {
-      center_->post (
-        outcome_severity (result.outcome), outcome_title (result.outcome),
-        utils::Utf8String::from_utf8_encoded_string (result.describe (file))
-          .to_qstring ());
+      center_->post (outcome.severity, outcome.title, outcome.detail);
     }
+  if (on_ended)
+    {
+      on_ended (report);
+    }
+  // Last: a handler of runningChanged sees what the callback did
+  running_ = false;
+  Q_EMIT runningChanged ();
 }
 
 } // namespace zrythm::frontends::gui

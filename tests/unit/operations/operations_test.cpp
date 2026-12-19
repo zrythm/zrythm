@@ -675,6 +675,8 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "history",    "redo"                      },
     { "app",        "log"                       },
     { "app",        "notify"                    },
+    { "app",        "check_script"              },
+    { "app",        "run_script"                },
     { "app",        "quit"                      },
     { "selection",  "get"                       },
     { "project",    "save"                      },
@@ -2774,6 +2776,109 @@ TEST_F (OperationsTest, AppQuitRefusesInASessionWhoseHostCannotQuit)
 
   ASSERT_TRUE (report.refused ());
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::Unavailable);
+}
+
+// app.run_script and app.check_script refuse with Unavailable in a
+// session whose host gave no way to run or to check scripts
+TEST_F (OperationsTest, AppScriptOperationsRefuseInASessionWithoutAHook)
+{
+  use_environment_without_session_hooks ();
+
+  const auto run = dispatch (
+    OperationId{
+      "app", "run_script"
+  },
+    { { "source", "return 1;" } });
+  ASSERT_TRUE (run.refused ());
+  EXPECT_EQ (run.refusal_kind, utils::RefusalKind::Unavailable);
+
+  const auto check = dispatch (
+    OperationId{
+      "app", "check_script"
+  },
+    { { "source", "return 1;" } });
+  ASSERT_TRUE (check.refused ());
+  EXPECT_EQ (check.refusal_kind, utils::RefusalKind::Unavailable);
+}
+
+// app.run_script and app.check_script take an empty source, a script
+// that does nothing, and pass it to the way the session runs or checks
+// scripts
+TEST_F (OperationsTest, AppScriptOperationsTakeAnEmptySource)
+{
+  std::string checked_source = "not emptied";
+  std::string run_source = "not emptied";
+  environment_ = make_environment (
+    transport_.get (),
+    SessionHooks{
+      .script_run_request =
+        [&run_source] (std::string_view source, std::string_view)
+        -> std::expected<ScriptRunStart, utils::RefusalReason> {
+        run_source = source;
+        return std::unexpected (
+          utils::RefusalReason{
+            .kind = utils::RefusalKind::InvalidState,
+            .text = utils::Utf8String::from_utf8_encoded_string (
+              "the test runs no script") });
+      },
+      .script_check_request = [&checked_source] (std::string_view source)
+        -> std::optional<ScriptSyntaxError> {
+        checked_source = source;
+        return std::nullopt;
+      } });
+
+  const auto check = dispatch (
+    OperationId{
+      "app", "check_script"
+  },
+    { { "source", "" } });
+  ASSERT_FALSE (check.refused ()) << check.message;
+  EXPECT_TRUE (check.result.at ("errors").empty ());
+  EXPECT_TRUE (checked_source.empty ());
+
+  const auto run = dispatch (
+    OperationId{
+      "app", "run_script"
+  },
+    { { "source", "" } });
+  ASSERT_TRUE (run.refused ()) << run.message;
+  EXPECT_EQ (run.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_TRUE (run_source.empty ());
+}
+
+// The job of app.run_script fails when the way to run scripts reports
+// a value that is not JSON text
+TEST_F (OperationsTest, AppRunScriptFailsTheJobWhenTheValueIsNotJsonText)
+{
+  QPromise<QString> promise;
+  promise.start ();
+  environment_ = make_environment (
+    transport_.get (),
+    SessionHooks{
+      .script_run_request =
+        [work = promise.future ()] (std::string_view, std::string_view)
+        -> std::expected<ScriptRunStart, utils::RefusalReason> {
+        return ScriptRunStart{ .end = work };
+      } });
+
+  const auto report = dispatch (
+    OperationId{
+      "app", "run_script"
+  },
+    { { "source", "return 1;" } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  ASSERT_TRUE (report.job.has_value ());
+
+  promise.addResult (QStringLiteral ("not JSON text"));
+  promise.finish ();
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (environment_->jobs (), report.job->id));
+
+  const auto ended = environment_->jobs ().report_of (report.job->id);
+  ASSERT_TRUE (ended.has_value ());
+  EXPECT_TRUE (ended->failed ());
+  EXPECT_NE (ended->message.find ("not JSON text"), std::string::npos);
+  EXPECT_EQ (ended->result, nullptr);
 }
 
 // ============================================================================

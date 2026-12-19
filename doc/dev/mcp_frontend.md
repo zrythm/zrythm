@@ -82,6 +82,24 @@ endpoint time to send the reply of the call. The quit waits for a
 project creation, a project load, a save or a script run that is in
 progress, up to 30 s.
 
+`app_run_script` runs the JavaScript source in `source` against the
+project, under the optional `name` that appears in error messages and
+the undo history. It is a Control operation that needs the `full`
+grant, because the script calls any operation. The call applies when
+the run started and carries the run in `job`; the report of the job
+holds the value the script returned, as plain data in `result.value`,
+or fails with the message of a script that failed, with its line, or
+was stopped. Everything the script edits between two waits for a job
+is one undo step, and a step that fails is reverted. The call is
+refused with `invalid_state` while another run is in progress, and a
+script that calls `app_run_script` gets that refusal, so scripts do
+not nest. `app_check_script` checks the syntax of `source` without
+running it: a Query that reports the first syntax error in
+`result.errors`, a list with at most one element of `line` and
+`message`. The
+[scripting frontend](scripting_frontend.md) describes the script
+surface.
+
 `project_save` starts a save of the project to its directory. It is a
 Control operation with no parameters, and it needs the `control`
 grant. The call is applied when the save started and reports the
@@ -138,12 +156,14 @@ the open project has unsaved changes and `discard_unsaved_changes` is
 false, while a save runs, or when the host refuses the request: no
 project is open, or a project creation, load or replacement is in
 progress. The call is applied when the host accepted the request; the
-host reports the outcome of the load. The endpoint belongs to the
-session, so the connection of the client ends with the open project,
-and the new session listens on the port of its own configuration. In
-the host with a display, the request goes through the greeter, which
-asks the user about unsaved changes before it closes the project
-window, also when `discard_unsaved_changes` is true.
+host reports the outcome of the load. The open project ends when its
+saves and the job of a script run against it ended, so a load that is
+asked for while a script runs waits for the run. The endpoint belongs
+to the session, so the connection of the client ends with the open
+project, and the new session listens on the port of its own
+configuration. In the host with a display, the request goes through
+the greeter, which asks the user about unsaved changes before it
+closes the project window, also when `discard_unsaved_changes` is true.
 
 ## Resources
 
@@ -192,10 +212,11 @@ no token, or with a secret the endpoint does not know, gets 401 before
 the protocol sees it.
 
 A tool needs the grant of its operation's kind, except `app_quit`,
-`project_load` and `project_save_as`, and the catalog names the grant
-each tool needs. The worker refuses a call when the grant of the token
-does not cover the grant of the tool. The refusal is an error result
-that names the grant and the tool, and the operation does not run.
+`project_load`, `project_save_as` and `app_run_script`, and the catalog
+names the grant each tool needs. The worker refuses a call when the
+grant of the token does not cover the grant of the tool. The refusal is
+an error result that names the grant and the tool, and the operation
+does not run.
 
 ## Configuration
 

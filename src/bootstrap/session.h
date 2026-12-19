@@ -105,14 +105,18 @@ public:
    * The operations refuse with Unavailable when the hook they need
    * is empty: selection.get without a selection provider, app.notify
    * without a status message sink, app.quit without a quit request,
-   * and project.load without a project load request.
+   * project.load without a project load request, app.run_script without
+   * a script run starter, and app.check_script without a script check
+   * request.
    */
   struct HostHooks
   {
-    operations::SelectionProvider selection_provider;
-    operations::StatusMessageSink status_message_sink;
-    operations::QuitRequest       quit_request;
-    ProjectLoadRequest            load_request;
+    operations::SelectionProvider  selection_provider;
+    operations::StatusMessageSink  status_message_sink;
+    operations::QuitRequest        quit_request;
+    ProjectLoadRequest             load_request;
+    operations::ScriptRunStarter   script_run_starter;
+    operations::ScriptCheckRequest script_check_request;
   };
 
   /**
@@ -177,6 +181,13 @@ public:
    * ends with the error and is_saving() stays false.
    */
   [[nodiscard]] bool is_saving () const;
+
+  /**
+   * Whether a script runs against the session: the job of an
+   * app.run_script call that did not end. The session waits for the
+   * job before it ends, as it waits for a save.
+   */
+  [[nodiscard]] bool is_running_a_script () const;
 
   /** The dispatcher of the operations of the session. */
   [[nodiscard]] operations::OperationDispatcher * operation_dispatcher () const;

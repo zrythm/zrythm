@@ -258,6 +258,19 @@ asynchronous work, because no caller could read its job: `project.load`
 and `app.quit`. A save that the GUI starts directly starts no job
 either, because no call asks for it.
 
+`app.run_script` runs a script as a job. The report of the call
+applies when the run started; the report of the job holds the value the
+script returned, as plain data in `result.value`, or fails with the
+message of a script that failed or was stopped. Everything the script
+edits between two waits for a job is one undo step, and a step that
+fails is reverted; the [scripting frontend](scripting_frontend.md)
+describes the rule. The session waits for the job of a run before it
+ends, so the job reports its end to every caller: a project load that
+is asked for while a run is in progress waits for the job.
+`app.check_script` checks the syntax of a script without running it and
+reports the first syntax error in `result.errors`, a list with at most
+one element.
+
 ## The Expected Revision
 
 Two callers that edit the same session can overwrite each other. One
@@ -314,11 +327,21 @@ what a session may lack, as callables:
 - The project load request, which asks the host to open another
   project in place of the open one. The hook returns before the open
   session ends.
+- The script run request, which starts a run of a script against the
+  operations of the session under a name. It returns the run that
+  started, whose future ends with the JSON text of the value the
+  script returned and fails with the message of a script that failed
+  or was stopped, or the reason no run started. The run is asynchronous
+  work: it ends after the hook returned.
+- The script check request, which checks the syntax of a script without
+  running it and returns its first syntax error, or no value when the
+  script parses.
 
 An operation that needs a hook the session did not provide refuses
 with `unavailable`. A unit test that sets no status message sink can
-call every operation and gets that refusal from `app.notify`, and one
-that sets no quit request gets it from `app.quit`.
+call every operation and gets that refusal from `app.notify`, one
+that sets no quit request gets it from `app.quit`, and one that sets
+no script run request gets it from `app.run_script`.
 
 ## Selection as Input
 

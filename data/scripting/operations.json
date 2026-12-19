@@ -4872,6 +4872,52 @@
       "summary": "Show a status message to the user"
     },
     {
+      "id": "app.check_script",
+      "kind": "query",
+      "parameters": [
+        {
+          "name": "source",
+          "required": true,
+          "schema": {
+            "description": "JavaScript source of the script",
+            "maxLength": 1048576,
+            "minLength": 0,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Check the syntax of a JavaScript script without running it"
+    },
+    {
+      "id": "app.run_script",
+      "kind": "control",
+      "parameters": [
+        {
+          "name": "source",
+          "required": true,
+          "schema": {
+            "description": "JavaScript source of the script; what the script returns at the top level becomes result.value of the job",
+            "maxLength": 1048576,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        {
+          "name": "name",
+          "required": false,
+          "schema": {
+            "description": "Name of the script in error messages and the undo history; \"script\" when absent",
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Run a JavaScript script against the project as a job"
+    },
+    {
       "id": "app.quit",
       "kind": "control",
       "parameters": [],

@@ -13,6 +13,7 @@
 #include <QObject>
 #include <QString>
 
+#include "operations/operation.h"
 #include "operations/operation_environment.h"
 
 /**
@@ -122,11 +123,23 @@ private:
 
   /**
    * @brief Runs the script file @p script_file against the project of
-   * @p session, logs the outcome and ends the run.
+   * @p session through app.run_script, and ends the run with the
+   * report of the job of the call.
+   *
+   * A file that cannot be read ends the run at once.
    */
   void run_requested_script (
     bootstrap::Session          &session,
     const std::filesystem::path &script_file);
+
+  /**
+   * @brief Logs the outcome in @p report of the run of @p script_file,
+   * ends the run with a failure when the script did not run to its
+   * end, and goes on with the quit.
+   */
+  void finish_script_run (
+    const operations::OperationReport &report,
+    const std::filesystem::path       &script_file);
 
   /**
    * @brief Ends the run with EXIT_FAILURE when startup is not over
@@ -172,11 +185,11 @@ private:
   /**
    * @brief Lets the requested quit go on when no work is in progress.
    *
-   * Work in progress is a script run whose outcome did not reach the
+   * Work in progress is a script run whose report did not reach the
    * host, or a project creation, load or save. The call returns while
-   * the script service is busy: the callback of the run makes the call
-   * again. Otherwise finish_quit() runs when no project work is in
-   * progress, which is at once when none is.
+   * the job of the run or the script service is busy: the end of the
+   * run makes the call again. Otherwise finish_quit() runs when no
+   * project work is in progress, which is at once when none is.
    */
   void quit_when_work_ends ();
 

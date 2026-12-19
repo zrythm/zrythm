@@ -1062,6 +1062,20 @@ interface ZrythmAppNotifyArgs {
   message: string;
 }
 
+/** The arguments of `app.check_script`. */
+interface ZrythmAppCheckScriptArgs {
+  /** JavaScript source of the script */
+  source: string;
+}
+
+/** The arguments of `app.run_script`. */
+interface ZrythmAppRunScriptArgs {
+  /** JavaScript source of the script; what the script returns at the top level becomes result.value of the job */
+  source: string;
+  /** Name of the script in error messages and the undo history; "script" when absent */
+  name?: string;
+}
+
 /** The arguments of `selection.get`. */
 interface ZrythmSelectionGetArgs {
   /** The view: timeline, midi_editor, automation_editor, chord_editor, audio_editor, track or plugin */
@@ -1109,6 +1123,10 @@ declare const zrythm: {
     log (args: ZrythmAppLogArgs): ZrythmOperationReport;
     /** Show a status message to the user. Kind: control. */
     notify (args: ZrythmAppNotifyArgs): ZrythmOperationReport;
+    /** Check the syntax of a JavaScript script without running it. Kind: query. */
+    check_script (args: ZrythmAppCheckScriptArgs): ZrythmOperationReport;
+    /** Run a JavaScript script against the project as a job. Kind: control. */
+    run_script (args: ZrythmAppRunScriptArgs): ZrythmOperationReport;
     /** Ask the application to quit. Kind: control. */
     quit (): ZrythmOperationReport;
   };

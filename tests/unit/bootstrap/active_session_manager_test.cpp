@@ -8,6 +8,7 @@
 
 #include "bootstrap/active_session_manager.h"
 #include "bootstrap/session.h"
+#include "frontends/scripting/script_service.h"
 #include "plugins/plugin_catalog.h"
 #include "services/clipboard.h"
 #include "structure/project/project.h"
@@ -18,12 +19,15 @@
 #include "utils/utf8_string.h"
 
 #include <QPointer>
+#include <QPromise>
 #include <QSignalSpy>
 #include <QTest>
 
 #include "helpers/project_fixture.h"
 #include "helpers/qt_helpers.h"
 
+#include "operations/app_operations.h"
+#include "operations/job.h"
 #include <gtest/gtest.h>
 
 namespace zrythm::bootstrap
@@ -32,7 +36,11 @@ namespace zrythm::bootstrap
 class ActiveSessionManagerTest : public test_helpers::ProjectTestFixture
 {
 protected:
-  void SetUp () override { ProjectTestFixture::SetUp (); }
+  void SetUp () override
+  {
+    ProjectTestFixture::SetUp ();
+    script_service_ = std::make_unique<frontends::scripting::ScriptService> ();
+  }
 
   /** Creates a manager whose sessions are built from the fixture. */
   utils::QObjectUniquePtr<ActiveSessionManager> make_manager ()
@@ -49,13 +57,19 @@ protected:
       .session_preparer = [this] (Session &) { ++prepare_count_; } });
   }
 
-  /** Creates a session over a new project. */
+  /** Creates a session over a new project that runs its scripts with
+   * the script service of the fixture. */
   utils::QObjectUniquePtr<Session> make_session ()
   {
     auto project = create_minimal_project ();
     return utils::make_qobject_unique<Session> (
       *app_settings_, *registry_, clipboard_, std::move (project),
-      Session::HostHooks{}, *plugin_catalog_);
+      Session::HostHooks{
+        .script_run_starter =
+          frontends::scripting::make_script_run_starter (*script_service_),
+        .script_check_request =
+          frontends::scripting::make_script_check_request () },
+      *plugin_catalog_);
   }
 
   static utils::Utf8String name (const char * text)
@@ -134,6 +148,10 @@ protected:
 
   int                 prepare_count_{};
   services::Clipboard clipboard_;
+
+  /** Declared last: its watchdog thread ends before the state it ran
+   * against. */
+  std::unique_ptr<frontends::scripting::ScriptService> script_service_;
 };
 
 // A creation that starts saves the project, makes it the active
@@ -550,6 +568,60 @@ TEST_F (ActiveSessionManagerTest, StartsTheReplacementAfterTheSavesOfTheSession)
     << utils::Utf8String::from_qstring (result.error ()).view ();
   EXPECT_EQ (wait_for_end (future).end, utils::FutureEnd::Succeeded);
 
+  EXPECT_TRUE (wait_for_active_title (*manager, "Second"));
+  EXPECT_EQ (first, nullptr);
+}
+
+// A replacement waits for the job of a script run against the active
+// session, and the session ends after the job reported its end
+TEST_F (
+  ActiveSessionManagerTest,
+  StartsTheReplacementAfterTheScriptRunOfTheSession)
+{
+  auto       manager = make_manager ();
+  const auto parent = make_projects_dir ();
+  create_and_wait (*manager, parent, "First");
+  manager->set_active_session (nullptr);
+  create_and_wait (*manager, parent, "Second");
+  manager->set_active_session (nullptr);
+  load_and_wait (*manager, parent / "First");
+  QPointer<Session> first (manager->active_session ());
+  auto             &jobs = first->operation_environment ()->jobs ();
+
+  // A job of the session whose end the test decides, and a script run
+  // that waits for it
+  auto                        promise = std::make_shared<QPromise<QString>> ();
+  operations::OperationReport started;
+  started.status = operations::OperationStatus::Applied;
+  const auto waited_job = jobs.start (
+    operations::OperationId{ "project", "save" }, std::move (started),
+    promise->future ());
+  const auto run = first->operation_dispatcher ()->invoke (
+    operations::app_run_script_operation (),
+    utils::Utf8String::from_utf8_encoded_string (
+      "yield zrythm.job.get ({ id: \"" + waited_job.id + "\" });"),
+    std::optional<utils::Utf8String>{});
+  ASSERT_TRUE (run.applied ()) << run.message;
+  ASSERT_TRUE (run.job.has_value ());
+  EXPECT_TRUE (first->is_running_a_script ());
+
+  auto result = manager->replace_active_session (parent / "Second");
+  ASSERT_TRUE (result)
+    << utils::Utf8String::from_qstring (result.error ()).view ();
+  // The queued load ran, and it waits for the run
+  bool probed = false;
+  QMetaObject::invokeMethod (
+    manager.get (), [&probed] { probed = true; }, Qt::QueuedConnection);
+  ASSERT_TRUE (
+    QTest::qWaitFor (
+      [&probed] { return probed; }, test_helpers::kFutureWaitTimeout));
+  EXPECT_EQ (manager->active_session (), first);
+  EXPECT_TRUE (manager->is_project_work_in_progress ());
+
+  // The end of the job ends the run, and the end of the run's job
+  // lets the replacement start
+  promise->addResult (QString{});
+  promise->finish ();
   EXPECT_TRUE (wait_for_active_title (*manager, "Second"));
   EXPECT_EQ (first, nullptr);
 }

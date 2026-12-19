@@ -6,6 +6,7 @@
 #include <exception>
 #include <expected>
 #include <functional>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -35,6 +36,7 @@
 #include <QFuture>
 #include <QFutureWatcher>
 
+#include "operations/app_operations.h"
 #include "operations/builtin_operations.h"
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_registry.h"
@@ -211,6 +213,29 @@ public:
   using SaveEnded = std::function<
     void (const utils::FutureOutcome &outcome, const QString &saved_path)>;
 
+  /**
+   * The way the app.run_script calls of the session run their
+   * scripts: through @p starter against the dispatcher of @p impl, or
+   * no way without a starter.
+   *
+   * The dispatcher is constructed after the environment, so the hook
+   * reads it when a call comes.
+   */
+  [[nodiscard]] static operations::ScriptRunRequest
+  make_script_run_request (Impl &impl, operations::ScriptRunStarter starter)
+  {
+    if (!starter)
+      {
+        return {};
+      }
+    return operations::ScriptRunRequest{
+      [&impl, starter = std::move (starter)] (
+        std::string_view source, std::string_view name) {
+        return starter (*impl.operation_dispatcher_, source, name);
+      }
+    };
+  }
+
   Impl (
     Session                                       &session,
     utils::AppSettings                            &app_settings,
@@ -291,7 +316,11 @@ public:
                   bool                         discard_unsaved_changes)
                 -> std::expected<void, utils::RefusalReason> {
                 return request_load (project_dir, discard_unsaved_changes);
-              } },
+              },
+              .script_run_request = make_script_run_request (
+                *this,
+                std::move (hooks.script_run_starter)),
+              .script_check_request = std::move (hooks.script_check_request) },
             operations::ClipboardSupport (
               clipboard,
               project_->projectRegistry (),
@@ -932,6 +961,13 @@ bool
 Session::is_saving () const
 {
   return impl_->saves_in_flight_ > 0;
+}
+
+bool
+Session::is_running_a_script () const
+{
+  return impl_->operation_environment_->jobs ().is_running (
+    operations::kAppRunScriptId);
 }
 
 operations::OperationDispatcher *

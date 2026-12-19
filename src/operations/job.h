@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -128,6 +129,14 @@ public:
 
   /** The number of jobs the tracker holds. */
   [[nodiscard]] std::size_t job_count () const { return entries_.size (); }
+
+  /** Whether a job of the operation @p kind runs. */
+  [[nodiscard]] bool is_running (const OperationId &kind) const
+  {
+    return std::ranges::any_of (entries_, [&kind] (const Entry &entry) {
+      return entry.job.kind == kind.to_string () && !entry.job.ended ();
+    });
+  }
 
   /**
    * The revision of the jobs: the number of changes to them. Each

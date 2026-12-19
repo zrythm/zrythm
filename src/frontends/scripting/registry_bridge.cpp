@@ -63,11 +63,11 @@ json_to_script_value (QJSEngine &engine, const nlohmann::json &json)
     QJSValue (utils::Utf8String::from_utf8_encoded_string (text).to_qstring ()));
 }
 
-/**
- * Returns the plain data that @p value holds, as JSON, or the reason
- * when @p value is not plain data, for example a function or an object
- * with a cycle.
- */
+} // namespace
+
+namespace scripting_detail
+{
+
 std::expected<nlohmann::json, std::string>
 script_value_to_json (QJSEngine &engine, const QJSValue &value)
 {
@@ -76,24 +76,22 @@ script_value_to_json (QJSEngine &engine, const QJSValue &value)
     {
       // JSON.stringify threw, for example on an object with a cycle
       return std::unexpected (
-        text_of (text.property (QStringLiteral ("message"))));
+        "a value that JSON.stringify rejected: "
+        + text_of (text.property (QStringLiteral ("message"))));
     }
   if (text.isUndefined ())
     {
-      return std::unexpected ("the value cannot be sent to an operation");
+      // JSON.stringify gives no text for a function or a symbol
+      return std::unexpected (
+        "a function or a symbol, which JSON has no form for");
     }
   const auto json = nlohmann::json::parse (text_of (text), nullptr, false);
   if (json.is_discarded ())
     {
-      return std::unexpected ("the value is not plain data");
+      return std::unexpected ("a value that is not plain data");
     }
   return json;
 }
-
-} // namespace
-
-namespace scripting_detail
-{
 
 DispatchBridge::DispatchBridge (
   QJSEngine                             &engine,
@@ -134,7 +132,8 @@ DispatchBridge::call (
         {
           return refuse_arguments (
             engine_,
-            utils::Utf8String::from_utf8_encoded_string (json.error ())
+            utils::Utf8String::from_utf8_encoded_string (
+              "the value cannot be sent to an operation: it is " + json.error ())
               .to_qstring ());
         }
       json_args = std::move (*json);

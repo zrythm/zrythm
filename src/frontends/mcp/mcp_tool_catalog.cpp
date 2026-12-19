@@ -17,10 +17,11 @@ namespace
  * The grant a call of the operation @p id of kind @p kind needs.
  *
  * An operation needs the grant of its kind, except app.quit,
- * project.load and project.save_as, which need the full grant: the
- * first two end the work of every caller in the application, and the
- * last one writes to a directory the caller names and can replace
- * the project there.
+ * project.load, project.save_as and app.run_script, which need the
+ * full grant: app.quit and project.load end the work of every caller
+ * in the application, project.save_as writes to a directory the
+ * caller names and can replace the project there, and app.run_script
+ * calls any operation the caller names in the script.
  */
 McpGrant
 required_grant_of (
@@ -29,7 +30,7 @@ required_grant_of (
 {
   if (
     id == operations::kAppQuitId || id == operations::kProjectLoadId
-    || id == operations::kProjectSaveAsId)
+    || id == operations::kProjectSaveAsId || id == operations::kAppRunScriptId)
     {
       return McpGrant::Full;
     }

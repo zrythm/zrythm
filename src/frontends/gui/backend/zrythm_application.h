@@ -132,6 +132,12 @@ public:
    */
   [[nodiscard]] bootstrap::Session::ProjectLoadRequest load_request ();
 
+  /**
+   * @brief The hook that runs the scripts of the app.run_script calls
+   * of the sessions, with the script service of the application.
+   */
+  [[nodiscard]] operations::ScriptRunStarter script_run_starter () const;
+
   dsp::ControlRoom * controlRoom () const;
 
   bootstrap::AppScope &appScope () const;

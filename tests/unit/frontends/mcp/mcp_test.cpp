@@ -792,7 +792,8 @@ TEST_F (McpFrontendTest, ToolCatalogNamesTheGrantEachToolNeeds)
       const bool needs_the_full_grant =
         operation.id () == operations::kAppQuitId
         || operation.id () == operations::kProjectLoadId
-        || operation.id () == operations::kProjectSaveAsId;
+        || operation.id () == operations::kProjectSaveAsId
+        || operation.id () == operations::kAppRunScriptId;
       const auto expected =
         needs_the_full_grant
           ? McpGrant::Full
@@ -1587,6 +1588,9 @@ TEST_F (McpFrontendTest, ToolsThatNeedTheFullGrantRefuseTheOtherGrants)
     { "path",      "/no-such-directory-7f3a9c/copy" },
     { "overwrite", false                            }
   };
+  const nlohmann::json run_script_arguments{
+    { "source", "return 1;" }
+  };
   struct Tool
   {
     std::string_view      name;
@@ -1595,9 +1599,10 @@ TEST_F (McpFrontendTest, ToolsThatNeedTheFullGrantRefuseTheOtherGrants)
     std::string_view refusal_of_the_operation;
   };
   const Tool tools[]{
-    { "app_quit",        no_arguments,      "unavailable" },
-    { "project_load",    load_arguments,    "not_found"   },
-    { "project_save_as", save_as_arguments, "unavailable" }
+    { "app_quit",        no_arguments,         "unavailable" },
+    { "project_load",    load_arguments,       "not_found"   },
+    { "project_save_as", save_as_arguments,    "unavailable" },
+    { "app_run_script",  run_script_arguments, "unavailable" }
   };
 
   http_test::McpHttpClient client (port);
@@ -1620,8 +1625,8 @@ TEST_F (McpFrontendTest, ToolsThatNeedTheFullGrantRefuseTheOtherGrants)
     }
 
   // the full grant passes the grant check: this session has no way to
-  // quit or to save its project under another directory, and the path
-  // of the load names no project
+  // quit, to save its project under another directory or to run
+  // scripts, and the path of the load names no project
   for (const auto &tool : tools)
     {
       const auto full = stateless_call (

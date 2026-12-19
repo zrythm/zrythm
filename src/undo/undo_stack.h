@@ -111,9 +111,9 @@ public:
   // Macro creation is lazy: beginMacro() only records the macro text, and
   // the macro is realized on the history when the first command is
   // pushed. endMacro() without any intervening push() discards the macro, so
-  // empty macros never pollute the undo history. While a transaction is
-  // open, beginMacro() and endMacro() are refused and the transaction
-  // owns the grouping.
+  // empty macros never pollute the undo history. A macro begun inside an
+  // open transaction nests inside it, so endMacro() is refused only while
+  // the innermost open group is the transaction itself.
   Q_INVOKABLE void beginMacro (const QString &text);
   Q_INVOKABLE void endMacro ();
 
@@ -163,12 +163,16 @@ public:
    * received no commands discards it without a journal entry.
    *
    * Transactions may nest; the enclosing transaction is unaffected by
-   * an inner commit or abort. While any transaction is open, plain
-   * macros and undo/redo are refused.
+   * an inner commit or abort. While any transaction is open, undo/redo
+   * are refused. A plain macro begun inside a transaction nests inside
+   * it, and commit() and abort() are refused while such a macro is
+   * still open.
    *
    * A transaction that is neither committed nor aborted is aborted by
    * its destructor, so early returns and exceptions leave no partial
-   * group behind. A transaction must not outlive its stack.
+   * group behind. The destructor closes a plain macro left open inside
+   * the transaction before it aborts. A transaction must not outlive
+   * its stack.
    */
   class Transaction
   {
@@ -176,8 +180,9 @@ public:
     /**
      * @brief Closes the transaction as one undo step.
      *
-     * @return false when the transaction already ended or an inner
-     * transaction is still open; the transaction then stays open.
+     * @return false when the transaction already ended, or when an
+     * inner transaction or a plain macro begun inside the transaction
+     * is still open; in the latter cases the transaction stays open.
      */
     [[nodiscard]] bool commit ();
 
@@ -185,13 +190,18 @@ public:
      * @brief Reverts the transaction's commands and drops them.
      *
      * @return false when the transaction already ended, an inner
-     * transaction is still open, or the engine refused the pause needed
-     * to revert; in the last case the transaction stays open with its
-     * commands applied, and abort() can be called again.
+     * transaction is still open, a plain macro begun inside it is still
+     * open, or the engine refused the pause needed to revert; in the
+     * last two cases the transaction stays open, with its commands
+     * applied, and abort() can be called again.
      */
     [[nodiscard]] bool abort ();
 
-    /** @brief Aborts the transaction unless it already ended. */
+    /**
+     * @brief Aborts the transaction unless it already ended.
+     *
+     * A plain macro left open inside the transaction is closed first.
+     */
     ~Transaction ();
 
     Q_DISABLE_COPY (Transaction)

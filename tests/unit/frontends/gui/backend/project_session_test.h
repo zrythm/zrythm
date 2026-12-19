@@ -52,10 +52,18 @@ protected:
    * @param load_request Asks the host of the session to open another
    * project in place of this one. Empty by default: `project.load`
    * then refuses.
+   * @param script_run_starter Runs the scripts of the session's
+   * app.run_script calls. Empty by default: `app.run_script` then
+   * refuses.
+   * @param script_check_request Checks the syntax of the scripts of
+   * the session's app.check_script calls. Empty by default:
+   * `app.check_script` then refuses.
    */
   utils::QObjectUniquePtr<ProjectSession> make_session (
     operations::QuitRequest                quit_request = {},
-    bootstrap::Session::ProjectLoadRequest load_request = {})
+    bootstrap::Session::ProjectLoadRequest load_request = {},
+    operations::ScriptRunStarter           script_run_starter = {},
+    operations::ScriptCheckRequest         script_check_request = {})
   {
     auto project = create_minimal_project_without_recording_callback ();
     utils::QObjectUniquePtr<structure::project::Project> project_ptr (
@@ -63,6 +71,7 @@ protected:
     return utils::make_qobject_unique<ProjectSession> (
       *app_settings_, *clipboard_, app_registry_, std::move (project_ptr),
       *center_, std::move (quit_request), std::move (load_request),
+      std::move (script_run_starter), std::move (script_check_request),
       *plugin_catalog_);
   }
 

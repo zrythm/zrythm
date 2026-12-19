@@ -170,8 +170,8 @@ public:
 
   /**
    * @brief Whether a project creation, a project load, a replacement
-   * of the active project or a save of the active project is in
-   * progress.
+   * of the active project, a save of the active project or a script
+   * run against it is in progress.
    */
   [[nodiscard]] bool is_project_work_in_progress () const;
 
@@ -179,9 +179,9 @@ public:
    * @brief Calls @p callback when no project work is in progress.
    *
    * The callback runs at once, on the calling thread, when no project
-   * creation, project load or save is in progress. Otherwise it runs on
-   * the thread of @p context when the last one in progress ends, and it
-   * does not run after @p context is destroyed.
+   * creation, project load, save or script run is in progress.
+   * Otherwise it runs on the thread of @p context when the last one in
+   * progress ends, and it does not run after @p context is destroyed.
    *
    * @param context The object whose thread runs the callback. It must
    * not be null.

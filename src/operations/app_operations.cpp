@@ -12,6 +12,8 @@ make_app_operations ()
   return {
     Operation{ app_log_operation () },
     Operation{ app_notify_operation () },
+    Operation{ app_check_script_operation () },
+    Operation{ app_run_script_operation () },
     Operation{ app_quit_operation () },
   };
 }

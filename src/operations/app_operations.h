@@ -11,6 +11,7 @@
 #include "operations/operation_context.h"
 #include "operations/operation_registry.h"
 #include "operations/param_types.h"
+#include <nlohmann/json.hpp>
 
 namespace zrythm::operations
 {
@@ -21,8 +22,18 @@ inline constexpr std::size_t kMaxAppLogBytes = 4096;
 /** Longest message app.notify accepts, in bytes. */
 inline constexpr std::size_t kMaxAppNotifyBytes = 1024;
 
+/** Longest source app.run_script and app.check_script accept, in bytes. */
+inline constexpr std::size_t kMaxScriptSourceBytes = 1024U * 1024U;
+
+/** Longest name app.run_script accepts, in bytes. */
+inline constexpr std::size_t kMaxScriptNameBytes = 255;
+
 /** The id of app.quit. */
 inline constexpr OperationId kAppQuitId{ "app", "quit" };
+
+/** The id of app.run_script. */
+inline constexpr OperationId
+  kAppRunScriptId{ .group = "app", .function = "run_script" };
 
 /**
  * Writes a message to the application log at info level. Control; takes
@@ -71,6 +82,129 @@ app_notify_operation ()
         }
       sink (message.value ());
       return ctx.applied ();
+    });
+  return operation;
+}
+
+/**
+ * Checks the syntax of a JavaScript script without running it. Query;
+ * takes the source of the script. The result holds "errors": a list
+ * with at most one element, the first syntax error the engine reports,
+ * with its line and its message; the list is empty when the script
+ * parses. Refuses with Unavailable in a session that cannot check
+ * scripts.
+ */
+inline const auto &
+app_check_script_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Query,
+    OperationId{
+      .group = "app", .function = "check_script"
+  },
+    "Check the syntax of a JavaScript script without running it",
+    std::array<ParamSpec, 1>{ ParamSpec{
+      .name = "source", .description = "JavaScript source of the script" } },
+    [] (OperationContext &ctx, StringParam<0, kMaxScriptSourceBytes> source)
+      -> OperationReport {
+      const auto &check = ctx.environment ().script_check_request ();
+      if (!check)
+        {
+          return ctx.refused (
+            utils::RefusalKind::Unavailable,
+            "this session cannot check scripts");
+        }
+      nlohmann::json errors = nlohmann::json::array ();
+      if (const auto error = check (source.value ().view ()))
+        {
+          errors.push_back (
+            nlohmann::json{
+              { "line",    error->line    },
+              { "message", error->message }
+          });
+        }
+      return ctx.applied (
+        nlohmann::json{
+          { "errors", std::move (errors) }
+      });
+    });
+  return operation;
+}
+
+/**
+ * Runs a JavaScript script against the project. Control; takes the
+ * source of the script and, optionally, its name, which appears in
+ * error messages and the undo history ("script" when absent).
+ *
+ * The report is applied when the run started and carries the run as a
+ * job. The report of the job holds the value the script returned, as
+ * plain data in result.value, or is an error whose message names the
+ * script and, for a script that failed, its line. Everything the
+ * script does between two waits for a job is one undo step, and a step
+ * that fails changes nothing.
+ * An empty source is a script that does nothing.
+ *
+ * Refuses with Unavailable in a session that cannot run scripts, and
+ * with the reason of the session when no run started.
+ */
+inline const auto &
+app_run_script_operation ()
+{
+  static const auto operation = TypedOperation (
+    OperationKind::Control, kAppRunScriptId,
+    "Run a JavaScript script against the project as a job",
+    std::array<ParamSpec, 2>{
+      ParamSpec{
+                .name = "source",
+                .description =
+          "JavaScript source of the script; what the script returns at the "
+          "top level becomes result.value of the job" },
+      ParamSpec{
+                .name = "name",
+                .description =
+          "Name of the script in error messages and the undo "
+          "history; \"script\" when absent"           }
+  },
+    [] (
+      OperationContext &ctx, StringParam<0, kMaxScriptSourceBytes> source,
+      OptionalParam<StringParam<1, kMaxScriptNameBytes>> name) -> OperationReport {
+      const auto &run = ctx.environment ().script_run_request ();
+      if (!run)
+        {
+          return ctx.refused (
+            utils::RefusalKind::Unavailable, "this session cannot run scripts");
+        }
+      const auto name_param = name.value ();
+      const auto script_name =
+        name_param.has_value ()
+          ? name_param->view ()
+          : std::string_view{ "script" };
+      auto started = run (source.value ().view (), script_name);
+      if (!started)
+        {
+          return ctx.refused (started.error ());
+        }
+      return ctx.job_started (
+        started->end, nullptr, [run_end = started->end] (OperationContext &) {
+          const auto text =
+            utils::Utf8String::from_qstring (run_end.result ()).str ();
+          // The hook reports the value of the script as JSON text, and
+          // empty text when the script returned nothing
+          nlohmann::json value = nlohmann::json (nullptr);
+          if (!text.empty ())
+            {
+              value = nlohmann::json::parse (text, nullptr, false);
+              if (value.is_discarded ())
+                {
+                  return OperationContext::error (
+                    "the script service reported a value that is not JSON text");
+                }
+            }
+          return OperationContext::applied (
+            nlohmann::json{
+              { "value", std::move (value) }
+          });
+        });
     });
   return operation;
 }
