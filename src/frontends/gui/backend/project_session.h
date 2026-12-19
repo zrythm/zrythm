@@ -10,23 +10,22 @@
 #include "bootstrap/recording_materializer.h"
 #include "bootstrap/session.h"
 #include "dsp/recording_coordinator.h"
+#include "frontends/gui/backend/arranger_object_controller.h"
 #include "frontends/gui/backend/arranger_object_creator.h"
-#include "frontends/gui/backend/arranger_object_selection_operator.h"
-#include "frontends/gui/backend/chord_pad_bank_operator.h"
-#include "frontends/gui/backend/clip_operator.h"
+#include "frontends/gui/backend/chord_pad_bank_controller.h"
+#include "frontends/gui/backend/clip_controller.h"
 #include "frontends/gui/backend/editor_arranger_objects_model.h"
 #include "frontends/gui/backend/editor_function_registry.h"
 #include "frontends/gui/backend/file_importer.h"
 #include "frontends/gui/backend/modular_project_model.h"
 #include "frontends/gui/backend/operation_reporter.h"
-#include "frontends/gui/backend/parameter_operator.h"
+#include "frontends/gui/backend/parameter_controller.h"
+#include "frontends/gui/backend/plugin_controller.h"
 #include "frontends/gui/backend/plugin_importer.h"
-#include "frontends/gui/backend/plugin_operator.h"
-#include "frontends/gui/backend/port_connection_operator.h"
+#include "frontends/gui/backend/port_connection_controller.h"
 #include "frontends/gui/backend/selection_source.h"
 #include "frontends/gui/backend/timeline_arranger_objects_model.h"
-#include "frontends/gui/backend/track_collection_operator.h"
-#include "frontends/gui/backend/track_creator.h"
+#include "frontends/gui/backend/track_collection_controller.h"
 #include "frontends/gui/backend/transport_controller.h"
 #include "frontends/gui/qquick/generic_plugin_ui_controller.h"
 #include "frontends/gui/qquick/qfuture_qml_wrapper.h"
@@ -60,8 +59,8 @@ class NotificationCenter;
  * @brief The project session of the GUI.
  *
  * A bootstrap::Session with the objects the views need: the arranger
- * object models, the editor functions, the object creator, the shells
- * over the operations (the arranger object selection, the clips, the
+ * object models, the editor functions, the object creator, the
+ * controllers over the operations (the arranger objects, the clips, the
  * chord pads, the parameters, the plugins, the files, the port
  * connections and the tracks), the reporter of the calls that did not
  * apply, the transport controller, the selection source, the generic
@@ -103,33 +102,29 @@ class ProjectSession : public bootstrap::Session
     zrythm::frontends::gui::ArrangerObjectCreator * arrangerObjectCreator READ
       arrangerObjectCreator CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::frontends::gui::ClipOperator * clipOperator READ clipOperator
+    zrythm::frontends::gui::ClipController * clipController READ clipController
       CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::frontends::gui::ChordPadBankOperator * chordPadBankOperator READ
-      chordPadBankOperator CONSTANT FINAL)
+    zrythm::frontends::gui::ChordPadBankController * chordPadBankController READ
+      chordPadBankController CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::frontends::gui::ArrangerObjectSelectionOperator *
-      arrangerObjectSelectionOperator READ arrangerObjectSelectionOperator
-        CONSTANT FINAL)
+    zrythm::frontends::gui::ArrangerObjectController * arrangerObjectController
+      READ arrangerObjectController CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::frontends::gui::TrackCreator * trackCreator READ trackCreator
-      CONSTANT FINAL)
-  Q_PROPERTY (
-    zrythm::frontends::gui::TrackCollectionOperator * trackCollectionOperator
-      READ trackCollectionOperator CONSTANT FINAL)
+    zrythm::frontends::gui::TrackCollectionController *
+      trackCollectionController READ trackCollectionController CONSTANT FINAL)
   Q_PROPERTY (
     zrythm::frontends::gui::PluginImporter * pluginImporter READ pluginImporter
       CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::frontends::gui::PluginOperator * pluginOperator READ pluginOperator
-      CONSTANT FINAL)
+    zrythm::frontends::gui::PluginController * pluginController READ
+      pluginController CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::frontends::gui::ProcessorParameterOperator *
-      processorParameterOperator READ processorParameterOperator CONSTANT FINAL)
+    zrythm::frontends::gui::ParameterController * parameterController READ
+      parameterController CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::frontends::gui::PortConnectionOperator * portConnectionOperator READ
-      portConnectionOperator CONSTANT FINAL)
+    zrythm::frontends::gui::PortConnectionController * portConnectionController
+      READ portConnectionController CONSTANT FINAL)
   Q_PROPERTY (
     zrythm::frontends::gui::qquick::GenericPluginUiController *
       genericPluginUiController READ genericPluginUiController CONSTANT FINAL)
@@ -216,14 +211,13 @@ public:
   EditorArrangerObjectsModel *        editorArrangerObjects () const;
   EditorFunctionRegistry *            editorFunctions () const;
   ArrangerObjectCreator *             arrangerObjectCreator () const;
-  ClipOperator *                      clipOperator () const;
-  ChordPadBankOperator *              chordPadBankOperator () const;
-  TrackCreator *                      trackCreator () const;
-  TrackCollectionOperator *           trackCollectionOperator () const;
+  ClipController *                    clipController () const;
+  ChordPadBankController *            chordPadBankController () const;
+  TrackCollectionController *         trackCollectionController () const;
   PluginImporter *                    pluginImporter () const;
-  PluginOperator *                    pluginOperator () const;
-  ProcessorParameterOperator *        processorParameterOperator () const;
-  PortConnectionOperator *            portConnectionOperator () const;
+  PluginController *                  pluginController () const;
+  ParameterController *               parameterController () const;
+  PortConnectionController *          portConnectionController () const;
   qquick::GenericPluginUiController * genericPluginUiController () const;
   ModularProjectModel *               modularProjectModel () const;
   FileImporter *                      fileImporter () const;
@@ -237,13 +231,12 @@ public:
   SelectionSource * selectionSource () const;
 
   /**
-   * @brief Returns the session's editor of the arranger object
-   * selection.
+   * @brief Returns the session's arranger object controller.
    *
    * Selection-based operations take the caller's selection model as an
-   * argument, so the editor holds no per-view state.
+   * argument, so the controller holds no per-view state.
    */
-  ArrangerObjectSelectionOperator * arrangerObjectSelectionOperator () const;
+  ArrangerObjectController * arrangerObjectController () const;
 
   /**
    * @brief Saves the project to the current project directory.
@@ -300,23 +293,20 @@ private:
   utils::QObjectUniquePtr<OperationReporter> operation_reporter_;
 
   // Shells for user operations
-  utils::QObjectUniquePtr<ArrangerObjectCreator> arranger_object_creator_;
-  utils::QObjectUniquePtr<ClipOperator>          clip_operator_;
-  utils::QObjectUniquePtr<ChordPadBankOperator>  chord_pad_bank_operator_;
-  utils::QObjectUniquePtr<ArrangerObjectSelectionOperator>
-                                        arranger_object_selection_operator_;
-  utils::QObjectUniquePtr<TrackCreator> track_creator_;
-  utils::QObjectUniquePtr<TrackCollectionOperator> track_collection_operator_;
+  utils::QObjectUniquePtr<ArrangerObjectCreator>    arranger_object_creator_;
+  utils::QObjectUniquePtr<ClipController>           clip_controller_;
+  utils::QObjectUniquePtr<ChordPadBankController>   chord_pad_bank_controller_;
+  utils::QObjectUniquePtr<ArrangerObjectController> arranger_object_controller_;
+  utils::QObjectUniquePtr<TrackCollectionController> track_collection_controller_;
   utils::QObjectUniquePtr<qquick::GenericPluginUiController>
                                                generic_plugin_ui_controller_;
   utils::QObjectUniquePtr<ModularProjectModel> modular_project_model_;
   utils::QObjectUniquePtr<PluginImporter>      plugin_importer_;
-  utils::QObjectUniquePtr<PluginOperator>      plugin_operator_;
-  utils::QObjectUniquePtr<ProcessorParameterOperator>
-                                                  processor_parameter_operator_;
-  utils::QObjectUniquePtr<PortConnectionOperator> port_connection_operator_;
-  utils::QObjectUniquePtr<FileImporter>           file_importer_;
-  utils::QObjectUniquePtr<TransportController>    transport_controller_;
+  utils::QObjectUniquePtr<PluginController>    plugin_controller_;
+  utils::QObjectUniquePtr<ParameterController> parameter_controller_;
+  utils::QObjectUniquePtr<PortConnectionController> port_connection_controller_;
+  utils::QObjectUniquePtr<FileImporter>             file_importer_;
+  utils::QObjectUniquePtr<TransportController>      transport_controller_;
   utils::QObjectUniquePtr<dsp::RecordingCoordinator> recording_coordinator_;
   utils::QObjectUniquePtr<bootstrap::RecordingMaterializer>
     recording_materializer_;

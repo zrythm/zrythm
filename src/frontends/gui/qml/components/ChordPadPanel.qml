@@ -19,7 +19,7 @@ ColumnLayout {
   required property ChordPresetManager chordPresetManager
   readonly property ChordTrack chordTrack: root.session.project.tracklist.singletonTracks.chordTrack ?? null
   required property ProjectSession session
-  readonly property ChordPadBankOperator padOp: root.session.chordPadBankOperator
+  readonly property ChordPadBankController chordPadBankController: root.session.chordPadBankController
 
   function scoreToColor(score) {
     if (score < 0)
@@ -100,7 +100,7 @@ ColumnLayout {
 
                     text: root._scaleHelper.noteToString(index)
 
-                    onTriggered: root.padOp.applyPresetFromScale(scaleMenu.modelData.value, index)
+                    onTriggered: root.chordPadBankController.applyPresetFromScale(scaleMenu.modelData.value, index)
                   }
 
                   onObjectAdded: (index, object) => {
@@ -142,7 +142,7 @@ ColumnLayout {
 
                   text: modelData.name
 
-                  onTriggered: root.padOp.applyPreset(modelData)
+                  onTriggered: root.chordPadBankController.applyPreset(modelData)
                 }
 
                 onObjectAdded: (index, object) => {
@@ -171,7 +171,7 @@ ColumnLayout {
       ToolButton {
         icon.source: ResourceManager.getIconUrl("gnome-icon-library", "go-up-symbolic.svg")
 
-        onClicked: root.padOp.transposePads(true)
+        onClicked: root.chordPadBankController.transposePads(true)
 
         ToolTip {
           text: qsTr("Transpose Up")
@@ -180,7 +180,7 @@ ColumnLayout {
       ToolButton {
         icon.source: ResourceManager.getIconUrl("gnome-icon-library", "go-down-symbolic.svg")
 
-        onClicked: root.padOp.transposePads(false)
+        onClicked: root.chordPadBankController.transposePads(false)
 
         ToolTip {
           text: qsTr("Transpose Down")
@@ -467,7 +467,7 @@ ColumnLayout {
           MenuItem {
             text: qsTr("Remove")
 
-            onTriggered: root.padOp.removePad(padWrapper.index)
+            onTriggered: root.chordPadBankController.removePad(padWrapper.index)
           }
 
           MenuSeparator {
@@ -480,7 +480,7 @@ ColumnLayout {
             onTriggered: {
               if (padWrapper.chordDescriptor) {
                 const d = padWrapper.chordDescriptor;
-                root.padOp.editPad(padWrapper.index, d.rootNote, d.chordType, d.chordAccent, d.inversion - 1, d.hasBass, d.bassNote);
+                root.chordPadBankController.editPad(padWrapper.index, d.rootNote, d.chordType, d.chordAccent, d.inversion - 1, d.hasBass, d.bassNote);
               }
             }
           }
@@ -492,7 +492,7 @@ ColumnLayout {
             onTriggered: {
               if (padWrapper.chordDescriptor) {
                 const d = padWrapper.chordDescriptor;
-                root.padOp.editPad(padWrapper.index, d.rootNote, d.chordType, d.chordAccent, d.inversion + 1, d.hasBass, d.bassNote);
+                root.chordPadBankController.editPad(padWrapper.index, d.rootNote, d.chordType, d.chordAccent, d.inversion + 1, d.hasBass, d.bassNote);
               }
             }
           }
@@ -506,7 +506,7 @@ ColumnLayout {
             onTriggered: {
               if (padWrapper.chordDescriptor) {
                 const d = padWrapper.chordDescriptor;
-                root.padOp.editPad(padWrapper.index, (d.rootNote + 1) % 12, d.chordType, d.chordAccent, d.inversion, d.hasBass, d.bassNote);
+                root.chordPadBankController.editPad(padWrapper.index, (d.rootNote + 1) % 12, d.chordType, d.chordAccent, d.inversion, d.hasBass, d.bassNote);
               }
             }
           }
@@ -517,7 +517,7 @@ ColumnLayout {
             onTriggered: {
               if (padWrapper.chordDescriptor) {
                 const d = padWrapper.chordDescriptor;
-                root.padOp.editPad(padWrapper.index, (d.rootNote + 11) % 12, d.chordType, d.chordAccent, d.inversion, d.hasBass, d.bassNote);
+                root.chordPadBankController.editPad(padWrapper.index, (d.rootNote + 11) % 12, d.chordType, d.chordAccent, d.inversion, d.hasBass, d.bassNote);
               }
             }
           }
@@ -544,7 +544,7 @@ ColumnLayout {
         verticalAlignment: Text.AlignVCenter
       }
 
-      onClicked: root.padOp.addPad(MusicalScale.MusicalNote.C, MusicalScale.ChordType.Major, MusicalScale.ChordAccent.None, 0)
+      onClicked: root.chordPadBankController.addPad(MusicalScale.MusicalNote.C, MusicalScale.ChordType.Major, MusicalScale.ChordAccent.None, 0)
     }
   }
 
@@ -560,7 +560,7 @@ ColumnLayout {
       playheadTicks: root.session.project.transport.playhead.ticks
 
       onAccepted: {
-        root.padOp.editPad(editDialog.editIndex, editDialog.tempRootNote, editDialog.tempChordType, editDialog.tempChordAccent, editDialog.tempInversion, editDialog.tempHasBass, editDialog.tempBassNote);
+        root.chordPadBankController.editPad(editDialog.editIndex, editDialog.tempRootNote, editDialog.tempChordType, editDialog.tempChordAccent, editDialog.tempInversion, editDialog.tempHasBass, editDialog.tempBassNote);
       }
       onClosed: {
         editDialogLoader.active = false;

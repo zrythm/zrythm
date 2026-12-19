@@ -53,7 +53,7 @@ ColumnLayout {
   }
 
   function completeParameterConnection(portId: string) {
-    const error = root.session.portConnectionOperator.connectPorts(root.parameterMenuSourcePortId, portId);
+    const error = root.session.portConnectionController.connectPorts(root.parameterMenuSourcePortId, portId);
     canvas.message = error === "" ? qsTr("Connection created.") : error;
   }
 
@@ -177,11 +177,11 @@ ColumnLayout {
       root.requestParameterConnection(nodeId, sourcePortId);
     }
     function onProjectConnectRequested(sourcePortId: string, destinationPortId: string) {
-      const error = root.session.portConnectionOperator.connectPorts(sourcePortId, destinationPortId);
+      const error = root.session.portConnectionController.connectPorts(sourcePortId, destinationPortId);
       canvas.message = error === "" ? qsTr("Connection created.") : error;
     }
     function onProjectDisconnectRequested(sourcePortId: string, destinationPortId: string) {
-      const error = root.session.portConnectionOperator.disconnectPorts(sourcePortId, destinationPortId);
+      const error = root.session.portConnectionController.disconnectPorts(sourcePortId, destinationPortId);
       canvas.message = error === "" ? qsTr("Connection removed.") : error;
     }
     function onNodeSelected(nodeId: string) {
@@ -191,7 +191,7 @@ ColumnLayout {
       root.showNodeMenu(nodeId);
     }
     function onParameterMultiplierEdited(sourcePortId: string, destinationPortId: string, value: real) {
-      const error = root.session.portConnectionOperator.setConnectionMultiplier(sourcePortId, destinationPortId, value);
+      const error = root.session.portConnectionController.setConnectionMultiplier(sourcePortId, destinationPortId, value);
       if (error !== "")
         canvas.message = error;
     }
@@ -335,14 +335,14 @@ ColumnLayout {
     MenuItem {
       text: qsTr("Remove From Rack")
 
-      onTriggered: root.session.pluginOperator.removePlugins(
+      onTriggered: root.session.pluginController.removePlugins(
         [nodeMenu.memberInfo.plugin])
     }
 
     MenuItem {
       text: qsTr("Duplicate in Rack")
 
-      onTriggered: root.session.pluginOperator.duplicatePlugins(
+      onTriggered: root.session.pluginController.duplicatePlugins(
         [nodeMenu.memberInfo.plugin], nodeMenu.memberInfo.group)
     }
 
@@ -549,7 +549,7 @@ ColumnLayout {
       nodeModel: displayNodes
       objectName: "modularCanvas"
       modularModel: root.modularModel
-      parameterOperator: root.session.processorParameterOperator
+      parameterController: root.session.parameterController
       linkedNodeId: root.linkedTrackNodeId
     }
   }

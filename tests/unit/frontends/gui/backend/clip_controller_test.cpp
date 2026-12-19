@@ -4,7 +4,7 @@
 #include <memory>
 
 #include "dsp/tick_types.h"
-#include "frontends/gui/backend/clip_operator.h"
+#include "frontends/gui/backend/clip_controller.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_owner.h"
 #include "structure/project/project.h"
@@ -28,7 +28,7 @@
 namespace zrythm::frontends::gui
 {
 
-class ClipOperatorTest : public test_helpers::ProjectTestFixture
+class ClipControllerTest : public test_helpers::ProjectTestFixture
 {
 protected:
   void SetUp () override
@@ -69,14 +69,14 @@ protected:
     clip_ = clip_ref.get_object_as<structure::arrangement::MidiClip> ();
 
     reporter_harness = std::make_unique<OperationReporterHarness> (*undo_stack);
-    clip_operator = std::make_unique<ClipOperator> (
+    clip_controller = std::make_unique<ClipController> (
       *dispatcher_, *reporter_harness->reporter ());
-    clip_operator->setClip (clip ());
+    clip_controller->setClip (clip ());
   }
 
   void TearDown () override
   {
-    clip_operator.reset ();
+    clip_controller.reset ();
     reporter_harness.reset ();
     dispatcher_.reset ();
     environment_.reset ();
@@ -97,40 +97,40 @@ protected:
   std::unique_ptr<operations::OperationDispatcher>  dispatcher_;
   structure::arrangement::MidiClip *                clip_{};
   std::unique_ptr<OperationReporterHarness>         reporter_harness;
-  std::unique_ptr<ClipOperator>                     clip_operator;
+  std::unique_ptr<ClipController>                   clip_controller;
 };
 
 // A press-without-drag (begin, no update, end) pushes nothing.
-TEST_F (ClipOperatorTest, BeginWithoutUpdateEndPushesNothing)
+TEST_F (ClipControllerTest, BeginWithoutUpdateEndPushesNothing)
 {
   clip ()->length ()->setTicks (4000.0);
   ASSERT_EQ (undo_stack->count (), 0);
 
-  clip_operator->beginClipLoopPointsDrag ();
-  clip_operator->endClipLoopPointsDrag ();
+  clip_controller->beginClipLoopPointsDrag ();
+  clip_controller->endClipLoopPointsDrag ();
 
   EXPECT_EQ (undo_stack->count (), 0);
 }
 
 // Live updates mutate the clip directly during the gesture (visual feedback),
 // and a whole drag collapses to a single undo entry.
-TEST_F (ClipOperatorTest, LivePreviewAndSingleUndoEntry)
+TEST_F (ClipControllerTest, LivePreviewAndSingleUndoEntry)
 {
   auto * c = clip ();
   c->length ()->setTicks (4000.0);
   ASSERT_TRUE (c->trackBounds ()); // before: (0, 0, 4000), tracking on
 
-  clip_operator->beginClipLoopPointsDrag ();
+  clip_controller->beginClipLoopPointsDrag ();
 
-  clip_operator->updateClipLoopPointsDrag (100.0, 0.0, 4000.0);
+  clip_controller->updateClipLoopPointsDrag (100.0, 0.0, 4000.0);
   // Live preview: the clip already reflects the target before end().
   EXPECT_DOUBLE_EQ (c->clipStartPosition ()->ticks (), 100.0);
 
-  clip_operator->updateClipLoopPointsDrag (200.0, 0.0, 4000.0);
+  clip_controller->updateClipLoopPointsDrag (200.0, 0.0, 4000.0);
   EXPECT_DOUBLE_EQ (c->clipStartPosition ()->ticks (), 200.0);
 
   EXPECT_EQ (undo_stack->count (), 0);
-  clip_operator->endClipLoopPointsDrag ();
+  clip_controller->endClipLoopPointsDrag ();
 
   EXPECT_EQ (undo_stack->count (), 1);
   EXPECT_DOUBLE_EQ (c->clipStartPosition ()->ticks (), 200.0);
@@ -142,30 +142,30 @@ TEST_F (ClipOperatorTest, LivePreviewAndSingleUndoEntry)
 }
 
 // A drag that nets no change pushes nothing (no empty undo entry).
-TEST_F (ClipOperatorTest, NoOpGesturePushesNothing)
+TEST_F (ClipControllerTest, NoOpGesturePushesNothing)
 {
   auto * c = clip ();
   c->length ()->setTicks (4000.0);
 
-  clip_operator->beginClipLoopPointsDrag ();
+  clip_controller->beginClipLoopPointsDrag ();
   // Echo the current (default) values — no net change.
-  clip_operator->updateClipLoopPointsDrag (0.0, 0.0, 4000.0);
-  clip_operator->endClipLoopPointsDrag ();
+  clip_controller->updateClipLoopPointsDrag (0.0, 0.0, 4000.0);
+  clip_controller->endClipLoopPointsDrag ();
 
   EXPECT_EQ (undo_stack->count (), 0);
 }
 
 // Aborting reverts the live preview to the pre-drag state without pushing.
-TEST_F (ClipOperatorTest, AbortRevertsLivePreviewWithoutPushing)
+TEST_F (ClipControllerTest, AbortRevertsLivePreviewWithoutPushing)
 {
   auto * c = clip ();
   c->length ()->setTicks (4000.0);
 
-  clip_operator->beginClipLoopPointsDrag ();
-  clip_operator->updateClipLoopPointsDrag (300.0, 0.0, 4000.0);
+  clip_controller->beginClipLoopPointsDrag ();
+  clip_controller->updateClipLoopPointsDrag (300.0, 0.0, 4000.0);
   ASSERT_DOUBLE_EQ (c->clipStartPosition ()->ticks (), 300.0);
 
-  clip_operator->abortClipLoopPointsDrag ();
+  clip_controller->abortClipLoopPointsDrag ();
 
   EXPECT_EQ (undo_stack->count (), 0);
   EXPECT_DOUBLE_EQ (c->clipStartPosition ()->ticks (), 0.0);
@@ -173,7 +173,7 @@ TEST_F (ClipOperatorTest, AbortRevertsLivePreviewWithoutPushing)
 }
 
 // A drag ending on the default range re-engages trackBounds.
-TEST_F (ClipOperatorTest, DefaultRangeReEngagesTrackBounds)
+TEST_F (ClipControllerTest, DefaultRangeReEngagesTrackBounds)
 {
   auto * c = clip ();
   c->length ()->setTicks (4000.0);
@@ -184,35 +184,35 @@ TEST_F (ClipOperatorTest, DefaultRangeReEngagesTrackBounds)
     dsp::ContentTick{ units::ticks (4000.0) });
   ASSERT_FALSE (c->trackBounds ());
 
-  clip_operator->beginClipLoopPointsDrag ();
-  clip_operator->updateClipLoopPointsDrag (0.0, 0.0, 4000.0);
-  clip_operator->endClipLoopPointsDrag ();
+  clip_controller->beginClipLoopPointsDrag ();
+  clip_controller->updateClipLoopPointsDrag (0.0, 0.0, 4000.0);
+  clip_controller->endClipLoopPointsDrag ();
 
   EXPECT_TRUE (c->trackBounds ());
 }
 
 // Setting a new clip mid-drag finalizes the old clip's gesture before
 // switching (the old clip is still valid at that point).
-TEST_F (ClipOperatorTest, SetClipMidDragFinalizesOldGesture)
+TEST_F (ClipControllerTest, SetClipMidDragFinalizesOldGesture)
 {
   auto * c = clip ();
   c->length ()->setTicks (4000.0);
 
-  clip_operator->beginClipLoopPointsDrag ();
-  clip_operator->updateClipLoopPointsDrag (250.0, 0.0, 4000.0);
+  clip_controller->beginClipLoopPointsDrag ();
+  clip_controller->updateClipLoopPointsDrag (250.0, 0.0, 4000.0);
   ASSERT_EQ (undo_stack->count (), 0);
 
   // Switch away mid-drag.
-  clip_operator->setClip (nullptr);
+  clip_controller->setClip (nullptr);
 
   EXPECT_EQ (undo_stack->count (), 1);
   EXPECT_DOUBLE_EQ (c->clipStartPosition ()->ticks (), 250.0);
-  EXPECT_EQ (clip_operator->clip (), nullptr);
+  EXPECT_EQ (clip_controller->clip (), nullptr);
 }
 
 // Committing a drag against a clip with no live owner refuses cleanly and
 // leaves the clip at its pre-drag state.
-TEST_F (ClipOperatorTest, RefusedCommitRevertsToPreDragState)
+TEST_F (ClipControllerTest, RefusedCommitRevertsToPreDragState)
 {
   auto orphan_ref =
     project_->arrangerObjectFactory ()
@@ -221,13 +221,13 @@ TEST_F (ClipOperatorTest, RefusedCommitRevertsToPreDragState)
   auto * orphan = orphan_ref.get_object_as<structure::arrangement::MidiClip> ();
   orphan->length ()->setTicks (4000.0);
 
-  clip_operator->setClip (orphan);
+  clip_controller->setClip (orphan);
   const auto rev_before = undo_stack->revision ();
 
-  clip_operator->beginClipLoopPointsDrag ();
-  clip_operator->updateClipLoopPointsDrag (300.0, 0.0, 4000.0);
+  clip_controller->beginClipLoopPointsDrag ();
+  clip_controller->updateClipLoopPointsDrag (300.0, 0.0, 4000.0);
   ASSERT_DOUBLE_EQ (orphan->clipStartPosition ()->ticks (), 300.0);
-  clip_operator->endClipLoopPointsDrag ();
+  clip_controller->endClipLoopPointsDrag ();
 
   EXPECT_EQ (undo_stack->count (), 0);
   EXPECT_EQ (undo_stack->revision (), rev_before);

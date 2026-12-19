@@ -12,7 +12,7 @@ ScrollView {
   id: root
 
   // Pushes undoable parameter edits for the parameter list
-  required property ProcessorParameterOperator parameterOperator
+  required property ParameterController parameterController
   required property Plugin plugin
 
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
@@ -60,7 +60,7 @@ ScrollView {
           checked: root.plugin.bypassParameter.baseValue < 0.5
 
           onToggled: {
-            root.parameterOperator.setValue(root.plugin.bypassParameter, checked ? 0.0 : 1.0);
+            root.parameterController.setValue(root.plugin.bypassParameter, checked ? 0.0 : 1.0);
           }
         }
 
@@ -86,7 +86,7 @@ ScrollView {
             value: root.plugin.gainParameter.baseValue
 
             onMoved: {
-              root.parameterOperator.setValue(root.plugin.gainParameter, value);
+              root.parameterController.setValue(root.plugin.gainParameter, value);
             }
           }
 
@@ -106,7 +106,7 @@ ScrollView {
       title: qsTr("Parameters")
 
       frameContentItem: PluginParameterListView {
-        parameterOperator: root.parameterOperator
+        parameterController: root.parameterController
         plugin: root.plugin
       }
     }

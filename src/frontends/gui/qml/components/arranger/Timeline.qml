@@ -378,7 +378,7 @@ Arranger {
   // earliest object lands at the playhead; lane clips are attached to the
   // topmost selected track
   function pasteOnTimeline(): list<string> {
-    return root.selectionOperator.pasteObjectsOnTimeline(
+    return root.arrangerObjectController.pasteObjectsOnTimeline(
       root.firstSelectedTrack(),
       root.transport.playhead.ticks);
   }
@@ -578,7 +578,7 @@ Arranger {
                   isSelected: scaleLoader.selectionTracker.isSelected
                   track: trackDelegate.track
                   undoStack: root.undoStack
-                  selectionOperator: root.selectionOperator
+                  arrangerObjectController: root.arrangerObjectController
 
                   onHoveredChanged: {
                     root.handleObjectHover(scaleItem.hovered, scaleItem);

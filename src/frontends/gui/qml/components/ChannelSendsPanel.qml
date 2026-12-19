@@ -21,7 +21,7 @@ ExpanderBox {
   property string headerIconName: "audio-send.svg"
   required property OperationDispatcher operationDispatcher
   required property OperationReporter operationReporter
-  required property ProcessorParameterOperator parameterOperator
+  required property ParameterController parameterController
   required property ChannelSendGroup sends
   required property Track track
 
@@ -31,7 +31,7 @@ ExpanderBox {
   frameContentItem: ColumnLayout {
     spacing: 4
 
-    TrackOperator {
+    TrackController {
       id: panelAddSendOp
 
       operationDispatcher: root.operationDispatcher
@@ -47,7 +47,7 @@ ExpanderBox {
         channelSendRouting: root.channelSendRouting
         operationDispatcher: root.operationDispatcher
         operationReporter: root.operationReporter
-        parameterOperator: root.parameterOperator
+        parameterController: root.parameterController
         track: root.track
       }
     }

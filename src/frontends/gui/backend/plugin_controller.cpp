@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "frontends/gui/backend/operation_reporter.h"
-#include "frontends/gui/backend/plugin_operator.h"
+#include "frontends/gui/backend/plugin_controller.h"
 #include "plugins/plugin.h"
 #include "services/clipboard.h"
 #include "structure/tracks/plugin_owner_lookup.h"
@@ -55,7 +55,7 @@ pasted_uuid_strings_of (const operations::OperationReport &report)
 
 } // namespace
 
-PluginOperator::PluginOperator (
+PluginController::PluginController (
   operations::OperationDispatcher &operation_dispatcher,
   OperationReporter               &reporter,
   QObject *                        parent)
@@ -67,19 +67,19 @@ PluginOperator::PluginOperator (
     {
       connect (
         clipboard, &services::Clipboard::payloadChanged, this,
-        &PluginOperator::canPastePluginsChanged);
+        &PluginController::canPastePluginsChanged);
     }
 }
 
 bool
-PluginOperator::canPastePlugins () const
+PluginController::canPastePlugins () const
 {
   const auto * clipboard = operation_dispatcher_.environment ().clipboard ();
   return clipboard != nullptr && clipboard->has_plugins ();
 }
 
 void
-PluginOperator::movePlugins (
+PluginController::movePlugins (
   QList<plugins::Plugin *>   plugins,
   plugins::PluginGroup *     target_group,
   structure::tracks::Track * target_track,
@@ -110,7 +110,7 @@ PluginOperator::movePlugins (
 }
 
 void
-PluginOperator::removePlugins (QList<plugins::Plugin *> plugins)
+PluginController::removePlugins (QList<plugins::Plugin *> plugins)
 {
   report_result (
     "Removing the plugins",
@@ -119,7 +119,7 @@ PluginOperator::removePlugins (QList<plugins::Plugin *> plugins)
 }
 
 bool
-PluginOperator::copyPlugins (QList<plugins::Plugin *> plugins)
+PluginController::copyPlugins (QList<plugins::Plugin *> plugins)
 {
   const auto report = operation_dispatcher_.invoke (
     operations::plugin_copy_operation (), live_plugins_of (plugins));
@@ -128,7 +128,7 @@ PluginOperator::copyPlugins (QList<plugins::Plugin *> plugins)
 }
 
 bool
-PluginOperator::cutPlugins (QList<plugins::Plugin *> plugins)
+PluginController::cutPlugins (QList<plugins::Plugin *> plugins)
 {
   const auto report = operation_dispatcher_.invoke (
     operations::plugin_cut_operation (), live_plugins_of (plugins));
@@ -137,7 +137,7 @@ PluginOperator::cutPlugins (QList<plugins::Plugin *> plugins)
 }
 
 void
-PluginOperator::pastePlugins (plugins::PluginGroup * target_group, int index)
+PluginController::pastePlugins (plugins::PluginGroup * target_group, int index)
 {
   if (target_group == nullptr)
     {
@@ -160,7 +160,7 @@ PluginOperator::pastePlugins (plugins::PluginGroup * target_group, int index)
 }
 
 void
-PluginOperator::duplicatePlugins (
+PluginController::duplicatePlugins (
   QList<plugins::Plugin *> plugins,
   plugins::PluginGroup *   group)
 {
@@ -177,7 +177,7 @@ PluginOperator::duplicatePlugins (
 }
 
 void
-PluginOperator::report_result (
+PluginController::report_result (
   std::string_view                   what,
   const operations::OperationReport &report)
 {
@@ -188,7 +188,7 @@ PluginOperator::report_result (
 }
 
 void
-PluginOperator::report_when_attached (
+PluginController::report_when_attached (
   std::string_view                   what,
   const operations::OperationReport &report,
   plugins::PluginGroup *             group)
@@ -217,7 +217,7 @@ PluginOperator::report_when_attached (
 }
 
 void
-PluginOperator::report_plugins_attached (
+PluginController::report_plugins_attached (
   std::string_view                   what,
   const operations::OperationReport &report,
   plugins::PluginGroup *             group)

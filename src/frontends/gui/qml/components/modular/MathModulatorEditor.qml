@@ -20,7 +20,7 @@ Item {
   id: root
 
   required property var operationParameter
-  required property ProcessorParameterOperator parameterOperator
+  required property ParameterController parameterController
 
   signal editActiveChanged(bool active)
 
@@ -64,7 +64,7 @@ Item {
       Component.onCompleted: root.syncCurrentIndex()
       onActivated: function(index: int): void {
         if (root.hasParameter) {
-          root.parameterOperator.setValue(
+          root.parameterController.setValue(
             root.operationParameter,
             root.operationParameter.range.normalizedEnumValue(index));
         }

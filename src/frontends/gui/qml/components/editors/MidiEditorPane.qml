@@ -22,7 +22,7 @@ GridLayout {
   required property MidiClip midiClip
   required property MidiEditor midiEditor
   readonly property Project project: session.project
-  readonly property ArrangerObjectSelectionOperator selectionOperator: root.session.arrangerObjectSelectionOperator
+  readonly property ArrangerObjectController arrangerObjectController: root.session.arrangerObjectController
   required property ProjectSession session
   readonly property Track track: root.project.tracklist.getTrackForTimelineObject(root.midiClip)
   required property EditorArrangerObjectsModel unifiedObjectsModel
@@ -115,7 +115,7 @@ GridLayout {
 
     Layout.fillWidth: true
     clipObject: root.midiClip
-    clipOperator: root.session.clipOperator
+    clipController: root.session.clipController
     editorSettings: root.midiEditor
     snapGrid: root.session.uiState.snapGridEditor
     tempoMap: root.project.tempoMap
@@ -214,7 +214,7 @@ GridLayout {
     midiEditor: root.midiEditor
     objectCreator: root.session.arrangerObjectCreator
     ruler: paneRuler
-    selectionOperator: root.selectionOperator
+    arrangerObjectController: root.arrangerObjectController
     snapGrid: root.session.uiState.snapGridEditor
     tempoMap: root.project.tempoMap
     tool: root.session.uiState.tool
@@ -242,7 +242,7 @@ GridLayout {
     midiEditor: root.midiEditor
     objectCreator: root.session.arrangerObjectCreator
     ruler: paneRuler
-    selectionOperator: root.selectionOperator
+    arrangerObjectController: root.arrangerObjectController
     snapGrid: root.session.uiState.snapGridEditor
     tempoMap: root.project.tempoMap
     tool: root.session.uiState.tool

@@ -19,7 +19,7 @@ ColumnLayout {
   id: root
 
   required property AudioClip audioClip
-  required property ArrangerObjectSelectionOperator selectionOperator
+  required property ArrangerObjectController arrangerObjectController
 
   /** Index of the selected entry, or -1 when none. */
   required property int selectedTransformEntryIndex
@@ -194,7 +194,7 @@ ColumnLayout {
             }
 
             onClicked: {
-              root.selectionOperator.setAudioTransformEntryEnabled (
+              root.arrangerObjectController.setAudioTransformEntryEnabled (
                 root.audioClip, entryRow.index, !entryRow.entry.enabled);
             }
           }
@@ -212,7 +212,7 @@ ColumnLayout {
               const removed = entryRow.index;
               const selected = root.selectedTransformEntryIndex;
               if (
-                !root.selectionOperator.removeAudioTransformEntry (
+                !root.arrangerObjectController.removeAudioTransformEntry (
                   root.audioClip, removed))
                 return;
               if (removed === selected)
@@ -251,7 +251,7 @@ ColumnLayout {
               onClicked: {
                 const target = entryRow.index - 1;
                 if (
-                  root.selectionOperator.moveAudioTransformEntry (
+                  root.arrangerObjectController.moveAudioTransformEntry (
                     root.audioClip, entryRow.index, target))
                   root.selectionChanged (target);
               }
@@ -275,7 +275,7 @@ ColumnLayout {
               onClicked: {
                 const target = entryRow.index + 1;
                 if (
-                  root.selectionOperator.moveAudioTransformEntry (
+                  root.arrangerObjectController.moveAudioTransformEntry (
                     root.audioClip, entryRow.index, target))
                   root.selectionChanged (target);
               }
@@ -296,7 +296,7 @@ ColumnLayout {
     }
 
     onClicked: {
-      if (root.selectionOperator.bakeAudioClip (root.audioClip))
+      if (root.arrangerObjectController.bakeAudioClip (root.audioClip))
         root.selectionChanged (-1);
     }
   }

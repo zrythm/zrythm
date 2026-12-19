@@ -27,7 +27,7 @@ class OperationReporter;
  * live preview without committing. A commit that did not apply is logged
  * through the reporter.
  */
-class ClipOperator : public QObject
+class ClipController : public QObject
 {
   Q_OBJECT
   Q_PROPERTY (
@@ -37,7 +37,7 @@ class ClipOperator : public QObject
   QML_UNCREATABLE ("One instance per project")
 
 public:
-  explicit ClipOperator (
+  explicit ClipController (
     operations::OperationDispatcher &operation_dispatcher,
     OperationReporter               &reporter,
     QObject *                        parent = nullptr);

@@ -15,7 +15,7 @@ ScrollView {
   required property AudioEngine audioEngine
   required property DeviceManager deviceManager
   required property PluginImporter pluginImporter
-  required property PluginOperator pluginOperator
+  required property PluginController pluginController
   required property ProjectSession session
   required property Track track
   required property TrackSelectionModel trackSelectionModel
@@ -31,8 +31,8 @@ ScrollView {
 
     width: root.availableWidth
 
-    TrackOperator {
-      id: trackOperator
+    TrackController {
+      id: trackController
 
       track: root.track
       operationDispatcher: root.session.operationDispatcher
@@ -58,7 +58,7 @@ ScrollView {
           text: root.track.name
 
           onAccepted: function (newText) {
-            trackOperator.rename(newText);
+            trackController.rename(newText);
           }
         }
 
@@ -97,12 +97,12 @@ ScrollView {
               // A pick equal to the type default resets to the default
               // instead of pinning the mode-specific default
               if (Qt.colorEqual(picked, TrackColors.defaultColor(root.track.type, ZrythmTheme.darkMode)))
-                trackOperator.unsetColor();
+                trackController.unsetColor();
               else
-                trackOperator.setColor(picked);
+                trackController.setColor(picked);
             }
             onUnsetRequested: {
-              trackOperator.unsetColor();
+              trackController.unsetColor();
             }
           }
         }
@@ -123,7 +123,7 @@ ScrollView {
 
             onEditingFinished: {
               if (text !== root.track.comment) {
-                trackOperator.setComment(text);
+                trackController.setComment(text);
               }
             }
 
@@ -155,7 +155,7 @@ ScrollView {
           }
 
           onActivated: function (index: int): void {
-            trackOperator.setTimebase(index);
+            trackController.setTimebase(index);
           }
 
           Connections {
@@ -300,7 +300,7 @@ ScrollView {
             }
             onActivated: function (index: int): void {
               if (monitorParam) {
-                root.session.processorParameterOperator.setLiveValue(monitorParam, monitorParam.range.normalizedEnumValue(index));
+                root.session.parameterController.setLiveValue(monitorParam, monitorParam.range.normalizedEnumValue(index));
               }
             }
             onMonitorParamChanged: {
@@ -498,7 +498,7 @@ ScrollView {
         channelSendRouting: root.session.project.tracklist.channelSendRouting
         operationDispatcher: root.session.operationDispatcher
         operationReporter: root.session.operationReporter
-        parameterOperator: root.session.processorParameterOperator
+        parameterController: root.session.parameterController
         sends: root.track.channel.sends
         track: root.track
       }
@@ -525,13 +525,13 @@ ScrollView {
               BalanceControl {
                 Layout.fillWidth: true
                 balanceParameter: root.track.channel.fader.balance
-                parameterOperator: root.session.processorParameterOperator
+                parameterController: root.session.parameterController
               }
 
               FaderButtons {
                 Layout.fillWidth: false
                 fader: root.track.channel.fader
-                parameterOperator: root.session.processorParameterOperator
+                parameterController: root.session.parameterController
                 track: root.track
               }
 
@@ -551,7 +551,7 @@ ScrollView {
 
               Layout.preferredHeight: 160
               faderGain: root.track.channel.fader.gain
-              parameterOperator: root.session.processorParameterOperator
+              parameterController: root.session.parameterController
               showScale: true
             }
 
@@ -582,10 +582,10 @@ ScrollView {
 
     frameContentItem: PluginSlotList {
       implicitHeight: contentHeight
-      parameterOperator: root.session.processorParameterOperator
+      parameterController: root.session.parameterController
       pluginGroup: pluginExpander.model
       pluginImporter: root.pluginImporter
-      pluginOperator: root.pluginOperator
+      pluginController: root.pluginController
       session: root.session
       track: root.track
       trackSelectionModel: root.trackSelectionModel

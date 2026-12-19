@@ -6,7 +6,7 @@
 
 #include "dsp/port.h"
 #include "frontends/gui/backend/modular_project_model.h"
-#include "frontends/gui/backend/port_connection_operator.h"
+#include "frontends/gui/backend/port_connection_controller.h"
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
 #include "plugins/plugin_configuration.h"
@@ -1047,11 +1047,11 @@ TEST_F (ModularProjectModelTest, CvConnectionToParameterIsEditableEdge)
   EXPECT_FALSE (inputs.array ().contains (QJsonValue (dest_uuid)));
 }
 
-// Connecting through PortConnectionOperator (the path the canvas uses)
+// Connecting through PortConnectionController (the path the canvas uses)
 // attaches the destination modulation input, so a track-rack CV connection
 // to a fader parameter projects as an editable edge; undo removes the edge
 // and re-detaches the input.
-TEST_F (ModularProjectModelTest, ConnectPortsOperatorRoundTripProducesEdge)
+TEST_F (ModularProjectModelTest, ConnectPortsControllerRoundTripProducesEdge)
 {
   auto project = create_minimal_project ();
   project->add_default_tracks ();
@@ -1114,11 +1114,11 @@ TEST_F (ModularProjectModelTest, ConnectPortsOperatorRoundTripProducesEdge)
         } });
   OperationReporterHarness        reporter_harness (undo_stack);
   operations::OperationDispatcher dispatcher (op_registry, environment);
-  PortConnectionOperator          connection_operator (
+  PortConnectionController        connection_controller (
     dispatcher, *reporter_harness.reporter ());
 
   const auto error =
-    connection_operator.connectPorts (uuid_of (*cv_out), uuid_of (*mod_port));
+    connection_controller.connectPorts (uuid_of (*cv_out), uuid_of (*mod_port));
   ASSERT_TRUE (error.isEmpty ()) << error.toStdString ();
   EXPECT_FALSE (mod_port->detached ());
   QTRY_VERIFY (

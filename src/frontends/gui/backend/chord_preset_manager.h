@@ -31,7 +31,7 @@
  *             model: presetManager.presetsInCategory(modelData)
  *             delegate: MenuItem {
  *                 text: modelData.name
- *                 onTriggered: padOp.applyPreset(modelData)
+ *                 onTriggered: chordPadBankController.applyPreset(modelData)
  *             }
  *         }
  *     }

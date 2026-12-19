@@ -40,7 +40,7 @@ SplitView {
   // and changes while the list is scrolled.
   readonly property real unpinnedTracksHeight: unpinnedTrackHeightsColumn.implicitHeight
 
-  readonly property TrackCollectionOperator trackCollectionOperator: root.session.trackCollectionOperator
+  readonly property TrackCollectionController trackCollectionController: root.session.trackCollectionController
 
   orientation: Qt.Horizontal
 
@@ -84,7 +84,7 @@ SplitView {
       Layout.maximumHeight: root.rulerHeight
       Layout.minimumHeight: root.rulerHeight
       importFileDialog: root.importFileDialog
-      trackCreator: root.session.trackCreator
+      trackCollectionController: root.session.trackCollectionController
       tracklist: root.project.tracklist
     }
 
@@ -114,11 +114,11 @@ SplitView {
       Layout.fillWidth: true
       Layout.preferredHeight: contentHeight
       audioEngine: root.project.engine
-      parameterOperator: root.session.processorParameterOperator
+      parameterController: root.session.parameterController
       pinned: true
       pluginImporter: root.session.pluginImporter
       portObservationManager: root.project.portObservationManager
-      trackCollectionOperator: root.trackCollectionOperator
+      trackCollectionController: root.trackCollectionController
       trackSelectionModel: root.trackSelectionModel
       tracklist: root.project.tracklist
     }
@@ -129,11 +129,11 @@ SplitView {
       Layout.fillHeight: true
       Layout.fillWidth: true
       audioEngine: root.project.engine
-      parameterOperator: root.session.processorParameterOperator
+      parameterController: root.session.parameterController
       pinned: false
       pluginImporter: root.session.pluginImporter
       portObservationManager: root.project.portObservationManager
-      trackCollectionOperator: root.trackCollectionOperator
+      trackCollectionController: root.trackCollectionController
       trackSelectionModel: root.trackSelectionModel
       tracklist: root.project.tracklist
 
@@ -217,7 +217,7 @@ SplitView {
     sourceComponent: ColumnLayout {
       id: timelinePane
 
-      readonly property ArrangerObjectSelectionOperator selectionOperator: root.session.arrangerObjectSelectionOperator
+      readonly property ArrangerObjectController arrangerObjectController: root.session.arrangerObjectController
       readonly property TimelineArrangerObjectsModel unifiedObjectsModel: root.session.timelineArrangerObjects
 
       spacing: 1
@@ -258,7 +258,7 @@ SplitView {
           laneSpacing: root.tempoMapLaneSpacing
           objectCreator: root.session.arrangerObjectCreator
           ruler: timelineRuler
-          selectionOperator: timelinePane.selectionOperator
+          arrangerObjectController: timelinePane.arrangerObjectController
           snapGrid: root.session.uiState.snapGridTimeline
           tempoMap: root.project.tempoMap
           tempoObjectManager: root.project.tempoObjectManager
@@ -283,7 +283,7 @@ SplitView {
         pinned: true
         pluginImporter: root.session.pluginImporter
         ruler: timelineRuler
-        selectionOperator: timelinePane.selectionOperator
+        arrangerObjectController: timelinePane.arrangerObjectController
         snapGrid: root.session.uiState.snapGridTimeline
         tempoMap: root.project.tempoMap
         timeline: root.session.uiState.timeline
@@ -344,7 +344,7 @@ SplitView {
         pinned: false
         pluginImporter: root.session.pluginImporter
         ruler: timelineRuler
-        selectionOperator: timelinePane.selectionOperator
+        arrangerObjectController: timelinePane.arrangerObjectController
         snapGrid: root.session.uiState.snapGridTimeline
         tempoMap: root.project.tempoMap
         timeline: root.session.uiState.timeline

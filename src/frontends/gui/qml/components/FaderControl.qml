@@ -28,7 +28,7 @@ Item {
   property bool hovered: false
   // Width of the dB label column drawn beside the groove
   readonly property int legendWidth: 14
-  required property ProcessorParameterOperator parameterOperator
+  required property ParameterController parameterController
   // Draws the dB scale labels beside the groove (mixer strips and the
   // inspector's fader section)
   property bool showScale: false
@@ -53,7 +53,7 @@ Item {
       text: qsTr("Reset")
 
       onTriggered: {
-        root.parameterOperator.setValue(root.faderGain, root.defaultFaderValue);
+        root.parameterController.setValue(root.faderGain, root.defaultFaderValue);
       }
     }
 
@@ -207,7 +207,7 @@ Item {
       root.hovered = false;
     }
     onValueModified: function (newValue) {
-      root.parameterOperator.setValue(root.faderGain, newValue);
+      root.parameterController.setValue(root.faderGain, newValue);
     }
   }
 }

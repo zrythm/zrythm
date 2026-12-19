@@ -118,7 +118,7 @@ Item {
         anchors.fill: parent
         deviceManager: root.deviceManager
         pluginImporter: root.session.pluginImporter
-        pluginOperator: root.session.pluginOperator
+        pluginController: root.session.pluginController
         session: root.session
         trackSelectionModel: root.trackSelectionModel
 
@@ -138,7 +138,7 @@ Item {
 
         sourceComponent: PluginInspectorPage {
           anchors.fill: parent
-          parameterOperator: root.session.processorParameterOperator
+          parameterController: root.session.parameterController
           plugin: root.selectedPlugin
         }
       }
@@ -182,10 +182,10 @@ Item {
         audioEngine: root.project.engine
         controlRoom: root.controlRoom
         deviceManager: root.deviceManager
-        parameterOperator: root.session.processorParameterOperator
+        parameterController: root.session.parameterController
         portObservationManager: root.project.portObservationManager
         trackCollection: root.project.tracklist.collection
-        trackCollectionOperator: root.session.trackCollectionOperator
+        trackCollectionController: root.session.trackCollectionController
       }
     }
 
@@ -212,9 +212,9 @@ Item {
         audioEngine: root.project.engine
         operationDispatcher: root.session.operationDispatcher
         operationReporter: root.session.operationReporter
-        parameterOperator: root.session.processorParameterOperator
+        parameterController: root.session.parameterController
         pluginImporter: root.session.pluginImporter
-        pluginOperator: root.session.pluginOperator
+        pluginController: root.session.pluginController
         portObservationManager: root.project.portObservationManager
         project: root.project
         session: root.session

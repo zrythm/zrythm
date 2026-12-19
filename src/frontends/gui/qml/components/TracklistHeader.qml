@@ -14,7 +14,7 @@ ZrythmToolBar {
   property alias tempoMapVisible: tempoMeterButton.checked
   property alias timelineVisible: timelineVisibleButton.checked
   required property FileDialog importFileDialog
-  required property TrackCreator trackCreator
+  required property TrackCollectionController trackCollectionController
   required property Tracklist tracklist
 
   leftItems: [
@@ -35,13 +35,13 @@ ZrythmToolBar {
         MenuItem {
           text: qsTr("Add _MIDI Track")
 
-          onTriggered: root.trackCreator.addEmptyTrackFromType(Track.Midi)
+          onTriggered: root.trackCollectionController.addTrack(Track.Midi)
         }
 
         MenuItem {
           text: qsTr("Add Audio Track")
 
-          onTriggered: root.trackCreator.addEmptyTrackFromType(Track.Audio)
+          onTriggered: root.trackCollectionController.addTrack(Track.Audio)
         }
 
         MenuSeparator {
@@ -59,13 +59,13 @@ ZrythmToolBar {
         MenuItem {
           text: qsTr("Add Audio FX Track")
 
-          onTriggered: root.trackCreator.addEmptyTrackFromType(Track.AudioBus)
+          onTriggered: root.trackCollectionController.addTrack(Track.AudioBus)
         }
 
         MenuItem {
           text: qsTr("Add MIDI FX Track")
 
-          onTriggered: root.trackCreator.addEmptyTrackFromType(Track.MidiBus)
+          onTriggered: root.trackCollectionController.addTrack(Track.MidiBus)
         }
 
         MenuSeparator {
@@ -74,13 +74,13 @@ ZrythmToolBar {
         MenuItem {
           text: qsTr("Add Audio Group Track")
 
-          onTriggered: root.trackCreator.addEmptyTrackFromType(Track.AudioGroup)
+          onTriggered: root.trackCollectionController.addTrack(Track.AudioGroup)
         }
 
         MenuItem {
           text: qsTr("Add MIDI Group Track")
 
-          onTriggered: root.trackCreator.addEmptyTrackFromType(Track.MidiGroup)
+          onTriggered: root.trackCollectionController.addTrack(Track.MidiGroup)
         }
 
         MenuSeparator {
@@ -89,7 +89,7 @@ ZrythmToolBar {
         MenuItem {
           text: qsTr("Add Folder Track")
 
-          onTriggered: root.trackCreator.addEmptyTrackFromType(Track.Folder)
+          onTriggered: root.trackCollectionController.addTrack(Track.Folder)
         }
       }
     },

@@ -12,14 +12,14 @@ ListView {
   id: root
 
   property int maximumContentHeight: 240
-  // Pushes undoable parameter edits; when null (e.g. from surfaces without
-  // operator access), edits apply directly without undo
-  property ProcessorParameterOperator parameterOperator: null
+  // Pushes undoable parameter edits; when null (e.g. from surfaces without a
+  // parameter controller), edits apply directly without undo
+  property ParameterController parameterController: null
   required property Plugin plugin
 
   function applyValue(param: ProcessorParameter, value: real): void {
-    if (parameterOperator !== null)
-      parameterOperator.setValue(param, value);
+    if (parameterController !== null)
+      parameterController.setValue(param, value);
     else
       param.setBaseValueByUser(value);
   }
@@ -27,8 +27,8 @@ ListView {
   // Live values are momentary (trigger presses) and skip undo on both
   // paths
   function applyLiveValue(param: ProcessorParameter, value: real): void {
-    if (parameterOperator !== null)
-      parameterOperator.setLiveValue(param, value);
+    if (parameterController !== null)
+      parameterController.setLiveValue(param, value);
     else
       param.setBaseValueByUser(value);
   }

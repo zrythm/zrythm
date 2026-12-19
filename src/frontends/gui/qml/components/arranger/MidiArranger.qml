@@ -66,8 +66,8 @@ Arranger {
     }
     const delta = currentPitch - prevPitch;
     console.debug("moving selections by", delta, "pitch");
-    if (root.selectionOperator) {
-      const success = root.selectionOperator.moveNotesByPitch(root.arrangerSelectionModel, delta);
+    if (root.arrangerObjectController) {
+      const success = root.arrangerObjectController.moveNotesByPitch(root.arrangerSelectionModel, delta);
       if (!success) {
         console.warn("Failed to move selections - validation failed");
       }

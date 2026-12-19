@@ -56,7 +56,7 @@ ColumnLayout {
       Layout.column: 1
       Layout.fillWidth: true
       clipObject: root.audioClip
-      clipOperator: root.session.clipOperator
+      clipController: root.session.clipController
       editorSettings: root.audioEditor
       snapGrid: root.session.uiState.snapGridEditor
       tempoMap: root.project.tempoMap
@@ -82,7 +82,7 @@ ColumnLayout {
         Layout.fillHeight: true
 
         audioClip: root.audioClip
-        selectionOperator: root.session.arrangerObjectSelectionOperator
+        arrangerObjectController: root.session.arrangerObjectController
         selectedTransformEntryIndex: root.selectedTransformEntryIndex
 
         onSelectionChanged: index => {
@@ -115,7 +115,7 @@ ColumnLayout {
       selectedTransformEntryIndex: root.selectedTransformEntryIndex
       objectCreator: root.session.arrangerObjectCreator
       ruler: paneRuler
-      selectionOperator: root.session.arrangerObjectSelectionOperator
+      arrangerObjectController: root.session.arrangerObjectController
       snapGrid: root.session.uiState.snapGridEditor
       tempoMap: root.project.tempoMap
       tool: root.session.uiState.tool

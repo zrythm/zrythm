@@ -27,9 +27,9 @@ Item {
   readonly property real barLineOpacity: 0.8
   readonly property real beatLineOpacity: 0.6
   property Clip clipObject: null
-  /// Session-owned operator for clip loop-point edits, injected by the editor
+  /// Session-owned controller for clip loop-point edits, injected by the editor
   /// pane. Null where clip markers are unused (e.g. the timeline ruler).
-  property ClipOperator clipOperator: null
+  property ClipController clipController: null
   // Absolute (content-item) pixel x of the clip's loop markers, kept in sync
   // with clip positions / warp / zoom for both rendering and hit-testing.
   property real clipStartMarkerX: 0
@@ -149,13 +149,13 @@ Item {
 
   Component.onCompleted: {
     root.updateClipMarkerGeometry();
-    if (root.clipOperator)
-      root.clipOperator.clip = root.clipObject;
+    if (root.clipController)
+      root.clipController.clip = root.clipObject;
   }
   onClipObjectChanged: {
     root.updateClipMarkerGeometry();
-    if (root.clipOperator)
-      root.clipOperator.clip = root.clipObject;
+    if (root.clipController)
+      root.clipController.clip = root.clipObject;
   }
   onPxPerTickChanged: root.updateClipMarkerGeometry()
 
@@ -475,7 +475,7 @@ Item {
       // override so the cursor does not get stuck.
       onCanceled: {
         if (root.currentAction === Ruler.CurrentAction.MovingClipStart || root.currentAction === Ruler.CurrentAction.MovingClipLoopStart || root.currentAction === Ruler.CurrentAction.MovingClipLoopEnd) {
-          root.clipOperator.abortClipLoopPointsDrag();
+          root.clipController.abortClipLoopPointsDrag();
         }
         CursorManager.unsetCursor();
         root.currentAction = Ruler.CurrentAction.None;
@@ -551,7 +551,7 @@ Item {
             // Echo the pre-drag values for the non-dragged axes. Using the live
             // positions would feed already-clamped values back through the
             // clip's cross-position constraints and make the markers drift.
-            root.clipOperator.updateClipLoopPointsDrag(clamped, root.dragStartClipLoopStartTicks, root.dragStartClipLoopEndTicks);
+            root.clipController.updateClipLoopPointsDrag(clamped, root.dragStartClipLoopStartTicks, root.dragStartClipLoopEndTicks);
             break;
           }
         case Ruler.CurrentAction.MovingClipLoopStart:
@@ -560,7 +560,7 @@ Item {
             const snapped = root.calculateSnappedTimelinePosition(ct, root.dragStartClipLoopStartTicks);
             // Clamp: loop-start must stay in [0, loop-end - 1].
             const clamped = Math.max(0, Math.min(snapped, root.dragStartClipLoopEndTicks - 1));
-            root.clipOperator.updateClipLoopPointsDrag(root.dragStartClipStartTicks, clamped, root.dragStartClipLoopEndTicks);
+            root.clipController.updateClipLoopPointsDrag(root.dragStartClipStartTicks, clamped, root.dragStartClipLoopEndTicks);
             break;
           }
         case Ruler.CurrentAction.MovingClipLoopEnd:
@@ -570,7 +570,7 @@ Item {
             // Clamp: loop-end must stay > max(clip-start, loop-start).
             const minEnd = Math.max(root.dragStartClipStartTicks, root.dragStartClipLoopStartTicks) + 1;
             const clamped = Math.max(snapped, minEnd);
-            root.clipOperator.updateClipLoopPointsDrag(root.dragStartClipStartTicks, root.dragStartClipLoopStartTicks, clamped);
+            root.clipController.updateClipLoopPointsDrag(root.dragStartClipStartTicks, root.dragStartClipLoopStartTicks, clamped);
             break;
           }
         }
@@ -596,7 +596,7 @@ Item {
             root.dragStartClipStartTicks = root.clipObject.clipStartPosition.ticks;
             root.dragStartClipLoopStartTicks = root.clipObject.loopStartPosition.ticks;
             root.dragStartClipLoopEndTicks = root.clipObject.loopEndPosition.ticks;
-            root.clipOperator.beginClipLoopPointsDrag();
+            root.clipController.beginClipLoopPointsDrag();
             // Closed-hand grab cursor while dragging the clip-start pill.
             if (root.currentAction === Ruler.CurrentAction.MovingClipStart) {
               cursorShape = Qt.ClosedHandCursor;
@@ -606,7 +606,7 @@ Item {
       }
       onReleased: {
         if (root.currentAction === Ruler.CurrentAction.MovingClipStart || root.currentAction === Ruler.CurrentAction.MovingClipLoopStart || root.currentAction === Ruler.CurrentAction.MovingClipLoopEnd) {
-          root.clipOperator.endClipLoopPointsDrag();
+          root.clipController.endClipLoopPointsDrag();
         }
         root.currentAction = Ruler.CurrentAction.None;
       }

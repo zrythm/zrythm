@@ -56,13 +56,13 @@ GridLayout {
   function _applyFunction(definition, options) {
     switch (definition.family) {
     case EditorFunctionDefinition.Midi:
-      root.session.arrangerObjectSelectionOperator.applyMidiFunction(root.activeSelectionModel, definition.id, options);
+      root.session.arrangerObjectController.applyMidiFunction(root.activeSelectionModel, definition.id, options);
       break;
     case EditorFunctionDefinition.Automation:
-      root.session.arrangerObjectSelectionOperator.applyAutomationFunction(root.activeSelectionModel, definition.id);
+      root.session.arrangerObjectController.applyAutomationFunction(root.activeSelectionModel, definition.id);
       break;
     case EditorFunctionDefinition.Audio:
-      root.session.arrangerObjectSelectionOperator.applyAudioFunction(root.clipObject, root.clipEditor.audioEditor.selectionStartTick, root.clipEditor.audioEditor.selectionEndTick, definition.id, options);
+      root.session.arrangerObjectController.applyAudioFunction(root.clipObject, root.clipEditor.audioEditor.selectionStartTick, root.clipEditor.audioEditor.selectionEndTick, definition.id, options);
       break;
     }
   }

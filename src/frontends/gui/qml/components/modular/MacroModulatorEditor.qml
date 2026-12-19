@@ -20,7 +20,7 @@ Item {
   id: root
 
   required property var parameter
-  required property ProcessorParameterOperator parameterOperator
+  required property ParameterController parameterController
 
   signal editActiveChanged(bool active)
 
@@ -63,7 +63,7 @@ Item {
       }
       onValueModified: newValue => {
         if (root.hasParameter)
-          root.parameterOperator.setValue(root.parameter, newValue);
+          root.parameterController.setValue(root.parameter, newValue);
       }
     }
 

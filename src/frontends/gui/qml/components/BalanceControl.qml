@@ -16,7 +16,7 @@ Item {
   id: root
 
   required property ProcessorParameter balanceParameter
-  required property ProcessorParameterOperator parameterOperator
+  required property ParameterController parameterController
 
   readonly property string panText: {
     const value = root.balanceParameter.baseValue;
@@ -54,7 +54,7 @@ Item {
       zero: 0.5
 
       onValueModified: function (newValue) {
-        root.parameterOperator.setValue(root.balanceParameter, newValue);
+        root.parameterController.setValue(root.balanceParameter, newValue);
       }
     }
 

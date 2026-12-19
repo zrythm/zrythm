@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "dsp/parameter.h"
-#include "frontends/gui/backend/parameter_operator.h"
+#include "frontends/gui/backend/parameter_controller.h"
 #include "undo/undo_stack.h"
 #include "utils/composite_object_registry.h"
 #include "utils/object_registry.h"
@@ -21,7 +21,7 @@
 namespace zrythm::frontends::gui
 {
 
-class ParameterOperatorTest : public test_helpers::ProjectTestFixture
+class ParameterControllerTest : public test_helpers::ProjectTestFixture
 {
 protected:
   /** Registers a processor parameter in the project's registry. */
@@ -71,7 +71,7 @@ protected:
       operation_registry_, *environment_);
     reporter_harness_ =
       std::make_unique<OperationReporterHarness> (*undo_stack_);
-    operator_ = std::make_unique<ProcessorParameterOperator> (
+    controller_ = std::make_unique<ParameterController> (
       *dispatcher_, *reporter_harness_->reporter ());
 
     param_ = add_parameter (u8"test_param");
@@ -85,7 +85,7 @@ protected:
 
   void TearDown () override
   {
-    operator_.reset ();
+    controller_.reset ();
     reporter_harness_.reset ();
     dispatcher_.reset ();
     environment_.reset ();
@@ -106,21 +106,21 @@ protected:
   std::unique_ptr<operations::OperationEnvironment> environment_;
   std::unique_ptr<operations::OperationDispatcher>  dispatcher_;
   std::unique_ptr<OperationReporterHarness>         reporter_harness_;
-  std::unique_ptr<ProcessorParameterOperator>       operator_;
+  std::unique_ptr<ParameterController>              controller_;
   dsp::ProcessorParameter *                         param_ = nullptr;
   dsp::ProcessorParameter *                         second_param_ = nullptr;
   std::vector<utils::UuidReference>                 parameter_refs_;
   std::vector<utils::UuidReference>                 app_parameter_refs_;
 };
 
-TEST_F (ParameterOperatorTest, SetValue)
+TEST_F (ParameterControllerTest, SetValue)
 {
   // Initial state
   EXPECT_FLOAT_EQ (param_->baseValue (), 0.5f);
   EXPECT_EQ (undo_stack_->count (), 0);
 
   // Set new value
-  EXPECT_TRUE (operator_->setValue (param_, 0.75f).isEmpty ());
+  EXPECT_TRUE (controller_->setValue (param_, 0.75f).isEmpty ());
   EXPECT_FLOAT_EQ (param_->baseValue (), 0.75f);
   EXPECT_EQ (undo_stack_->count (), 1);
 
@@ -133,50 +133,50 @@ TEST_F (ParameterOperatorTest, SetValue)
   EXPECT_FLOAT_EQ (param_->baseValue (), 0.75f);
 }
 
-TEST_F (ParameterOperatorTest, SetValueRefusesNullParameter)
+TEST_F (ParameterControllerTest, SetValueRefusesNullParameter)
 {
-  EXPECT_FALSE (operator_->setValue (nullptr, 0.5f).isEmpty ());
+  EXPECT_FALSE (controller_->setValue (nullptr, 0.5f).isEmpty ());
   EXPECT_EQ (undo_stack_->count (), 0);
 }
 
 // Setting the current value applies without growing the undo stack
-TEST_F (ParameterOperatorTest, SetValueElidesSameValue)
+TEST_F (ParameterControllerTest, SetValueElidesSameValue)
 {
-  EXPECT_TRUE (operator_->setValue (param_, 0.5f).isEmpty ());
+  EXPECT_TRUE (controller_->setValue (param_, 0.5f).isEmpty ());
   EXPECT_FLOAT_EQ (param_->baseValue (), 0.5f);
   EXPECT_EQ (undo_stack_->count (), 0);
 }
 
-TEST_F (ParameterOperatorTest, SetValueBoundaryValues)
+TEST_F (ParameterControllerTest, SetValueBoundaryValues)
 {
   // Test minimum boundary
-  EXPECT_TRUE (operator_->setValue (param_, 0.0f).isEmpty ());
+  EXPECT_TRUE (controller_->setValue (param_, 0.0f).isEmpty ());
   EXPECT_FLOAT_EQ (param_->baseValue (), 0.0f);
   EXPECT_EQ (undo_stack_->count (), 1);
 
   // Undo and test maximum boundary
   undo_stack_->undo ();
-  EXPECT_TRUE (operator_->setValue (param_, 1.0f).isEmpty ());
+  EXPECT_TRUE (controller_->setValue (param_, 1.0f).isEmpty ());
   EXPECT_FLOAT_EQ (param_->baseValue (), 1.0f);
   EXPECT_EQ (undo_stack_->count (), 1);
 }
 
 // Values outside the normalized 0.0-1.0 range are refused
-TEST_F (ParameterOperatorTest, SetValueRefusesOutOfRangeValues)
+TEST_F (ParameterControllerTest, SetValueRefusesOutOfRangeValues)
 {
-  EXPECT_FALSE (operator_->setValue (param_, -0.5f).isEmpty ());
+  EXPECT_FALSE (controller_->setValue (param_, -0.5f).isEmpty ());
   EXPECT_FLOAT_EQ (param_->baseValue (), 0.5f);
-  EXPECT_FALSE (operator_->setValue (param_, 1.5f).isEmpty ());
+  EXPECT_FALSE (controller_->setValue (param_, 1.5f).isEmpty ());
   EXPECT_FLOAT_EQ (param_->baseValue (), 0.5f);
   EXPECT_EQ (undo_stack_->count (), 0);
 }
 
 // A control drag pushes one command per change; quick successive edits of
 // the same parameter coalesce into a single undo step
-TEST_F (ParameterOperatorTest, SameParameterEditsMerge)
+TEST_F (ParameterControllerTest, SameParameterEditsMerge)
 {
-  operator_->setValue (param_, 0.6f);
-  operator_->setValue (param_, 0.8f);
+  controller_->setValue (param_, 0.6f);
+  controller_->setValue (param_, 0.8f);
   EXPECT_FLOAT_EQ (param_->baseValue (), 0.8f);
   EXPECT_EQ (undo_stack_->count (), 1);
 
@@ -187,10 +187,10 @@ TEST_F (ParameterOperatorTest, SameParameterEditsMerge)
 // Quick edits of different parameters must never merge: the merged command
 // would apply the other parameter's value and the edit would fall out of
 // the undo stack
-TEST_F (ParameterOperatorTest, DifferentParametersDoNotMerge)
+TEST_F (ParameterControllerTest, DifferentParametersDoNotMerge)
 {
-  operator_->setValue (param_, 0.7f);
-  operator_->setValue (second_param_, 0.3f);
+  controller_->setValue (param_, 0.7f);
+  controller_->setValue (second_param_, 0.3f);
   EXPECT_FLOAT_EQ (param_->baseValue (), 0.7f);
   EXPECT_FLOAT_EQ (second_param_->baseValue (), 0.3f);
   EXPECT_EQ (undo_stack_->count (), 2);
@@ -208,9 +208,11 @@ TEST_F (ParameterOperatorTest, DifferentParametersDoNotMerge)
 // editing a parameter and then removing its plugin from the rack: the
 // removal command keeps the plugin alive, and the edit command keeps the
 // parameter alive independently.
-TEST_F (ParameterOperatorTest, EditRemainsUndoableAfterExternalReferencesDropped)
+TEST_F (
+  ParameterControllerTest,
+  EditRemainsUndoableAfterExternalReferencesDropped)
 {
-  EXPECT_TRUE (operator_->setValue (param_, 0.75f).isEmpty ());
+  EXPECT_TRUE (controller_->setValue (param_, 0.75f).isEmpty ());
   ASSERT_EQ (undo_stack_->count (), 1);
 
   const auto param_id = param_->get_uuid ();
@@ -230,7 +232,7 @@ TEST_F (ParameterOperatorTest, EditRemainsUndoableAfterExternalReferencesDropped
 }
 
 // Parameters registered in another registry are refused
-TEST_F (ParameterOperatorTest, SetValueRefusesForeignRegistryParameter)
+TEST_F (ParameterControllerTest, SetValueRefusesForeignRegistryParameter)
 {
   utils::ObjectRegistry other_registry;
   auto foreign_ref = utils::create_object<dsp::ProcessorParameter> (
@@ -242,15 +244,15 @@ TEST_F (ParameterOperatorTest, SetValueRefusesForeignRegistryParameter)
   ASSERT_NE (foreign, nullptr);
   foreign->setBaseValue (0.5f);
 
-  EXPECT_FALSE (operator_->setValue (foreign, 0.9f).isEmpty ());
+  EXPECT_FALSE (controller_->setValue (foreign, 0.9f).isEmpty ());
   EXPECT_FLOAT_EQ (foreign->baseValue (), 0.5f);
   EXPECT_EQ (undo_stack_->count (), 0);
 }
 
 // Live values apply immediately and never appear on the undo stack
-TEST_F (ParameterOperatorTest, SetLiveValueAppliesWithoutUndoEntry)
+TEST_F (ParameterControllerTest, SetLiveValueAppliesWithoutUndoEntry)
 {
-  EXPECT_TRUE (operator_->setLiveValue (param_, 1.0).isEmpty ());
+  EXPECT_TRUE (controller_->setLiveValue (param_, 1.0).isEmpty ());
   EXPECT_FLOAT_EQ (param_->baseValue (), 1.f);
   EXPECT_EQ (undo_stack_->count (), 0);
 
@@ -258,15 +260,15 @@ TEST_F (ParameterOperatorTest, SetLiveValueAppliesWithoutUndoEntry)
   EXPECT_FLOAT_EQ (param_->baseValue (), 1.f);
 }
 
-TEST_F (ParameterOperatorTest, SetLiveValueRefusesNullParameter)
+TEST_F (ParameterControllerTest, SetLiveValueRefusesNullParameter)
 {
-  EXPECT_FALSE (operator_->setLiveValue (nullptr, 0.5f).isEmpty ());
+  EXPECT_FALSE (controller_->setLiveValue (nullptr, 0.5f).isEmpty ());
   EXPECT_EQ (undo_stack_->count (), 0);
 }
 
 // Parameters registered in another registry are refused, so stale
 // references into a closed project cannot be written
-TEST_F (ParameterOperatorTest, SetLiveValueRefusesForeignRegistryParameter)
+TEST_F (ParameterControllerTest, SetLiveValueRefusesForeignRegistryParameter)
 {
   utils::ObjectRegistry other_registry;
   auto foreign_ref = utils::create_object<dsp::ProcessorParameter> (
@@ -278,31 +280,31 @@ TEST_F (ParameterOperatorTest, SetLiveValueRefusesForeignRegistryParameter)
   ASSERT_NE (foreign, nullptr);
   foreign->setBaseValue (0.5f);
 
-  EXPECT_FALSE (operator_->setLiveValue (foreign, 0.9f).isEmpty ());
+  EXPECT_FALSE (controller_->setLiveValue (foreign, 0.9f).isEmpty ());
   EXPECT_FLOAT_EQ (foreign->baseValue (), 0.5f);
 }
 
 // Application-scope parameters resolve through the session's composite
 // registry, so live control of control-room state works through the
-// operator
-TEST_F (ParameterOperatorTest, SetLiveValueAppliesApplicationRegistryParameter)
+// controller
+TEST_F (ParameterControllerTest, SetLiveValueAppliesApplicationRegistryParameter)
 {
   auto * app_param = add_app_parameter (u8"monitor_level");
   app_param->setBaseValue (0.5f);
 
-  EXPECT_TRUE (operator_->setLiveValue (app_param, 0.9f).isEmpty ());
+  EXPECT_TRUE (controller_->setLiveValue (app_param, 0.9f).isEmpty ());
   EXPECT_FLOAT_EQ (app_param->baseValue (), 0.9f);
   EXPECT_EQ (undo_stack_->count (), 0);
 }
 
 // Application-scope parameters accept live control only: the undo
 // history is project-scoped, so undoable edits refuse them
-TEST_F (ParameterOperatorTest, SetValueRefusesApplicationRegistryParameter)
+TEST_F (ParameterControllerTest, SetValueRefusesApplicationRegistryParameter)
 {
   auto * app_param = add_app_parameter (u8"mute_level");
   app_param->setBaseValue (0.2f);
 
-  EXPECT_FALSE (operator_->setValue (app_param, 0.7f).isEmpty ());
+  EXPECT_FALSE (controller_->setValue (app_param, 0.7f).isEmpty ());
   EXPECT_FLOAT_EQ (app_param->baseValue (), 0.2f);
   EXPECT_EQ (undo_stack_->count (), 0);
 }

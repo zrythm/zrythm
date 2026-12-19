@@ -22,9 +22,9 @@ Zrythm uses a unified selection system that handles multiple arranger object typ
 - Connects to global selection model changes
 - Used by all arranger object views
 
-### Selection Operator
-[`ArrangerObjectSelectionOperator`](src/frontends/gui/backend/arranger_object_selection_operator.h) hands the objects of a selection to the operations that act on them:
-- [`moveByTicks()`](src/frontends/gui/backend/arranger_object_selection_operator.h) moves the selection through `arranger.move`, which refuses a move past the start of the timeline
+### Selection Controller
+[`ArrangerObjectController`](src/frontends/gui/backend/arranger_object_controller.h) hands the objects of a selection to the operations that act on them:
+- [`moveByTicks()`](src/frontends/gui/backend/arranger_object_controller.h) moves the selection through `arranger.move`, which refuses a move past the start of the timeline
 - Each operation records its change as an undoable command, such as [`MoveArrangerObjectsCommand`](src/commands/move_arranger_objects_command.h)
 
 ### Selection Feed
@@ -48,7 +48,7 @@ SelectionTracker {
 [`Arranger.qml`](src/frontends/gui/qml/components/arranger/Arranger.qml:325) handles movement:
 ```qml
 function moveSelectionsX(ticksDiff) {
-    selectionOperator.moveByTicks(ticksDiff);
+    arrangerObjectController.moveByTicks(arrangerSelectionModel, ticksDiff);
 }
 ```
 

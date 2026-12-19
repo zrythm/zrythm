@@ -20,7 +20,7 @@ namespace zrythm::frontends::gui
 
 class OperationReporter;
 
-class ChordPadBankOperator : public QObject
+class ChordPadBankController : public QObject
 {
   Q_OBJECT
   QML_ELEMENT
@@ -28,11 +28,11 @@ class ChordPadBankOperator : public QObject
 
 public:
   /**
-   * @brief Constructs an editor of the chord pads of the project.
+   * @brief Constructs a controller of the chord pads of the project.
    *
    * @p reporter receives the reports of the calls that did not apply.
    */
-  explicit ChordPadBankOperator (
+  explicit ChordPadBankController (
     operations::OperationDispatcher &operation_dispatcher,
     OperationReporter               &reporter,
     QObject *                        parent = nullptr);

@@ -18,7 +18,7 @@ flowchart LR
     Menu["Functions menu\n(ClipEditorGrid)"] -->|"definition from"| Reg["EditorFunctionRegistry\n(ProjectSession.editorFunctions)"]
     Reg --> Dialog["FunctionDialog\n(schema-driven parameters)"]
     Menu -->|"no parameters"| Op
-    Dialog -->|"QVariantMap options"| Op["ArrangerObjectSelectionOperator\napplyMidiFunction / applyAutomationFunction\napplyAudioFunction"]
+    Dialog -->|"QVariantMap options"| Op["ArrangerObjectController\napplyMidiFunction / applyAutomationFunction\napplyAudioFunction"]
     Op --> Pure["Pure computation\nMidiFunction / AutomationFunction::compute"]
     Op --> Cmd["Undoable command\nTransformArrangerObjectsCommand (MIDI, automation)\nSetAudioClipTransformsCommand (audio)"]
     Cmd --> Stack["UndoStack"]
@@ -37,7 +37,7 @@ The layers keep concerns separate:
   `compute()` derives target states from the input without mutating
   anything. This makes the result snapshottable and testable without an
   undo stack.
-- **Shell** (`frontends/gui/backend/arranger_object_selection_operator.*`):
+- **Controller** (`frontends/gui/backend/arranger_object_controller.*`):
   extracts the selected objects, parses the option map and invokes
   `midi.apply_function` or `automation.apply_function`. The operation
   computes the result, skips no-ops (nothing is pushed when nothing

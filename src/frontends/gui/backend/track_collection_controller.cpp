@@ -11,7 +11,7 @@
 #include "utils/format_qt.h"
 
 #include "frontends/gui/backend/operation_reporter.h"
-#include "frontends/gui/backend/track_collection_operator.h"
+#include "frontends/gui/backend/track_collection_controller.h"
 #include "services/clipboard.h"
 #include "structure/tracks/track.h"
 #include "utils/logger.h"
@@ -98,7 +98,7 @@ result_bool (const operations::OperationReport &report, const char * key)
 
 } // namespace
 
-TrackCollectionOperator::TrackCollectionOperator (
+TrackCollectionController::TrackCollectionController (
   operations::OperationDispatcher &operation_dispatcher,
   OperationReporter               &reporter,
   QObject *                        parent)
@@ -110,19 +110,39 @@ TrackCollectionOperator::TrackCollectionOperator (
     {
       QObject::connect (
         clipboard, &services::Clipboard::payloadChanged, this,
-        &TrackCollectionOperator::canPasteTracksChanged);
+        &TrackCollectionController::canPasteTracksChanged);
     }
 }
 
 bool
-TrackCollectionOperator::canPasteTracks () const
+TrackCollectionController::canPasteTracks () const
 {
   const auto * clipboard = operation_dispatcher_.environment ().clipboard ();
   return clipboard != nullptr && clipboard->has_tracks ();
 }
 
+structure::tracks::Track *
+TrackCollectionController::addTrack (structure::tracks::Track::Type trackType)
+{
+  const auto report = operation_dispatcher_.invoke (
+    operations::track_add_operation (), trackType);
+  if (!report.applied ())
+    {
+      reporter_.log ("Adding a track", report);
+      return nullptr;
+    }
+  const auto uuid = report.added_uuid ("track");
+  auto      &env = operation_dispatcher_.environment ();
+  auto *     track = uuid.has_value () ? env.find_track (*uuid) : nullptr;
+  if (track == nullptr)
+    {
+      z_warning ("track.add applied but names no track of the project");
+    }
+  return track;
+}
+
 void
-TrackCollectionOperator::moveTracks (
+TrackCollectionController::moveTracks (
   const QList<structure::tracks::Track *> &tracks,
   int                                      targetPosition,
   structure::tracks::Track *               targetFolder)
@@ -145,7 +165,7 @@ TrackCollectionOperator::moveTracks (
 }
 
 void
-TrackCollectionOperator::unsoloAllTracks ()
+TrackCollectionController::unsoloAllTracks ()
 {
   reporter_.report (
     "Unsoloing all tracks",
@@ -153,7 +173,7 @@ TrackCollectionOperator::unsoloAllTracks ()
 }
 
 void
-TrackCollectionOperator::unmuteAllTracks ()
+TrackCollectionController::unmuteAllTracks ()
 {
   reporter_.report (
     "Unmuting all tracks",
@@ -161,7 +181,7 @@ TrackCollectionOperator::unmuteAllTracks ()
 }
 
 void
-TrackCollectionOperator::unlistenAllTracks ()
+TrackCollectionController::unlistenAllTracks ()
 {
   reporter_.report (
     "Unlistening all tracks",
@@ -169,7 +189,7 @@ TrackCollectionOperator::unlistenAllTracks ()
 }
 
 void
-TrackCollectionOperator::deleteTracks (
+TrackCollectionController::deleteTracks (
   const QList<structure::tracks::Track *> &tracks)
 {
   auto live = live_tracks_of (tracks);
@@ -184,7 +204,7 @@ TrackCollectionOperator::deleteTracks (
 }
 
 void
-TrackCollectionOperator::deleteLane (structure::tracks::TrackLane * lane)
+TrackCollectionController::deleteLane (structure::tracks::TrackLane * lane)
 {
   if (lane == nullptr)
     {
@@ -197,7 +217,7 @@ TrackCollectionOperator::deleteLane (structure::tracks::TrackLane * lane)
 }
 
 bool
-TrackCollectionOperator::copyTracks (
+TrackCollectionController::copyTracks (
   const QList<structure::tracks::Track *> &tracks)
 {
   auto live = live_tracks_of (tracks);
@@ -217,7 +237,7 @@ TrackCollectionOperator::copyTracks (
 }
 
 bool
-TrackCollectionOperator::cutTracks (
+TrackCollectionController::cutTracks (
   const QList<structure::tracks::Track *> &tracks)
 {
   auto live = live_tracks_of (tracks);
@@ -237,7 +257,7 @@ TrackCollectionOperator::cutTracks (
 }
 
 void
-TrackCollectionOperator::pasteTracks (int target_position)
+TrackCollectionController::pasteTracks (int target_position)
 {
   const std::optional<int> position =
     target_position >= 0 ? std::optional<int> (target_position) : std::nullopt;
@@ -248,7 +268,7 @@ TrackCollectionOperator::pasteTracks (int target_position)
 }
 
 void
-TrackCollectionOperator::duplicateTracks (
+TrackCollectionController::duplicateTracks (
   const QList<structure::tracks::Track *> &tracks)
 {
   auto live = live_tracks_of (tracks);
@@ -265,7 +285,7 @@ TrackCollectionOperator::duplicateTracks (
 }
 
 void
-TrackCollectionOperator::report_when_attached (
+TrackCollectionController::report_when_attached (
   std::string_view                   what,
   const operations::OperationReport &report,
   bool                               report_content_modified)
@@ -284,7 +304,7 @@ TrackCollectionOperator::report_when_attached (
 }
 
 void
-TrackCollectionOperator::report_tracks_attached (
+TrackCollectionController::report_tracks_attached (
   std::string_view                   what,
   const operations::OperationReport &report,
   bool                               report_content_modified)

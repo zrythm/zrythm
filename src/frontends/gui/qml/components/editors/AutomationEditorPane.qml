@@ -14,7 +14,7 @@ GridLayout {
   required property AutomationEditor automationEditor
   required property ClipEditor clipEditor
   readonly property Project project: session.project
-  readonly property ArrangerObjectSelectionOperator selectionOperator: root.session.arrangerObjectSelectionOperator
+  readonly property ArrangerObjectController arrangerObjectController: root.session.arrangerObjectController
   required property ProjectSession session
   required property EditorArrangerObjectsModel unifiedObjectsModel
 
@@ -44,7 +44,7 @@ GridLayout {
 
     Layout.fillWidth: true
     clipObject: root.automationClip
-    clipOperator: root.session.clipOperator
+    clipController: root.session.clipController
     editorSettings: root.automationEditor
     snapGrid: root.session.uiState.snapGridEditor
     tempoMap: root.project.tempoMap
@@ -104,7 +104,7 @@ GridLayout {
     clipEditor: root.clipEditor
     objectCreator: root.session.arrangerObjectCreator
     ruler: paneRuler
-    selectionOperator: root.selectionOperator
+    arrangerObjectController: root.arrangerObjectController
     snapGrid: root.session.uiState.snapGridEditor
     tempoMap: root.project.tempoMap
     tool: root.session.uiState.tool

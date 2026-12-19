@@ -44,7 +44,7 @@ Control {
   // parameters by stable ID.
   property ModularProjectModel modularModel: null
   // Pushes undoable parameter edits for the compact editor body.
-  property ProcessorParameterOperator parameterOperator: null
+  property ParameterController parameterController: null
   required property Item worldItem
 
   readonly property var inputPorts: JSON.parse(inputsJson)
@@ -525,7 +525,7 @@ Control {
 
     MacroModulatorEditor {
       parameter: root.resolveModulatorParameter("macro", "value")
-      parameterOperator: root.parameterOperator
+      parameterController: root.parameterController
     }
   }
 
@@ -534,7 +534,7 @@ Control {
 
     LfoModulatorEditor {
       divisionParameter: root.resolveModulatorParameter("lfo", "division")
-      parameterOperator: root.parameterOperator
+      parameterController: root.parameterController
       rateParameter: root.resolveModulatorParameter("lfo", "rate")
       syncParameter: root.resolveModulatorParameter("lfo", "sync")
       waveformParameter: root.resolveModulatorParameter("lfo", "waveform")
@@ -547,7 +547,7 @@ Control {
     EnvelopeFollowerModulatorEditor {
       attackParameter: root.resolveModulatorParameter(
         "envelope_follower", "attack")
-      parameterOperator: root.parameterOperator
+      parameterController: root.parameterController
       releaseParameter: root.resolveModulatorParameter(
         "envelope_follower", "release")
     }
@@ -559,7 +559,7 @@ Control {
     AdsrModulatorEditor {
       attackParameter: root.resolveModulatorParameter("adsr", "attack")
       decayParameter: root.resolveModulatorParameter("adsr", "decay")
-      parameterOperator: root.parameterOperator
+      parameterController: root.parameterController
       releaseParameter: root.resolveModulatorParameter("adsr", "release")
       sustainParameter: root.resolveModulatorParameter("adsr", "sustain")
     }
@@ -570,7 +570,7 @@ Control {
 
     MathModulatorEditor {
       operationParameter: root.resolveModulatorParameter("math", "operation")
-      parameterOperator: root.parameterOperator
+      parameterController: root.parameterController
     }
   }
 }

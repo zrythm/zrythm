@@ -28,9 +28,9 @@ Control {
   property bool listViewIsLast: false
   required property PortObservationManager portObservationManager
   required property PluginImporter pluginImporter
-  required property ProcessorParameterOperator parameterOperator
+  required property ParameterController parameterController
   required property Track track // connected automatically when used as a delegate for a Tracklist model
-  required property TrackCollectionOperator trackCollectionOperator
+  required property TrackCollectionController trackCollectionController
   required property TrackSelectionModel trackSelectionModel
   required property Tracklist tracklist
   required property ViewContext viewContext
@@ -80,7 +80,7 @@ Control {
       cutMenuItem.enabled = !anyUndeletable && selCount > 0;
       copyMenuItem.text = selCount > 1 ? qsTr("Copy %1 Tracks").arg(selCount) : qsTr("Copy Track");
       copyMenuItem.enabled = !anyUndeletable && selCount > 0;
-      pasteMenuItem.enabled = root.trackCollectionOperator.canPasteTracks;
+      pasteMenuItem.enabled = root.trackCollectionController.canPasteTracks;
       duplicateMenuItem.text = selCount > 1 ? qsTr("Duplicate %1 Tracks").arg(selCount) : qsTr("Duplicate Track");
       duplicateMenuItem.enabled = !anyUndeletable && selCount > 0;
       deleteMenuItem.text = selCount > 1 ? qsTr("Delete %1 Tracks").arg(selCount) : qsTr("Delete Track");
@@ -348,7 +348,7 @@ Control {
                     text: qsTr("Delete Lane")
 
                     onTriggered: {
-                      root.trackCollectionOperator.deleteLane(laneDelegate.trackLane);
+                      root.trackCollectionController.deleteLane(laneDelegate.trackLane);
                     }
                   }
                 }
@@ -673,7 +673,7 @@ Control {
               // which only holds for binary 0/1 toggles like these
               onCheckedChanged: {
                 if (root.track.channel !== null)
-                  root.parameterOperator.setLiveValue(root.track.channel.fader.mute, checked ? 1.0 : 0.0);
+                  root.parameterController.setLiveValue(root.track.channel.fader.mute, checked ? 1.0 : 0.0);
               }
 
               ToolTip {
@@ -690,7 +690,7 @@ Control {
 
               onCheckedChanged: {
                 if (root.track.channel !== null)
-                  root.parameterOperator.setLiveValue(root.track.channel.fader.solo, checked ? 1.0 : 0.0);
+                  root.parameterController.setLiveValue(root.track.channel.fader.solo, checked ? 1.0 : 0.0);
               }
 
               ToolTip {
@@ -709,7 +709,7 @@ Control {
 
               onClicked: {
                 const param = root.track.recordingParam;
-                root.parameterOperator.setLiveValue(param, param.range.isToggled(param.baseValue) ? 0.0 : 1.0);
+                root.parameterController.setLiveValue(param, param.range.isToggled(param.baseValue) ? 0.0 : 1.0);
               }
 
               ToolTip {

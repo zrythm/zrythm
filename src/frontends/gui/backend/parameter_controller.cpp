@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "frontends/gui/backend/operation_reporter.h"
-#include "frontends/gui/backend/parameter_operator.h"
+#include "frontends/gui/backend/parameter_controller.h"
 #include "utils/utf8_string.h"
 
 #include "operations/parameter_operations.h"
@@ -10,7 +10,7 @@
 namespace zrythm::frontends::gui
 {
 
-ProcessorParameterOperator::ProcessorParameterOperator (
+ParameterController::ParameterController (
   operations::OperationDispatcher &operation_dispatcher,
   OperationReporter               &reporter,
   QObject *                        parent)
@@ -20,9 +20,7 @@ ProcessorParameterOperator::ProcessorParameterOperator (
 }
 
 QString
-ProcessorParameterOperator::setValue (
-  dsp::ProcessorParameter * param,
-  qreal                     value)
+ParameterController::setValue (dsp::ProcessorParameter * param, qreal value)
 {
   return report_error (
     "Setting the parameter value",
@@ -31,9 +29,7 @@ ProcessorParameterOperator::setValue (
 }
 
 QString
-ProcessorParameterOperator::setLiveValue (
-  dsp::ProcessorParameter * param,
-  qreal                     value)
+ParameterController::setLiveValue (dsp::ProcessorParameter * param, qreal value)
 {
   return report_error (
     "Setting the live parameter value",
@@ -42,7 +38,7 @@ ProcessorParameterOperator::setLiveValue (
 }
 
 QString
-ProcessorParameterOperator::report_error (
+ParameterController::report_error (
   std::string_view                   what,
   const operations::OperationReport &report)
 {

@@ -17,7 +17,7 @@ Menu {
   required property ItemSelectionModel arrangerSelectionModel
 
   // Runs the object operations (mute, color, timebase).
-  required property ArrangerObjectSelectionOperator selectionOperator
+  required property ArrangerObjectController arrangerObjectController
 
   // Receives the cut, copy, paste, duplicate and delete requests.
   required property ViewContext viewContext
@@ -31,11 +31,11 @@ Menu {
     property point menuPos
   }
 
-  // The operator reports the entry visibility for the current selection
+  // The controller reports the entry visibility for the current selection
   // content, so read it each time the menu opens.
   onAboutToShow: {
-    lastOpen.timebaseEntryVisible = root.selectionOperator.selectionHasTimebaseProviders(root.arrangerSelectionModel);
-    lastOpen.colorEntryVisible = root.selectionOperator.selectionHasColorableObjects(root.arrangerSelectionModel);
+    lastOpen.timebaseEntryVisible = root.arrangerObjectController.selectionHasTimebaseProviders(root.arrangerSelectionModel);
+    lastOpen.colorEntryVisible = root.arrangerObjectController.selectionHasColorableObjects(root.arrangerSelectionModel);
     // Qt lists the entry of a sub-menu independently of the sub-menu's
     // own `visible`, which opens and closes the sub-menu popup. The
     // entry's visibility is assigned here.
@@ -84,7 +84,7 @@ Menu {
   MenuItem {
     text: qsTr("Toggle &Mute")
 
-    onTriggered: root.selectionOperator.toggleMute(root.arrangerSelectionModel)
+    onTriggered: root.arrangerObjectController.toggleMute(root.arrangerSelectionModel)
   }
 
   MenuItem {
@@ -112,19 +112,19 @@ Menu {
     MenuItem {
       text: qsTr("Inherit from Track")
 
-      onTriggered: root.selectionOperator.clearTimebaseOverride(root.arrangerSelectionModel)
+      onTriggered: root.arrangerObjectController.clearTimebaseOverride(root.arrangerSelectionModel)
     }
 
     MenuItem {
       text: qsTr("Musical")
 
-      onTriggered: root.selectionOperator.setTimebaseOverride(root.arrangerSelectionModel, 0)
+      onTriggered: root.arrangerObjectController.setTimebaseOverride(root.arrangerSelectionModel, 0)
     }
 
     MenuItem {
       text: qsTr("Absolute")
 
-      onTriggered: root.selectionOperator.setTimebaseOverride(root.arrangerSelectionModel, 1)
+      onTriggered: root.arrangerObjectController.setTimebaseOverride(root.arrangerSelectionModel, 1)
     }
   }
 
@@ -146,18 +146,18 @@ Menu {
                   ? TrackColors.effectiveColor(colorPicker.pickedTrack, ZrythmTheme.darkMode) : colorPicker.palette.button
 
     onAboutToShow: {
-      colorPicker.pickedObject = root.selectionOperator.firstSelectedColorableObject(root.arrangerSelectionModel);
-      colorPicker.pickedTrack = root.selectionOperator.firstSelectedColorableObjectTrack(root.arrangerSelectionModel);
+      colorPicker.pickedObject = root.arrangerObjectController.firstSelectedColorableObject(root.arrangerSelectionModel);
+      colorPicker.pickedTrack = root.arrangerObjectController.firstSelectedColorableObjectTrack(root.arrangerSelectionModel);
     }
     onColorSelected: (picked) => {
       // A pick equal to the default color of the track's type unsets the
       // color, so the object follows the default color of the active theme
       // mode
       if (colorPicker.pickedTrack && Qt.colorEqual(picked, TrackColors.defaultColor(colorPicker.pickedTrack.type, ZrythmTheme.darkMode)))
-        root.selectionOperator.unsetColor(root.arrangerSelectionModel);
+        root.arrangerObjectController.unsetColor(root.arrangerSelectionModel);
       else
-        root.selectionOperator.setColor(root.arrangerSelectionModel, picked);
+        root.arrangerObjectController.setColor(root.arrangerSelectionModel, picked);
     }
-    onUnsetRequested: () => root.selectionOperator.unsetColor(root.arrangerSelectionModel)
+    onUnsetRequested: () => root.arrangerObjectController.unsetColor(root.arrangerSelectionModel)
   }
 }

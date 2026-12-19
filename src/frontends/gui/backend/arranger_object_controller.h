@@ -51,7 +51,7 @@ class OperationReporter;
  * (a move, a resize, a toggle or a property change) only logs it
  * through OperationReporter::log().
  */
-class ArrangerObjectSelectionOperator : public QObject
+class ArrangerObjectController : public QObject
 {
   Q_OBJECT
   Q_PROPERTY (
@@ -65,14 +65,14 @@ public:
     std::vector<structure::arrangement::ArrangerObjectUuidReference>;
 
   /**
-   * @brief Constructs an editor over the operations that @p
+   * @brief Constructs a controller over the operations that @p
    * operation_dispatcher runs and the clipboard @p clipboard.
    *
    * @p reporter receives the reports of the calls that did not apply.
    * The selection model is passed per call, so this object holds no
    * view state.
    */
-  explicit ArrangerObjectSelectionOperator (
+  explicit ArrangerObjectController (
     operations::OperationDispatcher &operation_dispatcher,
     services::Clipboard             &clipboard,
     OperationReporter               &reporter,
@@ -160,7 +160,7 @@ public:
    * Non-note objects in the selection are skipped. When the function would
    * change nothing and add no notes, no command is pushed.
    *
-   * @param selectionModel The editor's selection.
+   * @param selectionModel The selection model holding the selected objects.
    * @param function_id The id of the structure::arrangement::MidiFunction
    * kind to apply.
    * @param options Parameter values by key, as declared by the kind;
@@ -181,7 +181,7 @@ public:
    * Non-point objects in the selection are skipped. When the function would
    * change nothing, no command is pushed.
    *
-   * @param selectionModel The editor's selection.
+   * @param selectionModel The selection model holding the selected objects.
    * @param function_id The id of the structure::arrangement::AutomationFunction
    * kind to apply.
    * @return false if no automation points are selected or @p function_id is

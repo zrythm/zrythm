@@ -17,11 +17,11 @@ namespace zrythm::frontends::gui
 /**
  * @brief Edits one track through the track.* operations.
  *
- * The views create one editor per track and give it the track, the
+ * The views create one controller per track and give it the track, the
  * operation dispatcher and the reporter of the session. A call that
  * did not apply is logged through the reporter.
  */
-class TrackOperator : public QObject
+class TrackController : public QObject
 {
   Q_OBJECT
   Q_PROPERTY (
@@ -38,7 +38,7 @@ class TrackOperator : public QObject
   QML_ELEMENT
 
 public:
-  explicit TrackOperator (QObject * parent = nullptr) : QObject (parent) { }
+  explicit TrackController (QObject * parent = nullptr) : QObject (parent) { }
 
   structure::tracks::Track * track () const { return track_; }
   void                       setTrack (structure::tracks::Track * track)

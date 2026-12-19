@@ -29,7 +29,7 @@ FocusScope {
   // The project model, passed to the nodes for compact modulator editors.
   property ModularProjectModel modularModel: null
   // Pushes undoable parameter edits, passed to the nodes' editors.
-  property ProcessorParameterOperator parameterOperator: null
+  property ParameterController parameterController: null
   property real panX: 0
   property real panY: 0
   property string pendingFlow: ""
@@ -639,7 +639,7 @@ FocusScope {
         cardWidth: root.nodeWidth
         headerHeight: root.headerHeight
         modularModel: root.modularModel
-        parameterOperator: root.parameterOperator
+        parameterController: root.parameterController
         portHeight: root.portHeight
         connectionPending: root.hasPendingConnection
         linked: root.linkedNodeId === nodeId

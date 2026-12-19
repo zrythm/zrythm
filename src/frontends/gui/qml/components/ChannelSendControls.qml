@@ -21,7 +21,7 @@ RowLayout {
   required property ChannelSendRouting channelSendRouting
   required property OperationDispatcher operationDispatcher
   required property OperationReporter operationReporter
-  required property ProcessorParameterOperator parameterOperator
+  required property ParameterController parameterController
   required property ChannelSend send
   required property Track track
 
@@ -51,7 +51,7 @@ RowLayout {
 
   spacing: 2
 
-  TrackOperator {
+  TrackController {
     id: sendOp
 
     operationDispatcher: root.operationDispatcher
@@ -129,7 +129,7 @@ RowLayout {
 
     onClicked: {
       const param = root.send.enabledParam;
-      root.parameterOperator.setValue(param, param.range.isToggled(param.baseValue) ? 0.0 : 1.0);
+      root.parameterController.setValue(param, param.range.isToggled(param.baseValue) ? 0.0 : 1.0);
     }
 
     ToolTip {
@@ -149,7 +149,7 @@ RowLayout {
     label: root.currentEntry?.display ?? qsTr("None")
     valueText: root.amountValueText
 
-    onAmountModified: newAmount => root.parameterOperator.setValue(root.send.amountParam, newAmount)
+    onAmountModified: newAmount => root.parameterController.setValue(root.send.amountParam, newAmount)
     onDragEnded: root.send.amountParam.endUserGesture()
     onDragStarted: root.send.amountParam.beginUserGesture()
     onTapped: destMenu.popup()
@@ -162,7 +162,7 @@ RowLayout {
       MenuItem {
         text: qsTr("Reset")
 
-        onTriggered: root.parameterOperator.setValue(
+        onTriggered: root.parameterController.setValue(
           root.send.amountParam,
           root.send.amountParam.range.defaultNormalizedValue)
       }

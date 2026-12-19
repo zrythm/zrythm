@@ -17,7 +17,7 @@ ArrangerObjectBaseView {
   readonly property real ribbonWidth: 4
   property string scaleName: ""
   readonly property ScaleObject scaleObject: arrangerObject as ScaleObject
-  required property ArrangerObjectSelectionOperator selectionOperator
+  required property ArrangerObjectController arrangerObjectController
 
   height: textMetrics.height + 2 * ZrythmTheme.buttonPadding
   // Ribbon plus a gap, then the name
@@ -91,7 +91,7 @@ ArrangerObjectBaseView {
     musicalScale: root.scaleObject.scale
 
     onScaleSelected: (rootKey, scaleType) => {
-      root.selectionOperator.setScale(root.scaleObject, rootKey, scaleType);
+      root.arrangerObjectController.setScale(root.scaleObject, rootKey, scaleType);
     }
   }
 }

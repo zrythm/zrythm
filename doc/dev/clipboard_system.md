@@ -13,17 +13,17 @@ interacts with undo.
 ## Overview
 
 The clipboard covers three object families, each with its own
-selection operator implementing copy/cut/paste/duplicate:
+controller implementing copy/cut/paste/duplicate:
 
 - **Arranger objects** (regions, MIDI notes, automation points,
-  chords, markers) via `ArrangerObjectSelectionOperator`
+  chords, markers) via `ArrangerObjectController`
 - **Tracks** (with their lanes, plugins and routing) via
-  `TrackCollectionOperator`
+  `TrackCollectionController`
 - **Plugins** (with their parameters, ports and modulations) via
-  `PluginOperator`, which calls the `plugin.copy`, `plugin.cut`,
+  `PluginController`, which calls the `plugin.copy`, `plugin.cut`,
   `plugin.paste` and `plugin.duplicate` operations
 
-All operators share one application-wide
+All controllers share one application-wide
 [`Clipboard`](../../src/services/clipboard.h) instance, a service
 that holds the in-process payload. The GUI gives it a text source:
 the [`os_clipboard`](../../src/frontends/gui/backend/os_clipboard.h)
@@ -36,16 +36,16 @@ in-process payload stays untouched.
 
 ```mermaid
 flowchart LR
-    subgraph operators["Selection operators (one per object family)"]
-        ASO["ArrangerObjectSelectionOperator"]
-        TCO["TrackCollectionOperator"]
-        PO["PluginOperator"]
+    subgraph controllers["Selection controllers (one per object family)"]
+        AOC["ArrangerObjectController"]
+        TCC["TrackCollectionController"]
+        PC["PluginController"]
     end
     CLIP["Clipboard<br/>(service, application-wide)"]
     BRIDGE["os_clipboard bridge<br/>(GUI backend)"]
     OS["OS clipboard<br/>(compressed text)"]
 
-    operators --> CLIP
+    controllers --> CLIP
     CLIP <-->|"text source"| BRIDGE
     BRIDGE <-->|"adopt / publish"| OS
 ```
@@ -118,7 +118,7 @@ Cut takes the payload first, then deletes the roots undoably.
 ```mermaid
 sequenceDiagram
     participant U as User (shortcut/menu)
-    participant OP as Selection operator
+    participant OP as Selection controller
     participant CP as ClipboardPayload::create()
     participant CL as Clipboard
     participant BR as os_clipboard bridge

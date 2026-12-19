@@ -24,7 +24,7 @@ Item {
   required property var syncParameter
   required property var divisionParameter
   required property var waveformParameter
-  required property ProcessorParameterOperator parameterOperator
+  required property ParameterController parameterController
 
   signal editActiveChanged(bool active)
 
@@ -62,7 +62,7 @@ Item {
 
     onActivated: function(index: int): void {
       if (parameter !== null) {
-        root.parameterOperator.setValue(
+        root.parameterController.setValue(
           parameter, parameter.range.normalizedEnumValue(index));
       }
     }
@@ -90,7 +90,7 @@ Item {
 
       onToggled: {
         if (root.hasParameters)
-          root.parameterOperator.setValue(
+          root.parameterController.setValue(
             root.syncParameter, checked ? 1 : 0);
       }
     }
@@ -132,7 +132,7 @@ Item {
       }
       onValueModified: newValue => {
         if (root.hasParameters)
-          root.parameterOperator.setValue(root.rateParameter, newValue);
+          root.parameterController.setValue(root.rateParameter, newValue);
       }
     }
 

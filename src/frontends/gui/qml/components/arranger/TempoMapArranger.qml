@@ -66,7 +66,7 @@ Arranger {
   // Pastes the clipboard's tempo and time-signature objects so the
   // earliest object lands at the playhead
   function pasteOnTimeline(): list<string> {
-    return root.selectionOperator.pasteObjectsOnTimeline(
+    return root.arrangerObjectController.pasteObjectsOnTimeline(
       null,
       root.transport.playhead.ticks);
   }

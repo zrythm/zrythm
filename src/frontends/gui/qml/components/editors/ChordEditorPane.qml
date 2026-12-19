@@ -32,7 +32,7 @@ GridLayout {
     const fit = Math.floor(h / (count + 1)); // +1 for trailing "+" row
     return Math.max(root.minRowHeight, Math.min(root.maxRowHeight, fit));
   }
-  readonly property ArrangerObjectSelectionOperator selectionOperator: root.session.arrangerObjectSelectionOperator
+  readonly property ArrangerObjectController arrangerObjectController: root.session.arrangerObjectController
   required property ProjectSession session
   readonly property Track track: root.project.tracklist.getTrackForTimelineObject(root.chordClip)
   required property EditorArrangerObjectsModel unifiedObjectsModel
@@ -77,7 +77,7 @@ GridLayout {
 
     Layout.fillWidth: true
     clipObject: root.chordClip
-    clipOperator: root.session.clipOperator
+    clipController: root.session.clipController
     editorSettings: root.clipEditor.chordEditor
     snapGrid: root.session.uiState.snapGridEditor
     tempoMap: root.project.tempoMap
@@ -177,7 +177,7 @@ GridLayout {
     objectCreator: root.session.arrangerObjectCreator
     rowHeight: root.rowHeight
     ruler: paneRuler
-    selectionOperator: root.selectionOperator
+    arrangerObjectController: root.arrangerObjectController
     snapGrid: root.session.uiState.snapGridEditor
     tempoMap: root.project.tempoMap
     tool: root.session.uiState.tool

@@ -27,9 +27,9 @@ Control {
   readonly property bool pluginEnabled: root.plugin && root.plugin.bypassParameter.baseValue < 0.5
   required property PluginGroup pluginGroup
   required property PluginImporter pluginImporter
-  required property PluginOperator pluginOperator
+  required property PluginController pluginController
   required property PluginSelectionModel pluginSelectionModel
-  required property ProcessorParameterOperator parameterOperator
+  required property ParameterController parameterController
   required property Track track
   required property TrackSelectionModel trackSelectionModel
   required property ViewContext viewContext
@@ -126,11 +126,11 @@ Control {
     }
 
     MenuItem {
-      enabled: root.pluginOperator.canPastePlugins
+      enabled: root.pluginController.canPastePlugins
       text: qsTr("Paste")
 
       // The selection follows in onPluginsAttached of the slot list
-      onTriggered: root.pluginOperator.pastePlugins(root.pluginGroup, root.index)
+      onTriggered: root.pluginController.pastePlugins(root.pluginGroup, root.index)
     }
 
     MenuItem {
@@ -157,7 +157,7 @@ Control {
 
       onTriggered: {
         if (root.plugin) {
-          root.pluginOperator.removePlugins(root.gatherSelectedPlugins());
+          root.pluginController.removePlugins(root.gatherSelectedPlugins());
         }
       }
     }
@@ -318,7 +318,7 @@ Control {
       root.dropHovered = false;
       const pluginSrc = drop.source as PluginDragItem;
       if (pluginSrc && pluginSrc.selectedPlugins.length > 0) {
-        root.pluginOperator.movePlugins(pluginSrc.selectedPlugins, root.pluginGroup, root.track, root.index);
+        root.pluginController.movePlugins(pluginSrc.selectedPlugins, root.pluginGroup, root.track, root.index);
       }
       const descSrc = drop.source as DescriptorDragItem;
       if (descSrc && descSrc.descriptor) {
@@ -384,7 +384,7 @@ Control {
 
       onClicked: {
         if (root.plugin) {
-          root.parameterOperator.setValue(root.plugin.bypassParameter, root.pluginEnabled ? 1.0 : 0.0);
+          root.parameterController.setValue(root.plugin.bypassParameter, root.pluginEnabled ? 1.0 : 0.0);
         }
       }
     }

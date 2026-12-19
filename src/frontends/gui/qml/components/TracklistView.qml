@@ -21,22 +21,22 @@ ListView {
   property int dropTargetIndex: -1
   required property PluginImporter pluginImporter
   required property PortObservationManager portObservationManager
-  required property ProcessorParameterOperator parameterOperator
+  required property ParameterController parameterController
   required property bool pinned
-  required property TrackCollectionOperator trackCollectionOperator
+  required property TrackCollectionController trackCollectionController
   required property TrackSelectionModel trackSelectionModel
   required property Tracklist tracklist
 
   readonly property ViewContext viewContext: ViewContext {
     canCopy: root.trackSelectionModel.hasSelection
-    canPaste: root.trackCollectionOperator.canPasteTracks
+    canPaste: root.trackCollectionController.canPasteTracks
     canDelete: root.trackSelectionModel.hasSelection
 
-    onCopyRequested: root.trackCollectionOperator.copyTracks(root.selectedTracks())
-    onCutRequested: root.trackCollectionOperator.cutTracks(root.selectedTracks())
-    onPasteRequested: root.trackCollectionOperator.pasteTracks(root.pasteTargetPosition())
-    onDuplicateRequested: root.trackCollectionOperator.duplicateTracks(root.selectedTracks())
-    onDeleteRequested: root.trackCollectionOperator.deleteTracks(root.selectedDeletableTracks())
+    onCopyRequested: root.trackCollectionController.copyTracks(root.selectedTracks())
+    onCutRequested: root.trackCollectionController.cutTracks(root.selectedTracks())
+    onPasteRequested: root.trackCollectionController.pasteTracks(root.pasteTargetPosition())
+    onDuplicateRequested: root.trackCollectionController.duplicateTracks(root.selectedTracks())
+    onDeleteRequested: root.trackCollectionController.deleteTracks(root.selectedDeletableTracks())
   }
 
   Connections {
@@ -44,7 +44,7 @@ ListView {
       root.trackSelectionModel.selectTracksByUuidStrings(uuidStrings);
     }
 
-    target: root.trackCollectionOperator
+    target: root.trackCollectionController
   }
 
   function selectedDeletableTracks(): list<Track> {
@@ -102,10 +102,10 @@ ListView {
     listViewDropTargetFolder: root.dropTargetFolder
     listViewDropTargetIndex: root.dropTargetIndex
     listViewIsLast: index === ListView.view.count - 1
-    parameterOperator: root.parameterOperator
+    parameterController: root.parameterController
     pluginImporter: root.pluginImporter
     portObservationManager: root.portObservationManager
-    trackCollectionOperator: root.trackCollectionOperator
+    trackCollectionController: root.trackCollectionController
     trackSelectionModel: root.trackSelectionModel
     tracklist: root.tracklist
     width: ListView.view.width
@@ -150,7 +150,7 @@ ListView {
         const targetPos = root.dropTargetIndex;
         if (targetPos >= 0) {
           const trackList = tracksToMove.map(e => e.track);
-          root.trackCollectionOperator.moveTracks(trackList, targetPos, root.dropTargetFolder);
+          root.trackCollectionController.moveTracks(trackList, targetPos, root.dropTargetFolder);
         }
       }
       root.draggedTrack = null;

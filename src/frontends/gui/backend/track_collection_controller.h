@@ -25,14 +25,14 @@ namespace zrythm::frontends::gui
 class OperationReporter;
 
 /**
- * @brief Edits the track list and the track clipboard through the
+ * @brief Adds and edits tracks and the track clipboard through the
  * track.* operations.
  *
  * A call that its operation refuses or that fails is reported to the
  * user. A paste or a duplication that attaches tracks emits
  * tracksAttached() when they joined the collection.
  */
-class TrackCollectionOperator : public QObject
+class TrackCollectionController : public QObject
 {
   Q_OBJECT
   Q_PROPERTY (
@@ -41,13 +41,21 @@ class TrackCollectionOperator : public QObject
   QML_UNCREATABLE ("Needs an operation dispatcher")
 
 public:
-  explicit TrackCollectionOperator (
+  explicit TrackCollectionController (
     operations::OperationDispatcher &operation_dispatcher,
     OperationReporter               &reporter,
     QObject *                        parent = nullptr);
 
   /** Whether the clipboard holds tracks that can be pasted. */
   [[nodiscard]] bool canPasteTracks () const;
+
+  /**
+   * @brief Adds an empty track of @p trackType through track.add and
+   * returns it, or null when the operation refused or failed. The reason
+   * is logged.
+   */
+  Q_INVOKABLE structure::tracks::Track *
+              addTrack (structure::tracks::Track::Type trackType);
 
   /**
    * @brief Moves tracks to a new position in the track list.

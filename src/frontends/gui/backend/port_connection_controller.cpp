@@ -3,7 +3,7 @@
 
 #include "dsp/port.h"
 #include "frontends/gui/backend/operation_reporter.h"
-#include "frontends/gui/backend/port_connection_operator.h"
+#include "frontends/gui/backend/port_connection_controller.h"
 #include "utils/utf8_string.h"
 
 #include "operations/port_connection_operations.h"
@@ -11,7 +11,7 @@
 namespace zrythm::frontends::gui
 {
 
-PortConnectionOperator::PortConnectionOperator (
+PortConnectionController::PortConnectionController (
   operations::OperationDispatcher &operation_dispatcher,
   OperationReporter               &reporter,
   QObject *                        parent)
@@ -21,7 +21,7 @@ PortConnectionOperator::PortConnectionOperator (
 }
 
 std::expected<dsp::Port *, QString>
-PortConnectionOperator::find_port (const QString &uuid_string) const
+PortConnectionController::find_port (const QString &uuid_string) const
 {
   const auto resolved = operations::resolve_registry_object<dsp::Port> (
     operation_dispatcher_.environment ().object_registry (),
@@ -36,7 +36,7 @@ PortConnectionOperator::find_port (const QString &uuid_string) const
 }
 
 QString
-PortConnectionOperator::connectPorts (
+PortConnectionController::connectPorts (
   const QString &sourcePortUuid,
   const QString &destinationPortUuid)
 {
@@ -54,7 +54,7 @@ PortConnectionOperator::connectPorts (
 }
 
 QString
-PortConnectionOperator::disconnectPorts (
+PortConnectionController::disconnectPorts (
   const QString &sourcePortUuid,
   const QString &destinationPortUuid)
 {
@@ -72,7 +72,7 @@ PortConnectionOperator::disconnectPorts (
 }
 
 QString
-PortConnectionOperator::setConnectionMultiplier (
+PortConnectionController::setConnectionMultiplier (
   const QString &sourcePortUuid,
   const QString &destinationPortUuid,
   qreal          multiplier)
@@ -91,7 +91,7 @@ PortConnectionOperator::setConnectionMultiplier (
 }
 
 QString
-PortConnectionOperator::setConnectionEnabled (
+PortConnectionController::setConnectionEnabled (
   const QString &sourcePortUuid,
   const QString &destinationPortUuid,
   bool           enabled)
@@ -110,7 +110,7 @@ PortConnectionOperator::setConnectionEnabled (
 }
 
 QString
-PortConnectionOperator::error_text (
+PortConnectionController::error_text (
   std::string_view                   what,
   const operations::OperationReport &report)
 {

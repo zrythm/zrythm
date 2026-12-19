@@ -26,14 +26,14 @@ class OperationReporter;
  * accepts parameters from the project and application scopes. A call
  * that did not apply is logged through the reporter.
  */
-class ProcessorParameterOperator : public QObject
+class ParameterController : public QObject
 {
   Q_OBJECT
   QML_ELEMENT
   QML_UNCREATABLE ("")
 
 public:
-  explicit ProcessorParameterOperator (
+  explicit ParameterController (
     operations::OperationDispatcher &operation_dispatcher,
     OperationReporter               &reporter,
     QObject *                        parent = nullptr);

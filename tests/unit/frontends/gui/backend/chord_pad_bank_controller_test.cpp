@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "dsp/chord_preset.h"
-#include "frontends/gui/backend/chord_pad_bank_operator.h"
+#include "frontends/gui/backend/chord_pad_bank_controller.h"
 #include "undo/undo_stack.h"
 #include "utils/qt.h"
 
@@ -14,7 +14,7 @@
 namespace zrythm::frontends::gui
 {
 
-class ChordPadBankOperatorTest : public test_helpers::ChordPadFixture
+class ChordPadBankControllerTest : public test_helpers::ChordPadFixture
 {
 protected:
   void SetUp () override
@@ -22,13 +22,13 @@ protected:
     ChordPadFixture::SetUp ();
     reporter_harness_ =
       std::make_unique<OperationReporterHarness> (*undo_stack_);
-    operator_ = std::make_unique<ChordPadBankOperator> (
+    controller_ = std::make_unique<ChordPadBankController> (
       operations_->dispatcher (), *reporter_harness_->reporter ());
   }
 
   void TearDown () override
   {
-    operator_.reset ();
+    controller_.reset ();
     reporter_harness_.reset ();
     ChordPadFixture::TearDown ();
   }
@@ -49,17 +49,17 @@ protected:
   }
 
   std::unique_ptr<OperationReporterHarness> reporter_harness_;
-  std::unique_ptr<ChordPadBankOperator>     operator_;
+  std::unique_ptr<ChordPadBankController>   controller_;
 };
 
 // --- editPad ---
 
-TEST_F (ChordPadBankOperatorTest, EditPadChangesDescriptor)
+TEST_F (ChordPadBankControllerTest, EditPadChangesDescriptor)
 {
   bank_->addChord (dsp::MusicalNote::C, dsp::ChordType::Major);
   ASSERT_EQ (bank_->rowCount (), 1);
 
-  operator_->editPad (
+  controller_->editPad (
     0, dsp::MusicalNote::A, dsp::ChordType::Minor, dsp::ChordAccent::Seventh, 1,
     true, dsp::MusicalNote::D);
 
@@ -70,10 +70,10 @@ TEST_F (ChordPadBankOperatorTest, EditPadChangesDescriptor)
   EXPECT_EQ (bank_->chordAt (0)->bassNote (), dsp::MusicalNote::D);
 }
 
-TEST_F (ChordPadBankOperatorTest, EditPadIsUndoable)
+TEST_F (ChordPadBankControllerTest, EditPadIsUndoable)
 {
   bank_->addChord (dsp::MusicalNote::C, dsp::ChordType::Major);
-  operator_->editPad (
+  controller_->editPad (
     0, dsp::MusicalNote::D, dsp::ChordType::Minor, dsp::ChordAccent::None, 0,
     false, dsp::MusicalNote::C);
 
@@ -83,14 +83,14 @@ TEST_F (ChordPadBankOperatorTest, EditPadIsUndoable)
     *bank_->chordAt (0), dsp::MusicalNote::C, dsp::ChordType::Major);
 }
 
-TEST_F (ChordPadBankOperatorTest, EditAndRemoveWithAStalePositionKeepTheBank)
+TEST_F (ChordPadBankControllerTest, EditAndRemoveWithAStalePositionKeepTheBank)
 {
   bank_->addChord (dsp::MusicalNote::C, dsp::ChordType::Major);
   bank_->addChord (dsp::MusicalNote::D, dsp::ChordType::Minor);
 
   // a position past the last pad names no pad
-  operator_->removePad (2);
-  operator_->editPad (
+  controller_->removePad (2);
+  controller_->editPad (
     2, dsp::MusicalNote::A, dsp::ChordType::Minor, dsp::ChordAccent::None, 0,
     false, dsp::MusicalNote::C);
 
@@ -104,9 +104,9 @@ TEST_F (ChordPadBankOperatorTest, EditAndRemoveWithAStalePositionKeepTheBank)
 
 // --- addPad ---
 
-TEST_F (ChordPadBankOperatorTest, AddPadAppendsDescriptor)
+TEST_F (ChordPadBankControllerTest, AddPadAppendsDescriptor)
 {
-  operator_->addPad (
+  controller_->addPad (
     dsp::MusicalNote::E, dsp::ChordType::Minor, dsp::ChordAccent::Ninth, -1,
     true, dsp::MusicalNote::G);
 
@@ -117,18 +117,18 @@ TEST_F (ChordPadBankOperatorTest, AddPadAppendsDescriptor)
   EXPECT_EQ (bank_->chordAt (0)->bassNote (), dsp::MusicalNote::G);
 }
 
-TEST_F (ChordPadBankOperatorTest, AddPadDefaultsHaveNoAccentNoBass)
+TEST_F (ChordPadBankControllerTest, AddPadDefaultsHaveNoAccentNoBass)
 {
-  operator_->addPad (dsp::MusicalNote::C, dsp::ChordType::Major);
+  controller_->addPad (dsp::MusicalNote::C, dsp::ChordType::Major);
 
   ASSERT_EQ (bank_->rowCount (), 1);
   expect_descriptor_equals (
     *bank_->chordAt (0), dsp::MusicalNote::C, dsp::ChordType::Major);
 }
 
-TEST_F (ChordPadBankOperatorTest, AddPadIsUndoable)
+TEST_F (ChordPadBankControllerTest, AddPadIsUndoable)
 {
-  operator_->addPad (dsp::MusicalNote::C, dsp::ChordType::Major);
+  controller_->addPad (dsp::MusicalNote::C, dsp::ChordType::Major);
   ASSERT_EQ (bank_->rowCount (), 1);
 
   undo_stack_->undo ();
@@ -137,23 +137,23 @@ TEST_F (ChordPadBankOperatorTest, AddPadIsUndoable)
 
 // --- removePad ---
 
-TEST_F (ChordPadBankOperatorTest, RemovePadDeletesAtindex)
+TEST_F (ChordPadBankControllerTest, RemovePadDeletesAtindex)
 {
   bank_->addChord (dsp::MusicalNote::C, dsp::ChordType::Major);
   bank_->addChord (dsp::MusicalNote::D, dsp::ChordType::Minor);
   ASSERT_EQ (bank_->rowCount (), 2);
 
-  operator_->removePad (0);
+  controller_->removePad (0);
 
   ASSERT_EQ (bank_->rowCount (), 1);
   expect_descriptor_equals (
     *bank_->chordAt (0), dsp::MusicalNote::D, dsp::ChordType::Minor);
 }
 
-TEST_F (ChordPadBankOperatorTest, RemovePadIsUndoable)
+TEST_F (ChordPadBankControllerTest, RemovePadIsUndoable)
 {
   bank_->addChord (dsp::MusicalNote::C, dsp::ChordType::Major);
-  operator_->removePad (0);
+  controller_->removePad (0);
   EXPECT_EQ (bank_->rowCount (), 0);
 
   undo_stack_->undo ();
@@ -164,13 +164,13 @@ TEST_F (ChordPadBankOperatorTest, RemovePadIsUndoable)
 
 // --- movePad ---
 
-TEST_F (ChordPadBankOperatorTest, MovePadReorders)
+TEST_F (ChordPadBankControllerTest, MovePadReorders)
 {
   bank_->addChord (dsp::MusicalNote::C, dsp::ChordType::Major);
   bank_->addChord (dsp::MusicalNote::D, dsp::ChordType::Minor);
   bank_->addChord (dsp::MusicalNote::E, dsp::ChordType::Diminished);
 
-  operator_->movePad (0, 2);
+  controller_->movePad (0, 2);
 
   ASSERT_EQ (bank_->rowCount (), 3);
   expect_descriptor_equals (
@@ -181,12 +181,12 @@ TEST_F (ChordPadBankOperatorTest, MovePadReorders)
     *bank_->chordAt (2), dsp::MusicalNote::C, dsp::ChordType::Major);
 }
 
-TEST_F (ChordPadBankOperatorTest, MovePadIsUndoable)
+TEST_F (ChordPadBankControllerTest, MovePadIsUndoable)
 {
   bank_->addChord (dsp::MusicalNote::C, dsp::ChordType::Major);
   bank_->addChord (dsp::MusicalNote::D, dsp::ChordType::Minor);
 
-  operator_->movePad (0, 1);
+  controller_->movePad (0, 1);
   undo_stack_->undo ();
 
   expect_descriptor_equals (
@@ -197,12 +197,12 @@ TEST_F (ChordPadBankOperatorTest, MovePadIsUndoable)
 
 // --- transposePads ---
 
-TEST_F (ChordPadBankOperatorTest, TransposeUpShiftsRootNotes)
+TEST_F (ChordPadBankControllerTest, TransposeUpShiftsRootNotes)
 {
   bank_->addChord (dsp::MusicalNote::C, dsp::ChordType::Major);
   bank_->addChord (dsp::MusicalNote::E, dsp::ChordType::Minor);
 
-  operator_->transposePads (true);
+  controller_->transposePads (true);
 
   expect_descriptor_equals (
     *bank_->chordAt (0), dsp::MusicalNote::CSharp, dsp::ChordType::Major);
@@ -210,61 +210,61 @@ TEST_F (ChordPadBankOperatorTest, TransposeUpShiftsRootNotes)
     *bank_->chordAt (1), dsp::MusicalNote::F, dsp::ChordType::Minor);
 }
 
-TEST_F (ChordPadBankOperatorTest, TransposeUpWrapsAround)
+TEST_F (ChordPadBankControllerTest, TransposeUpWrapsAround)
 {
   bank_->addChord (dsp::MusicalNote::B, dsp::ChordType::Major);
 
-  operator_->transposePads (true);
+  controller_->transposePads (true);
 
   expect_descriptor_equals (
     *bank_->chordAt (0), dsp::MusicalNote::C, dsp::ChordType::Major);
 }
 
-TEST_F (ChordPadBankOperatorTest, TransposeDownShiftsRootNotes)
+TEST_F (ChordPadBankControllerTest, TransposeDownShiftsRootNotes)
 {
   bank_->addChord (dsp::MusicalNote::D, dsp::ChordType::Major);
 
-  operator_->transposePads (false);
+  controller_->transposePads (false);
 
   expect_descriptor_equals (
     *bank_->chordAt (0), dsp::MusicalNote::CSharp, dsp::ChordType::Major);
 }
 
-TEST_F (ChordPadBankOperatorTest, TransposeDownWrapsAround)
+TEST_F (ChordPadBankControllerTest, TransposeDownWrapsAround)
 {
   bank_->addChord (dsp::MusicalNote::C, dsp::ChordType::Major);
 
   // Down from C wraps to B (11 semitones down mod 12).
-  operator_->transposePads (false);
+  controller_->transposePads (false);
 
   expect_descriptor_equals (
     *bank_->chordAt (0), dsp::MusicalNote::B, dsp::ChordType::Major);
 }
 
-TEST_F (ChordPadBankOperatorTest, TransposeShiftsBassNote)
+TEST_F (ChordPadBankControllerTest, TransposeShiftsBassNote)
 {
   bank_->addChord (
     dsp::MusicalNote::C, dsp::ChordType::Major, dsp::ChordAccent::None, 0,
     dsp::MusicalNote::G);
 
-  operator_->transposePads (true);
+  controller_->transposePads (true);
 
   ASSERT_TRUE (bank_->chordAt (0)->hasBass ());
   EXPECT_EQ (bank_->chordAt (0)->bassNote (), dsp::MusicalNote::GSharp);
 }
 
-TEST_F (ChordPadBankOperatorTest, TransposeEmptyBankIsNoOp)
+TEST_F (ChordPadBankControllerTest, TransposeEmptyBankIsNoOp)
 {
-  operator_->transposePads (true);
+  controller_->transposePads (true);
 
   EXPECT_EQ (bank_->rowCount (), 0);
   EXPECT_FALSE (undo_stack_->canUndo ());
 }
 
-TEST_F (ChordPadBankOperatorTest, TransposeIsUndoable)
+TEST_F (ChordPadBankControllerTest, TransposeIsUndoable)
 {
   bank_->addChord (dsp::MusicalNote::C, dsp::ChordType::Major);
-  operator_->transposePads (true);
+  controller_->transposePads (true);
   expect_descriptor_equals (
     *bank_->chordAt (0), dsp::MusicalNote::CSharp, dsp::ChordType::Major);
 
@@ -275,10 +275,10 @@ TEST_F (ChordPadBankOperatorTest, TransposeIsUndoable)
 
 // --- applyPresetFromScale ---
 
-TEST_F (ChordPadBankOperatorTest, ApplyPresetFromScalePopulatesDiatonicTriads)
+TEST_F (ChordPadBankControllerTest, ApplyPresetFromScalePopulatesDiatonicTriads)
 {
   // C Major scale: notes C D E F G A B (7 notes).
-  operator_->applyPresetFromScale (
+  controller_->applyPresetFromScale (
     dsp::MusicalScale::ScaleType::Major, dsp::MusicalNote::C);
 
   ASSERT_EQ (bank_->rowCount (), 7);
@@ -301,10 +301,10 @@ TEST_F (ChordPadBankOperatorTest, ApplyPresetFromScalePopulatesDiatonicTriads)
     *bank_->chordAt (6), dsp::MusicalNote::B, dsp::ChordType::Diminished);
 }
 
-TEST_F (ChordPadBankOperatorTest, ApplyPresetFromScaleOffsetsByRoot)
+TEST_F (ChordPadBankControllerTest, ApplyPresetFromScaleOffsetsByRoot)
 {
   // D Major scale starts on D.
-  operator_->applyPresetFromScale (
+  controller_->applyPresetFromScale (
     dsp::MusicalScale::ScaleType::Major, dsp::MusicalNote::D);
 
   ASSERT_EQ (bank_->rowCount (), 7);
@@ -312,10 +312,10 @@ TEST_F (ChordPadBankOperatorTest, ApplyPresetFromScaleOffsetsByRoot)
     *bank_->chordAt (0), dsp::MusicalNote::D, dsp::ChordType::Major);
 }
 
-TEST_F (ChordPadBankOperatorTest, ApplyPresetFromScaleIsUndoable)
+TEST_F (ChordPadBankControllerTest, ApplyPresetFromScaleIsUndoable)
 {
   bank_->addChord (dsp::MusicalNote::C, dsp::ChordType::Major);
-  operator_->applyPresetFromScale (
+  controller_->applyPresetFromScale (
     dsp::MusicalScale::ScaleType::Major, dsp::MusicalNote::C);
   ASSERT_EQ (bank_->rowCount (), 7);
 
@@ -327,7 +327,7 @@ TEST_F (ChordPadBankOperatorTest, ApplyPresetFromScaleIsUndoable)
 
 // --- applyPreset ---
 
-TEST_F (ChordPadBankOperatorTest, ApplyPresetReplacesWithPresetDescriptors)
+TEST_F (ChordPadBankControllerTest, ApplyPresetReplacesWithPresetDescriptors)
 {
   ChordPreset preset;
   preset.addDescriptor (
@@ -338,7 +338,7 @@ TEST_F (ChordPadBankOperatorTest, ApplyPresetReplacesWithPresetDescriptors)
     utils::make_qobject_unique<dsp::ChordDescriptor> (
       dsp::MusicalNote::F, dsp::ChordType::Major));
 
-  operator_->applyPreset (&preset);
+  controller_->applyPreset (&preset);
 
   ASSERT_EQ (bank_->rowCount (), 2);
   expect_descriptor_equals (
@@ -349,11 +349,11 @@ TEST_F (ChordPadBankOperatorTest, ApplyPresetReplacesWithPresetDescriptors)
     *bank_->chordAt (1), dsp::MusicalNote::F, dsp::ChordType::Major);
 }
 
-TEST_F (ChordPadBankOperatorTest, ApplyPresetNullIsNoOp)
+TEST_F (ChordPadBankControllerTest, ApplyPresetNullIsNoOp)
 {
   bank_->addChord (dsp::MusicalNote::C, dsp::ChordType::Major);
 
-  operator_->applyPreset (nullptr);
+  controller_->applyPreset (nullptr);
 
   ASSERT_EQ (bank_->rowCount (), 1);
   expect_descriptor_equals (
@@ -361,7 +361,7 @@ TEST_F (ChordPadBankOperatorTest, ApplyPresetNullIsNoOp)
   EXPECT_FALSE (undo_stack_->canUndo ());
 }
 
-TEST_F (ChordPadBankOperatorTest, ApplyPresetIsUndoable)
+TEST_F (ChordPadBankControllerTest, ApplyPresetIsUndoable)
 {
   bank_->addChord (dsp::MusicalNote::C, dsp::ChordType::Major);
 
@@ -370,7 +370,7 @@ TEST_F (ChordPadBankOperatorTest, ApplyPresetIsUndoable)
     utils::make_qobject_unique<dsp::ChordDescriptor> (
       dsp::MusicalNote::G, dsp::ChordType::Major));
 
-  operator_->applyPreset (&preset);
+  controller_->applyPreset (&preset);
   ASSERT_EQ (bank_->rowCount (), 1);
   expect_descriptor_equals (
     *bank_->chordAt (0), dsp::MusicalNote::G, dsp::ChordType::Major);

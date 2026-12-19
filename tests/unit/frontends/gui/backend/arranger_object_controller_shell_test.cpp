@@ -13,7 +13,7 @@
 #include "dsp/tick_types.h"
 #include "dsp/timebase.h"
 #include "dsp/timestretch_engine.h"
-#include "frontends/gui/backend/arranger_object_selection_operator.h"
+#include "frontends/gui/backend/arranger_object_controller.h"
 #include "services/clipboard.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_list_model.h"
@@ -71,11 +71,10 @@ using AutomationClips = ArrangerObjectOwner<AutomationClip>;
 using AutomationPoints = ArrangerObjectOwner<AutomationPoint>;
 
 /**
- * The removal, move and resize methods of the operator on a project.
+ * The removal, move and resize methods of the controller on a project.
  * Each one hands its objects to the operation that does the work.
  */
-class ArrangerObjectSelectionOperatorShellTest
-    : public test_helpers::ProjectTestFixture
+class ArrangerObjectControllerShellTest : public test_helpers::ProjectTestFixture
 {
 protected:
   void SetUp () override
@@ -108,13 +107,13 @@ protected:
       operation_registry_, *environment_);
     reporter_harness_ =
       std::make_unique<OperationReporterHarness> (*undo_stack_);
-    operator_ = std::make_unique<ArrangerObjectSelectionOperator> (
+    controller_ = std::make_unique<ArrangerObjectController> (
       *dispatcher_, clipboard_, *reporter_harness_->reporter ());
   }
 
   void TearDown () override
   {
-    operator_.reset ();
+    controller_.reset ();
     reporter_harness_.reset ();
     dispatcher_.reset ();
     environment_.reset ();
@@ -312,13 +311,13 @@ protected:
   std::unique_ptr<operations::OperationDispatcher>   dispatcher_;
   services::Clipboard                                clipboard_;
   std::unique_ptr<OperationReporterHarness>          reporter_harness_;
-  std::unique_ptr<ArrangerObjectSelectionOperator>   operator_;
+  std::unique_ptr<ArrangerObjectController>          controller_;
   std::vector<structure::tracks::TrackUuidReference> track_refs_;
   std::vector<ArrangerObjectUuidReference>           object_refs_;
 };
 
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   DeleteObjectsRemovesTheSelectedObjectsAsOneUndoStep)
 {
   auto * marker = add_custom_marker ();
@@ -327,7 +326,7 @@ TEST_F (
   selection.select (*note);
   selection.select (*marker);
 
-  EXPECT_TRUE (operator_->deleteObjects (&selection.selection));
+  EXPECT_TRUE (controller_->deleteObjects (&selection.selection));
 
   EXPECT_FALSE (
     marker_track ()->ArrangerObjectOwner<Marker>::contains_object (
@@ -345,7 +344,7 @@ TEST_F (
 }
 
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   DeleteObjectsRefusesTheStartMarkerAndSaysWhy)
 {
   Marker * start = start_marker ();
@@ -353,7 +352,7 @@ TEST_F (
   ObjectSelection selection{ reference_of (*start) };
   selection.select (*start);
 
-  EXPECT_FALSE (operator_->deleteObjects (&selection.selection));
+  EXPECT_FALSE (controller_->deleteObjects (&selection.selection));
 
   EXPECT_EQ (reporter_harness_->errors ().size (), 1u);
   EXPECT_TRUE (
@@ -363,39 +362,37 @@ TEST_F (
 }
 
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   DeleteObjectsWithoutASelectionReturnsFalse)
 {
-  EXPECT_FALSE (operator_->deleteObjects (nullptr));
+  EXPECT_FALSE (controller_->deleteObjects (nullptr));
   EXPECT_EQ (undo_stack_->count (), 0);
 }
 
-TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
-  DeleteObjectRemovesTheObjectItIsGiven)
+TEST_F (ArrangerObjectControllerShellTest, DeleteObjectRemovesTheObjectItIsGiven)
 {
   auto [clip, note] = add_track_with_clip_and_note ();
 
-  EXPECT_TRUE (operator_->deleteObject (note));
+  EXPECT_TRUE (controller_->deleteObject (note));
 
   EXPECT_FALSE (
     clip->ArrangerObjectOwner<MidiNote>::contains_object (note->get_uuid ()));
   EXPECT_EQ (undo_stack_->count (), 1);
-  EXPECT_FALSE (operator_->deleteObject (nullptr));
+  EXPECT_FALSE (controller_->deleteObject (nullptr));
 }
 
 // The eraser tool opens one undo macro and calls deleteObject() for each
 // object it erases
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   DeleteObjectCallsInsideOneMacroAreOneUndoStep)
 {
   auto * marker = add_custom_marker ();
   auto [clip, note] = add_track_with_clip_and_note ();
 
   undo_stack_->beginMacro (QString ("Erase Objects"));
-  EXPECT_TRUE (operator_->deleteObject (note));
-  EXPECT_TRUE (operator_->deleteObject (marker));
+  EXPECT_TRUE (controller_->deleteObject (note));
+  EXPECT_TRUE (controller_->deleteObject (marker));
   undo_stack_->endMacro ();
 
   EXPECT_EQ (undo_stack_->count (), 1);
@@ -417,7 +414,7 @@ TEST_F (
 // A selection that holds the start marker is refused as a whole: the
 // removable objects of the selection stay
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   DeleteObjectsRefusesASelectionThatHoldsTheStartMarker)
 {
   auto * marker = add_custom_marker ();
@@ -431,7 +428,7 @@ TEST_F (
   selection.select (*note);
   selection.select (*start);
 
-  EXPECT_FALSE (operator_->deleteObjects (&selection.selection));
+  EXPECT_FALSE (controller_->deleteObjects (&selection.selection));
 
   EXPECT_EQ (reporter_harness_->errors ().size (), 1u);
   EXPECT_TRUE (
@@ -445,7 +442,7 @@ TEST_F (
 // Inside one open macro the refusal is reported once, and each later
 // macro reports its first refusal again
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   DeleteObjectReportsOneRefusalPerOpenMacro)
 {
   auto [clip, note] = add_track_with_clip_and_note ();
@@ -454,16 +451,16 @@ TEST_F (
 
   // A macro that receives no command
   undo_stack_->beginMacro (QString ("Erase Objects"));
-  EXPECT_FALSE (operator_->deleteObject (start));
-  EXPECT_FALSE (operator_->deleteObject (start));
+  EXPECT_FALSE (controller_->deleteObject (start));
+  EXPECT_FALSE (controller_->deleteObject (start));
   undo_stack_->endMacro ();
   EXPECT_EQ (reporter_harness_->errors ().size (), 1u);
 
   // A macro that receives a command
   undo_stack_->beginMacro (QString ("Erase Objects"));
-  EXPECT_TRUE (operator_->deleteObject (note));
-  EXPECT_FALSE (operator_->deleteObject (start));
-  EXPECT_FALSE (operator_->deleteObject (start));
+  EXPECT_TRUE (controller_->deleteObject (note));
+  EXPECT_FALSE (controller_->deleteObject (start));
+  EXPECT_FALSE (controller_->deleteObject (start));
   undo_stack_->endMacro ();
   EXPECT_EQ (reporter_harness_->errors ().size (), 2u);
   EXPECT_EQ (undo_stack_->count (), 1);
@@ -478,14 +475,14 @@ TEST_F (
 
 // Outside a macro every refused call is reported
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   DeleteObjectOutsideAMacroReportsEachRefusal)
 {
   Marker * start = start_marker ();
   ASSERT_NE (start, nullptr);
 
-  EXPECT_FALSE (operator_->deleteObject (start));
-  EXPECT_FALSE (operator_->deleteObject (start));
+  EXPECT_FALSE (controller_->deleteObject (start));
+  EXPECT_FALSE (controller_->deleteObject (start));
 
   EXPECT_EQ (reporter_harness_->errors ().size (), 2u);
   EXPECT_EQ (undo_stack_->count (), 0);
@@ -495,7 +492,7 @@ TEST_F (
 // note.transpose and automation.shift_values. A refusal returns false,
 // pushes nothing and posts nothing.
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   MoveByTicksMovesTheSelectedObjectsAsOneUndoStep)
 {
   auto * marker = add_custom_marker ();
@@ -506,7 +503,7 @@ TEST_F (
   selection.select (*note);
   selection.select (*marker);
 
-  EXPECT_TRUE (operator_->moveByTicks (&selection.selection, 100.0));
+  EXPECT_TRUE (controller_->moveByTicks (&selection.selection, 100.0));
 
   EXPECT_DOUBLE_EQ (marker->position ()->ticks (), 580.0);
   EXPECT_DOUBLE_EQ (note->position ()->ticks (), 580.0);
@@ -517,14 +514,14 @@ TEST_F (
   EXPECT_DOUBLE_EQ (note->position ()->ticks (), 480.0);
 
   // A move before the start of the timeline is refused
-  EXPECT_FALSE (operator_->moveByTicks (&selection.selection, -1000.0));
+  EXPECT_FALSE (controller_->moveByTicks (&selection.selection, -1000.0));
   EXPECT_EQ (reporter_harness_->errors ().size (), 0u);
   EXPECT_EQ (undo_stack_->count (), 1);
   EXPECT_DOUBLE_EQ (marker->position ()->ticks (), 480.0);
 }
 
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   MoveNotesByPitchTransposesTheSelectedNotes)
 {
   auto [clip, note] = add_track_with_clip_and_note ();
@@ -532,7 +529,7 @@ TEST_F (
   selection.select (*note);
   const int pitch = note->pitch ();
 
-  EXPECT_TRUE (operator_->moveNotesByPitch (&selection.selection, 5));
+  EXPECT_TRUE (controller_->moveNotesByPitch (&selection.selection, 5));
 
   EXPECT_EQ (note->pitch (), pitch + 5);
   EXPECT_EQ (undo_stack_->count (), 1);
@@ -542,7 +539,7 @@ TEST_F (
 }
 
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   MoveAutomationPointsByDeltaShiftsTheSelectedValues)
 {
   auto *          point = add_automation_point ();
@@ -551,7 +548,7 @@ TEST_F (
   const int count = undo_stack_->count ();
 
   EXPECT_TRUE (
-    operator_->moveAutomationPointsByDelta (&selection.selection, 0.2));
+    controller_->moveAutomationPointsByDelta (&selection.selection, 0.2));
 
   EXPECT_FLOAT_EQ (point->value (), 0.7f);
   EXPECT_EQ (undo_stack_->count (), count + 1);
@@ -563,7 +560,7 @@ TEST_F (
 // The two vertical methods refuse a selection that holds an object of
 // another kind and push nothing
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   VerticalMovesRefuseASelectionOfAnotherObjectKind)
 {
   auto [clip, note] = add_track_with_clip_and_note ();
@@ -572,12 +569,13 @@ TEST_F (
 
   ObjectSelection clips{ reference_of (*clip) };
   clips.select (*clip);
-  EXPECT_FALSE (operator_->moveNotesByPitch (&clips.selection, 5));
+  EXPECT_FALSE (controller_->moveNotesByPitch (&clips.selection, 5));
   EXPECT_EQ (note->pitch (), pitch);
 
   ObjectSelection notes{ reference_of (*note) };
   notes.select (*note);
-  EXPECT_FALSE (operator_->moveAutomationPointsByDelta (&notes.selection, 0.1));
+  EXPECT_FALSE (
+    controller_->moveAutomationPointsByDelta (&notes.selection, 0.1));
 
   EXPECT_EQ (undo_stack_->count (), count);
 }
@@ -587,7 +585,7 @@ TEST_F (
 // edge moves; a fade gets longer when the delta is positive. Each
 // resize is one undo step.
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   ResizeObjectsResizesTheSelectedObjectsAsOneUndoStep)
 {
   auto [clip, note] = add_track_with_clip_and_note ();
@@ -601,12 +599,12 @@ TEST_F (
   // The bounds of the note, at the end edge and then at the start edge
   ObjectSelection notes{ reference_of (*note) };
   notes.select (*note);
-  EXPECT_TRUE (operator_->resizeObjects (
+  EXPECT_TRUE (controller_->resizeObjects (
     &notes.selection, commands::ResizeType::Bounds,
     commands::ResizeDirection::FromEnd, 500.0));
   EXPECT_DOUBLE_EQ (note->position ()->ticks (), 960.0);
   EXPECT_DOUBLE_EQ (note->length ()->ticks (), 1460.0);
-  EXPECT_TRUE (operator_->resizeObjects (
+  EXPECT_TRUE (controller_->resizeObjects (
     &notes.selection, commands::ResizeType::Bounds,
     commands::ResizeDirection::FromStart, -200.0));
   EXPECT_DOUBLE_EQ (note->position ()->ticks (), 760.0);
@@ -617,7 +615,7 @@ TEST_F (
   ASSERT_FALSE (clip->looped ());
   ObjectSelection clips{ reference_of (*clip) };
   clips.select (*clip);
-  EXPECT_TRUE (operator_->resizeObjects (
+  EXPECT_TRUE (controller_->resizeObjects (
     &clips.selection, commands::ResizeType::LoopPoints,
     commands::ResizeDirection::FromEnd, 100.0));
   EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 2020.0);
@@ -627,7 +625,7 @@ TEST_F (
   // The fade-out of the audio clip
   ObjectSelection audio_clips{ reference_of (*audio_clip) };
   audio_clips.select (*audio_clip);
-  EXPECT_TRUE (operator_->resizeObjects (
+  EXPECT_TRUE (controller_->resizeObjects (
     &audio_clips.selection, commands::ResizeType::Fades,
     commands::ResizeDirection::FromEnd, 50.0));
   EXPECT_DOUBLE_EQ (audio_clip->fadeRange ()->fadeOutLength ()->ticks (), 350.0);
@@ -650,7 +648,7 @@ TEST_F (
 // resizeObjects return false, push nothing and post nothing. So
 // does a resize that the operation refuses.
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   ResizeObjectsRefuseASelectionTheOperationCannotTake)
 {
   auto [clip, note] = add_track_with_clip_and_note ();
@@ -660,23 +658,23 @@ TEST_F (
   // A note has no loop points
   ObjectSelection notes{ reference_of (*note) };
   notes.select (*note);
-  EXPECT_FALSE (operator_->resizeObjects (
+  EXPECT_FALSE (controller_->resizeObjects (
     &notes.selection, commands::ResizeType::LoopPoints,
     commands::ResizeDirection::FromEnd, 100.0));
   // A MIDI clip has no fades
   ObjectSelection clips{ reference_of (*clip) };
   clips.select (*clip);
-  EXPECT_FALSE (operator_->resizeObjects (
+  EXPECT_FALSE (controller_->resizeObjects (
     &clips.selection, commands::ResizeType::Fades,
     commands::ResizeDirection::FromEnd, 50.0));
   // A marker has no length
   ObjectSelection markers{ reference_of (*marker) };
   markers.select (*marker);
-  EXPECT_FALSE (operator_->resizeObjects (
+  EXPECT_FALSE (controller_->resizeObjects (
     &markers.selection, commands::ResizeType::Bounds,
     commands::ResizeDirection::FromEnd, 100.0));
   // More ticks than the note lasts
-  EXPECT_FALSE (operator_->resizeObjects (
+  EXPECT_FALSE (controller_->resizeObjects (
     &notes.selection, commands::ResizeType::Bounds,
     commands::ResizeDirection::FromEnd, -2000.0));
 
@@ -688,15 +686,15 @@ TEST_F (
 // Without a selection resizeObjects returns false. A delta of zero
 // needs no selection.
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   ResizeObjectsWithoutASelectionReturnsFalse)
 {
-  EXPECT_FALSE (operator_->resizeObjects (
+  EXPECT_FALSE (controller_->resizeObjects (
     nullptr, commands::ResizeType::Bounds, commands::ResizeDirection::FromEnd,
     100.0));
   EXPECT_EQ (undo_stack_->count (), 0);
 
-  EXPECT_TRUE (operator_->resizeObjects (
+  EXPECT_TRUE (controller_->resizeObjects (
     nullptr, commands::ResizeType::Bounds, commands::ResizeDirection::FromEnd,
     0.0));
   EXPECT_EQ (undo_stack_->count (), 0);
@@ -705,7 +703,7 @@ TEST_F (
 // cutObjectsAt filters the selection to objects that span the cut
 // position and splits them through arranger.split.
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   CutObjectsAtSplitsSpanningSelectionAndSkipsNonSpanning)
 {
   auto [clip, note] = add_track_with_clip_and_note ();
@@ -728,15 +726,15 @@ TEST_F (
   mixed.select (*marker);
 
   // Boundary, empty selection and negative ticks return false and post nothing.
-  EXPECT_FALSE (operator_->cutObjectsAt (nullptr, 2000.0));
-  EXPECT_FALSE (operator_->cutObjectsAt (&mixed.selection, 0.0));
-  EXPECT_FALSE (operator_->cutObjectsAt (&mixed.selection, 4000.0));
-  EXPECT_FALSE (operator_->cutObjectsAt (&mixed.selection, -10.0));
+  EXPECT_FALSE (controller_->cutObjectsAt (nullptr, 2000.0));
+  EXPECT_FALSE (controller_->cutObjectsAt (&mixed.selection, 0.0));
+  EXPECT_FALSE (controller_->cutObjectsAt (&mixed.selection, 4000.0));
+  EXPECT_FALSE (controller_->cutObjectsAt (&mixed.selection, -10.0));
   EXPECT_EQ (undo_stack_->count (), count);
   EXPECT_EQ (reporter_harness_->errors ().size (), 0u);
 
   // Inside the clip's span: splits the clip and skips the marker.
-  EXPECT_TRUE (operator_->cutObjectsAt (&mixed.selection, 2000.0));
+  EXPECT_TRUE (controller_->cutObjectsAt (&mixed.selection, 2000.0));
   EXPECT_EQ (undo_stack_->count (), count + 1);
   EXPECT_EQ (
     lane->ArrangerObjectOwner<MidiClip>::get_children_view ().size (), 2u);
@@ -744,7 +742,7 @@ TEST_F (
   EXPECT_EQ (reporter_harness_->errors ().size (), 0u);
 
   // An unowned clip spans the position, so the operation refuses it and
-  // the operator reports the refusal.
+  // the controller reports the refusal.
   auto orphan_ref = utils::create_object<MidiClip> (
     project_->get_registry (), *project_->getTempoMap (),
     project_->get_registry ());
@@ -753,7 +751,7 @@ TEST_F (
   orphan->length ()->setTicks (4000.0);
   ObjectSelection orphan_selection{ orphan_ref };
   orphan_selection.select (*orphan);
-  EXPECT_FALSE (operator_->cutObjectsAt (&orphan_selection.selection, 2000.0));
+  EXPECT_FALSE (controller_->cutObjectsAt (&orphan_selection.selection, 2000.0));
   EXPECT_EQ (undo_stack_->count (), count + 1);
   EXPECT_EQ (reporter_harness_->errors ().size (), 1u);
 }
@@ -762,7 +760,7 @@ TEST_F (
 // when clip is null, and splits clip children through clip.split_contents
 // when clip is given.
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   CutAllObjectsAtSplitsTimelineClipsAndClipContents)
 {
   auto [midi_clip, note] = add_track_with_clip_and_note ();
@@ -809,28 +807,28 @@ TEST_F (
   const int count = undo_stack_->count ();
 
   // Audio clips have no splittable children.
-  EXPECT_FALSE (operator_->cutAllObjectsAt (2000.0, audio_clip));
+  EXPECT_FALSE (controller_->cutAllObjectsAt (2000.0, audio_clip));
   // Timeline tick 500 is before midi_clip's start (1000).
-  EXPECT_FALSE (operator_->cutAllObjectsAt (500.0, midi_clip));
+  EXPECT_FALSE (controller_->cutAllObjectsAt (500.0, midi_clip));
   EXPECT_EQ (undo_stack_->count (), count);
   EXPECT_EQ (reporter_harness_->errors ().size (), 0u);
 
   // Editor context: timeline tick 2000 maps to content tick 1000 inside
   // midi_clip and chord_clip.
-  EXPECT_TRUE (operator_->cutAllObjectsAt (2000.0, midi_clip));
+  EXPECT_TRUE (controller_->cutAllObjectsAt (2000.0, midi_clip));
   EXPECT_EQ (undo_stack_->count (), count + 1);
   EXPECT_EQ (
     midi_clip->ArrangerObjectOwner<MidiNote>::get_children_view ().size (), 2u);
   EXPECT_DOUBLE_EQ (note->length ()->ticks (), 500.0);
 
-  EXPECT_TRUE (operator_->cutAllObjectsAt (2000.0, chord_clip));
+  EXPECT_TRUE (controller_->cutAllObjectsAt (2000.0, chord_clip));
   EXPECT_EQ (undo_stack_->count (), count + 2);
   EXPECT_EQ (
     chord_clip->ArrangerObjectOwner<ChordObject>::get_children_view ().size (),
     2u);
 
   // Timeline context: splits all three spanning clips in one undo step.
-  EXPECT_TRUE (operator_->cutAllObjectsAt (3000.0, nullptr));
+  EXPECT_TRUE (controller_->cutAllObjectsAt (3000.0, nullptr));
   EXPECT_EQ (undo_stack_->count (), count + 3);
   EXPECT_EQ (
     midi_lane->ArrangerObjectOwner<MidiClip>::get_children_view ().size (), 2u);
@@ -845,9 +843,7 @@ TEST_F (
 
 // duplicateObjects duplicates the selected objects with automatic placement
 // and returns the new objects' UUIDs; refusals are reported.
-TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
-  DuplicateObjectsReturnsNewObjectIds)
+TEST_F (ArrangerObjectControllerShellTest, DuplicateObjectsReturnsNewObjectIds)
 {
   auto [clip, note] = add_track_with_clip_and_note ();
   note->position ()->setTicks (1000.0);
@@ -856,13 +852,13 @@ TEST_F (
 
   ObjectSelection notes{ reference_of (*note) };
   // Empty and null selections return empty silently.
-  EXPECT_TRUE (operator_->duplicateObjects (nullptr).isEmpty ());
-  EXPECT_TRUE (operator_->duplicateObjects (&notes.selection).isEmpty ());
+  EXPECT_TRUE (controller_->duplicateObjects (nullptr).isEmpty ());
+  EXPECT_TRUE (controller_->duplicateObjects (&notes.selection).isEmpty ());
   EXPECT_EQ (undo_stack_->count (), count);
   EXPECT_EQ (reporter_harness_->errors ().size (), 0u);
 
   notes.select (*note);
-  const auto new_ids = operator_->duplicateObjects (&notes.selection);
+  const auto new_ids = controller_->duplicateObjects (&notes.selection);
   ASSERT_EQ (new_ids.size (), 1);
   EXPECT_EQ (undo_stack_->count (), count + 1);
   EXPECT_EQ (reporter_harness_->errors ().size (), 0u);
@@ -887,14 +883,14 @@ TEST_F (
   ASSERT_NE (start, nullptr);
   ObjectSelection start_sel{ reference_of (*start) };
   start_sel.select (*start);
-  EXPECT_TRUE (operator_->duplicateObjects (&start_sel.selection).isEmpty ());
+  EXPECT_TRUE (controller_->duplicateObjects (&start_sel.selection).isEmpty ());
   EXPECT_EQ (undo_stack_->count (), count + 1);
   EXPECT_EQ (reporter_harness_->errors ().size (), 1u);
 }
 
 // cloneObjects clones the selected objects in place and nests inside an open
 // undo macro; refusals are reported.
-TEST_F (ArrangerObjectSelectionOperatorShellTest, CloneObjectsClonesInPlace)
+TEST_F (ArrangerObjectControllerShellTest, CloneObjectsClonesInPlace)
 {
   auto [clip, note] = add_track_with_clip_and_note ();
   auto * marker = add_custom_marker ();
@@ -905,15 +901,15 @@ TEST_F (ArrangerObjectSelectionOperatorShellTest, CloneObjectsClonesInPlace)
   const int count = undo_stack_->count ();
 
   ObjectSelection mixed{ reference_of (*marker), reference_of (*note) };
-  EXPECT_FALSE (operator_->cloneObjects (nullptr));
-  EXPECT_FALSE (operator_->cloneObjects (&mixed.selection));
+  EXPECT_FALSE (controller_->cloneObjects (nullptr));
+  EXPECT_FALSE (controller_->cloneObjects (&mixed.selection));
   EXPECT_EQ (undo_stack_->count (), count);
   EXPECT_EQ (reporter_harness_->errors ().size (), 0u);
 
   mixed.select (*marker);
   mixed.select (*note);
   undo_stack_->beginMacro (QStringLiteral ("Copy Objects"));
-  EXPECT_TRUE (operator_->cloneObjects (&mixed.selection));
+  EXPECT_TRUE (controller_->cloneObjects (&mixed.selection));
   undo_stack_->endMacro ();
   EXPECT_EQ (undo_stack_->count (), count + 1);
   EXPECT_EQ (reporter_harness_->errors ().size (), 0u);
@@ -928,7 +924,7 @@ TEST_F (ArrangerObjectSelectionOperatorShellTest, CloneObjectsClonesInPlace)
   ASSERT_NE (start, nullptr);
   ObjectSelection start_sel{ reference_of (*start) };
   start_sel.select (*start);
-  EXPECT_FALSE (operator_->cloneObjects (&start_sel.selection));
+  EXPECT_FALSE (controller_->cloneObjects (&start_sel.selection));
   EXPECT_EQ (undo_stack_->count (), count + 1);
   EXPECT_EQ (reporter_harness_->errors ().size (), 1u);
 }
@@ -936,7 +932,7 @@ TEST_F (ArrangerObjectSelectionOperatorShellTest, CloneObjectsClonesInPlace)
 // copyObjects skips non-copyable items in the selection, updates
 // canPasteObjects, and reports a refused copy.
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   CopyObjectsSkipsNonCopyableAndUpdatesCanPaste)
 {
   auto [clip, note] = add_track_with_clip_and_note ();
@@ -944,18 +940,18 @@ TEST_F (
   auto * start = start_marker ();
   ASSERT_NE (start, nullptr);
   QSignalSpy can_paste_changed (
-    operator_.get (), &ArrangerObjectSelectionOperator::canPasteObjectsChanged);
+    controller_.get (), &ArrangerObjectController::canPasteObjectsChanged);
 
-  EXPECT_FALSE (operator_->canPasteObjects ());
-  EXPECT_FALSE (operator_->copyObjects (nullptr));
+  EXPECT_FALSE (controller_->canPasteObjects ());
+  EXPECT_FALSE (controller_->copyObjects (nullptr));
   EXPECT_EQ (reporter_harness_->errors ().size (), 0u);
 
   // Start marker is skipped; custom marker is copied.
   ObjectSelection markers{ reference_of (*start), reference_of (*marker) };
   markers.select (*start);
   markers.select (*marker);
-  EXPECT_TRUE (operator_->copyObjects (&markers.selection));
-  EXPECT_TRUE (operator_->canPasteObjects ());
+  EXPECT_TRUE (controller_->copyObjects (&markers.selection));
+  EXPECT_TRUE (controller_->canPasteObjects ());
   EXPECT_EQ (can_paste_changed.size (), 1);
   EXPECT_EQ (reporter_harness_->errors ().size (), 0u);
   ASSERT_TRUE (clipboard_.payload ().has_value ());
@@ -968,13 +964,13 @@ TEST_F (
   ObjectSelection mixed{ reference_of (*marker), reference_of (*note) };
   mixed.select (*marker);
   mixed.select (*note);
-  EXPECT_FALSE (operator_->copyObjects (&mixed.selection));
+  EXPECT_FALSE (controller_->copyObjects (&mixed.selection));
   EXPECT_EQ (reporter_harness_->errors ().size (), 1u);
 }
 
 // cutObjects copies and deletes the selection in one undo step, and
 // reports a refusal without touching the clipboard.
-TEST_F (ArrangerObjectSelectionOperatorShellTest, CutObjectsCopiesAndDeletes)
+TEST_F (ArrangerObjectControllerShellTest, CutObjectsCopiesAndDeletes)
 {
   auto * marker = add_custom_marker ();
   auto * start = start_marker ();
@@ -983,14 +979,14 @@ TEST_F (ArrangerObjectSelectionOperatorShellTest, CutObjectsCopiesAndDeletes)
 
   ObjectSelection start_sel{ reference_of (*start) };
   start_sel.select (*start);
-  EXPECT_FALSE (operator_->cutObjects (&start_sel.selection));
+  EXPECT_FALSE (controller_->cutObjects (&start_sel.selection));
   EXPECT_FALSE (clipboard_.payload ().has_value ());
   EXPECT_EQ (undo_stack_->count (), count);
   EXPECT_EQ (reporter_harness_->errors ().size (), 1u);
 
   ObjectSelection marker_sel{ reference_of (*marker) };
   marker_sel.select (*marker);
-  EXPECT_TRUE (operator_->cutObjects (&marker_sel.selection));
+  EXPECT_TRUE (controller_->cutObjects (&marker_sel.selection));
   EXPECT_TRUE (clipboard_.payload ().has_value ());
   EXPECT_EQ (undo_stack_->count (), count + 1);
   EXPECT_FALSE (
@@ -1002,7 +998,7 @@ TEST_F (ArrangerObjectSelectionOperatorShellTest, CutObjectsCopiesAndDeletes)
 // an empty clipboard as a silent no-op, report a refusal, and post a
 // warning when cross-project audio is dropped.
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   PasteObjectsOnTimelineAndIntoClipAttachAndReportModifications)
 {
   auto [clip, note] = add_track_with_clip_and_note ();
@@ -1012,16 +1008,16 @@ TEST_F (
   note->length ()->setTicks (480.0);
 
   // Empty clipboard is a silent no-op for both paste entry points.
-  EXPECT_TRUE (operator_->pasteObjectsOnTimeline (nullptr, 3840.0).isEmpty ());
-  EXPECT_TRUE (operator_->pasteObjectsIntoClip (clip, 0.0).isEmpty ());
+  EXPECT_TRUE (controller_->pasteObjectsOnTimeline (nullptr, 3840.0).isEmpty ());
+  EXPECT_TRUE (controller_->pasteObjectsIntoClip (clip, 0.0).isEmpty ());
   EXPECT_EQ (reporter_harness_->errors ().size (), 0u);
 
   // Paste marker on the timeline.
   ObjectSelection marker_sel{ reference_of (*marker) };
   marker_sel.select (*marker);
-  ASSERT_TRUE (operator_->copyObjects (&marker_sel.selection));
+  ASSERT_TRUE (controller_->copyObjects (&marker_sel.selection));
   const auto pasted_timeline =
-    operator_->pasteObjectsOnTimeline (nullptr, 3840.0);
+    controller_->pasteObjectsOnTimeline (nullptr, 3840.0);
   ASSERT_EQ (pasted_timeline.size (), 1);
   EXPECT_EQ (reporter_harness_->errors ().size (), 0u);
   EXPECT_EQ (reporter_harness_->warnings ().size (), 0u);
@@ -1029,14 +1025,14 @@ TEST_F (
   // Paste MIDI note into the clip.
   ObjectSelection note_sel{ reference_of (*note) };
   note_sel.select (*note);
-  ASSERT_TRUE (operator_->copyObjects (&note_sel.selection));
-  const auto pasted_clip = operator_->pasteObjectsIntoClip (clip, 240.0);
+  ASSERT_TRUE (controller_->copyObjects (&note_sel.selection));
+  const auto pasted_clip = controller_->pasteObjectsIntoClip (clip, 240.0);
   ASSERT_EQ (pasted_clip.size (), 1);
   EXPECT_EQ (
     clip->ArrangerObjectOwner<MidiNote>::get_children_view ().size (), 2u);
 
   // Pasting a MIDI note onto the timeline is refused and reported.
-  EXPECT_TRUE (operator_->pasteObjectsOnTimeline (nullptr, 3840.0).isEmpty ());
+  EXPECT_TRUE (controller_->pasteObjectsOnTimeline (nullptr, 3840.0).isEmpty ());
   EXPECT_EQ (reporter_harness_->errors ().size (), 1u);
 
   // Cross-project paste with an unresolvable audio clip drops the audio item,
@@ -1047,7 +1043,7 @@ TEST_F (
   };
   mixed_timeline.select (*marker);
   mixed_timeline.select (*audio_clip);
-  ASSERT_TRUE (operator_->copyObjects (&mixed_timeline.selection));
+  ASSERT_TRUE (controller_->copyObjects (&mixed_timeline.selection));
   auto other_project = create_minimal_project ();
   other_project->add_default_tracks ();
   undo::UndoStack       other_undo ([] (auto action, bool) { action (); });
@@ -1071,10 +1067,11 @@ TEST_F (
       }));
   operations::OperationDispatcher other_dispatcher (
     operation_registry_, other_env);
-  OperationReporterHarness        other_harness (other_undo);
-  ArrangerObjectSelectionOperator other_op (
+  OperationReporterHarness other_harness (other_undo);
+  ArrangerObjectController other_controller (
     other_dispatcher, clipboard_, *other_harness.reporter ());
-  const auto cross_pasted = other_op.pasteObjectsOnTimeline (nullptr, 3840.0);
+  const auto cross_pasted =
+    other_controller.pasteObjectsOnTimeline (nullptr, 3840.0);
   ASSERT_EQ (cross_pasted.size (), 1);
   const auto other_warnings = other_harness.warnings ();
   ASSERT_EQ (other_warnings.size (), 1u);
@@ -1085,7 +1082,7 @@ TEST_F (
 // toggleMute delegates to arranger.mute / arranger.unmute, filters to
 // muteable objects, and toggles to the opposite of the first muteable object.
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   ToggleMuteTogglesMuteableSelectionAndSkipsNonMuteable)
 {
   auto [clip, note] = add_track_with_clip_and_note ();
@@ -1094,9 +1091,9 @@ TEST_F (
 
   // Empty and marker-only selections are no-ops returning false.
   ObjectSelection marker_only{ reference_of (*marker) };
-  EXPECT_FALSE (operator_->toggleMute (&marker_only.selection));
+  EXPECT_FALSE (controller_->toggleMute (&marker_only.selection));
   marker_only.select (*marker);
-  EXPECT_FALSE (operator_->toggleMute (&marker_only.selection));
+  EXPECT_FALSE (controller_->toggleMute (&marker_only.selection));
   EXPECT_EQ (undo_stack_->count (), undo_before);
 
   // Mixed selection skips the marker and mutes the clip and note together.
@@ -1106,7 +1103,7 @@ TEST_F (
   mixed.select (*marker);
   mixed.select (*clip);
   mixed.select (*note);
-  EXPECT_TRUE (operator_->toggleMute (&mixed.selection));
+  EXPECT_TRUE (controller_->toggleMute (&mixed.selection));
   EXPECT_TRUE (clip->mute ()->muted ());
   EXPECT_TRUE (note->mute ()->muted ());
   EXPECT_EQ (undo_stack_->count (), undo_before + 1);
@@ -1119,14 +1116,14 @@ TEST_F (
   EXPECT_TRUE (note->mute ()->muted ());
 
   // Toggling again unmutes both.
-  EXPECT_TRUE (operator_->toggleMute (&mixed.selection));
+  EXPECT_TRUE (controller_->toggleMute (&mixed.selection));
   EXPECT_FALSE (clip->mute ()->muted ());
   EXPECT_FALSE (note->mute ()->muted ());
 }
 
 // setColor and unsetColor delegate to clip.set_color / clip.unset_color,
 // skip non-clips, reject invalid colors, and skip no-ops.
-TEST_F (ArrangerObjectSelectionOperatorShellTest, SetAndUnsetColorOnSelectedClips)
+TEST_F (ArrangerObjectControllerShellTest, SetAndUnsetColorOnSelectedClips)
 {
   auto *    audio_clip = add_audio_clip ();
   auto *    marker = add_custom_marker ();
@@ -1135,30 +1132,30 @@ TEST_F (ArrangerObjectSelectionOperatorShellTest, SetAndUnsetColorOnSelectedClip
   ObjectSelection marker_only{ reference_of (*marker) };
   marker_only.select (*marker);
   EXPECT_FALSE (
-    operator_->setColor (&marker_only.selection, QColor ("#00FF00")));
-  EXPECT_FALSE (operator_->unsetColor (&marker_only.selection));
+    controller_->setColor (&marker_only.selection, QColor ("#00FF00")));
+  EXPECT_FALSE (controller_->unsetColor (&marker_only.selection));
 
   ObjectSelection mixed{ reference_of (*marker), reference_of (*audio_clip) };
   mixed.select (*marker);
   mixed.select (*audio_clip);
-  EXPECT_FALSE (operator_->setColor (&mixed.selection, QColor ()));
+  EXPECT_FALSE (controller_->setColor (&mixed.selection, QColor ()));
   EXPECT_EQ (undo_stack_->count (), undo_before);
 
-  EXPECT_TRUE (operator_->setColor (&mixed.selection, QColor ("#00FF00")));
+  EXPECT_TRUE (controller_->setColor (&mixed.selection, QColor ("#00FF00")));
   EXPECT_TRUE (audio_clip->color ()->useColor ());
   EXPECT_EQ (audio_clip->color ()->color (), QColor ("#00FF00"));
   EXPECT_EQ (undo_stack_->count (), undo_before + 1);
 
   // Repeating the same color pushes no extra undo command.
-  EXPECT_TRUE (operator_->setColor (&mixed.selection, QColor ("#00FF00")));
+  EXPECT_TRUE (controller_->setColor (&mixed.selection, QColor ("#00FF00")));
   EXPECT_EQ (undo_stack_->count (), undo_before + 1);
 
-  EXPECT_TRUE (operator_->unsetColor (&mixed.selection));
+  EXPECT_TRUE (controller_->unsetColor (&mixed.selection));
   EXPECT_FALSE (audio_clip->color ()->useColor ());
   EXPECT_EQ (undo_stack_->count (), undo_before + 2);
 
   // Unsetting when already unset pushes no extra undo command.
-  EXPECT_TRUE (operator_->unsetColor (&mixed.selection));
+  EXPECT_TRUE (controller_->unsetColor (&mixed.selection));
   EXPECT_EQ (undo_stack_->count (), undo_before + 2);
 
   undo_stack_->undo ();
@@ -1169,7 +1166,7 @@ TEST_F (ArrangerObjectSelectionOperatorShellTest, SetAndUnsetColorOnSelectedClip
 // setTimebaseOverride and clearTimebaseOverride delegate to clip.set_timebase
 // and clip.clear_timebase, skipping non-clips.
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   SetAndClearTimebaseOverrideOnSelectedClips)
 {
   auto *    audio_clip = add_audio_clip ();
@@ -1178,21 +1175,21 @@ TEST_F (
 
   ObjectSelection marker_only{ reference_of (*marker) };
   marker_only.select (*marker);
-  EXPECT_FALSE (operator_->setTimebaseOverride (
+  EXPECT_FALSE (controller_->setTimebaseOverride (
     &marker_only.selection, dsp::Timebase::Absolute));
-  EXPECT_FALSE (operator_->clearTimebaseOverride (&marker_only.selection));
+  EXPECT_FALSE (controller_->clearTimebaseOverride (&marker_only.selection));
   EXPECT_EQ (undo_stack_->count (), undo_before);
 
   ObjectSelection mixed{ reference_of (*marker), reference_of (*audio_clip) };
   mixed.select (*marker);
   mixed.select (*audio_clip);
-  EXPECT_TRUE (
-    operator_->setTimebaseOverride (&mixed.selection, dsp::Timebase::Absolute));
+  EXPECT_TRUE (controller_->setTimebaseOverride (
+    &mixed.selection, dsp::Timebase::Absolute));
   EXPECT_EQ (
     audio_clip->timebaseProvider ()->overrideValue (), dsp::Timebase::Absolute);
   EXPECT_EQ (undo_stack_->count (), undo_before + 1);
 
-  EXPECT_TRUE (operator_->clearTimebaseOverride (&mixed.selection));
+  EXPECT_TRUE (controller_->clearTimebaseOverride (&mixed.selection));
   EXPECT_FALSE (audio_clip->timebaseProvider ()->hasOverride ());
   EXPECT_EQ (undo_stack_->count (), undo_before + 2);
 
@@ -1206,7 +1203,7 @@ TEST_F (
 // setStretchAlgorithm delegates to clip.set_timestretch_mode, skips non-audio
 // clips, and refuses Repitch.
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   SetStretchAlgorithmOnSelectedAudioClips)
 {
   auto *    audio_clip = add_audio_clip ();
@@ -1215,20 +1212,20 @@ TEST_F (
 
   ObjectSelection marker_only{ reference_of (*marker) };
   marker_only.select (*marker);
-  EXPECT_FALSE (operator_->setStretchAlgorithm (
+  EXPECT_FALSE (controller_->setStretchAlgorithm (
     &marker_only.selection, dsp::StretchOptions::Algorithm::Beats));
   EXPECT_EQ (undo_stack_->count (), undo_before);
 
   ObjectSelection mixed{ reference_of (*marker), reference_of (*audio_clip) };
   mixed.select (*marker);
   mixed.select (*audio_clip);
-  EXPECT_TRUE (operator_->setStretchAlgorithm (
+  EXPECT_TRUE (controller_->setStretchAlgorithm (
     &mixed.selection, dsp::StretchOptions::Algorithm::Beats));
   EXPECT_EQ (
     audio_clip->stretchAlgorithm (), dsp::StretchOptions::Algorithm::Beats);
   EXPECT_EQ (undo_stack_->count (), undo_before + 1);
 
-  EXPECT_FALSE (operator_->setStretchAlgorithm (
+  EXPECT_FALSE (controller_->setStretchAlgorithm (
     &mixed.selection, dsp::StretchOptions::Algorithm::Repitch));
   EXPECT_EQ (
     audio_clip->stretchAlgorithm (), dsp::StretchOptions::Algorithm::Beats);
@@ -1245,7 +1242,7 @@ TEST_F (
 // changeVelocities delegates to note.shift_velocities, clamps large drag
 // deltas and individual note velocities to [0, 127], and skips non-notes.
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   ChangeVelocitiesShiftsSelectedNotesAndClamps)
 {
   auto [clip, note1] = add_track_with_clip_and_note ();
@@ -1259,12 +1256,12 @@ TEST_F (
   note2->setVelocity (50);
   const int undo_before = undo_stack_->count ();
 
-  EXPECT_FALSE (operator_->changeVelocities (nullptr, 10));
-  EXPECT_TRUE (operator_->changeVelocities (nullptr, 0));
+  EXPECT_FALSE (controller_->changeVelocities (nullptr, 10));
+  EXPECT_TRUE (controller_->changeVelocities (nullptr, 0));
 
   ObjectSelection marker_only{ reference_of (*marker) };
   marker_only.select (*marker);
-  EXPECT_FALSE (operator_->changeVelocities (&marker_only.selection, 10));
+  EXPECT_FALSE (controller_->changeVelocities (&marker_only.selection, 10));
   EXPECT_EQ (undo_stack_->count (), undo_before);
 
   ObjectSelection mixed{
@@ -1273,19 +1270,19 @@ TEST_F (
   mixed.select (*marker);
   mixed.select (*note1);
   mixed.select (*note2);
-  EXPECT_TRUE (operator_->changeVelocities (&mixed.selection, 20));
+  EXPECT_TRUE (controller_->changeVelocities (&mixed.selection, 20));
   EXPECT_EQ (note1->velocity (), 127);
   EXPECT_EQ (note2->velocity (), 70);
   EXPECT_EQ (undo_stack_->count (), undo_before + 1);
 
   // Drag deltas outside [-127, 127] clamp to the bounds.
-  EXPECT_TRUE (operator_->changeVelocities (&mixed.selection, -300));
+  EXPECT_TRUE (controller_->changeVelocities (&mixed.selection, -300));
   EXPECT_EQ (note1->velocity (), 0);
   EXPECT_EQ (note2->velocity (), 0);
   EXPECT_EQ (undo_stack_->count (), undo_before + 2);
 
   // Already at 0: pushing further down is a no-op with no undo step.
-  EXPECT_TRUE (operator_->changeVelocities (&mixed.selection, -10));
+  EXPECT_TRUE (controller_->changeVelocities (&mixed.selection, -10));
   EXPECT_EQ (undo_stack_->count (), undo_before + 2);
 
   undo_stack_->undo ();
@@ -1299,7 +1296,7 @@ TEST_F (
 // rampVelocities delegates to note.ramp_velocities, resolves the no-selection
 // clip fallback, and rounds/clamps GUI endpoint values.
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   RampVelocitiesSupportsSelectionAndClipFallback)
 {
   auto [clip, n1] = add_track_with_clip_and_note ();
@@ -1326,14 +1323,14 @@ TEST_F (
     reference_of (*n1), reference_of (*n2), reference_of (*n3)
   };
   EXPECT_FALSE (
-    operator_->rampVelocities (nullptr, clip, 2000.0, 10.0, 3000.0, 110.0));
-  EXPECT_FALSE (operator_->rampVelocities (
+    controller_->rampVelocities (nullptr, clip, 2000.0, 10.0, 3000.0, 110.0));
+  EXPECT_FALSE (controller_->rampVelocities (
     &notes.selection, nullptr, 2000.0, 10.0, 3000.0, 110.0));
 
   // Empty selection falls back to clip notes inside [2000, 3000]; n3 at 7000
   // stays untouched.
   const int undo_before = undo_stack_->count ();
-  EXPECT_TRUE (operator_->rampVelocities (
+  EXPECT_TRUE (controller_->rampVelocities (
     &notes.selection, clip, 2000.0, -5.0, 3000.0, 140.0));
   EXPECT_EQ (n1->velocity (), 0);
   EXPECT_EQ (n2->velocity (), 127);
@@ -1342,7 +1339,7 @@ TEST_F (
 
   // Selection takes precedence over clip fallback and clamps outside span.
   notes.select (*n1);
-  EXPECT_TRUE (operator_->rampVelocities (
+  EXPECT_TRUE (controller_->rampVelocities (
     &notes.selection, clip, 5000.0, 20.0, 7000.0, 80.0));
   EXPECT_EQ (n1->velocity (), 20);
   EXPECT_EQ (n3->velocity (), 64);
@@ -1357,7 +1354,7 @@ TEST_F (
 // applyMidiFunction parses QML dialog options and delegates to
 // midi.apply_function, and reports invalid input.
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   ApplyMidiFunctionDelegatesCrescendoFlamAndRefusals)
 {
   using structure::arrangement::MidiFunction;
@@ -1381,18 +1378,18 @@ TEST_F (
   ObjectSelection notes{ reference_of (*n1), reference_of (*n2) };
 
   // Empty selection, unknown function, and invalid options are reported.
-  EXPECT_FALSE (operator_->applyMidiFunction (
+  EXPECT_FALSE (controller_->applyMidiFunction (
     &notes.selection, fn_id (MidiFunction::Crescendo::kId), {}));
   notes.select (*n1);
   notes.select (*n2);
   EXPECT_FALSE (
-    operator_->applyMidiFunction (&notes.selection, "no-such-function", {}));
-  EXPECT_FALSE (operator_->applyMidiFunction (
+    controller_->applyMidiFunction (&notes.selection, "no-such-function", {}));
+  EXPECT_FALSE (controller_->applyMidiFunction (
     &notes.selection, fn_id (MidiFunction::Crescendo::kId),
     QVariantMap{
       { "start_velocity", 999 }
   }));
-  EXPECT_FALSE (operator_->applyMidiFunction (
+  EXPECT_FALSE (controller_->applyMidiFunction (
     &notes.selection, fn_id (MidiFunction::Crescendo::kId),
     QVariantMap{
       { "curve_algorithm", 999 }
@@ -1400,7 +1397,7 @@ TEST_F (
   EXPECT_EQ (reporter_harness_->errors ().size (), 4u);
 
   const int undo_before = undo_stack_->count ();
-  EXPECT_TRUE (operator_->applyMidiFunction (
+  EXPECT_TRUE (controller_->applyMidiFunction (
     &notes.selection, fn_id (MidiFunction::Crescendo::kId),
     QVariantMap{
       { "start_velocity",  40                                     },
@@ -1414,7 +1411,7 @@ TEST_F (
   EXPECT_EQ (undo_stack_->count (), undo_before + 1);
 
   // Flam adds grace notes to the owning clip in one undo step.
-  EXPECT_TRUE (operator_->applyMidiFunction (
+  EXPECT_TRUE (controller_->applyMidiFunction (
     &notes.selection, fn_id (MidiFunction::Flam::kId),
     QVariantMap{
       { "time_ms",  10.0 },
@@ -1432,7 +1429,7 @@ TEST_F (
 // applyAutomationFunction delegates to automation.apply_function, skips
 // no-ops, and reports unknown ids or empty selection.
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   ApplyAutomationFunctionDelegatesAndReportsRefusals)
 {
   using structure::arrangement::AutomationFunction;
@@ -1445,15 +1442,15 @@ TEST_F (
   point->curveOpts ()->setCurviness (0.4);
   ObjectSelection points{ reference_of (*point) };
 
-  EXPECT_FALSE (operator_->applyAutomationFunction (
+  EXPECT_FALSE (controller_->applyAutomationFunction (
     &points.selection, fn_id (AutomationFunction::Flatten::kId)));
   points.select (*point);
-  EXPECT_FALSE (
-    operator_->applyAutomationFunction (&points.selection, "no-such-function"));
+  EXPECT_FALSE (controller_->applyAutomationFunction (
+    &points.selection, "no-such-function"));
   EXPECT_EQ (reporter_harness_->errors ().size (), 2u);
 
   const int undo_before = undo_stack_->count ();
-  EXPECT_TRUE (operator_->applyAutomationFunction (
+  EXPECT_TRUE (controller_->applyAutomationFunction (
     &points.selection, fn_id (AutomationFunction::FlipVertical::kId)));
   EXPECT_FLOAT_EQ (point->value (), 0.8f);
   EXPECT_DOUBLE_EQ (point->curveOpts ()->curviness (), -0.4);
@@ -1462,7 +1459,7 @@ TEST_F (
   // Flipping a centered straight point is a no-op and pushes nothing.
   point->setValue (0.5f);
   point->curveOpts ()->setCurviness (0.0);
-  EXPECT_TRUE (operator_->applyAutomationFunction (
+  EXPECT_TRUE (controller_->applyAutomationFunction (
     &points.selection, fn_id (AutomationFunction::FlipVertical::kId)));
   EXPECT_EQ (undo_stack_->count (), undo_before + 1);
 
@@ -1475,7 +1472,7 @@ TEST_F (
 // clip.move_audio_transform, clip.remove_audio_transform,
 // clip.set_audio_transform_enabled and clip.bake_audio.
 TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
+  ArrangerObjectControllerShellTest,
   AudioTransformMethodsDelegateAndReportRefusals)
 {
   namespace AudioFunction = structure::arrangement::AudioFunction;
@@ -1495,13 +1492,14 @@ TEST_F (
   auto * audio_clip = add_audio_clip ();
 
   // Non-audio clip and audio clip without audio are refused and reported.
-  EXPECT_FALSE (operator_->applyAudioFunction (
+  EXPECT_FALSE (controller_->applyAudioFunction (
     midi_clip, -1.0, -1.0, fn_id (AudioFunction::Invert::kId), {}));
-  EXPECT_FALSE (operator_->moveAudioTransformEntry (midi_clip, 0, 0));
-  EXPECT_FALSE (operator_->removeAudioTransformEntry (midi_clip, 0));
-  EXPECT_FALSE (operator_->setAudioTransformEntryEnabled (midi_clip, 0, false));
-  EXPECT_FALSE (operator_->bakeAudioClip (midi_clip));
-  EXPECT_FALSE (operator_->applyAudioFunction (
+  EXPECT_FALSE (controller_->moveAudioTransformEntry (midi_clip, 0, 0));
+  EXPECT_FALSE (controller_->removeAudioTransformEntry (midi_clip, 0));
+  EXPECT_FALSE (
+    controller_->setAudioTransformEntryEnabled (midi_clip, 0, false));
+  EXPECT_FALSE (controller_->bakeAudioClip (midi_clip));
+  EXPECT_FALSE (controller_->applyAudioFunction (
     audio_clip, -1.0, -1.0, fn_id (AudioFunction::Invert::kId), {}));
   EXPECT_EQ (reporter_harness_->errors ().size (), 6u);
 
@@ -1513,9 +1511,9 @@ TEST_F (
     .set_store (pool.get_block_store ());
 
   // Unknown id and bad option are refused.
-  EXPECT_FALSE (operator_->applyAudioFunction (
+  EXPECT_FALSE (controller_->applyAudioFunction (
     audio_clip, -1.0, -1.0, "no-such-function", {}));
-  EXPECT_FALSE (operator_->applyAudioFunction (
+  EXPECT_FALSE (controller_->applyAudioFunction (
     audio_clip, 0.0, 5.0, fn_id (AudioFunction::FadeIn::kId),
     QVariantMap{
       { "curviness", 5.0 }
@@ -1524,9 +1522,9 @@ TEST_F (
 
   // Apply whole-clip invert and ranged fade-in, then reorder, toggle, remove,
   // and bake.
-  EXPECT_TRUE (operator_->applyAudioFunction (
+  EXPECT_TRUE (controller_->applyAudioFunction (
     audio_clip, -1.0, -1.0, fn_id (AudioFunction::Invert::kId), {}));
-  EXPECT_TRUE (operator_->applyAudioFunction (
+  EXPECT_TRUE (controller_->applyAudioFunction (
     audio_clip, 1.0, 5.0, fn_id (AudioFunction::FadeIn::kId),
     QVariantMap{
       { "curve_algorithm",
@@ -1544,16 +1542,17 @@ TEST_F (
   EXPECT_EQ (fade_in->curve.algo_, dsp::CurveOptions::Algorithm::Logarithmic);
   EXPECT_DOUBLE_EQ (fade_in->curve.curviness_, 0.25);
 
-  EXPECT_TRUE (operator_->moveAudioTransformEntry (audio_clip, 0, 1));
+  EXPECT_TRUE (controller_->moveAudioTransformEntry (audio_clip, 0, 1));
   EXPECT_EQ (
     audio_clip->transform_entries ().front ().kindId (),
     QStringLiteral ("fade-in"));
-  EXPECT_FALSE (operator_->moveAudioTransformEntry (audio_clip, 0, 5));
+  EXPECT_FALSE (controller_->moveAudioTransformEntry (audio_clip, 0, 5));
   EXPECT_EQ (reporter_harness_->errors ().size (), 9u);
 
-  EXPECT_TRUE (operator_->setAudioTransformEntryEnabled (audio_clip, 0, false));
+  EXPECT_TRUE (
+    controller_->setAudioTransformEntryEnabled (audio_clip, 0, false));
   EXPECT_FALSE (audio_clip->transform_entries ().front ().is_enabled ());
-  EXPECT_TRUE (operator_->removeAudioTransformEntry (audio_clip, 0));
+  EXPECT_TRUE (controller_->removeAudioTransformEntry (audio_clip, 0));
   ASSERT_EQ (audio_clip->transform_entries ().size (), 1u);
   EXPECT_EQ (
     audio_clip->transform_entries ().front ().kindId (),
@@ -1564,7 +1563,7 @@ TEST_F (
       .front ()
       ->audio_source_ref ()
       .id ();
-  EXPECT_TRUE (operator_->bakeAudioClip (audio_clip));
+  EXPECT_TRUE (controller_->bakeAudioClip (audio_clip));
   EXPECT_TRUE (audio_clip->transform_entries ().empty ());
   EXPECT_NE (
     audio_clip->ArrangerObjectOwner<AudioSourceObject>::get_children_view ()
@@ -1574,7 +1573,7 @@ TEST_F (
     source_before);
 
   // Baking with no entries left is refused.
-  EXPECT_FALSE (operator_->bakeAudioClip (audio_clip));
+  EXPECT_FALSE (controller_->bakeAudioClip (audio_clip));
   EXPECT_EQ (reporter_harness_->errors ().size (), 10u);
 
   undo_stack_->undo ();
@@ -1588,9 +1587,7 @@ TEST_F (
 }
 
 // setScale changes the root key and the scale type as one undo step
-TEST_F (
-  ArrangerObjectSelectionOperatorShellTest,
-  SetScaleChangesBothPartsAsOneUndoStep)
+TEST_F (ArrangerObjectControllerShellTest, SetScaleChangesBothPartsAsOneUndoStep)
 {
   auto * scale_object = add_scale_object ();
   ASSERT_EQ (scale_object->scale ()->rootKey (), dsp::MusicalNote::A);
@@ -1598,7 +1595,7 @@ TEST_F (
     scale_object->scale ()->scaleType (), dsp::MusicalScale::ScaleType::Aeolian);
   const int count = undo_stack_->count ();
 
-  ASSERT_TRUE (operator_->setScale (
+  ASSERT_TRUE (controller_->setScale (
     scale_object, dsp::MusicalNote::D, dsp::MusicalScale::ScaleType::Dorian));
   EXPECT_EQ (scale_object->scale ()->rootKey (), dsp::MusicalNote::D);
   EXPECT_EQ (
@@ -1617,7 +1614,7 @@ TEST_F (
 
   // One part that changes is one undo step; a part that stays keeps its value
   const int before_one = undo_stack_->count ();
-  ASSERT_TRUE (operator_->setScale (
+  ASSERT_TRUE (controller_->setScale (
     scale_object, dsp::MusicalNote::D, dsp::MusicalScale::ScaleType::Major));
   EXPECT_EQ (
     scale_object->scale ()->scaleType (), dsp::MusicalScale::ScaleType::Major);
@@ -1627,14 +1624,14 @@ TEST_F (
 
   // A null scale object is refused and pushes nothing
   const int before_null = undo_stack_->count ();
-  EXPECT_FALSE (operator_->setScale (
+  EXPECT_FALSE (controller_->setScale (
     nullptr, dsp::MusicalNote::D, dsp::MusicalScale::ScaleType::Major));
   EXPECT_EQ (undo_stack_->count (), before_null);
 }
 
 // setFadeCurve sets the curve of the fade at the chosen edge and
 // resizeFade makes the fade longer or shorter
-TEST_F (ArrangerObjectSelectionOperatorShellTest, FadeEditsChangeTheFadeOfTheClip)
+TEST_F (ArrangerObjectControllerShellTest, FadeEditsChangeTheFadeOfTheClip)
 {
   auto * clip = add_audio_clip ();
   ASSERT_NE (clip, nullptr);
@@ -1642,7 +1639,7 @@ TEST_F (ArrangerObjectSelectionOperatorShellTest, FadeEditsChangeTheFadeOfTheCli
   auto     &fade_out = *clip->fadeRange ()->fadeOutCurveOpts ();
   const int count = undo_stack_->count ();
 
-  ASSERT_TRUE (operator_->setFadeCurve (
+  ASSERT_TRUE (controller_->setFadeCurve (
     clip, commands::ResizeDirection::FromStart,
     dsp::CurveOptions::Algorithm::Vital, 0.25));
   EXPECT_EQ (fade_in.algorithm (), dsp::CurveOptions::Algorithm::Vital);
@@ -1660,7 +1657,7 @@ TEST_F (ArrangerObjectSelectionOperatorShellTest, FadeEditsChangeTheFadeOfTheCli
 
   // The curve at the end edge is the fade-out
   const int before_out = undo_stack_->count ();
-  ASSERT_TRUE (operator_->setFadeCurve (
+  ASSERT_TRUE (controller_->setFadeCurve (
     clip, commands::ResizeDirection::FromEnd,
     dsp::CurveOptions::Algorithm::Exponent, -0.5));
   EXPECT_DOUBLE_EQ (fade_out.curviness (), -0.5);
@@ -1674,8 +1671,8 @@ TEST_F (ArrangerObjectSelectionOperatorShellTest, FadeEditsChangeTheFadeOfTheCli
 
   // resizeFade adds ticks to the fade at the chosen edge
   clip->fadeRange ()->fadeInLength ()->setTicks (300.0);
-  ASSERT_TRUE (
-    operator_->resizeFade (clip, commands::ResizeDirection::FromStart, 100.0));
+  ASSERT_TRUE (controller_->resizeFade (
+    clip, commands::ResizeDirection::FromStart, 100.0));
   EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeInLength ()->ticks (), 400.0);
   undo_stack_->undo ();
   EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeInLength ()->ticks (), 300.0);
@@ -1684,7 +1681,7 @@ TEST_F (ArrangerObjectSelectionOperatorShellTest, FadeEditsChangeTheFadeOfTheCli
   undo_stack_->undo ();
 
   ASSERT_TRUE (
-    operator_->resizeFade (clip, commands::ResizeDirection::FromEnd, 50.0));
+    controller_->resizeFade (clip, commands::ResizeDirection::FromEnd, 50.0));
   EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeOutLength ()->ticks (), 50.0);
   undo_stack_->undo ();
   EXPECT_DOUBLE_EQ (clip->fadeRange ()->fadeOutLength ()->ticks (), 0.0);
@@ -1692,21 +1689,21 @@ TEST_F (ArrangerObjectSelectionOperatorShellTest, FadeEditsChangeTheFadeOfTheCli
   // A resize by zero ticks pushes no command
   const int before_zero = undo_stack_->count ();
   EXPECT_TRUE (
-    operator_->resizeFade (clip, commands::ResizeDirection::FromStart, 0.0));
+    controller_->resizeFade (clip, commands::ResizeDirection::FromStart, 0.0));
   EXPECT_EQ (undo_stack_->count (), before_zero);
 
   // A null clip is refused and pushes nothing
-  EXPECT_FALSE (operator_->setFadeCurve (
+  EXPECT_FALSE (controller_->setFadeCurve (
     nullptr, commands::ResizeDirection::FromStart,
     dsp::CurveOptions::Algorithm::Vital, 0.25));
-  EXPECT_FALSE (operator_->resizeFade (
+  EXPECT_FALSE (controller_->resizeFade (
     nullptr, commands::ResizeDirection::FromStart, 100.0));
   EXPECT_EQ (undo_stack_->count (), before_zero);
 }
 
 // setAutomationCurve sets the curve of the point and leaves the other
 // points alone
-TEST_F (ArrangerObjectSelectionOperatorShellTest, SetAutomationCurveEditsThePoint)
+TEST_F (ArrangerObjectControllerShellTest, SetAutomationCurveEditsThePoint)
 {
   auto * point = add_automation_point ();
   ASSERT_NE (point, nullptr);
@@ -1719,7 +1716,7 @@ TEST_F (ArrangerObjectSelectionOperatorShellTest, SetAutomationCurveEditsThePoin
   ASSERT_DOUBLE_EQ (opts->curviness (), 0.0);
   const int count = undo_stack_->count ();
 
-  ASSERT_TRUE (operator_->setAutomationCurve (point, target_algorithm, 0.4));
+  ASSERT_TRUE (controller_->setAutomationCurve (point, target_algorithm, 0.4));
   EXPECT_EQ (opts->algorithm (), target_algorithm);
   EXPECT_DOUBLE_EQ (opts->curviness (), 0.4);
   EXPECT_EQ (undo_stack_->count (), count + 1);
@@ -1734,7 +1731,7 @@ TEST_F (ArrangerObjectSelectionOperatorShellTest, SetAutomationCurveEditsThePoin
 
   // A null point is refused and pushes nothing
   const int before_null = undo_stack_->count ();
-  EXPECT_FALSE (operator_->setAutomationCurve (
+  EXPECT_FALSE (controller_->setAutomationCurve (
     nullptr, dsp::CurveOptions::Algorithm::Vital, 0.5));
   EXPECT_EQ (undo_stack_->count (), before_null);
 }

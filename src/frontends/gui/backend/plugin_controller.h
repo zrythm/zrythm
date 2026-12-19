@@ -31,7 +31,7 @@ class OperationReporter;
  * user. A paste or a duplication whose plugins instantiate
  * asynchronously emits pluginsAttached() when they joined their group.
  */
-class PluginOperator : public QObject
+class PluginController : public QObject
 {
   Q_OBJECT
   Q_PROPERTY (
@@ -40,7 +40,7 @@ class PluginOperator : public QObject
   QML_UNCREATABLE ("Needs an operation dispatcher")
 
 public:
-  explicit PluginOperator (
+  explicit PluginController (
     operations::OperationDispatcher &operation_dispatcher,
     OperationReporter               &reporter,
     QObject *                        parent = nullptr);

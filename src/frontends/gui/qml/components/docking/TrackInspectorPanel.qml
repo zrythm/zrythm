@@ -11,7 +11,7 @@ Item {
 
   required property DeviceManager deviceManager
   required property PluginImporter pluginImporter
-  required property PluginOperator pluginOperator
+  required property PluginController pluginController
   required property ProjectSession session
   property Track track: null
   required property TrackSelectionModel trackSelectionModel
@@ -42,7 +42,7 @@ Item {
       audioEngine: root.session.project.engine
       deviceManager: root.deviceManager
       pluginImporter: root.pluginImporter
-      pluginOperator: root.pluginOperator
+      pluginController: root.pluginController
       session: root.session
       track: root.track
       trackSelectionModel: root.trackSelectionModel

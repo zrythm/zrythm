@@ -12,20 +12,20 @@ ListView {
 
   readonly property ViewContext viewContext: ViewContext {
     canCopy: root.pluginSelectionModel.hasSelection
-    canPaste: root.pluginOperator.canPastePlugins
+    canPaste: root.pluginController.canPastePlugins
     canDelete: root.pluginSelectionModel.hasSelection
 
-    onCopyRequested: root.pluginOperator.copyPlugins(root.selectedPlugins())
-    onCutRequested: root.pluginOperator.cutPlugins(root.selectedPlugins())
+    onCopyRequested: root.pluginController.copyPlugins(root.selectedPlugins())
+    onCutRequested: root.pluginController.cutPlugins(root.selectedPlugins())
     // The selection follows in onPluginsAttached, once the copies are in the model
-    onDuplicateRequested: root.pluginOperator.duplicatePlugins(root.selectedPlugins(), root.pluginGroup)
-    onPasteRequested: root.pluginOperator.pastePlugins(root.pluginGroup, -1)
-    onDeleteRequested: root.pluginOperator.removePlugins(root.selectedPlugins())
+    onDuplicateRequested: root.pluginController.duplicatePlugins(root.selectedPlugins(), root.pluginGroup)
+    onPasteRequested: root.pluginController.pastePlugins(root.pluginGroup, -1)
+    onDeleteRequested: root.pluginController.removePlugins(root.selectedPlugins())
   }
   required property PluginGroup pluginGroup
   required property PluginImporter pluginImporter
-  required property PluginOperator pluginOperator
-  required property ProcessorParameterOperator parameterOperator
+  required property PluginController pluginController
+  required property ParameterController parameterController
   readonly property PluginSelectionModel pluginSelectionModel: internalSelectionModel
   required property ProjectSession session
   required property Track track
@@ -49,10 +49,10 @@ ListView {
 
   delegate: PluginSlotView {
     dragItem: pluginDragItem
-    parameterOperator: root.parameterOperator
+    parameterController: root.parameterController
     pluginGroup: root.pluginGroup
     pluginImporter: root.pluginImporter
-    pluginOperator: root.pluginOperator
+    pluginController: root.pluginController
     pluginSelectionModel: root.pluginSelectionModel
     track: root.track
     trackSelectionModel: root.trackSelectionModel
@@ -90,7 +90,7 @@ ListView {
     onDataDropped: (drop, dragSource) => {
       const pluginSrc = dragSource as PluginDragItem;
       if (pluginSrc && pluginSrc.selectedPlugins.length > 0) {
-        root.pluginOperator.movePlugins(pluginSrc.selectedPlugins, root.pluginGroup, root.track, -1);
+        root.pluginController.movePlugins(pluginSrc.selectedPlugins, root.pluginGroup, root.track, -1);
         return;
       }
       const descSrc = dragSource as DescriptorDragItem;
@@ -108,7 +108,7 @@ ListView {
       font: ZrythmTheme.xSmallTextFont
       horizontalAlignment: Text.AlignHCenter
       text: qsTr("Drop or Paste Plugins Here")
-      visible: dropArea.groupEmpty && !root.pluginOperator.canPastePlugins && !dropArea.dragInProgress
+      visible: dropArea.groupEmpty && !root.pluginController.canPastePlugins && !dropArea.dragInProgress
       width: parent.width
     }
 
@@ -119,9 +119,9 @@ ListView {
       flat: true
       font: ZrythmTheme.smallTextFont
       text: qsTr("Paste Plugins")
-      visible: dropArea.groupEmpty && root.pluginOperator.canPastePlugins && !dropArea.dragInProgress
+      visible: dropArea.groupEmpty && root.pluginController.canPastePlugins && !dropArea.dragInProgress
 
-      onClicked: root.pluginOperator.pastePlugins(root.pluginGroup, -1)
+      onClicked: root.pluginController.pastePlugins(root.pluginGroup, -1)
 
       ToolTip {
         text: qsTr("Paste the plugins from the clipboard")
@@ -144,7 +144,7 @@ ListView {
         root.pluginSelectionModel.selectPluginsByUuidStrings(uuidStrings);
     }
 
-    target: root.pluginOperator
+    target: root.pluginController
   }
 
   PluginSelectionModel {

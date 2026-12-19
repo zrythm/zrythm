@@ -21,9 +21,9 @@ Item {
   required property OperationDispatcher operationDispatcher
   required property OperationReporter operationReporter
   required property PluginImporter pluginImporter
-  required property PluginOperator pluginOperator
+  required property PluginController pluginController
   required property PortObservationManager portObservationManager
-  required property ProcessorParameterOperator parameterOperator
+  required property ParameterController parameterController
   required property Project project
   required property ProjectSession session
   required property TrackSelectionModel trackSelectionModel
@@ -72,9 +72,9 @@ Item {
             height: channelsRow.height
             operationDispatcher: root.operationDispatcher
             operationReporter: root.operationReporter
-            parameterOperator: root.parameterOperator
+            parameterController: root.parameterController
             pluginImporter: root.pluginImporter
-            pluginOperator: root.pluginOperator
+            pluginController: root.pluginController
             portObservationManager: root.portObservationManager
             project: root.project
             sectionMetrics: mixerSectionMetrics
@@ -117,9 +117,9 @@ Item {
         channel: masterStrip.track.channel
         operationDispatcher: root.operationDispatcher
         operationReporter: root.operationReporter
-        parameterOperator: root.parameterOperator
+        parameterController: root.parameterController
         pluginImporter: root.pluginImporter
-        pluginOperator: root.pluginOperator
+        pluginController: root.pluginController
         portObservationManager: root.portObservationManager
         project: root.project
         sectionMetrics: mixerSectionMetrics

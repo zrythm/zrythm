@@ -24,7 +24,7 @@ Item {
   required property var decayParameter
   required property var sustainParameter
   required property var releaseParameter
-  required property ProcessorParameterOperator parameterOperator
+  required property ParameterController parameterController
 
   signal editActiveChanged(bool active)
 
@@ -61,7 +61,7 @@ Item {
       }
       onValueModified: newValue => {
         if (knobColumn.hasParameter)
-          root.parameterOperator.setValue(knobColumn.parameter, newValue);
+          root.parameterController.setValue(knobColumn.parameter, newValue);
       }
     }
 

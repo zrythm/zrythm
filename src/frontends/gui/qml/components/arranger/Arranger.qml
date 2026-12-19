@@ -141,7 +141,7 @@ Item {
     function pasteAtPlayhead(): list<string> {
       if (root.clipContext !== null) {
         const localTicks = root.transport.playhead.ticks - root.clipContext.position.ticks;
-        return root.selectionOperator.pasteObjectsIntoClip(root.clipContext, Math.max(0, localTicks));
+        return root.arrangerObjectController.pasteObjectsIntoClip(root.clipContext, Math.max(0, localTicks));
       }
       return [];
     }
@@ -215,7 +215,7 @@ Item {
   // handle creation failure differently (e.g. ChordArranger opens a popup)
   // set this to false.
   property bool selectionFallbackOnFailedCreation: true
-  required property ArrangerObjectSelectionOperator selectionOperator
+  required property ArrangerObjectController arrangerObjectController
   readonly property bool shouldSnap: !KeyboardState.shiftHeld && (root.snapGrid.snapToGrid || root.snapGrid.snapToEvents)
   required property SnapGrid snapGrid
   required property TempoMap tempoMap
@@ -226,14 +226,14 @@ Item {
   required property UnifiedProxyModel unifiedObjectsModel
   readonly property ViewContext viewContext: ViewContext {
     canCopy: true
-    canPaste: root.selectionOperator.canPasteObjects
+    canPaste: root.arrangerObjectController.canPasteObjects
     canDelete: true
 
-    onCopyRequested: root.selectionOperator.copyObjects(root.arrangerSelectionModel)
-    onCutRequested: root.selectionOperator.cutObjects(root.arrangerSelectionModel)
+    onCopyRequested: root.arrangerObjectController.copyObjects(root.arrangerSelectionModel)
+    onCutRequested: root.arrangerObjectController.cutObjects(root.arrangerSelectionModel)
     onPasteRequested: root.selectObjectsByUuidStrings(root.pasteAtPlayhead())
-    onDuplicateRequested: root.selectObjectsByUuidStrings(root.selectionOperator.duplicateObjects(root.arrangerSelectionModel))
-    onDeleteRequested: root.selectionOperator.deleteObjects(root.arrangerSelectionModel)
+    onDuplicateRequested: root.selectObjectsByUuidStrings(root.arrangerObjectController.duplicateObjects(root.arrangerSelectionModel))
+    onDeleteRequested: root.arrangerObjectController.deleteObjects(root.arrangerSelectionModel)
   }
   // Whether the clicked object was already selected at press time (Ctrl+click only).
   // Used to defer deselection to mouse release so that Ctrl+drag always has a valid target.
@@ -244,7 +244,7 @@ Item {
   // focus, and key events bubble here from anywhere inside it
   Keys.onPressed: (event) => {
     if (event.key === Qt.Key_M && event.modifiers === Qt.ShiftModifier) {
-      root.selectionOperator.toggleMute(root.arrangerSelectionModel);
+      root.arrangerObjectController.toggleMute(root.arrangerSelectionModel);
       event.accepted = true;
     }
   }
@@ -287,7 +287,7 @@ Item {
         objects.add(loader.arrangerObject);
       }
     });
-    objects.forEach(obj => root.selectionOperator.deleteObject(obj));
+    objects.forEach(obj => root.arrangerObjectController.deleteObject(obj));
   }
 
   function findArrangerObjectLoadersInRectRecursive(item: Item, rect: rect, recursive: bool): var {
@@ -751,7 +751,7 @@ Item {
           id: arrangerContextMenu
 
           arrangerSelectionModel: root.arrangerSelectionModel
-          selectionOperator: root.selectionOperator
+          arrangerObjectController: root.arrangerObjectController
           viewContext: root.viewContext
         }
 
@@ -880,8 +880,8 @@ Item {
 
           // Moves the selected objects by the given amount of ticks.
           function moveSelectionsX(ticksToMove: real) {
-            if (root.selectionOperator) {
-              const success = root.selectionOperator.moveByTicks(root.arrangerSelectionModel, ticksToMove);
+            if (root.arrangerObjectController) {
+              const success = root.arrangerObjectController.moveByTicks(root.arrangerSelectionModel, ticksToMove);
               if (!success) {
                 console.warn("Failed to move selections - validation failed");
               }
@@ -929,14 +929,14 @@ Item {
               root.moveSelectionsY(dy, previousY);
             } else if ([Arranger.ResizingL, Arranger.ResizingLLoop, Arranger.ResizingLFade].includes(action)) {
               // Determine resize type based on current action
-              let resizeType = ArrangerObjectSelectionOperator.Bounds;
+              let resizeType = ArrangerObjectController.Bounds;
               if (action === Arranger.ResizingLLoop) {
-                resizeType = ArrangerObjectSelectionOperator.LoopPoints;
+                resizeType = ArrangerObjectController.LoopPoints;
               } else if (action === Arranger.ResizingLFade) {
-                resizeType = ArrangerObjectSelectionOperator.Fades;
+                resizeType = ArrangerObjectController.Fades;
               }
 
-              if (resizeType === ArrangerObjectSelectionOperator.Fades) {
+              if (resizeType === ArrangerObjectController.Fades) {
                 // Fades use direct manipulation (live resizeObjects) because the
                 // plain Rectangle temp view cannot represent fade curves.
                 // FIXME: no drag reaches this branch yet. Each mouse move
@@ -950,10 +950,10 @@ Item {
                   const fadeInTicks = Math.max(startTicks - ArrangerObjectHelper.timelineTicks(obj), 0);
                   delta = fadeInTicks - obj.fadeRange.fadeInLength.ticks;
                 }
-                root.selectionOperator.resizeObjects(root.arrangerSelectionModel, resizeType, ArrangerObjectSelectionOperator.FromStart, delta);
+                root.arrangerObjectController.resizeObjects(root.arrangerSelectionModel, resizeType, ArrangerObjectController.FromStart, delta);
               } else {
                 // Bounds/LoopPoints: visual transform on real delegates
-                root.dragState.isLoopResize = (resizeType === ArrangerObjectSelectionOperator.LoopPoints);
+                root.dragState.isLoopResize = (resizeType === ArrangerObjectController.LoopPoints);
                 if (root.dragState.dragMode !== ArrangerDragState.DragMode.ResizeFromStart) {
                   root.dragState.dragMode = ArrangerDragState.DragMode.ResizeFromStart;
                   const obj = root.getObjectAtCurrentIndex();
@@ -977,14 +977,14 @@ Item {
                 }
               } else {
                 // Determine resize type based on current action
-                let resizeType = ArrangerObjectSelectionOperator.Bounds;
+                let resizeType = ArrangerObjectController.Bounds;
                 if (action === Arranger.ResizingRLoop) {
-                  resizeType = ArrangerObjectSelectionOperator.LoopPoints;
+                  resizeType = ArrangerObjectController.LoopPoints;
                 } else if (action === Arranger.ResizingRFade) {
-                  resizeType = ArrangerObjectSelectionOperator.Fades;
+                  resizeType = ArrangerObjectController.Fades;
                 }
 
-                if (resizeType === ArrangerObjectSelectionOperator.Fades) {
+                if (resizeType === ArrangerObjectController.Fades) {
                   // Fades use direct manipulation (live resizeObjects) because the
                   // plain Rectangle temp view cannot represent fade curves.
                   // FIXME: no drag reaches this branch yet. Each mouse move
@@ -997,10 +997,10 @@ Item {
                     const fadeOutTicks = Math.max(ArrangerObjectHelper.timelineEndTicks(obj) - endTicks, 0);
                     delta = fadeOutTicks - obj.fadeRange.fadeOutLength.ticks;
                   }
-                  root.selectionOperator.resizeObjects(root.arrangerSelectionModel, resizeType, ArrangerObjectSelectionOperator.FromEnd, delta);
+                  root.arrangerObjectController.resizeObjects(root.arrangerSelectionModel, resizeType, ArrangerObjectController.FromEnd, delta);
                 } else {
                   // Bounds/LoopPoints: visual transform on real delegates
-                  root.dragState.isLoopResize = (resizeType === ArrangerObjectSelectionOperator.LoopPoints);
+                  root.dragState.isLoopResize = (resizeType === ArrangerObjectController.LoopPoints);
                   if (root.dragState.dragMode !== ArrangerDragState.DragMode.ResizeFromEnd) {
                     root.dragState.dragMode = ArrangerDragState.DragMode.ResizeFromEnd;
                     const obj = root.getObjectAtCurrentIndex();
@@ -1152,9 +1152,9 @@ Item {
                   // cursor line.
                   if (root.hoveredObject) {
                     root.hoveredObject.requestSelection(mouse);
-                    root.selectionOperator.cutObjectsAt(root.arrangerSelectionModel, currentCutTicks);
+                    root.arrangerObjectController.cutObjectsAt(root.arrangerSelectionModel, currentCutTicks);
                   } else {
-                    root.selectionOperator.cutAllObjectsAt(currentCutTicks, root.clipContext);
+                    root.arrangerObjectController.cutAllObjectsAt(currentCutTicks, root.clipContext);
                   }
                   action = Arranger.Cutting;
                 } else if (root.tool.effectiveToolValue === ArrangerTool.Eraser) {
@@ -1282,10 +1282,10 @@ Item {
                 if (action === Arranger.MovingCopy) {
                   root.undoStack.beginMacro(qsTr("Copy Objects"));
                   // This creates new object clones at the original positions, and the following move operations move the original objects
-                  canMove = root.selectionOperator.cloneObjects(root.arrangerSelectionModel);
+                  canMove = root.arrangerObjectController.cloneObjects(root.arrangerSelectionModel);
                 } else if (action === Arranger.MovingLink) {
                   // TODO: Link operation is not yet implemented on the C++ side
-                  // (ArrangerObjectSelectionOperator has no linkObjects() method).
+                  // (ArrangerObjectController has no linkObjects() method).
                   // For now this performs a plain move. Replace with a proper link
                   // operation once the C++ API is available.
                   root.undoStack.beginMacro(qsTr("Move Objects"));
@@ -1306,16 +1306,16 @@ Item {
                   root.undoStack.endMacro();
                 }
               } else if ([Arranger.ResizingL, Arranger.ResizingLLoop, Arranger.ResizingR, Arranger.ResizingRLoop].includes(action)) {
-                let resizeType = ArrangerObjectSelectionOperator.Bounds;
-                let direction = ArrangerObjectSelectionOperator.FromEnd;
+                let resizeType = ArrangerObjectController.Bounds;
+                let direction = ArrangerObjectController.FromEnd;
 
                 if ([Arranger.ResizingL, Arranger.ResizingLLoop].includes(action))
-                  direction = ArrangerObjectSelectionOperator.FromStart;
+                  direction = ArrangerObjectController.FromStart;
                 if (action === Arranger.ResizingLLoop || action === Arranger.ResizingRLoop)
-                  resizeType = ArrangerObjectSelectionOperator.LoopPoints;
+                  resizeType = ArrangerObjectController.LoopPoints;
 
                 if (Math.abs(currentResizeDeltaTicks) > 0.001)
-                  root.selectionOperator.resizeObjects(root.arrangerSelectionModel, resizeType, direction, currentResizeDeltaTicks);
+                  root.arrangerObjectController.resizeObjects(root.arrangerSelectionModel, resizeType, direction, currentResizeDeltaTicks);
                 // Fades resize: already handled by direct manipulation
               }
             } else {

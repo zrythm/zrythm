@@ -5,10 +5,10 @@ target_sources(zrythm_frontends_gui_lib
   PRIVATE
     action_controller.cpp
     arranger_object_creator.cpp
-    arranger_object_selection_operator.cpp
-    chord_pad_bank_operator.cpp
+    arranger_object_controller.cpp
+    chord_pad_bank_controller.cpp
     chord_preset_manager.cpp
-    clip_operator.cpp
+    clip_controller.cpp
     cursor_manager.cpp
     curve_preset.cpp
     device_manager.cpp
@@ -22,10 +22,10 @@ target_sources(zrythm_frontends_gui_lib
     offscreen_qml_scene.cpp
     operation_reporter.cpp
     os_clipboard.cpp
-    parameter_operator.cpp
+    parameter_controller.cpp
     plugin_importer.cpp
-    plugin_operator.cpp
-    port_connection_operator.cpp
+    plugin_controller.cpp
+    port_connection_controller.cpp
     project_exporter.cpp
     project_info.cpp
     project_manager.cpp
@@ -37,9 +37,8 @@ target_sources(zrythm_frontends_gui_lib
     script_runner.cpp
     selection_source.cpp
     resource_manager.cpp
-    track_collection_operator.cpp
-    track_creator.cpp
-    track_operator.cpp
+    track_collection_controller.cpp
+    track_controller.cpp
     translation_manager.cpp
     transport_controller.cpp
     ui.cpp
@@ -58,10 +57,10 @@ target_sources(zrythm_frontends_gui_lib
     FILES
       action_controller.h
       arranger_object_creator.h
-      arranger_object_selection_operator.h
-      chord_pad_bank_operator.h
+      arranger_object_controller.h
+      chord_pad_bank_controller.h
       chord_preset_manager.h
-      clip_operator.h
+      clip_controller.h
       cursor_manager.h
       curve_preset.h
       device_manager.h
@@ -76,10 +75,10 @@ target_sources(zrythm_frontends_gui_lib
       offscreen_qml_scene.h
       operation_reporter.h
       os_clipboard.h
-      parameter_operator.h
+      parameter_controller.h
       plugin_importer.h
-      plugin_operator.h
-      port_connection_operator.h
+      plugin_controller.h
+      port_connection_controller.h
       preset_popup_controller.h
       project_exporter.h
       project_info.h
@@ -91,9 +90,8 @@ target_sources(zrythm_frontends_gui_lib
       script_runner.h
       selection_source.h
       resource_manager.h
-      track_collection_operator.h
-      track_creator.h
-      track_operator.h
+      track_collection_controller.h
+      track_controller.h
       translation_manager.h
       transport_controller.h
       ui.h

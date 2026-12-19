@@ -4,7 +4,7 @@
 #include "utils/format_qt.h"
 
 #include "frontends/gui/backend/operation_reporter.h"
-#include "frontends/gui/backend/track_operator.h"
+#include "frontends/gui/backend/track_controller.h"
 #include "utils/logger.h"
 #include "utils/utf8_string.h"
 
@@ -17,16 +17,16 @@ namespace
 {
 
 /**
- * Whether an edit of the track can run: the editor holds a track, an
+ * Whether an edit of the track can run: the controller holds a track, an
  * operation dispatcher and a reporter. A missing one is logged with @p
  * what, which names the edit.
  */
 bool
-track_edit_can_run (const TrackOperator &editor, std::string_view what)
+track_edit_can_run (const TrackController &controller, std::string_view what)
 {
   if (
-    editor.track () == nullptr || editor.operationDispatcher () == nullptr
-    || editor.operationReporter () == nullptr)
+    controller.track () == nullptr || controller.operationDispatcher () == nullptr
+    || controller.operationReporter () == nullptr)
     {
       z_warning (
         "{} needs a track, an operation dispatcher and a reporter", what);
@@ -38,7 +38,7 @@ track_edit_can_run (const TrackOperator &editor, std::string_view what)
 } // namespace
 
 void
-TrackOperator::rename (const QString &newName)
+TrackController::rename (const QString &newName)
 {
   if (!track_edit_can_run (*this, "Renaming the track"))
     return;
@@ -52,7 +52,7 @@ TrackOperator::rename (const QString &newName)
 }
 
 void
-TrackOperator::setColor (const QColor &color)
+TrackController::setColor (const QColor &color)
 {
   if (!track_edit_can_run (*this, "Setting the track color"))
     return;
@@ -70,7 +70,7 @@ TrackOperator::setColor (const QColor &color)
 }
 
 void
-TrackOperator::unsetColor ()
+TrackController::unsetColor ()
 {
   if (!track_edit_can_run (*this, "Resetting the track color"))
     return;
@@ -83,7 +83,7 @@ TrackOperator::unsetColor ()
 }
 
 void
-TrackOperator::setComment (const QString &comment)
+TrackController::setComment (const QString &comment)
 {
   if (!track_edit_can_run (*this, "Setting the track comment"))
     return;
@@ -97,7 +97,7 @@ TrackOperator::setComment (const QString &comment)
 }
 
 void
-TrackOperator::setOutputTrack (structure::tracks::Track * destination)
+TrackController::setOutputTrack (structure::tracks::Track * destination)
 {
   if (!track_edit_can_run (*this, "Changing the routing of the track"))
     return;
@@ -120,7 +120,7 @@ TrackOperator::setOutputTrack (structure::tracks::Track * destination)
 }
 
 void
-TrackOperator::setTimebase (dsp::Timebase timebase)
+TrackController::setTimebase (dsp::Timebase timebase)
 {
   if (!track_edit_can_run (*this, "Setting the track timebase"))
     return;
@@ -133,7 +133,7 @@ TrackOperator::setTimebase (dsp::Timebase timebase)
 }
 
 void
-TrackOperator::addSend (bool isPrefader)
+TrackController::addSend (bool isPrefader)
 {
   if (!track_edit_can_run (*this, "Adding a channel send"))
     return;
@@ -146,7 +146,7 @@ TrackOperator::addSend (bool isPrefader)
 }
 
 void
-TrackOperator::removeSend (structure::tracks::ChannelSend * send)
+TrackController::removeSend (structure::tracks::ChannelSend * send)
 {
   if (!track_edit_can_run (*this, "Removing a channel send"))
     return;
@@ -159,7 +159,7 @@ TrackOperator::removeSend (structure::tracks::ChannelSend * send)
 }
 
 void
-TrackOperator::setSendPrefader (
+TrackController::setSendPrefader (
   structure::tracks::ChannelSend * send,
   bool                             isPrefader)
 {
@@ -174,7 +174,7 @@ TrackOperator::setSendPrefader (
 }
 
 void
-TrackOperator::setSendTargetTrack (
+TrackController::setSendTargetTrack (
   structure::tracks::ChannelSend * send,
   structure::tracks::Track *       destination)
 {
@@ -205,7 +205,7 @@ TrackOperator::setSendTargetTrack (
 }
 
 void
-TrackOperator::setSendTargetPort (
+TrackController::setSendTargetPort (
   structure::tracks::ChannelSend * send,
   dsp::AudioPort *                 destination)
 {

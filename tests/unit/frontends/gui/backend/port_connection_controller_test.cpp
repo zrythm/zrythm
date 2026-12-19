@@ -7,7 +7,7 @@
 #include "dsp/midi_port.h"
 #include "dsp/port.h"
 #include "dsp/processor_base.h"
-#include "frontends/gui/backend/port_connection_operator.h"
+#include "frontends/gui/backend/port_connection_controller.h"
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
 #include "plugins/plugin_configuration.h"
@@ -32,7 +32,7 @@
 namespace zrythm::frontends::gui
 {
 
-class PortConnectionOperatorTest : public test_helpers::ProjectTestFixture
+class PortConnectionControllerTest : public test_helpers::ProjectTestFixture
 {
 protected:
   struct BusPorts
@@ -124,7 +124,7 @@ protected:
       operation_registry_, *environment_);
     reporter_harness_ =
       std::make_unique<OperationReporterHarness> (*undo_stack_);
-    operator_ = std::make_unique<PortConnectionOperator> (
+    controller_ = std::make_unique<PortConnectionController> (
       *dispatcher_, *reporter_harness_->reporter ());
     bus1_ = add_audio_bus (u8"Bus 1");
     bus2_ = add_audio_bus (u8"Bus 2");
@@ -136,7 +136,7 @@ protected:
 
   void TearDown () override
   {
-    operator_.reset ();
+    controller_.reset ();
     reporter_harness_.reset ();
     dispatcher_.reset ();
     environment_.reset ();
@@ -163,17 +163,17 @@ protected:
   std::unique_ptr<operations::OperationEnvironment> environment_;
   std::unique_ptr<operations::OperationDispatcher>  dispatcher_;
   std::unique_ptr<OperationReporterHarness>         reporter_harness_;
-  std::unique_ptr<PortConnectionOperator>           operator_;
+  std::unique_ptr<PortConnectionController>         controller_;
   BusPorts                                          bus1_;
   BusPorts                                          bus2_;
 };
 
-TEST_F (PortConnectionOperatorTest, ConnectDisconnectUndoRedo)
+TEST_F (PortConnectionControllerTest, ConnectDisconnectUndoRedo)
 {
   auto &manager = *project_->port_connections_manager_;
 
   EXPECT_EQ (
-    operator_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
+    controller_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
     QString ());
   EXPECT_TRUE (connection_exists (*bus1_.out, *bus2_.in));
   EXPECT_EQ (undo_stack_->count (), 1);
@@ -184,7 +184,7 @@ TEST_F (PortConnectionOperatorTest, ConnectDisconnectUndoRedo)
   EXPECT_TRUE (connection_exists (*bus1_.out, *bus2_.in));
 
   EXPECT_EQ (
-    operator_->disconnectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
+    controller_->disconnectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
     QString ());
   EXPECT_FALSE (connection_exists (*bus1_.out, *bus2_.in));
 
@@ -202,7 +202,7 @@ TEST_F (PortConnectionOperatorTest, ConnectDisconnectUndoRedo)
 }
 
 TEST_F (
-  PortConnectionOperatorTest,
+  PortConnectionControllerTest,
   DisconnectingRegularDestinationKeepsItAttached)
 {
   // Regular processor inputs are statically attached: connecting to and
@@ -210,12 +210,12 @@ TEST_F (
   ASSERT_FALSE (bus2_.in->detached ());
 
   ASSERT_EQ (
-    operator_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
+    controller_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
     QString ());
   EXPECT_FALSE (bus2_.in->detached ());
 
   ASSERT_EQ (
-    operator_->disconnectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
+    controller_->disconnectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
     QString ());
   EXPECT_FALSE (connection_exists (*bus1_.out, *bus2_.in));
   EXPECT_FALSE (bus2_.in->detached ());
@@ -231,37 +231,37 @@ TEST_F (
 
 // Ports that resolve only in the application registry refuse undoable
 // edits: the undo history is project-scoped
-TEST_F (PortConnectionOperatorTest, ConnectPortsRefusesApplicationScopePort)
+TEST_F (PortConnectionControllerTest, ConnectPortsRefusesApplicationScopePort)
 {
   auto app_port_ref = utils::create_object<dsp::CVPort> (
     app_registry_, utils::Utf8String (u8"App CV Out"), dsp::PortFlow::Output);
   auto * app_port = app_port_ref.get ();
 
   EXPECT_FALSE (
-    operator_->connectPorts (uuid_of (*app_port), uuid_of (*bus2_.in))
+    controller_->connectPorts (uuid_of (*app_port), uuid_of (*bus2_.in))
       .isEmpty ());
   EXPECT_FALSE (connection_exists (*app_port, *bus2_.in));
   EXPECT_EQ (undo_stack_->count (), 0);
 }
 
-TEST_F (PortConnectionOperatorTest, ValidationErrors)
+TEST_F (PortConnectionControllerTest, ValidationErrors)
 {
   auto &manager = *project_->port_connections_manager_;
 
   EXPECT_NE (
-    operator_->connectPorts (u8"not-a-uuid", uuid_of (*bus2_.in)), QString ());
+    controller_->connectPorts (u8"not-a-uuid", uuid_of (*bus2_.in)), QString ());
   EXPECT_NE (
-    operator_->connectPorts (
+    controller_->connectPorts (
       QUuid::createUuid ().toString (QUuid::WithoutBraces), uuid_of (*bus2_.in)),
     QString ());
   EXPECT_NE (
-    operator_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus1_.out)),
+    controller_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus1_.out)),
     QString ());
   EXPECT_NE (
-    operator_->connectPorts (uuid_of (*bus1_.in), uuid_of (*bus2_.out)),
+    controller_->connectPorts (uuid_of (*bus1_.in), uuid_of (*bus2_.out)),
     QString ());
   EXPECT_NE (
-    operator_->disconnectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
+    controller_->disconnectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
     QString ());
 
   // Signal type mismatch: audio output to a MIDI input.
@@ -275,15 +275,15 @@ TEST_F (PortConnectionOperatorTest, ValidationErrors)
     }
   ASSERT_NE (midi_input, nullptr);
   EXPECT_NE (
-    operator_->connectPorts (uuid_of (*bus1_.out), uuid_of (*midi_input)),
+    controller_->connectPorts (uuid_of (*bus1_.out), uuid_of (*midi_input)),
     QString ());
 
   // Duplicate connection.
   ASSERT_EQ (
-    operator_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
+    controller_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
     QString ());
   EXPECT_NE (
-    operator_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
+    controller_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
     QString ());
   EXPECT_EQ (undo_stack_->count (), 1);
 
@@ -291,26 +291,26 @@ TEST_F (PortConnectionOperatorTest, ValidationErrors)
   manager.add_default_connection (
     bus2_.out->get_uuid (), bus1_.in->get_uuid (), true);
   EXPECT_NE (
-    operator_->disconnectPorts (uuid_of (*bus2_.out), uuid_of (*bus1_.in)),
+    controller_->disconnectPorts (uuid_of (*bus2_.out), uuid_of (*bus1_.in)),
     QString ());
   EXPECT_TRUE (connection_exists (*bus2_.out, *bus1_.in));
 }
 
-TEST_F (PortConnectionOperatorTest, CyclicConnectionIsRejected)
+TEST_F (PortConnectionControllerTest, CyclicConnectionIsRejected)
 {
   ASSERT_EQ (
-    operator_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
+    controller_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
     QString ());
   EXPECT_EQ (undo_stack_->count (), 1);
 
   EXPECT_NE (
-    operator_->connectPorts (uuid_of (*bus2_.out), uuid_of (*bus1_.in)),
+    controller_->connectPorts (uuid_of (*bus2_.out), uuid_of (*bus1_.in)),
     QString ());
   EXPECT_FALSE (connection_exists (*bus2_.out, *bus1_.in));
   EXPECT_EQ (undo_stack_->count (), 1);
 }
 
-TEST_F (PortConnectionOperatorTest, CvToParameterConnection)
+TEST_F (PortConnectionControllerTest, CvToParameterConnection)
 {
   // CV source: a Macro modulator plugin in the global rack.
   auto * macro = add_macro ();
@@ -336,7 +336,7 @@ TEST_F (PortConnectionOperatorTest, CvToParameterConnection)
   EXPECT_TRUE (mod_port->detached ());
 
   EXPECT_EQ (
-    operator_->connectPorts (uuid_of (*cv_out), uuid_of (*mod_port)),
+    controller_->connectPorts (uuid_of (*cv_out), uuid_of (*mod_port)),
     QString ());
   EXPECT_TRUE (connection_exists (*cv_out, *mod_port));
   EXPECT_FALSE (mod_port->detached ());
@@ -358,7 +358,7 @@ TEST_F (PortConnectionOperatorTest, CvToParameterConnection)
   EXPECT_FALSE (mod_port->detached ());
 
   EXPECT_EQ (
-    operator_->disconnectPorts (uuid_of (*cv_out), uuid_of (*mod_port)),
+    controller_->disconnectPorts (uuid_of (*cv_out), uuid_of (*mod_port)),
     QString ());
   EXPECT_FALSE (connection_exists (*cv_out, *mod_port));
   EXPECT_TRUE (mod_port->detached ());
@@ -376,14 +376,14 @@ TEST_F (PortConnectionOperatorTest, CvToParameterConnection)
   auto * unrouted_source = unrouted_source_ref.get_object_as<dsp::CVPort> ();
   ASSERT_NE (unrouted_source, nullptr);
   EXPECT_NE (
-    operator_->connectPorts (uuid_of (*unrouted_source), uuid_of (*mod_port)),
+    controller_->connectPorts (uuid_of (*unrouted_source), uuid_of (*mod_port)),
     QString ());
   EXPECT_FALSE (connection_exists (*unrouted_source, *mod_port));
   EXPECT_TRUE (mod_port->detached ());
   EXPECT_EQ (undo_stack_->count (), 2);
 }
 
-TEST_F (PortConnectionOperatorTest, LastParameterModInputConnectionDetaches)
+TEST_F (PortConnectionControllerTest, LastParameterModInputConnectionDetaches)
 {
   auto * macro0 = add_macro ();
   auto * macro1 = add_macro ();
@@ -414,15 +414,15 @@ TEST_F (PortConnectionOperatorTest, LastParameterModInputConnectionDetaches)
   ASSERT_NE (mod_port, nullptr);
 
   ASSERT_EQ (
-    operator_->connectPorts (uuid_of (*cv_outputs[0]), uuid_of (*mod_port)),
+    controller_->connectPorts (uuid_of (*cv_outputs[0]), uuid_of (*mod_port)),
     QString ());
   ASSERT_EQ (
-    operator_->connectPorts (uuid_of (*cv_outputs[1]), uuid_of (*mod_port)),
+    controller_->connectPorts (uuid_of (*cv_outputs[1]), uuid_of (*mod_port)),
     QString ());
   EXPECT_FALSE (mod_port->detached ());
 
   ASSERT_EQ (
-    operator_->disconnectPorts (uuid_of (*cv_outputs[0]), uuid_of (*mod_port)),
+    controller_->disconnectPorts (uuid_of (*cv_outputs[0]), uuid_of (*mod_port)),
     QString ());
   EXPECT_TRUE (connection_exists (*cv_outputs[1], *mod_port));
   EXPECT_FALSE (mod_port->detached ());
@@ -435,7 +435,7 @@ TEST_F (PortConnectionOperatorTest, LastParameterModInputConnectionDetaches)
   EXPECT_FALSE (mod_port->detached ());
 
   ASSERT_EQ (
-    operator_->disconnectPorts (uuid_of (*cv_outputs[1]), uuid_of (*mod_port)),
+    controller_->disconnectPorts (uuid_of (*cv_outputs[1]), uuid_of (*mod_port)),
     QString ());
   EXPECT_TRUE (mod_port->detached ());
 
@@ -449,10 +449,12 @@ TEST_F (PortConnectionOperatorTest, LastParameterModInputConnectionDetaches)
 
 // Multiplier changes apply to the connection, restore on undo and replay
 // on redo; consecutive changes to one connection undo as a single step.
-TEST_F (PortConnectionOperatorTest, SetConnectionMultiplierUpdatesAndUndoRestores)
+TEST_F (
+  PortConnectionControllerTest,
+  SetConnectionMultiplierUpdatesAndUndoRestores)
 {
   ASSERT_EQ (
-    operator_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
+    controller_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
     QString ());
 
   auto  &manager = *project_->port_connections_manager_;
@@ -462,13 +464,13 @@ TEST_F (PortConnectionOperatorTest, SetConnectionMultiplierUpdatesAndUndoRestore
   EXPECT_FLOAT_EQ (conn->multiplier_, 1.f);
 
   EXPECT_EQ (
-    operator_->setConnectionMultiplier (
+    controller_->setConnectionMultiplier (
       uuid_of (*bus1_.out), uuid_of (*bus2_.in), 0.5),
     QString ());
   EXPECT_FLOAT_EQ (conn->multiplier_, 0.5f);
   // a drag gesture pushes more updates on the same connection
   EXPECT_EQ (
-    operator_->setConnectionMultiplier (
+    controller_->setConnectionMultiplier (
       uuid_of (*bus1_.out), uuid_of (*bus2_.in), 0.7),
     QString ());
   EXPECT_FLOAT_EQ (conn->multiplier_, 0.7f);
@@ -481,16 +483,16 @@ TEST_F (PortConnectionOperatorTest, SetConnectionMultiplierUpdatesAndUndoRestore
 
   // an unchanged multiplier pushes nothing
   EXPECT_EQ (
-    operator_->setConnectionMultiplier (
+    controller_->setConnectionMultiplier (
       uuid_of (*bus1_.out), uuid_of (*bus2_.in), 0.7),
     QString ());
   EXPECT_EQ (undo_stack_->count (), 2);
 }
 
-TEST_F (PortConnectionOperatorTest, MultiplierUpdatesAfterMergeWindowDoNotMerge)
+TEST_F (PortConnectionControllerTest, MultiplierUpdatesAfterMergeWindowDoNotMerge)
 {
   ASSERT_EQ (
-    operator_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
+    controller_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
     QString ());
 
   auto &manager = *project_->port_connections_manager_;
@@ -506,16 +508,16 @@ TEST_F (PortConnectionOperatorTest, MultiplierUpdatesAfterMergeWindowDoNotMerge)
 
 // Strength is rejected for locked connections, missing connections, MIDI
 // destinations and out-of-range values.
-TEST_F (PortConnectionOperatorTest, SetConnectionMultiplierRejectsInvalidInput)
+TEST_F (PortConnectionControllerTest, SetConnectionMultiplierRejectsInvalidInput)
 {
   auto &manager = *project_->port_connections_manager_;
   ASSERT_EQ (
-    operator_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
+    controller_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
     QString ());
 
   // audio range is -2.0…2.0
   EXPECT_NE (
-    operator_->setConnectionMultiplier (
+    controller_->setConnectionMultiplier (
       uuid_of (*bus1_.out), uuid_of (*bus2_.in), 2.5),
     QString ());
   EXPECT_FLOAT_EQ (
@@ -528,14 +530,14 @@ TEST_F (PortConnectionOperatorTest, SetConnectionMultiplierRejectsInvalidInput)
   manager.add_default_connection (
     bus2_.out->get_uuid (), bus1_.in->get_uuid (), true);
   EXPECT_NE (
-    operator_->setConnectionMultiplier (
+    controller_->setConnectionMultiplier (
       uuid_of (*bus2_.out), uuid_of (*bus1_.in), 0.5),
     QString ());
   EXPECT_EQ (undo_stack_->count (), 1);
 
   // missing connection
   EXPECT_NE (
-    operator_->setConnectionMultiplier (
+    controller_->setConnectionMultiplier (
       uuid_of (*bus1_.out),
       QUuid::createUuid ().toString (QUuid::WithoutBraces), 0.5),
     QString ());
@@ -549,17 +551,17 @@ TEST_F (PortConnectionOperatorTest, SetConnectionMultiplierRejectsInvalidInput)
     midi_out_ref.get_object_as<dsp::MidiPort> ()->get_uuid (),
     midi_in_ref.get_object_as<dsp::MidiPort> ()->get_uuid (), false);
   EXPECT_NE (
-    operator_->setConnectionMultiplier (
+    controller_->setConnectionMultiplier (
       uuid_of (*midi_out_ref.get_object_as<dsp::MidiPort> ()),
       uuid_of (*midi_in_ref.get_object_as<dsp::MidiPort> ()), 0.5),
     QString ());
 }
 
 // Enabled toggling is undoable and idempotent; locked connections reject.
-TEST_F (PortConnectionOperatorTest, SetConnectionEnabledTogglesAndUndoRestores)
+TEST_F (PortConnectionControllerTest, SetConnectionEnabledTogglesAndUndoRestores)
 {
   ASSERT_EQ (
-    operator_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
+    controller_->connectPorts (uuid_of (*bus1_.out), uuid_of (*bus2_.in)),
     QString ());
 
   auto  &manager = *project_->port_connections_manager_;
@@ -569,7 +571,7 @@ TEST_F (PortConnectionOperatorTest, SetConnectionEnabledTogglesAndUndoRestores)
   EXPECT_TRUE (conn->enabled_);
 
   EXPECT_EQ (
-    operator_->setConnectionEnabled (
+    controller_->setConnectionEnabled (
       uuid_of (*bus1_.out), uuid_of (*bus2_.in), false),
     QString ());
   EXPECT_FALSE (conn->enabled_);
@@ -582,7 +584,7 @@ TEST_F (PortConnectionOperatorTest, SetConnectionEnabledTogglesAndUndoRestores)
 
   // unchanged state pushes nothing
   EXPECT_EQ (
-    operator_->setConnectionEnabled (
+    controller_->setConnectionEnabled (
       uuid_of (*bus1_.out), uuid_of (*bus2_.in), false),
     QString ());
   EXPECT_EQ (undo_stack_->count (), 2);
@@ -590,7 +592,7 @@ TEST_F (PortConnectionOperatorTest, SetConnectionEnabledTogglesAndUndoRestores)
   manager.add_default_connection (
     bus2_.out->get_uuid (), bus1_.in->get_uuid (), true);
   EXPECT_NE (
-    operator_->setConnectionEnabled (
+    controller_->setConnectionEnabled (
       uuid_of (*bus2_.out), uuid_of (*bus1_.in), false),
     QString ());
 }

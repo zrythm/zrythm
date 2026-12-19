@@ -3,11 +3,11 @@
 
 add_executable(zrythm_frontends_gui_backend_unit_tests
   arranger_object_creator_test.cpp
-  arranger_object_selection_operator_test.h
-  arranger_object_selection_operator_test.cpp
-  arranger_object_selection_operator_shell_test.cpp
-  chord_pad_bank_operator_test.cpp
-  clip_operator_test.cpp
+  arranger_object_controller_test.h
+  arranger_object_controller_test.cpp
+  arranger_object_controller_shell_test.cpp
+  chord_pad_bank_controller_test.cpp
+  clip_controller_test.cpp
   device_manager_test.cpp
   editor_arranger_objects_model_test.cpp
   file_importer_test.cpp
@@ -15,17 +15,16 @@ add_executable(zrythm_frontends_gui_backend_unit_tests
   modular_project_model_test.cpp
   notification_center_test.cpp
   operation_reporter_test.cpp
-  parameter_operator_test.cpp
+  parameter_controller_test.cpp
   plugin_importer_test.cpp
-  plugin_operator_test.cpp
-  port_connection_operator_test.cpp
+  plugin_controller_test.cpp
+  port_connection_controller_test.cpp
   project_session_test.cpp
   script_runner_test.cpp
   selection_source_test.cpp
   timeline_arranger_objects_model_test.cpp
-  track_collection_operator_test.cpp
-  track_creator_test.cpp
-  track_operator_test.cpp
+  track_collection_controller_test.cpp
+  track_controller_test.cpp
   transport_controller_test.cpp
   xdg_desktop_portal_test.cpp
 )

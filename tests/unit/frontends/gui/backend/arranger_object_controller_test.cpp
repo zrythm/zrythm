@@ -4,7 +4,7 @@
 #include "commands/move_arranger_objects_command.h"
 #include "commands/remove_arranger_object_command.h"
 #include "dsp/content_time_warp.h"
-#include "frontends/gui/backend/arranger_object_selection_operator.h"
+#include "frontends/gui/backend/arranger_object_controller.h"
 #include "services/clipboard.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/arranger_object_list_model.h"
@@ -30,7 +30,7 @@
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
-#include "unit/frontends/gui/backend/arranger_object_selection_operator_test.h"
+#include "unit/frontends/gui/backend/arranger_object_controller_test.h"
 #include "unit/frontends/gui/backend/operation_reporter_test.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -39,7 +39,7 @@ namespace zrythm::frontends::gui
 {
 
 /**
- * The operations of one registry: what an operator needs to call its
+ * The operations of one registry: what a controller needs to call its
  * operations.
  */
 struct OperationParts
@@ -77,7 +77,7 @@ struct OperationParts
   std::unique_ptr<operations::OperationDispatcher>  dispatcher;
 };
 
-class ArrangerObjectSelectionOperatorTest : public ::testing::Test
+class ArrangerObjectControllerTest : public ::testing::Test
 {
 protected:
   void SetUp () override
@@ -196,10 +196,10 @@ protected:
     reporter_harness_ =
       std::make_unique<OperationReporterHarness> (*undo_stack_);
 
-    // Create operator
+    // Create controller
     operation_parts_ = std::make_unique<OperationParts> (
       registry_, *tempo_map_wrapper, *track_factory_, *undo_stack_);
-    operator_ = std::make_unique<ArrangerObjectSelectionOperator> (
+    controller_ = std::make_unique<ArrangerObjectController> (
       *operation_parts_->dispatcher, clipboard_,
       *reporter_harness_->reporter ());
   }
@@ -256,16 +256,16 @@ protected:
   structure::arrangement::ArrangerObjectRefMultiIndexContainer test_objects_;
   std::unique_ptr<undo::UndoStack>                             undo_stack_;
   bool engine_pause_requested_{ false };
-  // Declared before operator_ so destruction (reverse order) destroys
-  // the operator while the clipboard and the reporter it references
+  // Declared before controller_ so destruction (reverse order) destroys
+  // the controller while the clipboard and the reporter it references
   // still exist
-  services::Clipboard                              clipboard_;
-  std::unique_ptr<OperationReporterHarness>        reporter_harness_;
-  std::unique_ptr<OperationParts>                  operation_parts_;
-  std::unique_ptr<ArrangerObjectSelectionOperator> operator_;
-  structure::arrangement::ArrangerObjectListModel  list_model_{ test_objects_ };
-  std::unique_ptr<QItemSelectionModel>             selection_model_;
-  std::unique_ptr<MockArrangerObjectOwner>         mock_owner_;
+  services::Clipboard                             clipboard_;
+  std::unique_ptr<OperationReporterHarness>       reporter_harness_;
+  std::unique_ptr<OperationParts>                 operation_parts_;
+  std::unique_ptr<ArrangerObjectController>       controller_;
+  structure::arrangement::ArrangerObjectListModel list_model_{ test_objects_ };
+  std::unique_ptr<QItemSelectionModel>            selection_model_;
+  std::unique_ptr<MockArrangerObjectOwner>        mock_owner_;
   std::unique_ptr<test_helpers::ScopedQCoreApplication> app_;
   std::unique_ptr<utils::AppSettings>                   app_settings;
 
@@ -287,20 +287,20 @@ protected:
 };
 
 // Test initial state after construction
-TEST_F (ArrangerObjectSelectionOperatorTest, InitialState)
+TEST_F (ArrangerObjectControllerTest, InitialState)
 {
   EXPECT_EQ (undo_stack_->count (), 0);
 }
 
-TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectNullReturnsFalse)
+TEST_F (ArrangerObjectControllerTest, DeleteObjectNullReturnsFalse)
 {
   const int initial_count = undo_stack_->count ();
 
-  EXPECT_FALSE (operator_->deleteObject (nullptr));
+  EXPECT_FALSE (controller_->deleteObject (nullptr));
   EXPECT_EQ (undo_stack_->count (), initial_count);
 }
 
-TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectUndeletableReturnsFalse)
+TEST_F (ArrangerObjectControllerTest, DeleteObjectUndeletableReturnsFalse)
 {
   // Start markers are not deletable
   auto start_marker_ref = utils::create_object<structure::arrangement::Marker> (
@@ -309,13 +309,13 @@ TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectUndeletableReturnsFalse
 
   const int initial_count = undo_stack_->count ();
 
-  EXPECT_FALSE (operator_->deleteObject (start_marker_ref.get ()));
+  EXPECT_FALSE (controller_->deleteObject (start_marker_ref.get ()));
   EXPECT_EQ (undo_stack_->count (), initial_count);
   // No macro is open, so the refusal is reported
   EXPECT_EQ (reporter_harness_->posted ().size (), 1u);
 }
 
-TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectNotInOwnerReturnsFalse)
+TEST_F (ArrangerObjectControllerTest, DeleteObjectNotInOwnerReturnsFalse)
 {
   // An object that no owner contains
   auto orphan_note_ref = utils::create_object<structure::arrangement::MidiNote> (
@@ -323,7 +323,7 @@ TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectNotInOwnerReturnsFalse)
 
   const int initial_count = undo_stack_->count ();
 
-  EXPECT_FALSE (operator_->deleteObject (orphan_note_ref.get ()));
+  EXPECT_FALSE (controller_->deleteObject (orphan_note_ref.get ()));
   EXPECT_EQ (undo_stack_->count (), initial_count);
   // No macro is open, so the refusal is reported
   EXPECT_EQ (reporter_harness_->posted ().size (), 1u);
@@ -332,7 +332,7 @@ TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectNotInOwnerReturnsFalse)
 // The undo stack must recognize tempo/time-signature object removals as
 // requiring the audio engine to be paused (so the tempo map can be rebuilt
 // without the RT thread reading torn data).
-TEST_F (ArrangerObjectSelectionOperatorTest, RemoveTempoObjectRequestsEnginePause)
+TEST_F (ArrangerObjectControllerTest, RemoveTempoObjectRequestsEnginePause)
 {
   bool            engine_pause_requested = false;
   undo::UndoStack stack ([&engine_pause_requested] (auto action, bool) {
@@ -350,7 +350,7 @@ TEST_F (ArrangerObjectSelectionOperatorTest, RemoveTempoObjectRequestsEnginePaus
 
 // Non-tempo-map-affecting removals must NOT pause the engine.
 TEST_F (
-  ArrangerObjectSelectionOperatorTest,
+  ArrangerObjectControllerTest,
   RemoveNonTempoObjectDoesNotRequestEnginePause)
 {
   bool            engine_pause_requested = false;
@@ -367,7 +367,7 @@ TEST_F (
 }
 
 // Test deleteObjects with no selection
-TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsNoSelection)
+TEST_F (ArrangerObjectControllerTest, DeleteObjectsNoSelection)
 {
   // Clear selection
   selection_model_->clear ();
@@ -376,7 +376,7 @@ TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsNoSelection)
   const int initial_count = undo_stack_->count ();
 
   // Attempt to delete with no selection
-  bool result = operator_->deleteObjects (selection_model_.get ());
+  bool result = controller_->deleteObjects (selection_model_.get ());
   EXPECT_FALSE (result);
 
   // No commands should be pushed
@@ -384,7 +384,7 @@ TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsNoSelection)
 }
 
 // Test deleteObjects with undeletable objects
-TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsUndeletableObject)
+TEST_F (ArrangerObjectControllerTest, DeleteObjectsUndeletableObject)
 { // Create a non-deletable marker (start marker)
   auto start_marker_ref = utils::create_object<structure::arrangement::Marker> (
     registry_, *tempo_map_wrapper,
@@ -403,7 +403,7 @@ TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsUndeletableObject)
   const int initial_count = undo_stack_->count ();
 
   // Attempt to delete non-deletable object
-  bool result = operator_->deleteObjects (selection_model_.get ());
+  bool result = controller_->deleteObjects (selection_model_.get ());
   EXPECT_FALSE (result);
 
   // No commands should be pushed for undeletable objects
@@ -413,57 +413,56 @@ TEST_F (ArrangerObjectSelectionOperatorTest, DeleteObjectsUndeletableObject)
 }
 
 // Test selectionHasTimebaseProviders
-TEST_F (ArrangerObjectSelectionOperatorTest, SelectionHasTimebaseProviders)
+TEST_F (ArrangerObjectControllerTest, SelectionHasTimebaseProviders)
 {
   selection_model_->clear ();
   EXPECT_FALSE (
-    operator_->selectionHasTimebaseProviders (selection_model_.get ()));
+    controller_->selectionHasTimebaseProviders (selection_model_.get ()));
 
   // Audio clip (index 3) has a timebase provider
   select_object (audio_clip_ref);
   EXPECT_TRUE (
-    operator_->selectionHasTimebaseProviders (selection_model_.get ()));
+    controller_->selectionHasTimebaseProviders (selection_model_.get ()));
 }
 
 // A null selection model (e.g. a pane without a usable selection model)
 // must make every selection-based operation a safe no-op
-TEST_F (ArrangerObjectSelectionOperatorTest, NullSelectionModelIsNoOp)
+TEST_F (ArrangerObjectControllerTest, NullSelectionModelIsNoOp)
 {
-  EXPECT_FALSE (operator_->copyObjects (nullptr));
-  EXPECT_FALSE (operator_->cutObjects (nullptr));
-  EXPECT_FALSE (operator_->cloneObjects (nullptr));
-  EXPECT_TRUE (operator_->duplicateObjects (nullptr).empty ());
-  EXPECT_FALSE (operator_->moveByTicks (nullptr, 100.0));
-  EXPECT_FALSE (operator_->changeVelocities (nullptr, 10));
+  EXPECT_FALSE (controller_->copyObjects (nullptr));
+  EXPECT_FALSE (controller_->cutObjects (nullptr));
+  EXPECT_FALSE (controller_->cloneObjects (nullptr));
+  EXPECT_TRUE (controller_->duplicateObjects (nullptr).empty ());
+  EXPECT_FALSE (controller_->moveByTicks (nullptr, 100.0));
+  EXPECT_FALSE (controller_->changeVelocities (nullptr, 10));
   EXPECT_FALSE (
-    operator_->rampVelocities (nullptr, nullptr, 0.0, 0.0, 1000.0, 127.0));
-  EXPECT_FALSE (operator_->deleteObjects (nullptr));
-  EXPECT_FALSE (operator_->cutObjectsAt (nullptr, 4500.0));
-  EXPECT_FALSE (operator_->toggleMute (nullptr));
-  EXPECT_FALSE (operator_->selectionHasTimebaseProviders (nullptr));
+    controller_->rampVelocities (nullptr, nullptr, 0.0, 0.0, 1000.0, 127.0));
+  EXPECT_FALSE (controller_->deleteObjects (nullptr));
+  EXPECT_FALSE (controller_->cutObjectsAt (nullptr, 4500.0));
+  EXPECT_FALSE (controller_->toggleMute (nullptr));
+  EXPECT_FALSE (controller_->selectionHasTimebaseProviders (nullptr));
   EXPECT_EQ (undo_stack_->count (), 0);
   EXPECT_FALSE (clipboard_.payload ().has_value ());
 }
 
 // Selecting only objects without a color feature refuses color operations
-TEST_F (ArrangerObjectSelectionOperatorTest, SetColorWithMarkerOnlySelection)
+TEST_F (ArrangerObjectControllerTest, SetColorWithMarkerOnlySelection)
 {
   select_object (marker_ref);
 
   EXPECT_FALSE (
-    operator_->selectionHasColorableObjects (selection_model_.get ()));
+    controller_->selectionHasColorableObjects (selection_model_.get ()));
   EXPECT_EQ (
-    operator_->firstSelectedColorableObject (selection_model_.get ()), nullptr);
+    controller_->firstSelectedColorableObject (selection_model_.get ()),
+    nullptr);
 
   EXPECT_FALSE (
-    operator_->setColor (selection_model_.get (), QColor ("#FF0000")));
-  EXPECT_FALSE (operator_->unsetColor (selection_model_.get ()));
+    controller_->setColor (selection_model_.get (), QColor ("#FF0000")));
+  EXPECT_FALSE (controller_->unsetColor (selection_model_.get ()));
 }
 
 // The color picker resolves the owning track of lane-owned clips
-TEST_F (
-  ArrangerObjectSelectionOperatorTest,
-  FirstSelectedColorableObjectTrackOfLaneClip)
+TEST_F (ArrangerObjectControllerTest, FirstSelectedColorableObjectTrackOfLaneClip)
 {
   const auto lane_track = make_single_lane_audio_track ();
   operation_parts_->track_collection.add_track (lane_track.track_ref);
@@ -478,7 +477,7 @@ TEST_F (
   select_object (lane_clip_ref);
 
   EXPECT_EQ (
-    operator_->firstSelectedColorableObjectTrack (selection_model_.get ()),
+    controller_->firstSelectedColorableObjectTrack (selection_model_.get ()),
     lane_track.track);
 }
 

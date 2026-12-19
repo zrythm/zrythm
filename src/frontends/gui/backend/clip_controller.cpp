@@ -3,7 +3,7 @@
 
 #include <optional>
 
-#include "frontends/gui/backend/clip_operator.h"
+#include "frontends/gui/backend/clip_controller.h"
 #include "frontends/gui/backend/operation_reporter.h"
 #include "utils/units.h"
 
@@ -12,7 +12,7 @@
 namespace zrythm::frontends::gui
 {
 
-ClipOperator::ClipOperator (
+ClipController::ClipController (
   operations::OperationDispatcher &operation_dispatcher,
   OperationReporter               &reporter,
   QObject *                        parent)
@@ -22,7 +22,7 @@ ClipOperator::ClipOperator (
 }
 
 void
-ClipOperator::setClip (structure::arrangement::Clip * clip)
+ClipController::setClip (structure::arrangement::Clip * clip)
 {
   if (clip_ != clip)
     {
@@ -36,7 +36,7 @@ ClipOperator::setClip (structure::arrangement::Clip * clip)
 }
 
 void
-ClipOperator::beginClipLoopPointsDrag ()
+ClipController::beginClipLoopPointsDrag ()
 {
   if (clip_ == nullptr)
     return;
@@ -45,7 +45,7 @@ ClipOperator::beginClipLoopPointsDrag ()
 }
 
 void
-ClipOperator::updateClipLoopPointsDrag (
+ClipController::updateClipLoopPointsDrag (
   double clipStartTicks,
   double loopStartTicks,
   double loopEndTicks)
@@ -59,7 +59,7 @@ ClipOperator::updateClipLoopPointsDrag (
 }
 
 void
-ClipOperator::endClipLoopPointsDrag ()
+ClipController::endClipLoopPointsDrag ()
 {
   if (!drag_active_ || clip_ == nullptr)
     {
@@ -88,7 +88,7 @@ ClipOperator::endClipLoopPointsDrag ()
 }
 
 void
-ClipOperator::abortClipLoopPointsDrag ()
+ClipController::abortClipLoopPointsDrag ()
 {
   if (!drag_active_ || clip_ == nullptr)
     {

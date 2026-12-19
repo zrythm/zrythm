@@ -19,9 +19,9 @@ ColumnLayout {
   required property OperationDispatcher operationDispatcher
   required property OperationReporter operationReporter
   required property PluginImporter pluginImporter
-  required property PluginOperator pluginOperator
+  required property PluginController pluginController
   required property PortObservationManager portObservationManager
-  required property ProcessorParameterOperator parameterOperator
+  required property ParameterController parameterController
   required property Project project
   required property ProjectSession session
   required property Track track
@@ -220,10 +220,10 @@ ColumnLayout {
 
             anchors.fill: parent
             interactive: false
-            parameterOperator: root.parameterOperator
+            parameterController: root.parameterController
             pluginGroup: root.channel.midiFx
             pluginImporter: root.pluginImporter
-            pluginOperator: root.pluginOperator
+            pluginController: root.pluginController
             session: root.session
             track: root.track
             trackSelectionModel: root.trackSelectionModel
@@ -269,10 +269,10 @@ ColumnLayout {
 
             anchors.fill: parent
             interactive: false
-            parameterOperator: root.parameterOperator
+            parameterController: root.parameterController
             pluginGroup: root.channel.inserts
             pluginImporter: root.pluginImporter
-            pluginOperator: root.pluginOperator
+            pluginController: root.pluginController
             session: root.session
             track: root.track
             trackSelectionModel: root.trackSelectionModel
@@ -327,7 +327,7 @@ ColumnLayout {
             anchors.top: parent.top
             spacing: 2
 
-            TrackOperator {
+            TrackController {
               id: addSendOp
 
               operationDispatcher: root.operationDispatcher
@@ -343,7 +343,7 @@ ColumnLayout {
                 channelSendRouting: root.tracklist.channelSendRouting
                 operationDispatcher: root.operationDispatcher
                 operationReporter: root.operationReporter
-                parameterOperator: root.parameterOperator
+                parameterController: root.parameterController
                 track: root.track
               }
             }
@@ -363,7 +363,7 @@ ColumnLayout {
         Layout.leftMargin: 2
         Layout.rightMargin: 2
         balanceParameter: root.channel.fader.balance
-        parameterOperator: root.parameterOperator
+        parameterController: root.parameterController
       }
 
       // Fader with its dB legend, and the channel meters
@@ -386,7 +386,7 @@ ColumnLayout {
           Layout.alignment: Qt.AlignHCenter
           Layout.fillHeight: true
           faderGain: root.channel.fader.gain
-          parameterOperator: root.parameterOperator
+          parameterController: root.parameterController
           showScale: root.showFaderScale
         }
 
@@ -426,7 +426,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.maximumWidth: Number.POSITIVE_INFINITY
         fader: root.channel.fader
-        parameterOperator: root.parameterOperator
+        parameterController: root.parameterController
         track: root.track
       }
 

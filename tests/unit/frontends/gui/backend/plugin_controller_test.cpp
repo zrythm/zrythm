@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "frontends/gui/backend/notification_center.h"
-#include "frontends/gui/backend/plugin_operator.h"
+#include "frontends/gui/backend/plugin_controller.h"
 #include "plugins/plugin.h"
 #include "plugins/plugin_catalog.h"
 #include "plugins/plugin_descriptor.h"
@@ -45,13 +45,13 @@ namespace zrythm::frontends::gui
 using Track = structure::tracks::Track;
 
 /**
- * A plugin operator over a project with an operation dispatcher and a
+ * A plugin controller over a project with an operation dispatcher and a
  * clipboard. The plugin factory keeps the creation of a plugin that a
  * JUCE format hosts pending until a test ends it. A test adds the
  * plugins it needs to the catalog, and to the project through
  * add_plugin_to().
  */
-class PluginOperatorTest : public test_helpers::ProjectTestFixture
+class PluginControllerTest : public test_helpers::ProjectTestFixture
 {
 protected:
   void SetUp () override
@@ -69,13 +69,13 @@ protected:
       *project_, *undo_stack_, *plugin_catalog_, *plugin_factory_, clipboard_);
     reporter_harness_ =
       std::make_unique<OperationReporterHarness> (*undo_stack_);
-    operator_ = std::make_unique<PluginOperator> (
+    controller_ = std::make_unique<PluginController> (
       operations_->dispatcher (), *reporter_harness_->reporter ());
   }
 
   void TearDown () override
   {
-    operator_.reset ();
+    controller_.reset ();
     reporter_harness_.reset ();
     operations_.reset ();
     plugin_factory_.reset ();
@@ -205,7 +205,7 @@ protected:
     return texts | std::ranges::to<std::vector<std::string>> ();
   }
 
-  /** The reason of the first refusal the operator reported. */
+  /** The reason of the first refusal the controller reported. */
   QString refusal_reason () const
   {
     return reporter_harness_->posted ().front ()->detail ();
@@ -224,7 +224,7 @@ protected:
   services::Clipboard                                  clipboard_;
   std::unique_ptr<test_helpers::TestProjectOperations> operations_;
   std::unique_ptr<OperationReporterHarness>            reporter_harness_;
-  std::unique_ptr<PluginOperator>                      operator_;
+  std::unique_ptr<PluginController>                    controller_;
 
 private:
   Track &add_track (Track::Type type)
@@ -242,7 +242,7 @@ private:
 
 // movePlugins moves a plugin to the inserts of another track when the
 // track is given, and one undo moves it back
-TEST_F (PluginOperatorTest, MovePluginsMovesAPluginToAnotherTrack)
+TEST_F (PluginControllerTest, MovePluginsMovesAPluginToAnotherTrack)
 {
   const auto &effect = add_effect ("Effect");
   auto       &source = add_audio_bus ();
@@ -250,7 +250,7 @@ TEST_F (PluginOperatorTest, MovePluginsMovesAPluginToAnotherTrack)
   auto *      plugin = add_plugin_to (effect, source);
   ASSERT_NE (plugin, nullptr);
 
-  operator_->movePlugins ({ plugin }, target.channel ()->inserts (), &target);
+  controller_->movePlugins ({ plugin }, target.channel ()->inserts (), &target);
 
   EXPECT_EQ (reporter_harness_->posted ().size (), 0u);
   EXPECT_EQ (source.channel ()->inserts ()->rowCount (), 0);
@@ -262,7 +262,7 @@ TEST_F (PluginOperatorTest, MovePluginsMovesAPluginToAnotherTrack)
 
 // movePlugins finds the track that holds the target group when no
 // track is given
-TEST_F (PluginOperatorTest, MovePluginsFindsTheTrackOfTheTargetGroup)
+TEST_F (PluginControllerTest, MovePluginsFindsTheTrackOfTheTargetGroup)
 {
   const auto &effect = add_effect ("Effect");
   auto       &source = add_audio_bus ();
@@ -270,14 +270,14 @@ TEST_F (PluginOperatorTest, MovePluginsFindsTheTrackOfTheTargetGroup)
   auto *      plugin = add_plugin_to (effect, source);
   ASSERT_NE (plugin, nullptr);
 
-  operator_->movePlugins ({ plugin }, target.channel ()->inserts (), nullptr);
+  controller_->movePlugins ({ plugin }, target.channel ()->inserts (), nullptr);
 
   EXPECT_EQ (source.channel ()->inserts ()->rowCount (), 0);
   EXPECT_EQ (names_in (*target.channel ()->inserts ()), names ({ "Effect" }));
 }
 
 // movePlugins puts the plugins at the position given
-TEST_F (PluginOperatorTest, MovePluginsPutsThePluginsAtThePositionGiven)
+TEST_F (PluginControllerTest, MovePluginsPutsThePluginsAtThePositionGiven)
 {
   const auto &effect = add_effect ("Effect");
   const auto &other = add_effect ("Other");
@@ -287,7 +287,8 @@ TEST_F (PluginOperatorTest, MovePluginsPutsThePluginsAtThePositionGiven)
   ASSERT_NE (plugin, nullptr);
   ASSERT_NE (add_plugin_to (other, target), nullptr);
 
-  operator_->movePlugins ({ plugin }, target.channel ()->inserts (), &target, 0);
+  controller_->movePlugins (
+    { plugin }, target.channel ()->inserts (), &target, 0);
 
   EXPECT_EQ (
     names_in (*target.channel ()->inserts ()), names ({ "Effect", "Other" }));
@@ -295,7 +296,7 @@ TEST_F (PluginOperatorTest, MovePluginsPutsThePluginsAtThePositionGiven)
 
 // movePlugins of a plugin that the target cannot take is refused, and
 // the reason is reported
-TEST_F (PluginOperatorTest, MovePluginsRefusesAPluginOfAnotherKind)
+TEST_F (PluginControllerTest, MovePluginsRefusesAPluginOfAnotherKind)
 {
   const auto &effect = add_effect ("Effect");
   auto       &source = add_audio_bus ();
@@ -303,7 +304,7 @@ TEST_F (PluginOperatorTest, MovePluginsRefusesAPluginOfAnotherKind)
   auto *      plugin = add_plugin_to (effect, source);
   ASSERT_NE (plugin, nullptr);
 
-  operator_->movePlugins (
+  controller_->movePlugins (
     { plugin }, target.channel ()->instruments (), &target);
 
   ASSERT_EQ (reporter_harness_->posted ().size (), 1u);
@@ -312,14 +313,14 @@ TEST_F (PluginOperatorTest, MovePluginsRefusesAPluginOfAnotherKind)
 }
 
 // removePlugins removes the plugins, and one undo brings them back
-TEST_F (PluginOperatorTest, RemovePluginsRemovesThePlugins)
+TEST_F (PluginControllerTest, RemovePluginsRemovesThePlugins)
 {
   const auto &effect = add_effect ("Effect");
   auto       &bus = add_audio_bus ();
   auto *      plugin = add_plugin_to (effect, bus);
   ASSERT_NE (plugin, nullptr);
 
-  operator_->removePlugins ({ plugin });
+  controller_->removePlugins ({ plugin });
 
   EXPECT_EQ (reporter_harness_->posted ().size (), 0u);
   EXPECT_EQ (bus.channel ()->inserts ()->rowCount (), 0);
@@ -329,14 +330,14 @@ TEST_F (PluginOperatorTest, RemovePluginsRemovesThePlugins)
 
 // removePlugins, copyPlugins and cutPlugins without a plugin are
 // refused, and the clipboard keeps its contents
-TEST_F (PluginOperatorTest, AnEmptyListOfPluginsIsRefused)
+TEST_F (PluginControllerTest, AnEmptyListOfPluginsIsRefused)
 {
   plugins::Plugin * null_plugin = nullptr;
 
-  operator_->removePlugins ({});
-  EXPECT_FALSE (operator_->copyPlugins ({}));
-  EXPECT_FALSE (operator_->copyPlugins ({ null_plugin }));
-  EXPECT_FALSE (operator_->cutPlugins ({ null_plugin }));
+  controller_->removePlugins ({});
+  EXPECT_FALSE (controller_->copyPlugins ({}));
+  EXPECT_FALSE (controller_->copyPlugins ({ null_plugin }));
+  EXPECT_FALSE (controller_->cutPlugins ({ null_plugin }));
 
   EXPECT_EQ (reporter_harness_->posted ().size (), 4u);
   EXPECT_FALSE (clipboard_.has_plugins ());
@@ -348,29 +349,30 @@ TEST_F (PluginOperatorTest, AnEmptyListOfPluginsIsRefused)
 // ============================================================================
 
 // canPastePlugins follows the clipboard
-TEST_F (PluginOperatorTest, CanPastePluginsFollowsTheClipboard)
+TEST_F (PluginControllerTest, CanPastePluginsFollowsTheClipboard)
 {
-  EXPECT_FALSE (operator_->canPastePlugins ());
-  QSignalSpy changed (operator_.get (), &PluginOperator::canPastePluginsChanged);
+  EXPECT_FALSE (controller_->canPastePlugins ());
+  QSignalSpy changed (
+    controller_.get (), &PluginController::canPastePluginsChanged);
   const auto &effect = add_effect ("Effect");
   auto       &bus = add_audio_bus ();
   auto *      plugin = add_plugin_to (effect, bus);
   ASSERT_NE (plugin, nullptr);
 
-  EXPECT_TRUE (operator_->copyPlugins ({ plugin }));
+  EXPECT_TRUE (controller_->copyPlugins ({ plugin }));
 
-  EXPECT_TRUE (operator_->canPastePlugins ());
+  EXPECT_TRUE (controller_->canPastePlugins ());
   EXPECT_EQ (changed.count (), 1);
 }
 
 // pastePlugins with an empty clipboard is refused, and nothing is
 // attached
-TEST_F (PluginOperatorTest, PastePluginsWithAnEmptyClipboardIsRefused)
+TEST_F (PluginControllerTest, PastePluginsWithAnEmptyClipboardIsRefused)
 {
   auto      &bus = add_audio_bus ();
-  QSignalSpy attached (operator_.get (), &PluginOperator::pluginsAttached);
+  QSignalSpy attached (controller_.get (), &PluginController::pluginsAttached);
 
-  operator_->pastePlugins (bus.channel ()->inserts ());
+  controller_->pastePlugins (bus.channel ()->inserts ());
 
   ASSERT_EQ (reporter_harness_->posted ().size (), 1u);
   EXPECT_TRUE (refusal_reason ().contains ("empty"));
@@ -381,17 +383,17 @@ TEST_F (PluginOperatorTest, PastePluginsWithAnEmptyClipboardIsRefused)
 
 // pastePlugins puts a new plugin in the target group, keeps the
 // original in its group, and names the new plugin in pluginsAttached
-TEST_F (PluginOperatorTest, PastePluginsPutsANewPluginInTheTargetGroup)
+TEST_F (PluginControllerTest, PastePluginsPutsANewPluginInTheTargetGroup)
 {
   const auto &effect = add_effect ("Effect");
   auto       &source = add_audio_bus ();
   auto       &target = add_audio_bus ();
   auto *      plugin = add_plugin_to (effect, source);
   ASSERT_NE (plugin, nullptr);
-  QSignalSpy attached (operator_.get (), &PluginOperator::pluginsAttached);
-  ASSERT_TRUE (operator_->copyPlugins ({ plugin }));
+  QSignalSpy attached (controller_.get (), &PluginController::pluginsAttached);
+  ASSERT_TRUE (controller_->copyPlugins ({ plugin }));
 
-  operator_->pastePlugins (target.channel ()->inserts ());
+  controller_->pastePlugins (target.channel ()->inserts ());
 
   // a bundled plugin instantiates in the call, so pluginsAttached comes
   // in the call
@@ -413,7 +415,7 @@ TEST_F (PluginOperatorTest, PastePluginsPutsANewPluginInTheTargetGroup)
 }
 
 // pastePlugins puts the plugins at the position given
-TEST_F (PluginOperatorTest, PastePluginsPutsThePluginsAtThePositionGiven)
+TEST_F (PluginControllerTest, PastePluginsPutsThePluginsAtThePositionGiven)
 {
   const auto &effect = add_effect ("Effect");
   const auto &other = add_effect ("Other");
@@ -422,9 +424,9 @@ TEST_F (PluginOperatorTest, PastePluginsPutsThePluginsAtThePositionGiven)
   auto *      plugin = add_plugin_to (effect, source);
   ASSERT_NE (plugin, nullptr);
   ASSERT_NE (add_plugin_to (other, target), nullptr);
-  ASSERT_TRUE (operator_->copyPlugins ({ plugin }));
+  ASSERT_TRUE (controller_->copyPlugins ({ plugin }));
 
-  operator_->pastePlugins (target.channel ()->inserts (), 0);
+  controller_->pastePlugins (target.channel ()->inserts (), 0);
 
   EXPECT_EQ (
     names_in (*target.channel ()->inserts ()), names ({ "Effect", "Other" }));
@@ -432,17 +434,17 @@ TEST_F (PluginOperatorTest, PastePluginsPutsThePluginsAtThePositionGiven)
 
 // pastePlugins of a plugin that the target cannot take is refused,
 // with the reason, and nothing is pasted
-TEST_F (PluginOperatorTest, PastePluginsRefusesAPluginOfAnotherKind)
+TEST_F (PluginControllerTest, PastePluginsRefusesAPluginOfAnotherKind)
 {
   const auto &instrument = add_instrument ("Instrument");
   auto       &target = add_audio_bus ();
   auto *      plugin = add_plugin_to (instrument, add_instrument_track ());
   ASSERT_NE (plugin, nullptr);
-  ASSERT_TRUE (operator_->copyPlugins ({ plugin }));
-  QSignalSpy attached (operator_.get (), &PluginOperator::pluginsAttached);
+  ASSERT_TRUE (controller_->copyPlugins ({ plugin }));
+  QSignalSpy attached (controller_.get (), &PluginController::pluginsAttached);
   const auto undo_count = undo_stack_->count ();
 
-  operator_->pastePlugins (target.channel ()->inserts ());
+  controller_->pastePlugins (target.channel ()->inserts ());
 
   ASSERT_EQ (reporter_harness_->posted ().size (), 1u);
   EXPECT_TRUE (refusal_reason ().contains ("cannot join"));
@@ -453,20 +455,20 @@ TEST_F (PluginOperatorTest, PastePluginsRefusesAPluginOfAnotherKind)
 
 // pastePlugins of a plugin that is not installed any more is refused,
 // and the project keeps its plugins
-TEST_F (PluginOperatorTest, PastePluginsRefusesAPluginThatIsNotInstalled)
+TEST_F (PluginControllerTest, PastePluginsRefusesAPluginThatIsNotInstalled)
 {
   const auto &effect = add_effect ("Effect");
   auto       &source = add_audio_bus ();
   auto       &target = add_audio_bus ();
   auto *      plugin = add_plugin_to (effect, source);
   ASSERT_NE (plugin, nullptr);
-  ASSERT_TRUE (operator_->copyPlugins ({ plugin }));
+  ASSERT_TRUE (controller_->copyPlugins ({ plugin }));
   // With an empty catalog the imported copy has no installed plugin
   plugin_catalog_->clear ();
   const auto plugin_count =
     project_->get_registry ().count_matching<plugins::Plugin> ();
 
-  operator_->pastePlugins (target.channel ()->inserts ());
+  controller_->pastePlugins (target.channel ()->inserts ());
 
   ASSERT_EQ (reporter_harness_->posted ().size (), 1u);
   EXPECT_TRUE (refusal_reason ().contains ("not installed"));
@@ -477,20 +479,20 @@ TEST_F (PluginOperatorTest, PastePluginsRefusesAPluginThatIsNotInstalled)
 
 // pastePlugins puts an instrument in an instrument group that holds
 // none, and refuses a second one for a track
-TEST_F (PluginOperatorTest, PastePluginsIntoAnInstrumentGroup)
+TEST_F (PluginControllerTest, PastePluginsIntoAnInstrumentGroup)
 {
   const auto &instrument = add_instrument ("Instrument");
   auto *      plugin = add_plugin_to (instrument, add_instrument_track ());
   ASSERT_NE (plugin, nullptr);
-  ASSERT_TRUE (operator_->copyPlugins ({ plugin }));
+  ASSERT_TRUE (controller_->copyPlugins ({ plugin }));
   auto &target = add_instrument_track ();
 
-  operator_->pastePlugins (target.channel ()->instruments ());
+  controller_->pastePlugins (target.channel ()->instruments ());
   EXPECT_EQ (
     names_in (*target.channel ()->instruments ()), names ({ "Instrument" }));
   EXPECT_EQ (reporter_harness_->posted ().size (), 0u);
 
-  operator_->pastePlugins (target.channel ()->instruments ());
+  controller_->pastePlugins (target.channel ()->instruments ());
   ASSERT_EQ (reporter_harness_->posted ().size (), 1u);
   EXPECT_TRUE (refusal_reason ().contains ("holds one plugin"));
   EXPECT_EQ (target.channel ()->instruments ()->rowCount (), 1);
@@ -499,7 +501,7 @@ TEST_F (PluginOperatorTest, PastePluginsIntoAnInstrumentGroup)
 // cutPlugins removes the plugins in one undo step and puts them on the
 // clipboard; pastePlugins restores them elsewhere
 TEST_F (
-  PluginOperatorTest,
+  PluginControllerTest,
   CutPluginsRemovesThePluginsAndPastePluginsRestoresThem)
 {
   const auto &effect = add_effect ("Effect");
@@ -509,7 +511,7 @@ TEST_F (
   ASSERT_NE (plugin, nullptr);
   const auto undo_count = undo_stack_->count ();
 
-  EXPECT_TRUE (operator_->cutPlugins ({ plugin }));
+  EXPECT_TRUE (controller_->cutPlugins ({ plugin }));
 
   EXPECT_EQ (source.channel ()->inserts ()->rowCount (), 0);
   EXPECT_TRUE (clipboard_.has_plugins ());
@@ -517,14 +519,14 @@ TEST_F (
   undo_stack_->undo ();
   EXPECT_EQ (names_in (*source.channel ()->inserts ()), names ({ "Effect" }));
 
-  operator_->pastePlugins (target.channel ()->inserts ());
+  controller_->pastePlugins (target.channel ()->inserts ());
   EXPECT_EQ (names_in (*target.channel ()->inserts ()), names ({ "Effect" }));
   EXPECT_TRUE (clipboard_.has_plugins ());
 }
 
 // duplicatePlugins puts the copies in the group of the plugins and
 // leaves the clipboard as it is
-TEST_F (PluginOperatorTest, DuplicatePluginsKeepsTheClipboard)
+TEST_F (PluginControllerTest, DuplicatePluginsKeepsTheClipboard)
 {
   const auto &copied = add_effect ("Copied");
   const auto &duplicated = add_effect ("Duplicated");
@@ -533,12 +535,12 @@ TEST_F (PluginOperatorTest, DuplicatePluginsKeepsTheClipboard)
   auto *      duplicated_plugin = add_plugin_to (duplicated, bus);
   ASSERT_NE (copied_plugin, nullptr);
   ASSERT_NE (duplicated_plugin, nullptr);
-  ASSERT_TRUE (operator_->copyPlugins ({ copied_plugin }));
+  ASSERT_TRUE (controller_->copyPlugins ({ copied_plugin }));
   ASSERT_TRUE (clipboard_.payload ().has_value ());
   const auto copied_root = clipboard_.payload ()->roots ().front ();
-  QSignalSpy attached (operator_.get (), &PluginOperator::pluginsAttached);
+  QSignalSpy attached (controller_.get (), &PluginController::pluginsAttached);
 
-  operator_->duplicatePlugins (
+  controller_->duplicatePlugins (
     { duplicated_plugin }, bus.channel ()->inserts ());
 
   ASSERT_EQ (attached.count (), 1);
@@ -552,7 +554,7 @@ TEST_F (PluginOperatorTest, DuplicatePluginsKeepsTheClipboard)
 }
 
 // duplicatePlugins puts the copies after the last of the plugins
-TEST_F (PluginOperatorTest, DuplicatePluginsPutsTheCopiesAfterTheLastPlugin)
+TEST_F (PluginControllerTest, DuplicatePluginsPutsTheCopiesAfterTheLastPlugin)
 {
   const auto &first = add_effect ("First");
   const auto &second = add_effect ("Second");
@@ -561,7 +563,7 @@ TEST_F (PluginOperatorTest, DuplicatePluginsPutsTheCopiesAfterTheLastPlugin)
   ASSERT_NE (first_plugin, nullptr);
   ASSERT_NE (add_plugin_to (second, bus), nullptr);
 
-  operator_->duplicatePlugins ({ first_plugin }, bus.channel ()->inserts ());
+  controller_->duplicatePlugins ({ first_plugin }, bus.channel ()->inserts ());
 
   EXPECT_EQ (
     names_in (*bus.channel ()->inserts ()),
@@ -570,7 +572,7 @@ TEST_F (PluginOperatorTest, DuplicatePluginsPutsTheCopiesAfterTheLastPlugin)
 
 // duplicatePlugins of plugins that are in two groups is refused, with
 // the reason
-TEST_F (PluginOperatorTest, DuplicatePluginsOfTwoGroupsIsRefused)
+TEST_F (PluginControllerTest, DuplicatePluginsOfTwoGroupsIsRefused)
 {
   const auto &effect = add_effect ("Effect");
   const auto &modulator = add_modulator ("Modulator");
@@ -580,7 +582,7 @@ TEST_F (PluginOperatorTest, DuplicatePluginsOfTwoGroupsIsRefused)
   ASSERT_NE (effect_plugin, nullptr);
   ASSERT_NE (modulator_plugin, nullptr);
 
-  operator_->duplicatePlugins (
+  controller_->duplicatePlugins (
     { effect_plugin, modulator_plugin }, bus.channel ()->inserts ());
 
   ASSERT_EQ (reporter_harness_->posted ().size (), 1u);
@@ -590,15 +592,15 @@ TEST_F (PluginOperatorTest, DuplicatePluginsOfTwoGroupsIsRefused)
 }
 
 // One undo removes the pasted plugins, and one redo brings them back
-TEST_F (PluginOperatorTest, UndoRemovesThePastedPlugins)
+TEST_F (PluginControllerTest, UndoRemovesThePastedPlugins)
 {
   const auto &effect = add_effect ("Effect");
   auto       &source = add_audio_bus ();
   auto       &target = add_audio_bus ();
   auto *      plugin = add_plugin_to (effect, source);
   ASSERT_NE (plugin, nullptr);
-  ASSERT_TRUE (operator_->copyPlugins ({ plugin }));
-  operator_->pastePlugins (target.channel ()->inserts ());
+  ASSERT_TRUE (controller_->copyPlugins ({ plugin }));
+  controller_->pastePlugins (target.channel ()->inserts ());
   ASSERT_EQ (target.channel ()->inserts ()->rowCount (), 1);
 
   undo_stack_->undo ();
@@ -615,7 +617,7 @@ TEST_F (PluginOperatorTest, UndoRemovesThePastedPlugins)
 // reason, and nothing joins the group. The plugin of the copy gets
 // instantiated by the factory of the project, which cannot load the
 // plugin because no plugin is installed at its location.
-TEST_F (PluginOperatorTest, APastedPluginThatFailsToInstantiateIsRefused)
+TEST_F (PluginControllerTest, APastedPluginThatFailsToInstantiateIsRefused)
 {
   const auto &slow = plugin_factory_->add_ladspa_plugin ("Slow");
   auto       &source = add_audio_bus ();
@@ -629,12 +631,12 @@ TEST_F (PluginOperatorTest, APastedPluginThatFailsToInstantiateIsRefused)
       operations_->environment ().jobs (), added.job->id));
   auto * plugin = plugin_of (added);
   ASSERT_NE (plugin, nullptr);
-  ASSERT_TRUE (operator_->copyPlugins ({ plugin }));
+  ASSERT_TRUE (controller_->copyPlugins ({ plugin }));
   QSignalSpy posted (
     reporter_harness_->center (), &NotificationCenter::notificationPosted);
-  QSignalSpy attached (operator_.get (), &PluginOperator::pluginsAttached);
+  QSignalSpy attached (controller_.get (), &PluginController::pluginsAttached);
 
-  operator_->pastePlugins (target.channel ()->inserts ());
+  controller_->pastePlugins (target.channel ()->inserts ());
   if (posted.isEmpty ())
     {
       ASSERT_TRUE (posted.wait (5000));

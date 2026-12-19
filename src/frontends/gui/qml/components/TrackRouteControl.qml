@@ -23,7 +23,7 @@ Loader {
   Layout.fillWidth: true
   sourceComponent: root.track.type === Track.Master ? preroutedLabel : routingControls
 
-  TrackOperator {
+  TrackController {
     id: trackOp
 
     track: root.track

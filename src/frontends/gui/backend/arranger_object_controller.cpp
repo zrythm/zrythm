@@ -21,7 +21,7 @@
 #include "dsp/tick_types.h"
 #include "dsp/timebase.h"
 #include "dsp/timestretch_engine.h"
-#include "frontends/gui/backend/arranger_object_selection_operator.h"
+#include "frontends/gui/backend/arranger_object_controller.h"
 #include "frontends/gui/backend/operation_reporter.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/audio_clip.h"
@@ -75,7 +75,7 @@ extract_uuid_list (const nlohmann::json &result, std::string_view key)
   return ids;
 }
 
-ArrangerObjectSelectionOperator::ArrangerObjectSelectionOperator (
+ArrangerObjectController::ArrangerObjectController (
   operations::OperationDispatcher &operation_dispatcher,
   services::Clipboard             &clipboard,
   OperationReporter               &reporter,
@@ -89,7 +89,7 @@ ArrangerObjectSelectionOperator::ArrangerObjectSelectionOperator (
 }
 
 bool
-ArrangerObjectSelectionOperator::moveByTicks (
+ArrangerObjectController::moveByTicks (
   QItemSelectionModel * selectionModel,
   double                tick_delta)
 {
@@ -117,7 +117,7 @@ ArrangerObjectSelectionOperator::moveByTicks (
 }
 
 bool
-ArrangerObjectSelectionOperator::moveNotesByPitch (
+ArrangerObjectController::moveNotesByPitch (
   QItemSelectionModel * selectionModel,
   int                   pitch_delta)
 {
@@ -156,7 +156,7 @@ ArrangerObjectSelectionOperator::moveNotesByPitch (
 }
 
 bool
-ArrangerObjectSelectionOperator::changeVelocities (
+ArrangerObjectController::changeVelocities (
   QItemSelectionModel * selectionModel,
   int                   velocity_delta)
 {
@@ -187,7 +187,7 @@ ArrangerObjectSelectionOperator::changeVelocities (
 }
 
 bool
-ArrangerObjectSelectionOperator::rampVelocities (
+ArrangerObjectController::rampVelocities (
   QItemSelectionModel *              selectionModel,
   structure::arrangement::MidiClip * clip,
   double                             start_ticks,
@@ -250,7 +250,7 @@ ArrangerObjectSelectionOperator::rampVelocities (
 }
 
 bool
-ArrangerObjectSelectionOperator::applyMidiFunction (
+ArrangerObjectController::applyMidiFunction (
   QItemSelectionModel * selectionModel,
   const QString        &function_id,
   const QVariantMap    &options)
@@ -306,7 +306,7 @@ ArrangerObjectSelectionOperator::applyMidiFunction (
 }
 
 bool
-ArrangerObjectSelectionOperator::applyAutomationFunction (
+ArrangerObjectController::applyAutomationFunction (
   QItemSelectionModel * selectionModel,
   const QString        &function_id)
 {
@@ -345,7 +345,7 @@ ArrangerObjectSelectionOperator::applyAutomationFunction (
 }
 
 structure::arrangement::AudioClip *
-ArrangerObjectSelectionOperator::require_audio_clip (
+ArrangerObjectController::require_audio_clip (
   std::string_view               what,
   structure::arrangement::Clip * clip)
 {
@@ -358,7 +358,7 @@ ArrangerObjectSelectionOperator::require_audio_clip (
 }
 
 bool
-ArrangerObjectSelectionOperator::applyAudioFunction (
+ArrangerObjectController::applyAudioFunction (
   structure::arrangement::Clip * clip,
   double                         selection_start_tick,
   double                         selection_end_tick,
@@ -413,7 +413,7 @@ ArrangerObjectSelectionOperator::applyAudioFunction (
 }
 
 bool
-ArrangerObjectSelectionOperator::moveAudioTransformEntry (
+ArrangerObjectController::moveAudioTransformEntry (
   structure::arrangement::Clip * clip,
   int                            from_index,
   int                            to_index)
@@ -432,7 +432,7 @@ ArrangerObjectSelectionOperator::moveAudioTransformEntry (
 }
 
 bool
-ArrangerObjectSelectionOperator::removeAudioTransformEntry (
+ArrangerObjectController::removeAudioTransformEntry (
   structure::arrangement::Clip * clip,
   int                            index)
 {
@@ -449,7 +449,7 @@ ArrangerObjectSelectionOperator::removeAudioTransformEntry (
 }
 
 bool
-ArrangerObjectSelectionOperator::setAudioTransformEntryEnabled (
+ArrangerObjectController::setAudioTransformEntryEnabled (
   structure::arrangement::Clip * clip,
   int                            index,
   bool                           enabled)
@@ -469,8 +469,7 @@ ArrangerObjectSelectionOperator::setAudioTransformEntryEnabled (
 }
 
 bool
-ArrangerObjectSelectionOperator::bakeAudioClip (
-  structure::arrangement::Clip * clip)
+ArrangerObjectController::bakeAudioClip (structure::arrangement::Clip * clip)
 {
   auto * audio_clip = require_audio_clip ("Baking the audio clip", clip);
   if (audio_clip == nullptr)
@@ -485,8 +484,7 @@ ArrangerObjectSelectionOperator::bakeAudioClip (
 }
 
 bool
-ArrangerObjectSelectionOperator::deleteObjects (
-  QItemSelectionModel * selectionModel)
+ArrangerObjectController::deleteObjects (QItemSelectionModel * selectionModel)
 {
   // Extract selected objects from selection model
   auto selected_objects = extractSelectedObjects (selectionModel);
@@ -511,7 +509,7 @@ ArrangerObjectSelectionOperator::deleteObjects (
 }
 
 bool
-ArrangerObjectSelectionOperator::deleteObject (
+ArrangerObjectController::deleteObject (
   structure::arrangement::ArrangerObject * object)
 {
   if (object == nullptr)
@@ -527,7 +525,7 @@ ArrangerObjectSelectionOperator::deleteObject (
 }
 
 operations::OperationReport
-ArrangerObjectSelectionOperator::remove_objects (
+ArrangerObjectController::remove_objects (
   std::vector<structure::arrangement::ArrangerObject *> objects)
 {
   return operation_dispatcher_.invoke (
@@ -535,7 +533,7 @@ ArrangerObjectSelectionOperator::remove_objects (
 }
 
 bool
-ArrangerObjectSelectionOperator::cutObjectsAt (
+ArrangerObjectController::cutObjectsAt (
   QItemSelectionModel * selectionModel,
   double                ticks)
 {
@@ -573,7 +571,7 @@ ArrangerObjectSelectionOperator::cutObjectsAt (
 }
 
 bool
-ArrangerObjectSelectionOperator::cutAllObjectsAt (
+ArrangerObjectController::cutAllObjectsAt (
   double                         ticks,
   structure::arrangement::Clip * clip)
 {
@@ -634,8 +632,7 @@ ArrangerObjectSelectionOperator::cutAllObjectsAt (
 }
 
 bool
-ArrangerObjectSelectionOperator::cloneObjects (
-  QItemSelectionModel * selectionModel)
+ArrangerObjectController::cloneObjects (QItemSelectionModel * selectionModel)
 {
   auto selected_objects = extractSelectedObjects (selectionModel);
   auto objects = live_objects (selected_objects);
@@ -655,8 +652,7 @@ ArrangerObjectSelectionOperator::cloneObjects (
 }
 
 bool
-ArrangerObjectSelectionOperator::copyObjects (
-  QItemSelectionModel * selectionModel)
+ArrangerObjectController::copyObjects (QItemSelectionModel * selectionModel)
 {
   auto selected_objects = extractSelectedObjects (selectionModel);
   if (selected_objects.empty ())
@@ -681,7 +677,7 @@ ArrangerObjectSelectionOperator::copyObjects (
 }
 
 std::vector<structure::arrangement::ArrangerObject *>
-ArrangerObjectSelectionOperator::copyable_objects (
+ArrangerObjectController::copyable_objects (
   std::span<structure::arrangement::ArrangerObject * const> objects)
 {
   std::vector<structure::arrangement::ArrangerObject *> copyable;
@@ -707,8 +703,7 @@ ArrangerObjectSelectionOperator::copyable_objects (
 }
 
 bool
-ArrangerObjectSelectionOperator::cutObjects (
-  QItemSelectionModel * selectionModel)
+ArrangerObjectController::cutObjects (QItemSelectionModel * selectionModel)
 {
   auto selected_objects = extractSelectedObjects (selectionModel);
   auto objects = live_objects (selected_objects);
@@ -727,8 +722,7 @@ ArrangerObjectSelectionOperator::cutObjects (
 }
 
 QVariantList
-ArrangerObjectSelectionOperator::duplicateObjects (
-  QItemSelectionModel * selectionModel)
+ArrangerObjectController::duplicateObjects (QItemSelectionModel * selectionModel)
 {
   auto selected_objects = extractSelectedObjects (selectionModel);
   auto objects = live_objects (selected_objects);
@@ -751,7 +745,7 @@ ArrangerObjectSelectionOperator::duplicateObjects (
 }
 
 QVariantList
-ArrangerObjectSelectionOperator::handle_paste_report (
+ArrangerObjectController::handle_paste_report (
   const operations::OperationReport &report)
 {
   if (!report.applied ())
@@ -787,7 +781,7 @@ ArrangerObjectSelectionOperator::handle_paste_report (
 }
 
 QVariantList
-ArrangerObjectSelectionOperator::pasteObjectsOnTimeline (
+ArrangerObjectController::pasteObjectsOnTimeline (
   structure::tracks::Track * targetTrack,
   double                     playheadTicks)
 {
@@ -806,7 +800,7 @@ ArrangerObjectSelectionOperator::pasteObjectsOnTimeline (
 }
 
 QVariantList
-ArrangerObjectSelectionOperator::pasteObjectsIntoClip (
+ArrangerObjectController::pasteObjectsIntoClip (
   structure::arrangement::Clip * clip,
   double                         positionTicks)
 {
@@ -848,8 +842,7 @@ ArrangerObjectSelectionOperator::pasteObjectsIntoClip (
 }
 
 bool
-ArrangerObjectSelectionOperator::toggleMute (
-  QItemSelectionModel * selectionModel)
+ArrangerObjectController::toggleMute (QItemSelectionModel * selectionModel)
 {
   auto selected_objects = extractSelectedObjects (selectionModel);
   if (selected_objects.empty ())
@@ -932,7 +925,7 @@ fade_edge_of (commands::ResizeDirection direction)
 }
 
 bool
-ArrangerObjectSelectionOperator::setColor (
+ArrangerObjectController::setColor (
   QItemSelectionModel * selectionModel,
   const QColor         &color)
 {
@@ -963,8 +956,7 @@ ArrangerObjectSelectionOperator::setColor (
 }
 
 bool
-ArrangerObjectSelectionOperator::unsetColor (
-  QItemSelectionModel * selectionModel)
+ArrangerObjectController::unsetColor (QItemSelectionModel * selectionModel)
 {
   auto selected_objects = extractSelectedObjects (selectionModel);
   auto clips =
@@ -986,14 +978,14 @@ ArrangerObjectSelectionOperator::unsetColor (
 }
 
 bool
-ArrangerObjectSelectionOperator::selectionHasColorableObjects (
+ArrangerObjectController::selectionHasColorableObjects (
   QItemSelectionModel * selectionModel)
 {
   return firstSelectedColorableObject (selectionModel) != nullptr;
 }
 
 structure::arrangement::ArrangerObject *
-ArrangerObjectSelectionOperator::firstSelectedColorableObject (
+ArrangerObjectController::firstSelectedColorableObject (
   QItemSelectionModel * selectionModel)
 {
   auto       selected_objects = extractSelectedObjects (selectionModel);
@@ -1002,7 +994,7 @@ ArrangerObjectSelectionOperator::firstSelectedColorableObject (
 }
 
 structure::tracks::Track *
-ArrangerObjectSelectionOperator::firstSelectedColorableObjectTrack (
+ArrangerObjectController::firstSelectedColorableObjectTrack (
   QItemSelectionModel * selectionModel)
 {
   auto * obj = firstSelectedColorableObject (selectionModel);
@@ -1017,7 +1009,7 @@ ArrangerObjectSelectionOperator::firstSelectedColorableObjectTrack (
 }
 
 bool
-ArrangerObjectSelectionOperator::setStretchAlgorithm (
+ArrangerObjectController::setStretchAlgorithm (
   QItemSelectionModel *          selectionModel,
   dsp::StretchOptions::Algorithm algorithm)
 {
@@ -1048,7 +1040,7 @@ ArrangerObjectSelectionOperator::setStretchAlgorithm (
 }
 
 bool
-ArrangerObjectSelectionOperator::setTimebaseOverride (
+ArrangerObjectController::setTimebaseOverride (
   QItemSelectionModel * selectionModel,
   dsp::Timebase         timebase)
 {
@@ -1072,7 +1064,7 @@ ArrangerObjectSelectionOperator::setTimebaseOverride (
 }
 
 bool
-ArrangerObjectSelectionOperator::clearTimebaseOverride (
+ArrangerObjectController::clearTimebaseOverride (
   QItemSelectionModel * selectionModel)
 {
   auto selected_objects = extractSelectedObjects (selectionModel);
@@ -1095,7 +1087,7 @@ ArrangerObjectSelectionOperator::clearTimebaseOverride (
 }
 
 bool
-ArrangerObjectSelectionOperator::setScale (
+ArrangerObjectController::setScale (
   structure::arrangement::ScaleObject * scaleObject,
   dsp::MusicalNote                      rootKey,
   dsp::MusicalScale::ScaleType          scaleType)
@@ -1115,7 +1107,7 @@ ArrangerObjectSelectionOperator::setScale (
 }
 
 bool
-ArrangerObjectSelectionOperator::setFadeCurve (
+ArrangerObjectController::setFadeCurve (
   structure::arrangement::AudioClip * clip,
   commands::ResizeDirection           edge,
   dsp::CurveOptions::Algorithm        algorithm,
@@ -1137,7 +1129,7 @@ ArrangerObjectSelectionOperator::setFadeCurve (
 }
 
 bool
-ArrangerObjectSelectionOperator::resizeFade (
+ArrangerObjectController::resizeFade (
   structure::arrangement::AudioClip * clip,
   commands::ResizeDirection           edge,
   double                              delta)
@@ -1163,7 +1155,7 @@ ArrangerObjectSelectionOperator::resizeFade (
 }
 
 bool
-ArrangerObjectSelectionOperator::setAutomationCurve (
+ArrangerObjectController::setAutomationCurve (
   structure::arrangement::AutomationPoint * point,
   dsp::CurveOptions::Algorithm              algorithm,
   double                                    curviness)
@@ -1184,7 +1176,7 @@ ArrangerObjectSelectionOperator::setAutomationCurve (
 }
 
 bool
-ArrangerObjectSelectionOperator::selectionHasTimebaseProviders (
+ArrangerObjectController::selectionHasTimebaseProviders (
   QItemSelectionModel * selectionModel)
 {
   auto selected_objects = extractSelectedObjects (selectionModel);
@@ -1201,7 +1193,7 @@ ArrangerObjectSelectionOperator::selectionHasTimebaseProviders (
 }
 
 bool
-ArrangerObjectSelectionOperator::moveAutomationPointsByDelta (
+ArrangerObjectController::moveAutomationPointsByDelta (
   QItemSelectionModel * selectionModel,
   double                delta)
 {
@@ -1242,7 +1234,7 @@ ArrangerObjectSelectionOperator::moveAutomationPointsByDelta (
 }
 
 bool
-ArrangerObjectSelectionOperator::resizeObjects (
+ArrangerObjectController::resizeObjects (
   QItemSelectionModel *     selectionModel,
   commands::ResizeType      type,
   commands::ResizeDirection direction,
@@ -1316,7 +1308,7 @@ ArrangerObjectSelectionOperator::resizeObjects (
 }
 
 auto
-ArrangerObjectSelectionOperator::extractSelectedObjects (
+ArrangerObjectController::extractSelectedObjects (
   const QItemSelectionModel * selectionModel) -> SelectedObjectsVector
 {
   SelectedObjectsVector objects;
@@ -1347,8 +1339,7 @@ ArrangerObjectSelectionOperator::extractSelectedObjects (
 }
 
 std::vector<structure::arrangement::ArrangerObject *>
-ArrangerObjectSelectionOperator::live_objects (
-  const SelectedObjectsVector &objects)
+ArrangerObjectController::live_objects (const SelectedObjectsVector &objects)
 {
   return objects | std::views::transform ([] (const auto &obj_ref) {
            return obj_ref.get ();

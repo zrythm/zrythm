@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "frontends/gui/backend/file_importer.h"
-#include "frontends/gui/backend/track_creator.h"
+#include "frontends/gui/backend/track_collection_controller.h"
 #include "structure/arrangement/arranger_object_owner.h"
 #include "structure/project/port_connections_manager.h"
 #include "structure/scenes/clip_slot.h"
@@ -131,8 +131,8 @@ protected:
     reporter_harness_ =
       std::make_unique<OperationReporterHarness> (*undo_stack_);
 
-    // Create track creator
-    track_creator_ = std::make_unique<TrackCreator> (
+    // Create track collection controller
+    track_collection_controller_ = std::make_unique<TrackCollectionController> (
       *operation_dispatcher_, *reporter_harness_->reporter ());
 
     // Create file importer
@@ -146,7 +146,7 @@ protected:
   void TearDown () override
   {
     file_importer_.reset ();
-    track_creator_.reset ();
+    track_collection_controller_.reset ();
     operation_dispatcher_.reset ();
     reporter_harness_.reset ();
     environment_.reset ();
@@ -225,8 +225,8 @@ protected:
   std::unique_ptr<operations::OperationEnvironment>  environment_;
   std::unique_ptr<operations::OperationDispatcher>   operation_dispatcher_;
   std::unique_ptr<OperationReporterHarness>          reporter_harness_;
-  std::unique_ptr<TrackCreator>                      track_creator_;
-  std::unique_ptr<FileImporter>                      file_importer_;
+  std::unique_ptr<TrackCollectionController> track_collection_controller_;
+  std::unique_ptr<FileImporter>              file_importer_;
 
   // Test files
   std::unique_ptr<QTemporaryDir> temp_dir_;
@@ -364,7 +364,8 @@ TEST_F (FileImporterTest, ImportFilesImportsAllFilesInOneUndoStep)
 TEST_F (FileImporterTest, ImportFilesToLaneImportsIntoTheTrack)
 {
   auto * midi_track = qobject_cast<structure::tracks::MidiTrack *> (
-    track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Midi));
+    track_collection_controller_->addTrack (
+      structure::tracks::Track::Type::Midi));
   midi_track->lanes ()->create_missing_lanes (1);
 
   // Imported files land in the target lane
@@ -435,7 +436,8 @@ TEST_F (FileImporterTest, ImportFilesOnEmptyMidiFileReportsTheFile)
 TEST_F (FileImporterTest, ImportFilesIntoWrongKindTrackReportsTheFiles)
 {
   auto * midi_track = qobject_cast<structure::tracks::MidiTrack *> (
-    track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Midi));
+    track_collection_controller_->addTrack (
+      structure::tracks::Track::Type::Midi));
   const auto initial_clip_count =
     midi_track->lanes ()
       ->at (0)
@@ -463,7 +465,8 @@ TEST_F (FileImporterTest, ImportFilesIntoWrongKindTrackReportsTheFiles)
 TEST_F (FileImporterTest, ImportFilesToLaneRefusesALaneWithoutTrack)
 {
   auto * midi_track = qobject_cast<structure::tracks::MidiTrack *> (
-    track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Midi));
+    track_collection_controller_->addTrack (
+      structure::tracks::Track::Type::Midi));
 
   file_importer_->importFilesToLane (
     QStringList{ qpath (midi_file_path_) }, 0.0, nullptr,
@@ -479,7 +482,7 @@ TEST_F (FileImporterTest, ImportFileToClipSlotImportsAudio)
 {
   // The slot of the track in a scene of the clip launcher
   auto * audio_track = qobject_cast<structure::tracks::AudioTrack *> (
-    track_creator_->addEmptyTrackFromType (
+    track_collection_controller_->addTrack (
       structure::tracks::Track::Type::Audio));
   auto *     scene = arranger_parts_->clip_launcher ().addScene ();
   auto *     clip_slot = scene->clipSlots ()->clipSlotForTrack (audio_track);
@@ -499,7 +502,8 @@ TEST_F (FileImporterTest, ImportFileToClipSlotImportsAudio)
 TEST_F (FileImporterTest, ImportFileToClipSlotRefusesMissingSlot)
 {
   auto * midi_track = qobject_cast<structure::tracks::MidiTrack *> (
-    track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Midi));
+    track_collection_controller_->addTrack (
+      structure::tracks::Track::Type::Midi));
   auto * scene = arranger_parts_->clip_launcher ().addScene ();
 
   file_importer_->importFileToClipSlot (
@@ -515,7 +519,8 @@ TEST_F (FileImporterTest, ImportFileToClipSlotRefusesMissingSlot)
 TEST_F (FileImporterTest, ImportFileToClipSlotRefusesAudioIntoAMidiTrack)
 {
   auto * midi_track = qobject_cast<structure::tracks::MidiTrack *> (
-    track_creator_->addEmptyTrackFromType (structure::tracks::Track::Type::Midi));
+    track_collection_controller_->addTrack (
+      structure::tracks::Track::Type::Midi));
   auto * scene = arranger_parts_->clip_launcher ().addScene ();
   auto * clip_slot = scene->clipSlots ()->clipSlotForTrack (midi_track);
 

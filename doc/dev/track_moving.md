@@ -14,15 +14,15 @@ management.
 
 ```mermaid
 graph LR
-    QML[QML UI] --> Operator[TrackCollectionOperator]
-    Operator --> Command[MoveTracksCommand]
+    QML[QML UI] --> Controller[TrackCollectionController]
+    Controller --> Command[MoveTracksCommand]
     Command --> Model[TrackCollection]
 ```
 
 | Layer | Component | Responsibility |
 |---|---|---|
 | UI | `TrackView.qml`, `TracklistView.qml` | Drag detection, drop indicator, target position |
-| Operator | `TrackCollectionOperator` | Expands descendants, infers folder target, converts `Track*` to refs, pushes command |
+| Controller | `TrackCollectionController` | Expands descendants, infers folder target, converts `Track*` to refs, pushes command |
 | Command | `MoveTracksCommand` | `QUndoCommand` subclass; three-phase detach/reattach/reparent with undo |
 | Model | `TrackCollection` | `detach_track()` / `reattach_track()`, `set_folder_parent()` / `remove_folder_parent()` |
 
@@ -32,7 +32,7 @@ graph LR
 sequenceDiagram
     participant TV as TrackView
     participant TLV as TracklistView
-    participant Op as Operator
+    participant Op as Controller
     participant Cmd as Command
     participant TC as TrackCollection
 
@@ -75,17 +75,17 @@ Each `TrackView` delegate renders two indicator rectangles:
 - **Bottom indicator**: shown on the last delegate when
   `dropTargetIndex === trackIndex + 1` (drop past the end)
 
-## TrackCollectionOperator
+## TrackCollectionController
 
 ### Descendant Expansion
 
 When the user selects a folder track, its descendants must move with it. The
-operator auto-expands the selection using `get_all_descendants()`, preserving
+controller auto-expands the selection using `get_all_descendants()`, preserving
 list order and deduplicating.
 
 ### Folder Target Inference
 
-The operator determines the target folder by priority:
+The controller determines the target folder by priority:
 
 1. **Explicit** — QML passes a `targetFolder` argument (validated as foldable)
 2. **Inferred** — `get_enclosing_folder(targetPosition)` checks whether the

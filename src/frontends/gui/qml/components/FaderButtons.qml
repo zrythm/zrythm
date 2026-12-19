@@ -16,7 +16,7 @@ ColumnLayout {
   id: root
 
   required property Fader fader
-  required property ProcessorParameterOperator parameterOperator
+  required property ParameterController parameterController
   required property Track track
 
   readonly property bool monoOn: root.fader.monoToggle ? root.fader.monoToggle.baseValue > 0.5 : false
@@ -46,7 +46,7 @@ ColumnLayout {
       // holds for binary 0/1 toggles like these
       onCheckedChanged: {
         if (root.fader.mute !== null)
-          root.parameterOperator.setLiveValue(root.fader.mute, checked ? 1.0 : 0.0);
+          root.parameterController.setLiveValue(root.fader.mute, checked ? 1.0 : 0.0);
       }
 
       ToolTip {
@@ -62,7 +62,7 @@ ColumnLayout {
 
       onCheckedChanged: {
         if (root.fader.solo !== null)
-          root.parameterOperator.setLiveValue(root.fader.solo, checked ? 1.0 : 0.0);
+          root.parameterController.setLiveValue(root.fader.solo, checked ? 1.0 : 0.0);
       }
 
       ToolTip {
@@ -81,7 +81,7 @@ ColumnLayout {
 
       onClicked: {
         const param = root.track.recordingParam;
-        root.parameterOperator.setLiveValue(param, param.range.isToggled(param.baseValue) ? 0.0 : 1.0);
+        root.parameterController.setLiveValue(param, param.range.isToggled(param.baseValue) ? 0.0 : 1.0);
       }
 
       ToolTip {
@@ -98,7 +98,7 @@ ColumnLayout {
 
       onCheckedChanged: {
         if (root.fader.listen !== null)
-          root.parameterOperator.setLiveValue(root.fader.listen, checked ? 1.0 : 0.0);
+          root.parameterController.setLiveValue(root.fader.listen, checked ? 1.0 : 0.0);
       }
 
       ToolTip {
@@ -125,7 +125,7 @@ ColumnLayout {
 
         onClicked: {
           if (root.fader.monoToggle !== null)
-            root.parameterOperator.setLiveValue(root.fader.monoToggle, root.monoOn ? 0.0 : 1.0);
+            root.parameterController.setLiveValue(root.fader.monoToggle, root.monoOn ? 0.0 : 1.0);
         }
 
         ToolTip {
@@ -143,7 +143,7 @@ ColumnLayout {
 
         onClicked: {
           if (root.fader.swapPhaseToggle !== null)
-            root.parameterOperator.setLiveValue(root.fader.swapPhaseToggle, root.phaseOn ? 0.0 : 1.0);
+            root.parameterController.setLiveValue(root.fader.swapPhaseToggle, root.phaseOn ? 0.0 : 1.0);
         }
 
         ToolTip {
@@ -165,7 +165,7 @@ ColumnLayout {
           if (!root.track.monitorParam)
             return;
           const next = (root.monitorMode + 1) % root.track.monitorParam.range.enumCount();
-          root.parameterOperator.setLiveValue(root.track.monitorParam, root.track.monitorParam.range.normalizedEnumValue(next));
+          root.parameterController.setLiveValue(root.track.monitorParam, root.track.monitorParam.range.normalizedEnumValue(next));
         }
 
         ToolTip {

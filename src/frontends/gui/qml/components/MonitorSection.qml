@@ -15,11 +15,11 @@ ScrollView {
   required property AudioEngine audioEngine
   required property ControlRoom controlRoom
   required property DeviceManager deviceManager
-  required property ProcessorParameterOperator parameterOperator
+  required property ParameterController parameterController
   required property PortObservationManager portObservationManager
   readonly property color quietInkColor: Qt.alpha(ZrythmTheme.textColor, 0.62)
   required property TrackCollection trackCollection
-  required property TrackCollectionOperator trackCollectionOperator
+  required property TrackCollectionController trackCollectionController
 
   // Formats a linear amplitude as dB text, bottoming out at -infinity.
   function dbText(amplitude: real): string {
@@ -68,7 +68,7 @@ ScrollView {
               to: 1
               value: root.controlRoom.monitorFader.gain.baseValue
 
-              onMoved: root.parameterOperator.setLiveValue(root.controlRoom.monitorFader.gain, value)
+              onMoved: root.parameterController.setLiveValue(root.controlRoom.monitorFader.gain, value)
             }
 
             Label {
@@ -89,7 +89,7 @@ ScrollView {
               icon.source: ResourceManager.getIconUrl("box-icons", "reset.svg")
               icon.width: 14
 
-              onClicked: root.parameterOperator.setLiveValue(root.controlRoom.monitorFader.gain, root.controlRoom.monitorFader.gain.range.defaultNormalizedValue)
+              onClicked: root.parameterController.setLiveValue(root.controlRoom.monitorFader.gain, root.controlRoom.monitorFader.gain.range.defaultNormalizedValue)
             }
           }
         }
@@ -122,7 +122,7 @@ ScrollView {
             icon.source: ResourceManager.getIconUrl("zrythm-dark", "monitor-mono.svg")
             text: qsTr("Mono")
 
-            onToggled: root.parameterOperator.setLiveValue(root.controlRoom.monitorFader.monoToggle, checked ? 1.0 : 0.0)
+            onToggled: root.parameterController.setLiveValue(root.controlRoom.monitorFader.monoToggle, checked ? 1.0 : 0.0)
           }
 
           Button {
@@ -146,7 +146,7 @@ ScrollView {
             icon.source: ResourceManager.getIconUrl("zrythm-dark", "monitor-mute.svg")
             text: qsTr("Mute")
 
-            onToggled: root.parameterOperator.setLiveValue(root.controlRoom.monitorFader.mute, checked ? 1.0 : 0.0)
+            onToggled: root.parameterController.setLiveValue(root.controlRoom.monitorFader.mute, checked ? 1.0 : 0.0)
           }
         }
       }
@@ -164,7 +164,7 @@ ScrollView {
             enabled: root.trackCollection.numSoloedTracks > 0
             text: qsTr("Reset")
 
-            onClicked: root.trackCollectionOperator.unsoloAllTracks()
+            onClicked: root.trackCollectionController.unsoloAllTracks()
           }
         }
 
@@ -177,7 +177,7 @@ ScrollView {
             enabled: root.trackCollection.numMutedTracks > 0
             text: qsTr("Reset")
 
-            onClicked: root.trackCollectionOperator.unmuteAllTracks()
+            onClicked: root.trackCollectionController.unmuteAllTracks()
           }
         }
 
@@ -190,7 +190,7 @@ ScrollView {
             enabled: root.trackCollection.numListenedTracks > 0
             text: qsTr("Reset")
 
-            onClicked: root.trackCollectionOperator.unlistenAllTracks()
+            onClicked: root.trackCollectionController.unlistenAllTracks()
           }
         }
       }
@@ -301,7 +301,7 @@ ScrollView {
         to: 1
         value: paramLevelRow.param.baseValue
 
-        onMoved: root.parameterOperator.setLiveValue(paramLevelRow.param, value)
+        onMoved: root.parameterController.setLiveValue(paramLevelRow.param, value)
       }
 
       Label {

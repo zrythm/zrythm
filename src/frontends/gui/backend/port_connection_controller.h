@@ -26,14 +26,14 @@ class OperationReporter;
  * undoable. A call that did not apply is logged through the reporter,
  * and its reason is returned.
  */
-class PortConnectionOperator : public QObject
+class PortConnectionController : public QObject
 {
   Q_OBJECT
   QML_ELEMENT
   QML_UNCREATABLE ("")
 
 public:
-  explicit PortConnectionOperator (
+  explicit PortConnectionController (
     operations::OperationDispatcher &operation_dispatcher,
     OperationReporter               &reporter,
     QObject *                        parent = nullptr);

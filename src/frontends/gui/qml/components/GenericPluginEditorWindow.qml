@@ -15,7 +15,7 @@ Window {
   // instantiated while one is set (see the Loader below)
   property Plugin plugin: null
   // Pushes undoable parameter edits; assigned by the Instantiator
-  property ProcessorParameterOperator parameterOperator: null
+  property ParameterController parameterController: null
 
   color: palette.window
   // Match the native plugin host windows: normal frame, kept above the
@@ -54,7 +54,7 @@ Window {
         Layout.fillHeight: true
         Layout.fillWidth: true
         Layout.margins: 8
-        parameterOperator: root.parameterOperator
+        parameterController: root.parameterController
         plugin: root.plugin
       }
     }

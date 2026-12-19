@@ -83,8 +83,8 @@ Arranger {
     }
     const delta = currentValue - prevValue;
     console.debug("moving selections by", delta, "value");
-    if (root.selectionOperator) {
-      const success = root.selectionOperator.moveAutomationPointsByDelta(root.arrangerSelectionModel, delta);
+    if (root.arrangerObjectController) {
+      const success = root.arrangerObjectController.moveAutomationPointsByDelta(root.arrangerSelectionModel, delta);
       if (!success) {
         console.warn("Failed to move selections - validation failed");
       }
@@ -280,7 +280,7 @@ Arranger {
           const algorithm = opts.algorithm;
           // Restore the pre-drag curviness so the edit starts from it
           opts.curviness = root.curveEditStartCurviness;
-          root.selectionOperator.setAutomationCurve(root.curveEditTarget, algorithm, finalVal);
+          root.arrangerObjectController.setAutomationCurve(root.curveEditTarget, algorithm, finalVal);
         }
         root.curveEditTarget = null;
         root.hoveredCursorX = -1;

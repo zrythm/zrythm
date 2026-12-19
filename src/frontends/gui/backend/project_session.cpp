@@ -86,25 +86,22 @@ ProjectSession::ProjectSession (
           *operation_dispatcher (),
           *operation_reporter_,
           this)),
-      clip_operator_ (
+      clip_controller_ (
         utils::make_qobject_unique<
-          ClipOperator> (*operation_dispatcher (), *operation_reporter_, this)),
-      chord_pad_bank_operator_ (
-        utils::make_qobject_unique<ChordPadBankOperator> (
+          ClipController> (*operation_dispatcher (), *operation_reporter_, this)),
+      chord_pad_bank_controller_ (
+        utils::make_qobject_unique<ChordPadBankController> (
           *operation_dispatcher (),
           *operation_reporter_,
           this)),
-      arranger_object_selection_operator_ (
-        utils::make_qobject_unique<ArrangerObjectSelectionOperator> (
+      arranger_object_controller_ (
+        utils::make_qobject_unique<ArrangerObjectController> (
           *operation_dispatcher (),
           clipboard_,
           *operation_reporter_,
           this)),
-      track_creator_ (
-        utils::make_qobject_unique<
-          TrackCreator> (*operation_dispatcher (), *operation_reporter_, this)),
-      track_collection_operator_ (
-        utils::make_qobject_unique<TrackCollectionOperator> (
+      track_collection_controller_ (
+        utils::make_qobject_unique<TrackCollectionController> (
           *operation_dispatcher (),
           *operation_reporter_,
           this)),
@@ -133,9 +130,9 @@ ProjectSession::ProjectSession (
           },
           *operation_reporter_,
           this)),
-      plugin_operator_ (
+      plugin_controller_ (
         utils::make_qobject_unique<
-          PluginOperator> (*operation_dispatcher (), *operation_reporter_, this)),
+          PluginController> (*operation_dispatcher (), *operation_reporter_, this)),
       file_importer_ (
         utils::make_qobject_unique<FileImporter> (
           *operation_dispatcher (),
@@ -152,12 +149,12 @@ ProjectSession::ProjectSession (
   modular_project_model_ = utils::make_qobject_unique<ModularProjectModel> (
     *project (), *ui_state (), this);
 
-  port_connection_operator_ = utils::make_qobject_unique<PortConnectionOperator> (
-    *operation_dispatcher (), *operation_reporter_, this);
-
-  processor_parameter_operator_ =
-    utils::make_qobject_unique<ProcessorParameterOperator> (
+  port_connection_controller_ =
+    utils::make_qobject_unique<PortConnectionController> (
       *operation_dispatcher (), *operation_reporter_, this);
+
+  parameter_controller_ = utils::make_qobject_unique<ParameterController> (
+    *operation_dispatcher (), *operation_reporter_, this);
 
   timeline_arranger_objects_ =
     utils::make_qobject_unique<TimelineArrangerObjectsModel> (this);
@@ -498,28 +495,22 @@ ProjectSession::arrangerObjectCreator () const
   return arranger_object_creator_.get ();
 }
 
-ClipOperator *
-ProjectSession::clipOperator () const
+ClipController *
+ProjectSession::clipController () const
 {
-  return clip_operator_.get ();
+  return clip_controller_.get ();
 }
 
-ChordPadBankOperator *
-ProjectSession::chordPadBankOperator () const
+ChordPadBankController *
+ProjectSession::chordPadBankController () const
 {
-  return chord_pad_bank_operator_.get ();
+  return chord_pad_bank_controller_.get ();
 }
 
-TrackCreator *
-ProjectSession::trackCreator () const
+TrackCollectionController *
+ProjectSession::trackCollectionController () const
 {
-  return track_creator_.get ();
-}
-
-TrackCollectionOperator *
-ProjectSession::trackCollectionOperator () const
-{
-  return track_collection_operator_.get ();
+  return track_collection_controller_.get ();
 }
 
 PluginImporter *
@@ -528,16 +519,16 @@ ProjectSession::pluginImporter () const
   return plugin_importer_.get ();
 }
 
-PluginOperator *
-ProjectSession::pluginOperator () const
+PluginController *
+ProjectSession::pluginController () const
 {
-  return plugin_operator_.get ();
+  return plugin_controller_.get ();
 }
 
-ProcessorParameterOperator *
-ProjectSession::processorParameterOperator () const
+ParameterController *
+ProjectSession::parameterController () const
 {
-  return processor_parameter_operator_.get ();
+  return parameter_controller_.get ();
 }
 
 qquick::GenericPluginUiController *
@@ -552,10 +543,10 @@ ProjectSession::modularProjectModel () const
   return modular_project_model_.get ();
 }
 
-PortConnectionOperator *
-ProjectSession::portConnectionOperator () const
+PortConnectionController *
+ProjectSession::portConnectionController () const
 {
-  return port_connection_operator_.get ();
+  return port_connection_controller_.get ();
 }
 
 FileImporter *
@@ -582,10 +573,10 @@ ProjectSession::recordingCoordinator () const
   return recording_coordinator_.get ();
 }
 
-ArrangerObjectSelectionOperator *
-ProjectSession::arrangerObjectSelectionOperator () const
+ArrangerObjectController *
+ProjectSession::arrangerObjectController () const
 {
-  return arranger_object_selection_operator_.get ();
+  return arranger_object_controller_.get ();
 }
 
 qquick::QFutureQmlWrapper *

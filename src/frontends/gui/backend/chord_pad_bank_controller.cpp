@@ -8,7 +8,7 @@
 #include "dsp/chord_descriptor.h"
 #include "dsp/chord_preset.h"
 #include "dsp/musical_scale.h"
-#include "frontends/gui/backend/chord_pad_bank_operator.h"
+#include "frontends/gui/backend/chord_pad_bank_controller.h"
 #include "frontends/gui/backend/operation_reporter.h"
 
 #include "operations/chord_pad_operations.h"
@@ -17,7 +17,7 @@
 namespace zrythm::frontends::gui
 {
 
-ChordPadBankOperator::ChordPadBankOperator (
+ChordPadBankController::ChordPadBankController (
   operations::OperationDispatcher &operation_dispatcher,
   OperationReporter               &reporter,
   QObject *                        parent)
@@ -27,7 +27,7 @@ ChordPadBankOperator::ChordPadBankOperator (
 }
 
 void
-ChordPadBankOperator::editPad (
+ChordPadBankController::editPad (
   int              index,
   dsp::MusicalNote rootNote,
   dsp::ChordType   type,
@@ -44,7 +44,7 @@ ChordPadBankOperator::editPad (
 }
 
 void
-ChordPadBankOperator::addPad (
+ChordPadBankController::addPad (
   dsp::MusicalNote rootNote,
   dsp::ChordType   type,
   dsp::ChordAccent accent,
@@ -61,7 +61,7 @@ ChordPadBankOperator::addPad (
 }
 
 void
-ChordPadBankOperator::removePad (int index)
+ChordPadBankController::removePad (int index)
 {
   const auto report = operation_dispatcher_.invoke (
     operations::chord_pad_remove_operation (), index);
@@ -69,7 +69,7 @@ ChordPadBankOperator::removePad (int index)
 }
 
 void
-ChordPadBankOperator::movePad (int from, int to)
+ChordPadBankController::movePad (int from, int to)
 {
   const auto report = operation_dispatcher_.invoke (
     operations::chord_pad_move_operation (), from, to);
@@ -77,7 +77,7 @@ ChordPadBankOperator::movePad (int from, int to)
 }
 
 void
-ChordPadBankOperator::transposePads (bool up)
+ChordPadBankController::transposePads (bool up)
 {
   const auto report = operation_dispatcher_.invoke (
     operations::chord_pad_transpose_operation (), up ? 1 : -1);
@@ -85,7 +85,7 @@ ChordPadBankOperator::transposePads (bool up)
 }
 
 void
-ChordPadBankOperator::applyPresetFromScale (
+ChordPadBankController::applyPresetFromScale (
   dsp::MusicalScale::ScaleType scale,
   dsp::MusicalNote             rootNote)
 {
@@ -95,7 +95,7 @@ ChordPadBankOperator::applyPresetFromScale (
 }
 
 void
-ChordPadBankOperator::applyPreset (ChordPreset * preset)
+ChordPadBankController::applyPreset (ChordPreset * preset)
 {
   if (preset == nullptr)
     {

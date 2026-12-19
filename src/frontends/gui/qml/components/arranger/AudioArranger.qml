@@ -268,7 +268,7 @@ Arranger {
     required property int lengthAction
     required property Position lengthObj
     // The edge of the clip the fade is at, as the fade operations name it
-    readonly property int fadeDirection: fadeType === FadeOverlayCanvas.FadeIn ? ArrangerObjectSelectionOperator.FromStart : ArrangerObjectSelectionOperator.FromEnd
+    readonly property int fadeDirection: fadeType === FadeOverlayCanvas.FadeIn ? ArrangerObjectController.FromStart : ArrangerObjectController.FromEnd
 
     height: contentItem.height
     width: Math.max(fadePx, 20)
@@ -330,7 +330,7 @@ Arranger {
           const algorithm = opts.algorithm;
           // Restore the pre-drag curviness so the edit starts from it
           opts.curviness = startCurviness;
-          root.selectionOperator.setFadeCurve(root.audioClip, fadeOverlayControl.fadeDirection, algorithm, finalVal);
+          root.arrangerObjectController.setFadeCurve(root.audioClip, fadeOverlayControl.fadeDirection, algorithm, finalVal);
           root.currentAction = Arranger.None;
           CursorManager.unsetCursor();
         }
@@ -377,7 +377,7 @@ Arranger {
           const finalVal = fadeOverlayControl.lengthObj.ticks;
           // Restore the pre-drag length so the edit starts from it
           fadeOverlayControl.lengthObj.ticks = startFadeTicks;
-          root.selectionOperator.resizeFade(root.audioClip, fadeOverlayControl.fadeDirection, finalVal - startFadeTicks);
+          root.arrangerObjectController.resizeFade(root.audioClip, fadeOverlayControl.fadeDirection, finalVal - startFadeTicks);
           root.currentAction = Arranger.None;
         }
       }
