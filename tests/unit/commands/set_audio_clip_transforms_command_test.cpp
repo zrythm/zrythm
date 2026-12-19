@@ -6,6 +6,8 @@
 #include "structure/arrangement/audio_source_object.h"
 #include "utils/object_registry.h"
 
+#include <QSignalSpy>
+
 #include "helpers/scoped_qcoreapplication.h"
 
 #include <gtest/gtest.h>

@@ -10,6 +10,7 @@
 #include "utils/object_registry.h"
 #include "utils/qt.h"
 #include "utils/registry_utils.h"
+#include "utils/serialization.h"
 
 #include <QSignalSpy>
 
