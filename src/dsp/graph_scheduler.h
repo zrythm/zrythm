@@ -181,10 +181,15 @@ public:
   /**
    * Starts the threads that will be processing the graph.
    *
+   * The worker threads are started one at a time, each one after the
+   * previous one is idle, then the main thread and the fork-join executor.
+   *
    * @param num_threads Number of threads to use. If not set, uses an
    * appropriate number based on the number of cores. If set, the number will
    * be clamped to reasonable bounds.
-   * @throw ZrythmException on failure.
+   *
+   * @throw ZrythmException on failure. The threads created until then are
+   * terminated before the exception propagates.
    */
   void start_threads (std::optional<int> num_threads = std::nullopt)
     [[clang::blocking]];
@@ -215,7 +220,7 @@ public:
    * @brief To be called repeatedly by a system audio callback thread.
    *
    * The cycle runs on the generation installed when it starts, which is
-   * the latest published one.
+   * the latest published one. Returns when the cycle is complete.
    *
    * @param time_nfo
    * @param remaining_preroll_frames
@@ -226,7 +231,7 @@ public:
     dsp::graph::ProcessBlockInfo time_nfo,
     units::sample_u64_t          remaining_preroll_frames,
     const dsp::ITransport       &transport,
-    const dsp::TempoMap         &tempo_map);
+    const dsp::TempoMap         &tempo_map) noexcept [[clang::nonblocking]];
 
   /**
    * @brief Returns whether the given thread is one of the graph threads.
@@ -344,7 +349,8 @@ private:
    * asked to exit.
    * @return A runnable node, or null when @p thread was asked to exit.
    */
-  [[gnu::hot]] GraphNode * pop_node_or_sleep (GraphThread &thread) noexcept;
+  [[gnu::hot]] GraphNode *
+  pop_node_or_sleep (GraphThread &thread) noexcept [[clang::nonblocking]];
 
   /**
    * @brief Counts a terminal node of the installed generation as

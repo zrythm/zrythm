@@ -32,6 +32,7 @@
 #include <thread>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include "dsp/graph_scheduler.h"
 #include "dsp/graph_thread.h"
@@ -39,9 +40,13 @@
 #include "utils/env.h"
 #include "utils/exceptions.h"
 #include "utils/logger.h"
+#include "utils/views.h"
 
 #include <boost/unordered/concurrent_flat_set.hpp>
 #include <rigtorp/MPMCQueue.h>
+#if defined(__has_feature) && __has_feature(realtime_sanitizer)
+#  include <sanitizer/rtsan_interface.h>
+#endif
 
 namespace zrythm::dsp::graph
 {
@@ -309,6 +314,9 @@ GraphScheduler::pop_node_or_sleep (GraphThread &thread) noexcept
       /* This thread holds no generation from here until the wait
        * returns, so drain_retired_generations() may free a replaced one */
       thread.generation_hazard_pointer ().clear ();
+#if defined(__has_feature) && __has_feature(realtime_sanitizer)
+      __rtsan::ScopedDisabler d;
+#endif
       trigger_sem_.wait ();
 
       /* A wake-up for a node another thread took first leaves nothing to
@@ -659,17 +667,27 @@ GraphScheduler::start_threads (std::optional<int> num_threads)
       }
   };
 
-  // start them sequentially
-  thread_set_->threads_.cvisit_all ([&] (auto &thread) {
-    start_thread (thread);
-
-    // wait for this thread to initialize before starting the next one
-    // this fixes an internal JUCE race condition on first thread construction
-    while (idle_thread_cnt_.load () < 1)
-      {
-        std::this_thread::sleep_for (10us);
-      }
+  /* The threads are started outside the visit: a failed start calls
+   * terminate_threads(), which visits the thread set again, and a visit
+   * cannot be nested in another visit of the same set */
+  std::vector<GraphThread *> threads;
+  threads.reserve (thread_set_->threads_.size ());
+  thread_set_->threads_.cvisit_all ([&] (const auto &thread) {
+    threads.push_back (thread.get ());
   });
+
+  // start them sequentially
+  for (const auto [index, thread] : threads | utils::views::enumerate)
+    {
+      start_thread (thread);
+
+      // wait for this thread to initialize before starting the next one
+      // this fixes an internal JUCE race condition on first thread construction
+      while (idle_thread_cnt_.load () < static_cast<int> (index) + 1)
+        {
+          std::this_thread::sleep_for (10us);
+        }
+    }
   start_thread (thread_set_->main_thread_);
 
   /* wait for all threads to go idle */
@@ -809,7 +827,7 @@ GraphScheduler::run_cycle (
   const dsp::graph::ProcessBlockInfo time_nfo,
   units::sample_u64_t                remaining_preroll_frames,
   const dsp::ITransport             &transport,
-  const dsp::TempoMap               &tempo_map)
+  const dsp::TempoMap               &tempo_map) noexcept
 {
   const bool was_in_progress = cycle_in_progress_.exchange (true);
   assert (!was_in_progress);
@@ -820,7 +838,12 @@ GraphScheduler::run_cycle (
   current_tempo_map_ = tempo_map;
 
   callback_start_sem_.signal ();
-  callback_done_sem_.wait ();
+  {
+#if defined(__has_feature) && __has_feature(realtime_sanitizer)
+    __rtsan::ScopedDisabler d;
+#endif
+    callback_done_sem_.wait ();
+  }
 
   cycle_in_progress_.store (false);
   current_transport_.reset ();

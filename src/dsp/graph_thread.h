@@ -56,7 +56,7 @@ public:
    * inform the main-thread, wait, and kick off the next
    * process cycle.
    */
-  [[gnu::hot]] void on_reached_terminal_node ();
+  [[gnu::hot]] void on_reached_terminal_node () noexcept [[clang::nonblocking]];
 
   /**
    * @brief The hazard pointer with which this thread takes the installed
@@ -127,7 +127,7 @@ private:
    *
    * @return False when this thread was asked to exit.
    */
-  bool wait_for_next_cycle ();
+  bool wait_for_next_cycle () noexcept [[clang::nonblocking]];
 
   /** @brief Set by this thread at the end of @ref run(). */
   std::atomic<bool> thread_finished_{ false };

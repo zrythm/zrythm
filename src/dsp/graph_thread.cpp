@@ -102,7 +102,7 @@ constexpr auto THREAD_STACK_SIZE = 0x20000; // 128kB
 #endif
 
 void
-GraphThread::on_reached_terminal_node ()
+GraphThread::on_reached_terminal_node () noexcept
 {
   /* The installed generation does not change while a thread processes a
    * node of it: the next one is installed by the thread that starts the
@@ -141,13 +141,18 @@ GraphThread::on_reached_terminal_node ()
 }
 
 bool
-GraphThread::wait_for_next_cycle ()
+GraphThread::wait_for_next_cycle () noexcept
 {
   for (;;)
     {
       /* This thread holds no generation while it waits */
       generation_hazard_pointer_.clear ();
-      scheduler_.callback_start_sem_.wait ();
+      {
+#if defined(__has_feature) && __has_feature(realtime_sanitizer)
+        __rtsan::ScopedDisabler d;
+#endif
+        scheduler_.callback_start_sem_.wait ();
+      }
 
       /* The request to exit can arrive together with the callback */
       if (threadShouldExit ())
