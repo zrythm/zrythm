@@ -89,6 +89,8 @@
 #  include <sanitizer/rtsan_interface.h>
 #endif
 
+using zrythm::utils::ZrythmException;
+
 namespace zrythm::plugins
 {
 

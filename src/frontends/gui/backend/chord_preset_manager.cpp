@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 
 using namespace zrythm;
+using zrythm::utils::ZrythmException;
 
 ChordPresetManager::ChordPresetManager (QObject * parent)
     : QAbstractListModel (parent)

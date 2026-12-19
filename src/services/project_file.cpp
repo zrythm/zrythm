@@ -41,6 +41,8 @@
 #include <nlohmann/json.hpp>
 #include <zstd.h>
 
+using zrythm::utils::ZrythmException;
+
 namespace zrythm::services
 {
 
