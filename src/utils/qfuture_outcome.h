@@ -54,21 +54,22 @@ future_outcome (QFuture<T> &future)
     {
       return {
         .end = FutureEnd::Failed,
-        .error = Utf8String::from_utf8_encoded_string (e.what ()).to_qstring ()
+        .error = Utf8String::from_utf8_encoded_string (e.what ()).to_qstring (),
       };
     }
   catch (...)
     {
       return {
-        .end = FutureEnd::Failed, .error = QCoreApplication::tr ("Unknown error")
+        .end = FutureEnd::Failed,
+        .error = QCoreApplication::tr ("Unknown error"),
       };
     }
 
   if (future.isCanceled ())
     {
-      return { .end = FutureEnd::Canceled };
+      return { .end = FutureEnd::Canceled, .error{} };
     }
-  return { .end = FutureEnd::Succeeded };
+  return { .end = FutureEnd::Succeeded, .error{} };
 }
 
 } // namespace zrythm::utils
