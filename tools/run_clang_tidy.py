@@ -9,6 +9,8 @@ build directory compiles. With --changed-since REVISION, checks only the
 source files that differ from REVISION, including uncommitted changes.
 With --files PATH [PATH ...], checks only the named source files; the
 paths are relative to the project root or absolute.
+With --fix, applies the fixes clang-tidy suggests where a check provides
+them.
 
 The build directory only needs to be configured, with unity builds off
 (-DZRYTHM_UNITY_BUILD=OFF). The checks, the checks that count as errors
@@ -231,18 +233,47 @@ def check_file(command):
     return result.returncode
 
 
-def check(sources, build_dir, jobs):
-    """Run clang-tidy on each source; return (source, exit status) of the failed runs."""
+def apply_fixes(fixes_dir):
+    """Apply the fixes collected in fixes_dir with clang-apply-replacements."""
+    output = run(
+        ["clang-apply-replacements", "--format", "--ignore-insert-conflict", str(fixes_dir)],
+        "clang-apply-replacements",
+    )
+    if output:
+        sys.stdout.write(output)
+        sys.stdout.flush()
+
+
+def check(sources, build_dir, jobs, fix=False):
+    """Run clang-tidy on each source; return (source, exit status) of the failed runs.
+
+    With fix, each clang-tidy process exports its suggested fixes and
+    clang-apply-replacements applies all of them after every process finishes.
+    """
     with tempfile.TemporaryDirectory() as database_dir:
-        write_compile_commands(Path(database_dir), build_dir)
+        database_path = Path(database_dir)
+        write_compile_commands(database_path, build_dir)
+        fixes_dir = database_path / "fixes"
+        if fix:
+            fixes_dir.mkdir()
         command = ["clang-tidy", "--config-file", str(CONFIG_FILE), "-p", database_dir, "--quiet"]
         with ThreadPoolExecutor(max_workers=jobs) as pool:
-            futures = [pool.submit(check_file, [*command, str(source)]) for source in sources]
+            futures = []
+            for source in sources:
+                arguments = [*command]
+                if fix:
+                    descriptor, export_file = tempfile.mkstemp(suffix=".yaml", dir=fixes_dir)
+                    os.close(descriptor)
+                    arguments.extend(["--export-fixes", export_file])
+                arguments.append(str(source))
+                futures.append(pool.submit(check_file, arguments))
             failed = []
             for source, future in zip(sources, futures):
                 status = future.result()
                 if status != 0:
                     failed.append((source, status))
+        if fix:
+            apply_fixes(fixes_dir)
     return failed
 
 
@@ -289,6 +320,11 @@ def main(argv=None):
         action="store_true",
         help="print the sources to check without running clang-tidy",
     )
+    parser.add_argument(
+        "--fix",
+        action="store_true",
+        help="apply the fixes clang-tidy suggests where a check provides them",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -315,7 +351,7 @@ def main(argv=None):
                 print(source.relative_to(ROOT))
             return 0
         generate_code(args.build_dir, sources)
-        failed = check(sources, args.build_dir, args.jobs)
+        failed = check(sources, args.build_dir, args.jobs, fix=args.fix)
     except (CheckError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2

@@ -3,6 +3,7 @@
 
 import json
 import os
+import shlex
 import stat
 import subprocess
 import sys
@@ -329,6 +330,98 @@ def test_check_runs_clang_tidy_on_a_database_without_the_precompiled_header_load
     ]
     for source in sources:
         assert json.loads((copies / source.name).read_text()) == expected
+
+
+def test_check_with_fix_collects_and_applies_fixes_after_the_checks(
+    project, tmp_path, monkeypatch, fake_bin
+):
+    root, build_dir = project
+    sources = [root / "src" / name for name in ("a.cpp", "b.cpp")]
+    (root / "src").mkdir()
+    for source in sources:
+        source.write_text("x\n")
+    write_database(build_dir, [(source, "") for source in sources])
+    records = tmp_path / "records"
+    records.mkdir()
+    apply_record = tmp_path / "apply"
+    monkeypatch.setenv("RECORDS", str(records))
+    monkeypatch.setenv("APPLY", str(apply_record))
+    write_fake_program(
+        fake_bin,
+        "clang-tidy",
+        'last=""\n'
+        'for arg in "$@"; do last="$arg"; done\n'
+        'printf "%s\\n" "$*" > "$RECORDS/$(basename "$last")"\n'
+        'while [ "$#" -gt 0 ]; do\n'
+        'if [ "$1" = "--export-fixes" ]; then\n'
+        'printf "Diagnostics: []\\n" > "$2"\n'
+        "shift\n"
+        "fi\n"
+        "shift\n"
+        "done\n",
+    )
+    write_fake_program(
+        fake_bin,
+        "clang-apply-replacements",
+        'printf "%s\\n" "$*" > "$APPLY"\n'
+        'last=""\n'
+        'for arg in "$@"; do last="$arg"; done\n'
+        'for file in "$last"/*.yaml; do printf "%s\\n" "$file" >> "$APPLY"; done\n',
+    )
+
+    assert check(sources, build_dir, 2, fix=True) == []
+
+    export_files = []
+    for source in sources:
+        arguments = shlex.split((records / source.name).read_text())
+        assert arguments[-1] == str(source)
+        index = arguments.index("--export-fixes")
+        export_files.append(Path(arguments[index + 1]))
+    assert len(set(export_files)) == 2
+    assert export_files[0].parent == export_files[1].parent
+    assert all(path.suffix == ".yaml" for path in export_files)
+    applied = apply_record.read_text().splitlines()
+    assert applied[0] == f"--format --ignore-insert-conflict {export_files[0].parent}"
+    assert sorted(Path(name).name for name in applied[1:]) == sorted(
+        path.name for path in export_files
+    )
+
+
+def test_main_fix_requests_fixes_from_clang_tidy(
+    project, tmp_path, monkeypatch, fake_bin, capsys
+):
+    root, build_dir = project
+    write_database(build_dir, [(root / "src" / "a.cpp", "")])
+    apply_record = tmp_path / "apply"
+    monkeypatch.setenv("APPLY", str(apply_record))
+    write_fake_program(fake_bin, "cmake", "")
+    write_fake_program(fake_bin, "clang-tidy", "")
+    write_fake_program(
+        fake_bin, "clang-apply-replacements", 'printf "%s\\n" "$*" > "$APPLY"\n'
+    )
+
+    assert main(["-p", str(build_dir), "--fix"]) == 0
+    assert "clang-tidy reports no errors." in capsys.readouterr().out
+    assert "--format" in apply_record.read_text()
+
+
+def test_main_fails_when_fixes_cannot_be_applied(
+    project, monkeypatch, fake_bin, capsys
+):
+    root, build_dir = project
+    write_database(build_dir, [(root / "src" / "a.cpp", "")])
+    write_fake_program(fake_bin, "cmake", "")
+    write_fake_program(fake_bin, "clang-tidy", "")
+    write_fake_program(
+        fake_bin,
+        "clang-apply-replacements",
+        'echo "conflicting replacements" >&2\nexit 1\n',
+    )
+
+    assert main(["-p", str(build_dir), "--fix"]) == 2
+    err = capsys.readouterr().err
+    assert "error: clang-apply-replacements failed:" in err
+    assert "conflicting replacements" in err
 
 
 def test_main_fails_when_a_source_has_errors(project, fake_bin, capsys):
