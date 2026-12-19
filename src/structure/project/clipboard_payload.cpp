@@ -22,6 +22,7 @@
 #include <boost/unordered/unordered_flat_set.hpp>
 #include <nlohmann/json-schema.hpp>
 
+using zrythm::utils::ZrythmException;
 using namespace std::string_view_literals;
 
 namespace zrythm::structure::project

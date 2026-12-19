@@ -15,6 +15,8 @@
 
 #include <scn/scan.h>
 
+using zrythm::utils::ZrythmException;
+
 namespace zrythm::structure::tracks
 {
 TrackLaneList::TrackLaneList (

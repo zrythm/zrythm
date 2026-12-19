@@ -767,7 +767,8 @@ make_script_run_starter (ScriptService &service)
       auto future = promise->future ();
       service.run (
         dispatcher, source, name,
-        [promise, name = std::string (name)] (const ScriptRunResult &result) {
+        [promise,
+         script_name = std::string (name)] (const ScriptRunResult &result) {
           if (result.outcome == ScriptOutcome::Completed)
             {
               promise->addResult (
@@ -779,7 +780,7 @@ make_script_run_starter (ScriptService &service)
             {
               promise->setException (
                 std::make_exception_ptr (
-                  utils::ZrythmException (result.describe (name))));
+                  utils::ZrythmException (result.describe (script_name))));
             }
           promise->finish ();
         });

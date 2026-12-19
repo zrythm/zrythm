@@ -229,9 +229,9 @@ public:
         return {};
       }
     return operations::ScriptRunRequest{
-      [&impl, starter = std::move (starter)] (
+      [&impl, run_starter = std::move (starter)] (
         std::string_view source, std::string_view name) {
-        return starter (*impl.operation_dispatcher_, source, name);
+        return run_starter (*impl.operation_dispatcher_, source, name);
       }
     };
   }

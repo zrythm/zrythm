@@ -27,6 +27,7 @@
 #include "helpers/scoped_juce_qapplication.h"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 using namespace zrythm::test_helpers;
 using namespace std::string_view_literals;

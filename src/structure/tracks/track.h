@@ -565,7 +565,9 @@ public:
         assert (automation_track != nullptr);
         ret = utils::Utf8String::from_utf8_encoded_string (
           fmt::format (
-            "{} - {}", get_name (), automation_track->parameter ()->label ()));
+            "{} - {}", get_name (),
+            utils::Utf8String::from_qstring (
+              automation_track->parameter ()->label ())));
       }
     return ret;
   }

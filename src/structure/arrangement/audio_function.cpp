@@ -22,6 +22,8 @@
 
 #include <rubberband/rubberband-c.h>
 
+using zrythm::utils::ZrythmException;
+
 DEFINE_ENUM_FORMATTER (
   zrythm::structure::arrangement::AudioFunctionType,
   AudioFunctionType,
