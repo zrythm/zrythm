@@ -20,6 +20,7 @@ add_executable(zrythm_utils_unit_tests
   float_ranges_test.cpp
   format_qt_test.cpp
   hash_test.cpp
+  hazard_slot_test.cpp
   icloneable_test.cpp
   inplace_function_test.cpp
   io_test.cpp

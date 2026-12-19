@@ -4,6 +4,10 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <future>
+#include <memory>
 #include <mutex>
 #include <ranges>
 #include <thread>
@@ -25,53 +29,208 @@ using zrythm::utils::ZrythmException;
 
 namespace zrythm::dsp::graph
 {
+
+/** Processable that counts the calls of the scheduler. */
+class CountingProcessable final : public IProcessable
+{
+public:
+  utils::Utf8String get_node_name () const override
+  {
+    return utils::Utf8String (u8"counting");
+  }
+
+  void prepare_for_processing_impl (
+    const GraphNode *,
+    units::sample_rate_t,
+    units::sample_u32_t) override
+  {
+    ++prepared_;
+  }
+
+  void release_resources () override { released_.store (true); }
+
+  void process_block (
+    dsp::graph::ProcessBlockInfo,
+    const dsp::ITransport &,
+    const dsp::TempoMap &) noexcept override
+  {
+    if (released_.load (std::memory_order_relaxed))
+      {
+        ++processed_after_release_;
+      }
+    ++processed_;
+    if (cycle_counter_ != nullptr)
+      {
+        cycle_counter_->fetch_add (1, std::memory_order_relaxed);
+      }
+  }
+
+  /** Counter that every process call increments, or null. */
+  std::atomic<int> * cycle_counter_{ nullptr };
+
+  std::atomic<int>  prepared_{ 0 };
+  std::atomic<int>  processed_{ 0 };
+  std::atomic<bool> released_{ false };
+  std::atomic<int>  processed_after_release_{ 0 };
+};
+
+/**
+ * @brief A cycle that runs @p processable in a chain of three nodes, where
+ * every node waits until the test releases it.
+ */
+class BlockedCycle
+{
+public:
+  explicit BlockedCycle (zrythm::dsp::graph_test::MockProcessable &processable)
+  {
+    ON_CALL (processable, process_block (_, _, _))
+      .WillByDefault ([this] (auto, auto &, auto &) {
+        std::unique_lock lock (mutex_);
+        node_started_ = true;
+        cv_.notify_all ();
+        cv_.wait (lock, [this] { return node_released_; });
+      });
+  }
+
+  /** Waits until the first node of the cycle is processing. */
+  void wait_until_node_started ()
+  {
+    std::unique_lock lock (mutex_);
+    cv_.wait (lock, [this] { return node_started_; });
+  }
+
+  /** Lets the nodes of the cycle return. */
+  void release_node ()
+  {
+    std::unique_lock lock (mutex_);
+    node_released_ = true;
+    cv_.notify_all ();
+  }
+
+private:
+  std::mutex              mutex_;
+  std::condition_variable cv_;
+  bool                    node_started_{ false };
+  bool                    node_released_{ false };
+};
+
 class GraphSchedulerTest : public ::testing::Test
 {
 protected:
-  using MockProcessable = zrythm::dsp::graph_test::MockProcessable;
-  using MockTransport = zrythm::dsp::graph_test::MockTransport;
+  // NiceMock: the tests state the calls they expect
+  using MockProcessable = NiceMock<zrythm::dsp::graph_test::MockProcessable>;
+  using MockTransport = NiceMock<zrythm::dsp::graph_test::MockTransport>;
+
+  /** A new mock. It outlives the scheduler, which releases nodes when it
+   * is destroyed. */
+  MockProcessable &new_processable ()
+  {
+    auto processable = std::make_unique<MockProcessable> ();
+    ON_CALL (*processable, get_node_name ())
+      .WillByDefault (Return (u8"test_node"));
+    ON_CALL (*processable, get_single_playback_latency ())
+      .WillByDefault (Return (units::samples (0)));
+    ON_CALL (*processable, prepare_for_processing_impl (_, _, _))
+      .WillByDefault (Return ());
+    ON_CALL (*processable, release_resources ()).WillByDefault (Return ());
+    processables_.push_back (std::move (processable));
+    return *processables_.back ();
+  }
 
   void SetUp () override
   {
     transport_ = std::make_unique<MockTransport> ();
-    processable_ = std::make_unique<MockProcessable> ();
+    ON_CALL (*transport_, play_state ())
+      .WillByDefault (Return (ITransport::PlayState::Paused));
+    ON_CALL (*transport_, playhead_position_in_audio_thread ())
+      .WillByDefault (Return (units::samples (0)));
+    ON_CALL (*transport_, loop_enabled ()).WillByDefault (Return (false));
+    ON_CALL (*transport_, punch_enabled ()).WillByDefault (Return (false));
+    ON_CALL (*transport_, recording_enabled ()).WillByDefault (Return (false));
+    ON_CALL (*transport_, recording_preroll_frames_remaining ())
+      .WillByDefault (Return (units::samples (0)));
+    ON_CALL (*transport_, metronome_countin_frames_remaining ())
+      .WillByDefault (Return (units::samples (0)));
+    ON_CALL (*transport_, loop_range_positions ())
+      .WillByDefault (
+        Return (std::make_pair (units::samples (0), units::samples (48000))));
+    ON_CALL (*transport_, punch_range_positions ())
+      .WillByDefault (
+        Return (std::make_pair (units::samples (0), units::samples (48000))));
+    processable_ = &new_processable ();
+    other_processable_ = &new_processable ();
     scheduler_ = std::make_unique<GraphScheduler> (
       [] (std::function<void ()> func) { func (); }, sample_rate_,
       block_length_);
 
-    ON_CALL (*processable_, get_node_name ())
-      .WillByDefault (Return (u8"test_node"));
-    ON_CALL (*processable_, get_single_playback_latency ())
-      .WillByDefault (Return (units::samples (0)));
-    ON_CALL (*processable_, prepare_for_processing_impl (_, _, _))
-      .WillByDefault (Return ());
-    ON_CALL (*processable_, release_resources ()).WillByDefault (Return ());
-
     tempo_map_ = std::make_unique<dsp::TempoMap> (sample_rate_);
   }
 
-  FinalizedGraph create_test_collection ()
+  /** A chain of @p num_nodes nodes that all process @p processable. */
+  static FinalizedGraph create_chain (IProcessable &processable, int num_nodes)
   {
-    Graph  graph;
-    auto * node1 =
-      graph.add_node (std::make_unique<GraphNode> (1, *processable_));
-    auto * node2 =
-      graph.add_node (std::make_unique<GraphNode> (2, *processable_));
-    auto * node3 =
-      graph.add_node (std::make_unique<GraphNode> (3, *processable_));
-
-    graph.connect (*node1, *node2);
-    graph.connect (*node2, *node3);
+    Graph       graph;
+    GraphNode * prev = nullptr;
+    for (const auto i : std::views::iota (0, num_nodes))
+      {
+        auto * node =
+          graph.add_node (std::make_unique<GraphNode> (i, processable));
+        if (prev != nullptr)
+          {
+            graph.connect (*prev, *node);
+          }
+        prev = node;
+      }
 
     return std::move (graph).finalize ();
   }
 
-  units::sample_rate_t             sample_rate_{ units::sample_rate (48000) };
-  static constexpr auto            block_length_{ units::samples (256u) };
-  std::unique_ptr<MockTransport>   transport_;
-  std::unique_ptr<MockProcessable> processable_;
-  std::unique_ptr<GraphScheduler>  scheduler_;
-  std::unique_ptr<dsp::TempoMap>   tempo_map_;
+  /** Publishes a chain of @p num_nodes nodes that process @p processable. */
+  void publish (IProcessable &processable, int num_nodes)
+  {
+    scheduler_->publish_generation (
+      create_chain (processable, num_nodes), sample_rate_, block_length_);
+  }
+
+  /** Replaces the installed generation with a chain of @p num_nodes nodes
+   * that process @p processable, while no cycle runs. */
+  void replace_while_suspended (IProcessable &processable, int num_nodes)
+  {
+    scheduler_->replace_generation_while_suspended (
+      create_chain (processable, num_nodes), sample_rate_, block_length_);
+  }
+
+  /** Runs one cycle of the full block length. */
+  void run_cycle ()
+  {
+    scheduler_->run_cycle (
+      dsp::graph::ProcessBlockInfo::from_position_and_nframes (
+        units::samples (0), block_length_),
+      units::samples (0), *transport_, *tempo_map_);
+  }
+
+  /** Names of the prepare and release calls on @ref processable_, in
+   * order. */
+  void log_calls ()
+  {
+    ON_CALL (*processable_, prepare_for_processing_impl (_, _, _))
+      .WillByDefault ([this] { calls_.push_back ("prepare"); });
+    ON_CALL (*processable_, release_resources ()).WillByDefault ([this] {
+      calls_.push_back ("release");
+    });
+  }
+
+  /** Declared before the scheduler so that they outlive it: the scheduler
+   * releases nodes when it is destroyed. */
+  std::vector<std::string>       calls_;
+  units::sample_rate_t           sample_rate_{ units::sample_rate (48000) };
+  static constexpr auto          block_length_{ units::samples (256u) };
+  std::unique_ptr<MockTransport> transport_;
+  std::vector<std::unique_ptr<MockProcessable>> processables_;
+  MockProcessable *                             processable_{};
+  MockProcessable *                             other_processable_{};
+  std::unique_ptr<GraphScheduler>               scheduler_;
+  std::unique_ptr<dsp::TempoMap>                tempo_map_;
 };
 
 TEST_F (GraphSchedulerTest, ThreadStartAndTermination)
@@ -87,29 +246,36 @@ TEST_F (GraphSchedulerTest, TerminateWithoutStartedThreads)
   scheduler_->terminate_threads ();
 }
 
+TEST_F (GraphSchedulerTest, CycleWithoutNodesCompletes)
+{
+  scheduler_->start_threads (2);
+
+  std::promise<void> cycle_done;
+  std::jthread       cycle ([&] {
+    run_cycle ();
+    cycle_done.set_value ();
+  });
+
+  // The bound only decides when the failure is reported
+  EXPECT_EQ (cycle_done.get_future ().wait_for (5s), std::future_status::ready)
+    << "a cycle on the empty generation did not complete";
+  scheduler_->terminate_threads ();
+}
+
 TEST_F (GraphSchedulerTest, ProcessingCycle)
 {
-  auto collection = create_test_collection ();
-
   EXPECT_CALL (*processable_, process_block (_, _, _)).Times (3); // Once for
                                                                   // each node
 
-  scheduler_->rechain_from_finalized_graph (
-    std::move (collection), sample_rate_, block_length_);
+  publish (*processable_, 3);
   scheduler_->start_threads (2);
-
-  auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
-    units::samples (0), units::samples (256u));
-  scheduler_->run_cycle (
-    time_info, units::samples (0), *transport_, *tempo_map_);
+  run_cycle ();
 
   scheduler_->terminate_threads ();
 }
 
 TEST_F (GraphSchedulerTest, MultiThreadedProcessing)
 {
-  auto collection = create_test_collection ();
-
   std::atomic<int> process_count{ 0 };
   ON_CALL (*processable_, process_block (_, _, _))
     .WillByDefault ([&] (auto, auto &, auto &) {
@@ -117,14 +283,9 @@ TEST_F (GraphSchedulerTest, MultiThreadedProcessing)
       std::this_thread::sleep_for (10ms);
     });
 
-  scheduler_->rechain_from_finalized_graph (
-    std::move (collection), sample_rate_, block_length_);
+  publish (*processable_, 3);
   scheduler_->start_threads (4);
-
-  auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
-    units::samples (0), units::samples (256u));
-  scheduler_->run_cycle (
-    time_info, units::samples (0), *transport_, *tempo_map_);
+  run_cycle ();
 
   EXPECT_EQ (process_count, 3);
   scheduler_->terminate_threads ();
@@ -132,8 +293,6 @@ TEST_F (GraphSchedulerTest, MultiThreadedProcessing)
 
 TEST_F (GraphSchedulerTest, NodeTriggeringOrder)
 {
-  auto collection = create_test_collection ();
-
   std::vector<int> process_order;
   std::mutex       mutex;
   ON_CALL (*processable_, process_block (_, _, _))
@@ -142,14 +301,9 @@ TEST_F (GraphSchedulerTest, NodeTriggeringOrder)
       process_order.push_back (static_cast<int> (process_order.size ()));
     });
 
-  scheduler_->rechain_from_finalized_graph (
-    std::move (collection), sample_rate_, block_length_);
+  publish (*processable_, 3);
   scheduler_->start_threads (1); // Single thread to ensure deterministic order
-
-  auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
-    units::samples (0), units::samples (256u));
-  scheduler_->run_cycle (
-    time_info, units::samples (0), *transport_, *tempo_map_);
+  run_cycle ();
 
   EXPECT_THAT (process_order, ElementsAre (0, 1, 2));
   scheduler_->terminate_threads ();
@@ -157,8 +311,6 @@ TEST_F (GraphSchedulerTest, NodeTriggeringOrder)
 
 TEST_F (GraphSchedulerTest, NodeCanForkJoinDuringProcessingCycle)
 {
-  auto collection = create_test_collection ();
-
   static constexpr std::uint32_t kNumTasks = 8;
   struct TaskCounter
   {
@@ -184,15 +336,9 @@ TEST_F (GraphSchedulerTest, NodeCanForkJoinDuringProcessingCycle)
         }
     });
 
-  scheduler_->rechain_from_finalized_graph (
-    std::move (collection), sample_rate_, block_length_);
+  publish (*processable_, 3);
   scheduler_->start_threads (2);
-
-  auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
-    units::samples (0), units::samples (256u));
-  scheduler_->run_cycle (
-    time_info, units::samples (0), *transport_, *tempo_map_);
-
+  run_cycle ();
   scheduler_->terminate_threads ();
 
   // Each of the 3 nodes must have received a working executor during its
@@ -205,70 +351,175 @@ TEST_F (GraphSchedulerTest, NodeCanForkJoinDuringProcessingCycle)
     }
 }
 
-TEST_F (GraphSchedulerTest, RechainWithLiveThreadsIsSynchronizedWithWorkers)
+TEST_F (GraphSchedulerTest, PublishDuringCycleReturnsBeforeTheCycleEnds)
 {
-  scheduler_->rechain_from_finalized_graph (
-    create_test_collection (), sample_rate_, block_length_);
+  BlockedCycle blocked_cycle (*processable_);
+  publish (*processable_, 3);
   scheduler_->start_threads (2);
 
-  // Rechain replaces the trigger queue underneath live workers
-  scheduler_->rechain_from_finalized_graph (
-    create_test_collection (), sample_rate_, block_length_);
+  std::jthread cycle ([this] { run_cycle (); });
+  blocked_cycle.wait_until_node_started ();
+
+  std::mutex              mutex;
+  std::condition_variable cv;
+  bool                    published = false;
+  std::jthread            publisher ([&] {
+    publish (*other_processable_, 1);
+    std::unique_lock lock (mutex);
+    published = true;
+    cv.notify_all ();
+  });
+
+  {
+    std::unique_lock lock (mutex);
+    /* The bound only decides when the failure is reported */
+    EXPECT_TRUE (cv.wait_for (lock, 5s, [&] { return published; }))
+      << "publishing a generation waited for the running cycle to end";
+    blocked_cycle.release_node ();
+  }
+
+  cycle.join ();
+  publisher.join ();
+  scheduler_->terminate_threads ();
+}
+
+TEST_F (GraphSchedulerTest, PublishedGenerationRunsFromTheNextCycle)
+{
+  std::atomic<int> installed_processes{ 0 };
+  std::atomic<int> published_processes{ 0 };
+  ON_CALL (*processable_, process_block (_, _, _))
+    .WillByDefault ([&] (auto, auto &, auto &) { ++installed_processes; });
+  ON_CALL (*other_processable_, process_block (_, _, _))
+    .WillByDefault ([&] (auto, auto &, auto &) { ++published_processes; });
+
+  publish (*processable_, 3);
+  scheduler_->start_threads (2);
+  run_cycle ();
+  ASSERT_EQ (installed_processes.load (), 3);
+
+  // Published while the threads run, between two cycles
+  publish (*other_processable_, 1);
+  EXPECT_EQ (scheduler_->get_installed_graph ().nodes ().size (), 3u);
+
+  run_cycle ();
+  EXPECT_EQ (published_processes.load (), 1);
+  EXPECT_EQ (installed_processes.load (), 3);
+  EXPECT_EQ (scheduler_->get_installed_graph ().nodes ().size (), 1u);
 
   scheduler_->terminate_threads ();
 }
 
-TEST_F (GraphSchedulerTest, RechainAfterCyclesWaitsForWorkersBeforeReplacingQueue)
+TEST_F (GraphSchedulerTest, PublishDiscardsGenerationThatWasNotInstalled)
 {
-  ON_CALL (*processable_, process_block (_, _, _)).WillByDefault (Return ());
+  EXPECT_CALL (*processable_, prepare_for_processing_impl (_, _, _)).Times (2);
+  EXPECT_CALL (*processable_, release_resources ()).Times (2);
+  EXPECT_CALL (*processable_, process_block (_, _, _)).Times (0);
+  EXPECT_CALL (*other_processable_, process_block (_, _, _)).Times (2);
 
-  scheduler_->rechain_from_finalized_graph (
-    create_test_collection (), sample_rate_, block_length_);
+  publish (*processable_, 2);
+  // The first generation is not installed by a cycle before this one
+  // replaces it: its nodes are released
+  publish (*other_processable_, 2);
+  EXPECT_EQ (scheduler_->get_installed_graph ().nodes ().size (), 0u);
+
   scheduler_->start_threads (2);
-
-  auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
-    units::samples (0), units::samples (256u));
-  scheduler_->run_cycle (
-    time_info, units::samples (0), *transport_, *tempo_map_);
-  scheduler_->run_cycle (
-    time_info, units::samples (0), *transport_, *tempo_map_);
-
-  // Rechain right after a cycle, while workers are going idle
-  scheduler_->rechain_from_finalized_graph (
-    create_test_collection (), sample_rate_, block_length_);
+  run_cycle ();
+  EXPECT_EQ (scheduler_->get_installed_graph ().nodes ().size (), 2u);
 
   scheduler_->terminate_threads ();
 }
 
-TEST_F (GraphSchedulerTest, TerminateAfterRechainThatThrew)
+TEST_F (GraphSchedulerTest, DrainReleasesTheReplacedGeneration)
 {
-  ON_CALL (*processable_, process_block (_, _, _)).WillByDefault (Return ());
+  std::atomic<bool> installed_released{ false };
+  ON_CALL (*processable_, release_resources ()).WillByDefault ([&] {
+    installed_released.store (true);
+  });
+  ON_CALL (*processable_, process_block (_, _, _))
+    .WillByDefault ([&] (auto, auto &, auto &) {
+      EXPECT_FALSE (installed_released.load ())
+        << "a node of the installed generation was released";
+    });
 
-  scheduler_->rechain_from_finalized_graph (
-    create_test_collection (), sample_rate_, block_length_);
+  publish (*processable_, 3);
   scheduler_->start_threads (2);
+  run_cycle ();
 
-  // Preparing the first node of the new graph fails
-  EXPECT_CALL (*processable_, prepare_for_processing_impl (_, _, _))
+  // The next cycle installs the published generation and retires the
+  // installed one
+  publish (*other_processable_, 1);
+  run_cycle ();
+  EXPECT_FALSE (installed_released.load ());
+
+  scheduler_->drain_retired_generations ();
+  EXPECT_TRUE (installed_released.load ());
+
+  scheduler_->terminate_threads ();
+}
+
+TEST_F (GraphSchedulerTest, PublishThatThrowsKeepsTheInstalledGeneration)
+{
+  std::atomic<int> processes{ 0 };
+  ON_CALL (*processable_, process_block (_, _, _))
+    .WillByDefault ([&] (auto, auto &, auto &) { ++processes; });
+
+  publish (*processable_, 1);
+  scheduler_->start_threads (2);
+  run_cycle ();
+  ASSERT_EQ (processes.load (), 1);
+
+  // Preparing the nodes of the published generation fails
+  EXPECT_CALL (*other_processable_, prepare_for_processing_impl (_, _, _))
     .WillOnce (Throw (ZrythmException ("prepare failed")));
   try
     {
-      scheduler_->rechain_from_finalized_graph (
-        create_test_collection (), sample_rate_, block_length_);
-      FAIL () << "The rechain was expected to throw";
+      publish (*other_processable_, 2);
+      FAIL () << "The publish was expected to throw";
     }
   catch (const ZrythmException &)
     {
     }
 
-  // The threads must still be reachable for the terminate handshake
+  // The published generation is not installed at the next cycle start
+  run_cycle ();
+  EXPECT_EQ (processes.load (), 2);
+  EXPECT_EQ (scheduler_->get_installed_graph ().nodes ().size (), 1u);
+
   scheduler_->terminate_threads ();
+}
+
+TEST_F (GraphSchedulerTest, PublishThatThrowsReleasesThePreparedNodes)
+{
+  // The first node is prepared, preparing the second one throws
+  EXPECT_CALL (*other_processable_, prepare_for_processing_impl (_, _, _))
+    .WillOnce (Return ())
+    .WillOnce (Throw (ZrythmException ("prepare failed")));
+  EXPECT_CALL (*other_processable_, release_resources ()).Times (1);
+  EXPECT_CALL (*other_processable_, process_block (_, _, _)).Times (0);
+
+  try
+    {
+      publish (*other_processable_, 2);
+      FAIL () << "The publish was expected to throw";
+    }
+  catch (const ZrythmException &)
+    {
+    }
+}
+
+TEST_F (GraphSchedulerTest, PublishRejectsAProcessableOfALiveGeneration)
+{
+  // The processable is in the installed generation
+  replace_while_suspended (*processable_, 2);
+  EXPECT_DEATH ({ publish (*processable_, 2); }, "live_processables");
+
+  // The processable is in the pending generation
+  publish (*other_processable_, 2);
+  EXPECT_DEATH ({ publish (*other_processable_, 2); }, "live_processables");
 }
 
 TEST_F (GraphSchedulerTest, ResourceManagement)
 {
-  auto collection = create_test_collection ();
-
   // Expect prepare to be called for each node
   EXPECT_CALL (
     *processable_,
@@ -279,72 +530,175 @@ TEST_F (GraphSchedulerTest, ResourceManagement)
   // Expect release to be called when scheduler is destroyed
   EXPECT_CALL (*processable_, release_resources ()).Times (3);
 
-  scheduler_->rechain_from_finalized_graph (
-    std::move (collection), sample_rate_, block_length_);
+  publish (*processable_, 3);
   scheduler_->start_threads (2);
 
-  // Trigger resource release
   scheduler_->terminate_threads ();
 }
 
-TEST_F (GraphSchedulerTest, RechainWithLargerBufferSize)
+TEST_F (GraphSchedulerTest, ReplaceWhileSuspendedReleasesReplacedNodesFirst)
 {
-  auto collection = create_test_collection ();
+  log_calls ();
 
-  // First chain with initial parameters
+  replace_while_suspended (*processable_, 1);
+  EXPECT_THAT (calls_, ElementsAre ("prepare"));
+
+  replace_while_suspended (*processable_, 1);
+  EXPECT_THAT (calls_, ElementsAre ("prepare", "release", "prepare"));
+
+  EXPECT_EQ (scheduler_->get_installed_graph ().nodes ().size (), 1u);
+}
+
+TEST_F (GraphSchedulerTest, ReplaceThatThrowsLeavesReplacedGenerationPrepared)
+{
+  log_calls ();
+
+  replace_while_suspended (*processable_, 1);
+
+  // Preparing the nodes of the new generation fails
+  EXPECT_CALL (*other_processable_, prepare_for_processing_impl (_, _, _))
+    .WillOnce (Throw (ZrythmException ("prepare failed")));
+  EXPECT_CALL (*other_processable_, release_resources ()).Times (0);
+  try
+    {
+      replace_while_suspended (*other_processable_, 1);
+      FAIL () << "The replacement was expected to throw";
+    }
+  catch (const ZrythmException &)
+    {
+    }
+
+  // The replaced generation is released before the new nodes are prepared,
+  // then prepared again
+  EXPECT_THAT (calls_, ElementsAre ("prepare", "release", "prepare"));
+
+  std::atomic<int> processes{ 0 };
+  ON_CALL (*processable_, process_block (_, _, _))
+    .WillByDefault ([&] (auto, auto &, auto &) { ++processes; });
+  scheduler_->start_threads (2);
+  run_cycle ();
+  EXPECT_EQ (processes.load (), 1);
+
+  scheduler_->terminate_threads ();
+}
+
+TEST_F (
+  GraphSchedulerTest,
+  ReplaceWithAProcessableOfARetiredGenerationKeepsItPrepared)
+{
+  // The scheduler releases the node when it is destroyed, after this
+  // function returned
+  const auto released = std::make_shared<std::atomic<bool>> (false);
+  ON_CALL (*processable_, prepare_for_processing_impl (_, _, _))
+    .WillByDefault ([released] { released->store (false); });
+  ON_CALL (*processable_, release_resources ()).WillByDefault ([released] {
+    released->store (true);
+  });
+  ON_CALL (*processable_, process_block (_, _, _))
+    .WillByDefault ([released] (auto, auto &, auto &) {
+      EXPECT_FALSE (released->load ())
+        << "a node of the installed generation was released";
+    });
+
+  publish (*processable_, 1);
+  scheduler_->start_threads (2);
+  run_cycle ();
+
+  // The next cycle installs the published generation and retires the one
+  // with processable_, which stays alive until it is drained
+  publish (*other_processable_, 1);
+  run_cycle ();
+
+  replace_while_suspended (*processable_, 1);
+  run_cycle ();
+
+  scheduler_->terminate_threads ();
+}
+
+TEST_F (GraphSchedulerTest, ReplaceThatThrowsTwiceLeavesAnEmptyGeneration)
+{
+  std::atomic<int> processes{ 0 };
+  ON_CALL (*processable_, process_block (_, _, _))
+    .WillByDefault ([&] (auto, auto &, auto &) { ++processes; });
+
+  replace_while_suspended (*processable_, 1);
+
+  // Preparing the nodes of the new generation fails
+  EXPECT_CALL (*other_processable_, prepare_for_processing_impl (_, _, _))
+    .WillOnce (Throw (ZrythmException ("prepare failed")));
+  // Preparing the installed generation again fails as well
+  EXPECT_CALL (*processable_, prepare_for_processing_impl (_, _, _))
+    .WillOnce (Throw (ZrythmException ("prepare failed again")));
+  try
+    {
+      replace_while_suspended (*other_processable_, 1);
+      FAIL () << "The replacement was expected to throw";
+    }
+  catch (const ZrythmException &)
+    {
+    }
+
+  // The nodes of the installed generation stay released, so no node is
+  // left to process
+  scheduler_->start_threads (2);
+  run_cycle ();
+  EXPECT_EQ (processes.load (), 0);
+  EXPECT_EQ (scheduler_->get_installed_graph ().nodes ().size (), 0u);
+
+  scheduler_->terminate_threads ();
+}
+
+TEST_F (GraphSchedulerTest, ReplaceWithLargerBufferSize)
+{
+  // First generation with initial parameters
   EXPECT_CALL (
     *processable_,
     prepare_for_processing_impl (
       _, units::sample_rate (48000), units::samples (256u)))
     .Times (3);
-  scheduler_->rechain_from_finalized_graph (
-    std::move (collection), sample_rate_, block_length_);
+  publish (*processable_, 3);
 
-  // Create new collection for rechaining
-  auto new_collection = create_test_collection ();
-
-  // Rechain with larger buffer size and different sample rate
+  // Replace with larger buffer size and different sample rate
   const auto new_sample_rate = units::sample_rate (96000);
   const auto new_block_length = units::samples (512u);
 
-  // Expect prepare to be called with new parameters
   EXPECT_CALL (
     *processable_,
     prepare_for_processing_impl (_, new_sample_rate, new_block_length))
     .Times (3);
-
-  scheduler_->rechain_from_finalized_graph (
-    std::move (new_collection), new_sample_rate, new_block_length);
+  scheduler_->replace_generation_while_suspended (
+    create_chain (*processable_, 3), new_sample_rate, new_block_length);
 
   // Run a processing cycle to ensure everything works
   scheduler_->start_threads (2);
-
-  auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
-    units::samples (0), new_block_length);
   scheduler_->run_cycle (
-    time_info, units::samples (0), *transport_, *tempo_map_);
-
+    dsp::graph::ProcessBlockInfo::from_position_and_nframes (
+      units::samples (0), new_block_length),
+    units::samples (0), *transport_, *tempo_map_);
   scheduler_->terminate_threads ();
 }
 
 /**
- * @brief Starts threads, runs cycles, rechains and terminates repeatedly.
+ * @brief Starts threads, runs cycles, publishes generations and terminates
+ * repeatedly.
  *
  * Every place a thread can wait (for work, or for the next cycle) and
  * every thread count is exercised many times against the terminate and
- * rechain handshakes.
+ * drain handshakes.
  */
 class GraphSchedulerLifecycleTest
     : public GraphSchedulerTest,
       public ::testing::WithParamInterface<int>
 {
 protected:
-  void SetUp () override
+  /** A processable for a generation that no other one contains. Every
+   * process call counts in @ref process_count_. */
+  MockProcessable &make_counting_processable ()
   {
-    GraphSchedulerTest::SetUp ();
-    EXPECT_CALL (*processable_, process_block (_, _, _))
-      .Times (AnyNumber ())
-      .WillRepeatedly ([this] (auto, auto &, auto &) { process_count_++; });
+    auto &processable = new_processable ();
+    ON_CALL (processable, process_block (_, _, _))
+      .WillByDefault ([this] (auto, auto &, auto &) { process_count_++; });
+    return processable;
   }
 
   /** Number of parallel branches of the diamond graph. */
@@ -354,25 +708,26 @@ protected:
   static constexpr int kDiamondNodeCount = 2 * kDiamondBranches + 2;
 
   /** A source node, @p num_branches two-node parallel branches, and a
-   * common terminal node. */
-  FinalizedGraph create_diamond (int num_branches)
+   * common terminal node, all processing @p processable. */
+  static FinalizedGraph
+  create_diamond (int num_branches, IProcessable &processable)
   {
     Graph  graph;
     auto * source =
-      graph.add_node (std::make_unique<GraphNode> (0, *processable_));
+      graph.add_node (std::make_unique<GraphNode> (0, processable));
     std::vector<GraphNode *> branch_ends;
     for (const auto i : std::views::iota (0, num_branches))
       {
-        auto * first = graph.add_node (
-          std::make_unique<GraphNode> (2 * i + 1, *processable_));
-        auto * second = graph.add_node (
-          std::make_unique<GraphNode> (2 * i + 2, *processable_));
+        auto * first =
+          graph.add_node (std::make_unique<GraphNode> (2 * i + 1, processable));
+        auto * second =
+          graph.add_node (std::make_unique<GraphNode> (2 * i + 2, processable));
         graph.connect (*source, *first);
         graph.connect (*first, *second);
         branch_ends.push_back (second);
       }
     auto * terminal = graph.add_node (
-      std::make_unique<GraphNode> (2 * num_branches + 1, *processable_));
+      std::make_unique<GraphNode> (2 * num_branches + 1, processable));
     for (auto * branch_end : branch_ends)
       {
         graph.connect (*branch_end, *terminal);
@@ -380,15 +735,18 @@ protected:
     return std::move (graph).finalize ();
   }
 
+  void publish_diamond ()
+  {
+    scheduler_->publish_generation (
+      create_diamond (kDiamondBranches, make_counting_processable ()),
+      sample_rate_, block_length_);
+  }
+
   /** Runs a cycle and checks that every node of the graph ran once. */
   void run_cycle ()
   {
     const auto processed_before = process_count_.load ();
-    const auto time_info = dsp::graph::ProcessBlockInfo::
-      from_position_and_nframes (units::samples (0), block_length_);
-    scheduler_->run_cycle (
-      time_info, units::samples (0), *transport_, *tempo_map_);
-
+    GraphSchedulerTest::run_cycle ();
     EXPECT_EQ (process_count_.load () - processed_before, kDiamondNodeCount);
   }
 
@@ -400,22 +758,21 @@ TEST_P (GraphSchedulerLifecycleTest, StartCycleTerminateRepeats)
   const auto num_threads = GetParam ();
   for (const auto _ : std::views::iota (0, 50))
     {
-      scheduler_->rechain_from_finalized_graph (
-        create_diamond (kDiamondBranches), sample_rate_, block_length_);
+      publish_diamond ();
       scheduler_->start_threads (num_threads);
       for (const auto _ : std::views::iota (0, 5))
         {
           run_cycle ();
         }
+      scheduler_->drain_retired_generations ();
       scheduler_->terminate_threads ();
     }
 }
 
-TEST_P (GraphSchedulerLifecycleTest, RechainBetweenCyclesRepeats)
+TEST_P (GraphSchedulerLifecycleTest, PublishBetweenCyclesRepeats)
 {
   const auto num_threads = GetParam ();
-  scheduler_->rechain_from_finalized_graph (
-    create_diamond (kDiamondBranches), sample_rate_, block_length_);
+  publish_diamond ();
   scheduler_->start_threads (num_threads);
   for (const auto _ : std::views::iota (0, 50))
     {
@@ -423,27 +780,43 @@ TEST_P (GraphSchedulerLifecycleTest, RechainBetweenCyclesRepeats)
         {
           run_cycle ();
         }
-      // Rechain with the worker threads still running
-      scheduler_->rechain_from_finalized_graph (
-        create_diamond (kDiamondBranches), sample_rate_, block_length_);
+      // Published with the worker threads still running
+      publish_diamond ();
     }
+  scheduler_->drain_retired_generations ();
   scheduler_->terminate_threads ();
 }
 
-TEST_P (GraphSchedulerLifecycleTest, RechainRightAfterRechain)
+TEST_P (GraphSchedulerLifecycleTest, PublishRightAfterPublish)
 {
   const auto num_threads = GetParam ();
-  scheduler_->rechain_from_finalized_graph (
-    create_diamond (kDiamondBranches), sample_rate_, block_length_);
+  publish_diamond ();
   scheduler_->start_threads (num_threads);
   for (const auto _ : std::views::iota (0, 50))
     {
-      // No cycle runs between these rechains
-      scheduler_->rechain_from_finalized_graph (
-        create_diamond (kDiamondBranches), sample_rate_, block_length_);
-      scheduler_->rechain_from_finalized_graph (
-        create_diamond (kDiamondBranches), sample_rate_, block_length_);
+      // No cycle runs between these two publishes
+      publish_diamond ();
+      publish_diamond ();
       run_cycle ();
+    }
+  scheduler_->drain_retired_generations ();
+  scheduler_->terminate_threads ();
+}
+
+TEST_P (GraphSchedulerLifecycleTest, ReplaceBetweenCyclesWithStartedThreads)
+{
+  const auto num_threads = GetParam ();
+  scheduler_->start_threads (num_threads);
+  for (const auto _ : std::views::iota (0, 20))
+    {
+      // No cycle runs: the threads wait for the next one
+      scheduler_->replace_generation_while_suspended (
+        create_diamond (kDiamondBranches, make_counting_processable ()),
+        sample_rate_, block_length_);
+      for (const auto _ : std::views::iota (0, 3))
+        {
+          run_cycle ();
+        }
     }
   scheduler_->terminate_threads ();
 }
@@ -451,5 +824,141 @@ TEST_P (GraphSchedulerLifecycleTest, RechainRightAfterRechain)
 INSTANTIATE_TEST_SUITE_P (
   ThreadCounts,
   GraphSchedulerLifecycleTest,
+  testing::Values (1, 2, 4, 8));
+
+/**
+ * @brief Generations of nodes with counters, one processable per node.
+ *
+ * The test waits until the first node of a generation is processed.
+ */
+class GraphSchedulerGaplessTest
+    : public GraphSchedulerTest,
+      public ::testing::WithParamInterface<int>
+{
+protected:
+  void SetUp () override
+  {
+    GraphSchedulerTest::SetUp ();
+    for (const auto _ : std::views::iota (0uz, kGenerations * kNodes))
+      {
+        auto processable = std::make_unique<CountingProcessable> ();
+        processable->cycle_counter_ = &processed_in_cycle_;
+        processables_.push_back (std::move (processable));
+      }
+  }
+
+  /** The processable of the node @p node of @p generation. */
+  CountingProcessable &processable (std::size_t generation, std::size_t node)
+  {
+    return *processables_[(generation * kNodes) + node];
+  }
+
+  /** Publishes @p generation: a chain in which every node has its own
+   * processable. */
+  void publish_generation (std::size_t generation)
+  {
+    Graph       graph;
+    GraphNode * prev = nullptr;
+    for (const auto node : std::views::iota (0uz, kNodes))
+      {
+        auto * node_in_graph = graph.add_node (
+          std::make_unique<GraphNode> (
+            static_cast<GraphNode::NodeId> (node),
+            processable (generation, node)));
+        if (prev != nullptr)
+          {
+            graph.connect (*prev, *node_in_graph);
+          }
+        prev = node_in_graph;
+      }
+    scheduler_->publish_generation (
+      std::move (graph).finalize (), sample_rate_, block_length_);
+  }
+
+  /** Waits until @p generation is processed: it is installed by then. */
+  void wait_until_generation_runs (std::size_t generation)
+  {
+    const auto &first_node = processable (generation, 0);
+    const auto  deadline = std::chrono::steady_clock::now () + 10s;
+    while (first_node.processed_.load () == 0)
+      {
+        if (std::chrono::steady_clock::now () >= deadline)
+          {
+            ADD_FAILURE () << "the generation " << generation << " never ran";
+            return;
+          }
+        std::this_thread::yield ();
+      }
+  }
+
+  /** Generations published by the test. */
+  static constexpr std::size_t kGenerations = 200;
+  /** Nodes per generation. */
+  static constexpr std::size_t kNodes = 8;
+  /** The publisher drains after this many generations. */
+  static constexpr std::size_t kDrainEveryGenerations = 8;
+
+  /** Declared first so that it outlives the processables that count in it. */
+  std::atomic<int>                                  processed_in_cycle_{ 0 };
+  std::vector<std::unique_ptr<CountingProcessable>> processables_;
+};
+
+TEST_P (GraphSchedulerGaplessTest, PublishAndDrainWhileCyclesRun)
+{
+  publish_generation (0);
+  scheduler_->start_threads (GetParam ());
+
+  std::atomic<int>  incomplete_cycles{ 0 };
+  std::atomic<bool> stop{ false };
+  // The audio callback: cycles back to back
+  std::jthread callback ([&] {
+    while (!stop.load ())
+      {
+        /* No process call of the finished cycle can follow: every terminal
+         * node returned before the cycle completed */
+        processed_in_cycle_.store (0);
+        run_cycle ();
+        if (processed_in_cycle_.load () != static_cast<int> (kNodes))
+          {
+            ++incomplete_cycles;
+          }
+      }
+  });
+
+  // The first generation runs before any other one is published
+  wait_until_generation_runs (0);
+  for (const auto generation : std::views::iota (1uz, kGenerations))
+    {
+      publish_generation (generation);
+      // The generation runs from the next cycle start
+      wait_until_generation_runs (generation);
+      if (generation % kDrainEveryGenerations == 0)
+        {
+          scheduler_->drain_retired_generations ();
+        }
+    }
+
+  stop.store (true);
+  callback.join ();
+  scheduler_->drain_retired_generations ();
+  scheduler_->terminate_threads ();
+  // Releases the nodes of the installed generation
+  scheduler_.reset ();
+
+  EXPECT_EQ (incomplete_cycles.load (), 0);
+  for (const auto &processable : processables_)
+    {
+      ASSERT_NE (processable, nullptr);
+      EXPECT_EQ (processable->prepared_.load (), 1);
+      // The generation of the node ran at least one cycle
+      EXPECT_GE (processable->processed_.load (), 1);
+      EXPECT_TRUE (processable->released_.load ());
+      EXPECT_EQ (processable->processed_after_release_.load (), 0);
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P (
+  ThreadCounts,
+  GraphSchedulerGaplessTest,
   testing::Values (1, 2, 4, 8));
 }

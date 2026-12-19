@@ -104,8 +104,10 @@ constexpr auto THREAD_STACK_SIZE = 0x20000; // 128kB
 void
 GraphThread::on_reached_terminal_node ()
 {
-  assert (scheduler_.terminal_refcnt_.load () >= 0);
-  if (scheduler_.terminal_refcnt_.fetch_sub (1) == 1)
+  /* The installed generation does not change while a thread processes a
+   * node of it: the next one is installed by the thread that starts the
+   * next cycle, after every other thread became idle */
+  if (scheduler_.count_terminal_node (*this))
     {
       /* all terminal nodes have completed, we're done with this cycle. */
 
@@ -132,19 +134,32 @@ GraphThread::on_reached_terminal_node ()
       if (threadShouldExit ())
         return;
 
-      /* now wait for the next cycle to begin */
+      /* wait for the next cycle to begin and start it */
+      wait_for_next_cycle ();
+      /* continue in worker-thread */
+    }
+}
+
+bool
+GraphThread::wait_for_next_cycle ()
+{
+  for (;;)
+    {
+      /* This thread holds no generation while it waits */
+      generation_hazard_pointer_.clear ();
       scheduler_.callback_start_sem_.wait ();
 
+      /* The request to exit can arrive together with the callback */
       if (threadShouldExit ())
-        return;
+        return false;
 
-      /* reset terminal reference count */
-      scheduler_.terminal_refcnt_.store (
-        static_cast<int> (scheduler_.finalized_graph_.terminal_nodes ().size ()));
+      if (scheduler_.start_cycle (*this))
+        {
+          return true;
+        }
 
-      /* and start the next cycle */
-      scheduler_.start_cycle ();
-      /* continue in worker-thread */
+      /* The graph has no trigger node: the cycle is complete */
+      scheduler_.callback_done_sem_.signal ();
     }
 }
 
@@ -197,7 +212,7 @@ GraphThread::run_worker () noexcept
           /* notify downstream nodes that depend on this node: the first
            * one that becomes ready is run by this thread next, the others
            * go to the queue for idle threads */
-          to_run_direct = scheduler_.trigger_feeds (*to_run);
+          to_run_direct = scheduler_.trigger_feeds (*this, *to_run);
         }
     }
 }
@@ -231,18 +246,9 @@ GraphThread::run ()
           yield ();
         }
 
-      /* wait for initial process callback */
-      graph->callback_start_sem_.wait ();
-
-      /* The request to exit can arrive together with the first callback,
-       * before any cycle ran */
-      process_nodes = !threadShouldExit ();
-      if (process_nodes)
-        {
-          /* bootstrap the first cycle; later cycles are started from
-           * on_reached_terminal_node() */
-          graph->start_cycle ();
-        }
+      /* Start the first cycle; later cycles are started from
+       * on_reached_terminal_node() */
+      process_nodes = wait_for_next_cycle ();
 
       /* after setup, the main-thread just becomes a normal worker */
     }
@@ -277,7 +283,7 @@ GraphThread::run ()
     }
 
   /* Mark that this thread has completely finished execution */
-  thread_finished_.store (true);
+  thread_finished_.store (true, std::memory_order_release);
 }
 
 GraphThread::GraphThread (
@@ -296,10 +302,23 @@ GraphThread::GraphThread (
 GraphThread::~GraphThread ()
 {
   /* Wait for the thread to completely finish before destruction */
-  if (!thread_finished_.load ())
+  wait_until_finished ();
+}
+
+void
+GraphThread::wait_until_finished ()
+{
+  if (!thread_started_)
     {
-      /* If the thread is still running, wait for it to finish */
-      waitForThreadToExit (-1);
+      return;
+    }
+
+  waitForThreadToExit (-1);
+  /* waitForThreadToExit() only polls and orders nothing: the acquire
+   * load makes everything this thread wrote visible to the caller */
+  while (!thread_finished_.load (std::memory_order_acquire))
+    {
+      yield ();
     }
 }
 

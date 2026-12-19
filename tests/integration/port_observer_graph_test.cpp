@@ -107,7 +107,7 @@ TEST_F (PortObserverIntegrationTest, ObserverCapturesDataThroughGraphCycle)
 
   auto scheduler = std::make_unique<graph::GraphScheduler> (
     [] (std::function<void ()> f) { f (); }, sample_rate_, block_length_);
-  scheduler->rechain_from_finalized_graph (
+  scheduler->replace_generation_while_suspended (
     std::move (graph).finalize (), sample_rate_, block_length_);
   scheduler->start_threads (1);
 
@@ -146,7 +146,7 @@ TEST_F (PortObserverIntegrationTest, ObserverDrainPopulatesTokenCache)
 
   auto scheduler = std::make_unique<graph::GraphScheduler> (
     [] (std::function<void ()> f) { f (); }, sample_rate_, block_length_);
-  scheduler->rechain_from_finalized_graph (
+  scheduler->replace_generation_while_suspended (
     std::move (graph).finalize (), sample_rate_, block_length_);
   scheduler->start_threads (1);
 

@@ -410,7 +410,7 @@ protected:
 
   void start (FinalizedGraph &&graph, int num_threads)
   {
-    scheduler_->rechain_from_finalized_graph (
+    scheduler_->replace_generation_while_suspended (
       std::move (graph), sample_rate_, max_block_length_);
     scheduler_->start_threads (num_threads);
   }

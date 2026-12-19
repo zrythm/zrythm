@@ -77,6 +77,7 @@ target_sources(zrythm_utils_lib
       format_juce.h
       format_qt.h
       hash.h
+      hazard_slot.h
       io_utils.h
       icloneable.h
       inplace_function.h

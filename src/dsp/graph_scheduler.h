@@ -33,12 +33,12 @@
 
 #include "dsp/fork_join_executor.h"
 #include "dsp/graph_node.h"
+#include "utils/hazard_slot.h"
 #include "utils/rt_thread_id.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
 #include <moodycamel/lightweightsemaphore.h>
-#include <rigtorp/MPMCQueue.h>
 
 namespace zrythm::dsp::graph
 {
@@ -46,17 +46,27 @@ namespace zrythm::dsp::graph
 class GraphThread;
 
 /**
- * @brief Manages the scheduling and execution of a graph of DSP nodes.
+ * @brief One version of the graph as the threads process it.
  *
- * The GraphScheduler class is responsible for managing the lifecycle of the
- * graph nodes, including starting and terminating the processing threads,
- * triggering the processing of nodes, and coordinating the overall execution
- * of the graph.
+ * A generation owns its graph, its trigger queue and the number of
+ * terminal nodes left to process in the current cycle.
+ */
+struct GraphGeneration;
+
+/**
+ * @brief Runs processing cycles of a graph on a set of threads.
  *
- * The class provides methods to rechain the graph nodes, start and terminate
- * the processing threads, and run a processing cycle. It also includes
- * various internal data structures and synchronization primitives to
- * facilitate the efficient parallel processing of the graph.
+ * The threads process one generation at a time. A new generation is
+ * published with publish_generation() and installed by the thread that
+ * starts the next cycle, so a running cycle finishes on the generation it
+ * started with. A replaced generation is retired, and
+ * drain_retired_generations() frees it once no thread touches it.
+ *
+ * publish_generation(), replace_generation_while_suspended(),
+ * drain_retired_generations(), start_threads() and terminate_threads()
+ * run on control threads, one call at a time, and never on a graph
+ * thread. Cycles may run while they do, except where a function states
+ * otherwise.
  *
  * TODO: investigate work contracts as a replacement of task queues:
  * https://github.com/buildingcpp/work_contract
@@ -74,6 +84,8 @@ public:
 
   /**
    * @brief Construct a new Graph Scheduler.
+   *
+   * The scheduler starts with an empty generation installed.
    *
    * @param sample_rate Sample rate.
    * @param max_block_length Maximum block length @ref run_cycle() is expected
@@ -95,32 +107,76 @@ public:
   ~GraphScheduler ();
 
   /**
-   * @brief Takes ownership of the given finalized graph and prepares it
-   * for processing.
+   * @brief Prepares @p graph for processing and publishes it as the next
+   * generation.
    *
-   * @pre Processing is suspended: no @ref run_cycle(), @ref start_threads()
-   * or @ref terminate_threads() runs during this call.
+   * Each node is prepared through the function given to the constructor,
+   * and the latencies of the graph are updated. The thread that starts the
+   * next cycle installs the generation, whether or not a cycle is running
+   * when this function is called. A generation published earlier that was
+   * not installed yet is discarded: its nodes are released and it is freed.
    *
-   * If preparing the new graph throws, the exception propagates after the
-   * worker threads were resumed. The new graph then stays installed with
-   * the nodes prepared so far, and the scheduler accepts another rechain
-   * or @ref terminate_threads().
+   * @pre No processable of @p graph is in another live generation: the
+   * installed one, the pending one, or one that waits for
+   * @ref drain_retired_generations(). The resources of a processable
+   * belong to one generation at a time. To publish a graph that shares
+   * a processable with the installed generation, use @ref
+   * replace_generation_while_suspended(). An assertion checks this
+   * precondition in debug builds.
    *
-   * @warning Nodes in the graph are expected to be unique for their
-   * IProcessable's. This means that an IProcessable-derived object may not be
-   * in more than one graph at a time, otherwise @ref release_node_resources()
-   * may be called while another graph is using them. FIXME: alleviate this
-   * but passing the graph to prepare_for_processing/release_resources and
-   * having each processable have a separate cache per graph.
+   * If preparing a node throws, the exception propagates. The nodes
+   * prepared before the throw are released, the new generation is
+   * discarded, and the installed generation stays installed.
    *
-   * @param graph Finalized graph to rechain from.
-   * @param sample_rate The current sample rate to prepare the nodes for.
-   * @param block_length The current block length to prepare the nodes for.
+   * @param graph Graph to publish. It owns no nodes afterwards.
+   * @param sample_rate The sample rate to prepare the nodes for.
+   * @param max_block_length The block length to prepare the nodes for.
    */
-  void rechain_from_finalized_graph (
+  void publish_generation (
     FinalizedGraph     &&graph,
     units::sample_rate_t sample_rate,
-    units::sample_u32_t  max_block_length);
+    units::sample_u32_t  max_block_length) [[clang::blocking]];
+
+  /**
+   * @brief Replaces the installed generation while no cycle runs.
+   *
+   * Frees the generations that were replaced and not freed yet, and a
+   * generation that waits for its installation. Releases the resources of
+   * the nodes of the installed generation, then publishes @p graph and
+   * installs it at once. The replaced generation is freed before this
+   * function returns. A processable that is in the installed generation
+   * or in a freed one and in @p graph has its resources released before
+   * it is prepared again.
+   *
+   * If preparing a node throws, the exception propagates and the installed
+   * generation is prepared again. If that fails as well, a generation
+   * without nodes is installed and the exception propagates.
+   *
+   * @pre No cycle runs and none starts during this call.
+   *
+   * @param graph Graph to install. It owns no nodes afterwards.
+   * @param sample_rate The sample rate to prepare the nodes for.
+   * @param max_block_length The block length to prepare the nodes for.
+   */
+  void replace_generation_while_suspended (
+    FinalizedGraph     &&graph,
+    units::sample_rate_t sample_rate,
+    units::sample_u32_t  max_block_length) [[clang::blocking]];
+
+  /**
+   * @brief Frees the generations that were replaced.
+   *
+   * Releases the resources of their nodes, unless they were released
+   * already, and frees them. A generation is freed only once no graph
+   * thread touches it: a thread that looked for work when the generation
+   * was replaced may still be reading its trigger queue. This function
+   * therefore waits until every graph thread touches another generation or
+   * waits for work. A running cycle delays it by at most its own duration.
+   *
+   * May run while cycles run. It allocates and sleeps, so it must not run
+   * on a graph thread.
+   */
+  void drain_retired_generations () [[clang::blocking]];
 
   /**
    * Starts the threads that will be processing the graph.
@@ -130,20 +186,36 @@ public:
    * be clamped to reasonable bounds.
    * @throw ZrythmException on failure.
    */
-  void start_threads (std::optional<int> num_threads = std::nullopt);
+  void start_threads (std::optional<int> num_threads = std::nullopt)
+    [[clang::blocking]];
 
   /**
    * @brief Tells all threads to terminate and waits until they exited.
    *
+   * Also frees the generations that were replaced.
+   *
    * Also valid when only some of the threads were created or started,
    * or none were.
    */
-  void terminate_threads ();
+  void terminate_threads () [[clang::blocking]];
 
-  auto &get_nodes () { return finalized_graph_; }
+  /**
+   * @brief The graph of the installed generation.
+   *
+   * A reference into it becomes invalid when the generation is freed: by a
+   * cycle that installs another generation followed by @ref
+   * drain_retired_generations(), or by @ref
+   * replace_generation_while_suspended(), @ref terminate_threads() or the
+   * destructor. It must not be kept across a call that may install another
+   * generation.
+   */
+  FinalizedGraph &get_installed_graph () noexcept [[clang::nonblocking]];
 
   /**
    * @brief To be called repeatedly by a system audio callback thread.
+   *
+   * The cycle runs on the generation installed when it starts, which is
+   * the latest published one.
    *
    * @param time_nfo
    * @param remaining_preroll_frames
@@ -193,26 +265,59 @@ public:
 
 private:
   /**
+   * @brief Checks the precondition of @ref publish_generation().
+   */
+#ifndef NDEBUG
+  void assert_no_shared_processable (const FinalizedGraph &graph) const
+    [[clang::blocking]];
+#endif
+
+  /**
+   * @brief The generation the threads process.
+   *
+   * Never null.
+   */
+  GraphGeneration &
+  installed_generation () const noexcept [[clang::nonblocking]];
+
+  /**
+   * @brief The generation @p thread may touch from now on.
+   *
+   * The generation is the installed one, and it stays alive until @p
+   * thread takes another generation or waits for work.
+   */
+  GraphGeneration &
+  installed_generation_for (GraphThread &thread) noexcept [[clang::nonblocking]];
+
+  /**
    * @brief Takes a node from the trigger queue.
    *
+   * @param thread The calling thread.
    * @param node Receives the node when one is available.
    * @return Whether a node was taken.
    */
-  [[gnu::hot]] bool try_pop_node (GraphNode *&node) noexcept;
+  [[gnu::hot]] bool
+  try_pop_node (GraphThread &thread, GraphNode *&node) noexcept
+    [[clang::nonblocking]];
 
   /**
    * @brief Queues a runnable node without waking a worker.
    *
    * @ref wake_workers_for() sends the wake-ups for the queued nodes.
+   *
+   * @param thread The calling thread.
+   * @param node The node to queue.
    */
-  [[gnu::hot]] void push_node (GraphNode &node);
+  [[gnu::hot]] void push_node (GraphThread &thread, GraphNode &node) noexcept
+    [[clang::nonblocking]];
 
   /**
    * @brief Wakes up to @p queued_nodes idle workers, one per node.
    *
    * @pre The nodes were queued with @ref push_node() before this call.
    */
-  [[gnu::hot]] void wake_workers_for (int queued_nodes) noexcept;
+  [[gnu::hot]] void
+  wake_workers_for (int queued_nodes) noexcept [[clang::nonblocking]];
 
   /**
    * @brief Lowers the reference count of every node @p node feeds.
@@ -220,10 +325,14 @@ private:
    * The first node that becomes ready is returned for the calling thread
    * to run next. The others are queued, with at most one wake-up for each.
    *
+   * @param thread The calling thread.
+   * @param node The node that was processed.
    * @return The node for the calling thread to run next, or null if no
    * child becomes ready.
    */
-  [[gnu::hot]] GraphNode * trigger_feeds (GraphNode &node);
+  [[gnu::hot]] GraphNode *
+  trigger_feeds (GraphThread &thread, GraphNode &node) noexcept
+    [[clang::nonblocking]];
 
   /**
    * @brief Takes the next runnable node, sleeping until one arrives.
@@ -235,40 +344,92 @@ private:
    * asked to exit.
    * @return A runnable node, or null when @p thread was asked to exit.
    */
-  [[gnu::hot]] GraphNode *
-  pop_node_or_sleep (const GraphThread &thread) noexcept;
+  [[gnu::hot]] GraphNode * pop_node_or_sleep (GraphThread &thread) noexcept;
 
   /**
-   * @brief Ends a rechain pause.
+   * @brief Counts a terminal node of the installed generation as
+   * processed.
    *
-   * Wakes the workers parked in @ref pop_node_or_sleep() and waits until
-   * each of them left the pause, so that @ref paused_thread_cnt_ is zero
-   * when this returns.
-   *
-   * @param worker_count The number of parked workers.
+   * @param thread The thread that processed the node.
+   * @return Whether it was the last one of the cycle.
    */
-  void resume_parked_workers (int worker_count) noexcept;
+  bool
+  count_terminal_node (GraphThread &thread) noexcept [[clang::nonblocking]];
 
   /**
-   * @brief Starts a cycle of the current graph.
+   * @brief Installs the pending generation, if any, and starts a cycle.
    *
    * Queues every trigger node and wakes up to one idle worker for each
    * trigger node beyond the first. The calling thread runs one trigger
    * node itself.
+   *
+   * @param thread The thread that starts the cycle.
+   * @return Whether the cycle has a node to run. A cycle on a graph
+   * without trigger nodes is complete when the function returns.
    */
-  void start_cycle ();
+  bool start_cycle (GraphThread &thread) noexcept [[clang::nonblocking]];
 
   /**
-   * @brief Called before calling run_cycle() to make sure each node has
-   * its buffers ready.
+   * @brief Moves the pending generation into the installed slot.
+   *
+   * The replaced generation is put on the list of retired generations.
    */
-  void prepare_nodes_for_processing ();
+  void install_pending_generation () noexcept [[clang::nonblocking]];
 
   /**
-   * @brief Called when processing is finished (in this destructor) to clean up
-   * resources allocated by @ref prepare_for_processing().
+   * @brief Puts @p generation on the list of retired generations.
    */
-  void release_node_resources ();
+  void retire_generation (GraphGeneration &generation) noexcept
+    [[clang::nonblocking]];
+
+  /**
+   * @brief Prepares the nodes of @p generation for @p sample_rate and
+   * @p max_block_length, then updates the latencies of its graph.
+   *
+   * @throw Whatever preparing a node throws. The nodes prepared before
+   * the throw are released then.
+   */
+  void prepare_generation (
+    GraphGeneration     &generation,
+    units::sample_rate_t sample_rate,
+    units::sample_u32_t  max_block_length) [[clang::blocking]];
+
+  /**
+   * @brief Releases the resources of the nodes of @p generation.
+   */
+  void
+  release_generation_nodes (GraphGeneration &generation) [[clang::blocking]];
+
+  /**
+   * @brief Releases the resources of the nodes of @p generation unless
+   * they were released already, then frees @p generation.
+   *
+   * Does nothing when @p generation is null.
+   */
+  void free_generation (std::unique_ptr<GraphGeneration> generation)
+    [[clang::blocking]];
+
+  /**
+   * @brief Calls @ref free_generation() on a list of generations joined
+   * by their next retired generation.
+   *
+   * @pre No graph thread touches a generation of the list.
+   */
+  void free_retired_list (GraphGeneration * list) [[clang::blocking]];
+
+  /**
+   * @brief Prepares @p graph for processing and publishes it as the next
+   * generation, without checking the precondition of
+   * @ref publish_generation().
+   *
+   * @param graph Graph to publish. It owns no nodes afterwards.
+   * @param sample_rate The sample rate to prepare the nodes for.
+   * @param max_block_length The block length to prepare the nodes for.
+   */
+  void publish_generation_unchecked (
+    FinalizedGraph     &&graph,
+    units::sample_rate_t sample_rate,
+    units::sample_u32_t  max_block_length) [[clang::blocking]];
 
 private:
   struct ThreadSet;
@@ -295,32 +456,16 @@ private:
    */
   units::sample_u64_t remaining_preroll_frames_;
 
+  /** Whether a cycle is running. Assertions in @ref run_cycle() and @ref
+   * replace_generation_while_suspended() check it. */
+  std::atomic<bool> cycle_in_progress_{ false };
+
   /** Synchronization with main process callback. */
   moodycamel::LightweightSemaphore callback_start_sem_{ 0 };
   moodycamel::LightweightSemaphore callback_done_sem_{ 0 };
 
   /** Number of threads waiting for work. */
   std::atomic<int> idle_thread_cnt_ = 0;
-
-  /**
-   * @brief Set while @ref rechain_from_finalized_graph() replaces the
-   * trigger queue.
-   *
-   * Idle workers that see this park on @ref rechain_sem_ and are counted
-   * in @ref paused_thread_cnt_ until the new queue is in place.
-   */
-  std::atomic<bool> rechain_pending_{ false };
-
-  /** Number of idle workers parked while a rechain is in progress. */
-  std::atomic<int> paused_thread_cnt_ = 0;
-
-  /**
-   * @brief Allows parked workers to resume after a rechain.
-   *
-   * Workers wait on it while @ref rechain_pending_ is set. The waits do
-   * not spin.
-   */
-  moodycamel::LightweightSemaphore rechain_sem_{ 0, 0 };
 
   /**
    * @brief Wakes a worker that sleeps in @ref pop_node_or_sleep.
@@ -330,20 +475,19 @@ private:
   // Not a std::counting_semaphore due to issues on MSVC/Windows.
   moodycamel::LightweightSemaphore trigger_sem_{ 0, 0 };
 
-  using TriggerQueue = rigtorp::MPMCQueue<GraphNode *>;
-
-  /** Queue containing nodes that can be processed. */
-  std::unique_ptr<TriggerQueue> trigger_queue_{
-    std::make_unique<TriggerQueue> (8)
-  };
-
   /**
-   * @brief The finalized graph currently being processed.
+   * @brief The slot of the generation the threads process.
+   *
+   * Holds a generation from the constructor on. Each graph thread holds
+   * the generation it touches through its hazard pointer.
    */
-  FinalizedGraph finalized_graph_;
+  utils::HazardSlot<GraphGeneration> installed_;
 
-  /** Remaining unprocessed terminal nodes in this cycle. */
-  std::atomic<int> terminal_refcnt_ = 0;
+  /** The generation that the next cycle installs. */
+  std::atomic<GraphGeneration *> pending_{ nullptr };
+
+  /** First of the generations that were replaced and not freed yet. */
+  std::atomic<GraphGeneration *> retired_head_{ nullptr };
 
   /**
    * @brief If this contains a value, realtime threads will be created with
@@ -365,9 +509,6 @@ private:
    * consumes the threads its tasks run on.
    */
   ForkJoinExecutor fork_join_executor_;
-
-  units::sample_rate_t sample_rate_;
-  units::sample_u32_t  max_block_length_;
 
   RunOnMainThreadFunc run_on_main_thread_func_;
 };

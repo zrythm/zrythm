@@ -35,7 +35,7 @@ DspGraphDispatcher::get_max_route_playback_latency ()
     return {};
 
   max_route_playback_latency_ =
-    scheduler_->get_nodes ().get_max_route_playback_latency ();
+    scheduler_->get_installed_graph ().get_max_route_playback_latency ();
 
   return max_route_playback_latency_;
 }
@@ -195,7 +195,7 @@ DspGraphDispatcher::recalc_graph (bool soft)
           graph::GraphExport::export_to_dot (graph, true));
       }
 
-      scheduler_->rechain_from_finalized_graph (
+      scheduler_->replace_generation_while_suspended (
         std::move (graph).finalize (), sample_rate, buffer_size);
     };
 
@@ -211,7 +211,7 @@ DspGraphDispatcher::recalc_graph (bool soft)
         run_function_with_engine_lock_ ([&] () {
           if (soft)
             {
-              scheduler_->get_nodes ().update_latencies ();
+              scheduler_->get_installed_graph ().update_latencies ();
             }
           else
             {
@@ -240,7 +240,7 @@ DspGraphDispatcher::clear_graph ()
   const auto device_info = hw_interface_.get_device_info ();
 
   run_function_with_engine_lock_ ([&] () {
-    scheduler_->rechain_from_finalized_graph (
+    scheduler_->replace_generation_while_suspended (
       graph::FinalizedGraph{}, device_info.sample_rate,
       device_info.block_length);
   });

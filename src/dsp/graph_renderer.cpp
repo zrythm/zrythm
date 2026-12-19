@@ -32,7 +32,7 @@ GraphRenderer::render (
     std::move (run_on_main_thread), options.sample_rate_, options.block_length_,
     false);
 
-  graph_scheduler.rechain_from_finalized_graph (
+  graph_scheduler.replace_generation_while_suspended (
     std::move (nodes), options.sample_rate_, options.block_length_);
   graph_scheduler.start_threads (options.num_threads_);
 
@@ -61,12 +61,12 @@ GraphRenderer::render (
         }
     }
     std::vector<ProcessorBase *> flipped_;
-  } offline_mode_session (graph_scheduler.get_nodes ());
+  } offline_mode_session (graph_scheduler.get_installed_graph ());
 
   // Update latencies and get max latency for preroll
-  graph_scheduler.get_nodes ().update_latencies ();
+  graph_scheduler.get_installed_graph ().update_latencies ();
   auto max_latency_frames =
-    graph_scheduler.get_nodes ().get_max_route_playback_latency ();
+    graph_scheduler.get_installed_graph ().get_max_route_playback_latency ();
 
   const auto total_frames = range.second - range.first;
   const auto num_samples = total_frames;
@@ -148,7 +148,9 @@ GraphRenderer::render (
 
       // Collect audio from terminal nodes
       temp_buffer.clear ();
-      for (const auto &node : graph_scheduler.get_nodes ().terminal_nodes ())
+      for (
+        const auto &node :
+        graph_scheduler.get_installed_graph ().terminal_nodes ())
         {
           auto &processable = node.get ().get_processable ();
           if (auto * audio_port = dynamic_cast<dsp::AudioPort *> (&processable))

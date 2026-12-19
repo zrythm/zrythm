@@ -48,25 +48,26 @@ public:
    * non-recursive engine processing lock, so a request arriving while a
    * recalculation is in progress is never run inline.
    *
-   * A hard recalculation re-prepares all nodes and then refreshes their
-   * latencies (GraphScheduler::prepare_nodes_for_processing), so it covers
-   * both nested soft and nested hard requests, which are dropped. A soft
-   * recalculation only refreshes latencies, so it cannot stand in for a
-   * rebuild: a hard request arriving during one is run once it finishes.
+   * A hard recalculation builds a graph from the current state of the
+   * project, prepares its nodes and installs it in place of the installed
+   * one, so it covers both nested soft and nested hard requests: they are
+   * dropped. A soft recalculation only refreshes the latencies of the
+   * installed graph, so it cannot stand in for a rebuild: a hard request
+   * arriving during one is run once it finishes.
    *
    * Soft re-entrant requests are an expected pattern (e.g., a plugin
    * reporting a latency change from within activation).
    *
    * @param soft If true, only readjusts latencies.
    */
-  void recalc_graph (bool soft);
+  void recalc_graph (bool soft) [[clang::blocking]];
 
   /**
    * Releases resources held by the current graph nodes and clears the graph.
    * Unlike recalc_graph(), does not rebuild — safe to call during shutdown
    * when external state (providers, selections) may already be destroyed.
    */
-  void clear_graph ();
+  void clear_graph () [[clang::blocking]];
 
   /**
    * Starts a new cycle.
@@ -141,7 +142,7 @@ public:
    */
   auto &current_trigger_nodes () const
   {
-    return scheduler_->get_nodes ().trigger_nodes ();
+    return scheduler_->get_installed_graph ().trigger_nodes ();
   }
 
 private:
