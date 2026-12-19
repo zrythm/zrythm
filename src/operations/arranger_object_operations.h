@@ -411,24 +411,16 @@ set_time_signature (
   std::optional<int>                           denominator);
 
 /**
- * Sets the root key of @p scale_object under the contract of
- * scale_set_root_key_operation() and returns the report of the call.
+ * Sets the root note and the scale type of @p scale_object under the
+ * contract of scale_set_operation() and returns the report of the
+ * call.
  */
 [[nodiscard]] OperationReport
-set_scale_root_key (
-  OperationContext                    &ctx,
-  structure::arrangement::ScaleObject &scale_object,
-  dsp::MusicalNote                     root_key);
-
-/**
- * Sets the scale type of @p scale_object under the contract of
- * scale_set_scale_type_operation() and returns the report of the call.
- */
-[[nodiscard]] OperationReport
-set_scale_type (
-  OperationContext                    &ctx,
-  structure::arrangement::ScaleObject &scale_object,
-  dsp::MusicalScale::ScaleType         scale_type);
+set_scale (
+  OperationContext                           &ctx,
+  structure::arrangement::ScaleObject        &scale_object,
+  std::optional<dsp::MusicalNote>             root_note,
+  std::optional<dsp::MusicalScale::ScaleType> scale_type);
 
 /**
  * Sets the fade curves of @p clips at @p edge under the contract of
@@ -2040,64 +2032,42 @@ scale_add_operation ()
 }
 
 /**
- * Sets the root key of a scale object. Edit; takes the scale object
- * and the root key, spelled as in scale.add. One call is one undo
- * step, "Edit Scale", and merges with an edit of the root key of the
- * same scale object that follows within a second. A root key the scale
- * already has is applied and pushes no command. The report lists the
- * scale object when it changes.
+ * Sets the root note and the scale type of a scale object. Edit; takes
+ * the scale object and, optionally, the root note (spelled as in
+ * scale.add) and the scale type; at least one must be given, and a part
+ * that is absent keeps its value. A call that changes both parts is one
+ * undo step, "Edit Scale"; a call that changes one part pushes one
+ * command, which merges with a change of the same part of the same
+ * scale object that follows within a second. A call that changes
+ * nothing is applied and pushes no command. The report lists the scale
+ * object when it changes.
  *
- * Refuses the call, changing nothing, when no track of the project
- * holds the scale object (InvalidState).
+ * Refuses the call, changing nothing, when neither part is given
+ * (InvalidParameter), or when no track of the project holds the scale
+ * object (InvalidState).
  */
 inline const auto &
-scale_set_root_key_operation ()
+scale_set_operation ()
 {
   static const auto operation = TypedOperation (
     OperationKind::Edit,
     {
-      "scale", "set_root_key"
+      "scale", "set"
   },
-    "Set the root key of a scale object",
-    std::array<ParamSpec, 2>{
+    "Set the root note and the scale type of a scale object",
+    std::array<ParamSpec, 3>{
       { { "scale_object", "UUID of the scale object" },
-        { "root_key", "Root note of the scale" } } },
+        { "root_note",
+          "Root note of the scale; keeps the current value when absent" },
+        { "scale_type",
+          "Type of the scale; keeps the current value when absent" } } },
     [] (
       OperationContext &ctx, ScaleObjectParam scale_object,
-      MusicalNoteParam root_key) -> OperationReport {
-      return detail::set_scale_root_key (
-        ctx, *scale_object.value (), root_key.value ());
-    });
-  return operation;
-}
-
-/**
- * Sets the scale type of a scale object. Edit; takes the scale object
- * and the scale type. One call is one undo step, "Edit Scale", and
- * merges with an edit of the scale type of the same scale object that
- * follows within a second. A type the scale already has is applied and
- * pushes no command. The report lists the scale object when it changes.
- *
- * Refuses the call, changing nothing, when no track of the project
- * holds the scale object (InvalidState).
- */
-inline const auto &
-scale_set_scale_type_operation ()
-{
-  static const auto operation = TypedOperation (
-    OperationKind::Edit,
-    {
-      "scale", "set_scale_type"
-  },
-    "Set the scale type of a scale object",
-    std::array<ParamSpec, 2>{
-      { { "scale_object", "UUID of the scale object" },
-        { "scale_type", "Type of the scale" } } },
-    [] (
-      OperationContext &ctx, ScaleObjectParam scale_object,
-      EnumParam<dsp::MusicalScale::ScaleType> scale_type) -> OperationReport {
-      return detail::set_scale_type (
-        ctx, *scale_object.value (), scale_type.value ());
+      OptionalParam<MusicalNoteParam>                        root_note,
+      OptionalParam<EnumParam<dsp::MusicalScale::ScaleType>> scale_type)
+      -> OperationReport {
+      return detail::set_scale (
+        ctx, *scale_object.value (), root_note.value (), scale_type.value ());
     });
   return operation;
 }

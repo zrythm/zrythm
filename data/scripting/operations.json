@@ -2120,7 +2120,7 @@
       "summary": "Add a scale to the chord track"
     },
     {
-      "id": "scale.set_root_key",
+      "id": "scale.set",
       "kind": "edit",
       "parameters": [
         {
@@ -2133,10 +2133,10 @@
           }
         },
         {
-          "name": "root_key",
-          "required": true,
+          "name": "root_note",
+          "required": false,
           "schema": {
-            "description": "Root note of the scale",
+            "description": "Root note of the scale; keeps the current value when absent",
             "enum": [
               "C",
               "CSharp",
@@ -2163,29 +2163,12 @@
             ],
             "type": "string"
           }
-        }
-      ],
-      "requires_expected_revision": true,
-      "summary": "Set the root key of a scale object"
-    },
-    {
-      "id": "scale.set_scale_type",
-      "kind": "edit",
-      "parameters": [
-        {
-          "name": "scale_object",
-          "required": true,
-          "schema": {
-            "description": "UUID of the scale object",
-            "format": "uuid",
-            "type": "string"
-          }
         },
         {
           "name": "scale_type",
-          "required": true,
+          "required": false,
           "schema": {
-            "description": "Type of the scale",
+            "description": "Type of the scale; keeps the current value when absent",
             "enum": [
               "Chromatic",
               "Major",
@@ -2263,7 +2246,7 @@
         }
       ],
       "requires_expected_revision": true,
-      "summary": "Set the scale type of a scale object"
+      "summary": "Set the root note and the scale type of a scale object"
     },
     {
       "id": "note.add",

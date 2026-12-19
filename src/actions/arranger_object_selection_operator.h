@@ -482,13 +482,13 @@ public:
   selectionHasTimebaseProviders (QItemSelectionModel * selectionModel);
 
   /**
-   * @brief Sets the root key and the scale type of @p scaleObject
-   * through scale.set_root_key and scale.set_scale_type.
+   * @brief Sets the root note and the scale type of @p scaleObject
+   * through scale.set.
    *
    * A part equal to the current one keeps its value. A call that
    * changes both parts is one undo step, "Edit Scale".
    *
-   * @return false if @p scaleObject is null or an edit did not apply;
+   * @return false if @p scaleObject is null or the edit did not apply;
    * a refusal or a failure is logged.
    */
   Q_INVOKABLE bool setScale (

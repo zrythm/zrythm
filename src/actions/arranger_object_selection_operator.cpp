@@ -1129,21 +1129,13 @@ ArrangerObjectSelectionOperator::setScale (
       z_warning ("Refusing to edit the scale of a null scale object");
       return false;
     }
-  const auto *                                scale = scaleObject->scale ();
-  std::optional<undo::UndoStack::ScopedMacro> macro;
-  if (
-    scale != nullptr && scale->rootKey () != rootKey
-    && scale->scaleType () != scaleType)
-    {
-      macro.emplace (undo_stack_, QObject::tr ("Edit Scale"));
-    }
-  const auto root_key_report = operation_dispatcher_.invoke (
-    operations::scale_set_root_key_operation (), scaleObject, rootKey);
-  const auto type_report = operation_dispatcher_.invoke (
-    operations::scale_set_scale_type_operation (), scaleObject, scaleType);
-  log_edit_problem ("Editing scale", root_key_report);
-  log_edit_problem ("Editing scale", type_report);
-  return root_key_report.applied () && type_report.applied ();
+  const auto report = operation_dispatcher_.invoke (
+    operations::scale_set_operation (), scaleObject, std::optional{ rootKey },
+    std::optional{ scaleType });
+  if (report.applied ())
+    return true;
+  log_edit_problem ("Editing scale", report);
+  return false;
 }
 
 bool

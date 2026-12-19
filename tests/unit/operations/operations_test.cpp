@@ -635,8 +635,7 @@ TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
     { "clip",       "get"                       },
     { "scale",      "add"                       },
     { "scale",      "list"                      },
-    { "scale",      "set_root_key"              },
-    { "scale",      "set_scale_type"            },
+    { "scale",      "set"                       },
     { "note",       "add"                       },
     { "automation", "add_point"                 },
     { "automation", "set_curve"                 },
@@ -12469,8 +12468,7 @@ TEST_F (OperationsTest, TrackGetListsFaderParameters)
 // ============================================================================
 // Property edits: tempo.set_base_bpm, tempo.set_base_time_signature,
 // tempo.set_tempo, tempo.set_curve, tempo.set_time_signature,
-// scale.set_root_key, scale.set_scale_type, clip.set_fade_curve,
-// automation.set_curve
+// scale.set, clip.set_fade_curve, automation.set_curve
 // ============================================================================
 
 namespace
@@ -12853,9 +12851,9 @@ TEST_F (OperationsTest, TempoSetTimeSignatureEditsTheEvent)
   EXPECT_EQ (event->denominator (), 4);
 }
 
-// scale.set_root_key and scale.set_scale_type edit the scale of the
-// object they name as one undo step each, without pausing the engine
-TEST_F (OperationsTest, ScaleSetRootKeyAndTypeEditTheScaleObject)
+// scale.set changes each part of the scale of the object it names, and
+// both parts in one undo step, without pausing the engine
+TEST_F (OperationsTest, ScaleSetChangesEachPartAndBothAsOneUndoStep)
 {
   OperationDispatcher dispatcher (operation_registry_, *environment_);
   auto *              chord_track = singleton_tracks_->chordTrack ();
@@ -12876,7 +12874,8 @@ TEST_F (OperationsTest, ScaleSetRootKeyAndTypeEditTheScaleObject)
 
   int        requests = engine_request_count_;
   const auto root_report = dispatcher.invoke (
-    scale_set_root_key_operation (), scale_object, dsp::MusicalNote::A);
+    scale_set_operation (), scale_object, std::optional{ dsp::MusicalNote::A },
+    std::nullopt);
   ASSERT_TRUE (root_report.applied ()) << root_report.message;
   EXPECT_EQ (scale->rootKey (), dsp::MusicalNote::A);
   EXPECT_EQ (scale->scaleType (), dsp::MusicalScale::ScaleType::Dorian);
@@ -12890,13 +12889,14 @@ TEST_F (OperationsTest, ScaleSetRootKeyAndTypeEditTheScaleObject)
   EXPECT_EQ (scale->rootKey (), dsp::MusicalNote::A);
 
   const auto same_root = dispatcher.invoke (
-    scale_set_root_key_operation (), scale_object, dsp::MusicalNote::A);
+    scale_set_operation (), scale_object, std::optional{ dsp::MusicalNote::A },
+    std::nullopt);
   ASSERT_TRUE (same_root.applied ()) << same_root.message;
   EXPECT_TRUE (same_root.command_texts.empty ());
 
   const auto type_report = dispatcher.invoke (
-    scale_set_scale_type_operation (), scale_object,
-    dsp::MusicalScale::ScaleType::Aeolian);
+    scale_set_operation (), scale_object, std::nullopt,
+    std::optional{ dsp::MusicalScale::ScaleType::Aeolian });
   ASSERT_TRUE (type_report.applied ()) << type_report.message;
   EXPECT_EQ (scale->scaleType (), dsp::MusicalScale::ScaleType::Aeolian);
   EXPECT_EQ (scale->rootKey (), dsp::MusicalNote::A);
@@ -12909,13 +12909,39 @@ TEST_F (OperationsTest, ScaleSetRootKeyAndTypeEditTheScaleObject)
   EXPECT_EQ (scale->scaleType (), dsp::MusicalScale::ScaleType::Aeolian);
 
   const auto same_type = dispatcher.invoke (
-    scale_set_scale_type_operation (), scale_object,
-    dsp::MusicalScale::ScaleType::Aeolian);
+    scale_set_operation (), scale_object, std::nullopt,
+    std::optional{ dsp::MusicalScale::ScaleType::Aeolian });
   ASSERT_TRUE (same_type.applied ()) << same_type.message;
   EXPECT_TRUE (same_type.command_texts.empty ());
+
+  // Both parts change in one call: one undo step reverts both
+  const auto both_report = dispatcher.invoke (
+    scale_set_operation (), scale_object, std::optional{ dsp::MusicalNote::F },
+    std::optional{ dsp::MusicalScale::ScaleType::Phrygian });
+  ASSERT_TRUE (both_report.applied ()) << both_report.message;
+  EXPECT_EQ (scale->rootKey (), dsp::MusicalNote::F);
+  EXPECT_EQ (scale->scaleType (), dsp::MusicalScale::ScaleType::Phrygian);
+  EXPECT_EQ (both_report.affected_objects, expected_affected);
+  EXPECT_EQ (undo_stack_->count (), count + 3);
+  EXPECT_EQ (newest_history_text (*undo_stack_), "Edit Scale");
+  undo_stack_->undo ();
+  EXPECT_EQ (scale->rootKey (), dsp::MusicalNote::A);
+  EXPECT_EQ (scale->scaleType (), dsp::MusicalScale::ScaleType::Aeolian);
+  undo_stack_->redo ();
+  EXPECT_EQ (scale->rootKey (), dsp::MusicalNote::F);
+  EXPECT_EQ (scale->scaleType (), dsp::MusicalScale::ScaleType::Phrygian);
+
+  // A call that gives neither part is refused and changes nothing
+  const auto neither_report = dispatcher.invoke (
+    scale_set_operation (), scale_object, std::nullopt, std::nullopt);
+  ASSERT_TRUE (neither_report.refused ()) << neither_report.message;
+  EXPECT_EQ (neither_report.refusal_kind, utils::RefusalKind::InvalidParameter);
+  EXPECT_NE (neither_report.message.find ("root_note"), std::string::npos);
+  EXPECT_NE (neither_report.message.find ("scale_type"), std::string::npos);
+  EXPECT_EQ (undo_stack_->count (), count + 3);
 }
 
-TEST_F (OperationsTest, ScaleEditsRefuseObjectsOutsideTheProject)
+TEST_F (OperationsTest, ScaleSetRefusesObjectsOutsideTheProject)
 {
   using MarkerType = structure::arrangement::Marker::MarkerType;
   auto * marker = add_marker_of_type (MarkerType::Custom);
@@ -12926,35 +12952,35 @@ TEST_F (OperationsTest, ScaleEditsRefuseObjectsOutsideTheProject)
   // A UUID that names no scale object
   auto report = dispatch (
     {
-      "scale", "set_root_key"
+      "scale", "set"
   },
-    nlohmann::json{ { "scale_object", id_of (*marker) }, { "root_key", "A" } });
+    nlohmann::json{ { "scale_object", id_of (*marker) }, { "root_note", "A" } });
   ASSERT_TRUE (report.refused ()) << report.message;
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::NotFound);
   EXPECT_NE (
     report.message.find ("no scale object with UUID"), std::string::npos);
 
-  // A root key that is not a note
+  // A root note that is not a note
   report = dispatch (
     {
-      "scale", "set_root_key"
+      "scale", "set"
   },
-    nlohmann::json{ { "scale_object", id_of (*unowned) }, { "root_key", "H" } });
+    nlohmann::json{ { "scale_object", id_of (*unowned) }, { "root_note", "H" } });
   ASSERT_TRUE (report.refused ()) << report.message;
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidParameter);
-  EXPECT_NE (report.message.find ("root_key"), std::string::npos);
+  EXPECT_NE (report.message.find ("root_note"), std::string::npos);
 
   // A scale object that no track holds
   report = dispatch (
     {
-      "scale", "set_root_key"
+      "scale", "set"
   },
-    nlohmann::json{ { "scale_object", id_of (*unowned) }, { "root_key", "A" } });
+    nlohmann::json{ { "scale_object", id_of (*unowned) }, { "root_note", "A" } });
   ASSERT_TRUE (report.refused ()) << report.message;
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
   report = dispatch (
     {
-      "scale", "set_scale_type"
+      "scale", "set"
   },
     nlohmann::json{
       { "scale_object", id_of (*unowned) }, { "scale_type", "Major" } });

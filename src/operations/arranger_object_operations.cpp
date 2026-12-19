@@ -1300,55 +1300,44 @@ set_time_signature (
 }
 
 OperationReport
-set_scale_root_key (
-  OperationContext                    &ctx,
-  structure::arrangement::ScaleObject &scale_object,
-  dsp::MusicalNote                     root_key)
+set_scale (
+  OperationContext                           &ctx,
+  structure::arrangement::ScaleObject        &scale_object,
+  std::optional<dsp::MusicalNote>             root_note,
+  std::optional<dsp::MusicalScale::ScaleType> scale_type)
 {
+  if (!root_note.has_value () && !scale_type.has_value ())
+    {
+      const auto refusal = neither_given_refusal ("root_note", "scale_type");
+      return ctx.refused (refusal.kind, refusal.reason);
+    }
   if (auto refusal = unowned_refusal_of (ctx, scale_object))
     {
       return ctx.refused (refusal->kind, refusal->reason);
     }
   auto * scale = scale_object.scale ();
   assert (scale != nullptr);
-  if (scale->rootKey () == root_key)
-    {
-      return ctx.applied ();
-    }
+  const auto                       text = QObject::tr ("Edit Scale");
   std::vector<PendingPropertyEdit> edits;
-  edits.push_back (
-    { .command = object_property_edit (
-        ctx, scale_object, *scale, QStringLiteral ("rootKey"),
-        QVariant::fromValue (root_key),
-        commands::Command::EngineRequirement::None, QObject::tr ("Edit Scale")),
-      .affected = reference_of (scale_object, kinds::scale) });
-  return push_property_edits (ctx, std::move (edits), {});
-}
-
-OperationReport
-set_scale_type (
-  OperationContext                    &ctx,
-  structure::arrangement::ScaleObject &scale_object,
-  dsp::MusicalScale::ScaleType         scale_type)
-{
-  if (auto refusal = unowned_refusal_of (ctx, scale_object))
+  if (root_note.has_value () && scale->rootKey () != *root_note)
     {
-      return ctx.refused (refusal->kind, refusal->reason);
+      edits.push_back (
+        { .command = object_property_edit (
+            ctx, scale_object, *scale, QStringLiteral ("rootKey"),
+            QVariant::fromValue (*root_note),
+            commands::Command::EngineRequirement::None, text),
+          .affected = reference_of (scale_object, kinds::scale) });
     }
-  auto * scale = scale_object.scale ();
-  assert (scale != nullptr);
-  if (scale->scaleType () == scale_type)
+  if (scale_type.has_value () && scale->scaleType () != *scale_type)
     {
-      return ctx.applied ();
+      edits.push_back (
+        { .command = object_property_edit (
+            ctx, scale_object, *scale, QStringLiteral ("scaleType"),
+            QVariant::fromValue (*scale_type),
+            commands::Command::EngineRequirement::None, text),
+          .affected = reference_of (scale_object, kinds::scale) });
     }
-  std::vector<PendingPropertyEdit> edits;
-  edits.push_back (
-    { .command = object_property_edit (
-        ctx, scale_object, *scale, QStringLiteral ("scaleType"),
-        QVariant::fromValue (scale_type),
-        commands::Command::EngineRequirement::None, QObject::tr ("Edit Scale")),
-      .affected = reference_of (scale_object, kinds::scale) });
-  return push_property_edits (ctx, std::move (edits), {});
+  return push_property_edits (ctx, std::move (edits), text);
 }
 
 OperationReport
@@ -1876,8 +1865,7 @@ make_arranger_object_operations ()
     Operation{ clip_split_contents_operation () },
     Operation{ clip_paste_contents_operation () },
     Operation{ scale_add_operation () },
-    Operation{ scale_set_root_key_operation () },
-    Operation{ scale_set_scale_type_operation () },
+    Operation{ scale_set_operation () },
     Operation{ note_add_operation () },
     Operation{ note_transpose_operation () },
     Operation{ note_shift_velocities_operation () },
