@@ -22,6 +22,7 @@ AudioSampleProcessor::AudioSampleProcessor (
 
 void
 AudioSampleProcessor::custom_process_block (
+  const graph::NodeWiring     &wiring,
   dsp::graph::ProcessBlockInfo time_nfo,
   const dsp::ITransport       &transport,
   const dsp::TempoMap         &tempo_map) noexcept

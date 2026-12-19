@@ -7,6 +7,7 @@
 #include "dsp/audio_port.h"
 #include "dsp/cv_port.h"
 #include "dsp/graph.h"
+#include "dsp/graph_node.h"
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
 #include "plugins/plugin_catalog.h"
@@ -176,6 +177,30 @@ protected:
 
     const auto &feeds = src_node->feeds ();
     return std::ranges::any_of (feeds, [dst_node] (const auto &ref) {
+      return &ref.get () == dst_node;
+    });
+  }
+
+  /**
+   * @brief Whether the node of @p source has an edge to the node of
+   * @p destination.
+   *
+   * Reports a failure when one of the ports has no node.
+   */
+  bool feeds (
+    dsp::graph::Graph              &graph,
+    const dsp::graph::IProcessable &source,
+    const dsp::graph::IProcessable &destination)
+  {
+    auto * src_node = graph.find_node_for_processable (source);
+    auto * dst_node = graph.find_node_for_processable (destination);
+    EXPECT_NE (src_node, nullptr) << "The source port has no node";
+    EXPECT_NE (dst_node, nullptr) << "The destination port has no node";
+    if (src_node == nullptr || dst_node == nullptr)
+      {
+        return false;
+      }
+    return std::ranges::any_of (src_node->feeds (), [dst_node] (const auto &ref) {
       return &ref.get () == dst_node;
     });
   }
@@ -468,6 +493,60 @@ TEST_F (ProjectGraphBuilderTest, ConnectionsWithMissingEndpointsAreHandled)
   EXPECT_TRUE (graph.is_valid ());
   EXPECT_TRUE (mgr->connection_exists (bogus_src, dest_port.get_uuid ()));
   EXPECT_TRUE (mgr->connection_exists (orphan_src, dest_port.get_uuid ()));
+}
+
+// A saved connection whose source is an input port is skipped with a
+// one-time warning and kept
+TEST_F (ProjectGraphBuilderTest, ConnectionFromAnInputPortIsSkipped)
+{
+  auto project = create_project ();
+  project->add_default_tracks ();
+  auto * source_track = add_audio_track (*project);
+  auto * destination_track = add_audio_track (*project);
+  auto  &source = source_track->get_track_processor ()->get_stereo_in_port ();
+  auto  &destination =
+    destination_track->get_track_processor ()->get_stereo_in_port ();
+
+  auto * mgr = project->port_connections_manager_.get ();
+  mgr->add_default_connection (
+    source.get_uuid (), destination.get_uuid (), false);
+
+  dsp::graph::Graph   graph;
+  ProjectGraphBuilder builder (*project, *metronome_, *monitor_fader_);
+  builder.build_graph (graph);
+
+  EXPECT_FALSE (feeds (graph, source, destination));
+  EXPECT_TRUE (graph.is_valid ());
+  EXPECT_TRUE (
+    mgr->connection_exists (source.get_uuid (), destination.get_uuid ()));
+}
+
+// A saved connection between ports of different types is skipped with a
+// one-time warning and kept
+TEST_F (ProjectGraphBuilderTest, ConnectionBetweenDifferentPortTypesIsSkipped)
+{
+  auto project = create_project ();
+  project->add_default_tracks ();
+  auto * track = add_audio_track (*project);
+  auto * macro = add_track_macro (*project, *track);
+  ASSERT_NE (macro, nullptr);
+  auto * cv_in =
+    qobject_cast<dsp::CVPort *> (macro->get_all_input_ports ().front ().get ());
+  ASSERT_NE (cv_in, nullptr);
+  auto &stereo_out = track->get_track_processor ()->get_stereo_out_port ();
+
+  auto * mgr = project->port_connections_manager_.get ();
+  mgr->add_default_connection (
+    stereo_out.get_uuid (), cv_in->get_uuid (), false);
+
+  dsp::graph::Graph   graph;
+  ProjectGraphBuilder builder (*project, *metronome_, *monitor_fader_);
+  builder.build_graph (graph);
+
+  EXPECT_FALSE (feeds (graph, stereo_out, *cv_in));
+  EXPECT_TRUE (graph.is_valid ());
+  EXPECT_TRUE (
+    mgr->connection_exists (stereo_out.get_uuid (), cv_in->get_uuid ()));
 }
 
 } // namespace zrythm::structure::project

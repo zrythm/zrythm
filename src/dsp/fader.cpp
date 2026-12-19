@@ -279,9 +279,8 @@ Fader::calculate_target_gain_rt () const
 
 void
 Fader::custom_prepare_for_processing (
-  const graph::GraphNode * node,
-  units::sample_rate_t     sample_rate,
-  units::sample_u32_t      max_block_length)
+  units::sample_rate_t sample_rate,
+  units::sample_u32_t  max_block_length)
 {
   processing_caches_ = std::make_unique<FaderProcessingCaches> ();
 
@@ -332,6 +331,7 @@ Fader::custom_release_resources ()
 
 void
 Fader::custom_process_block (
+  const graph::NodeWiring     &wiring,
   dsp::graph::ProcessBlockInfo time_nfo,
   const dsp::ITransport       &transport,
   const dsp::TempoMap         &tempo_map) noexcept

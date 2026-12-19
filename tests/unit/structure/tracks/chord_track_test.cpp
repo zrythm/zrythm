@@ -14,6 +14,7 @@
 
 #include <QTest>
 
+#include "helpers/graph_wiring.h"
 #include "helpers/in_memory_settings_backend.h"
 #include "helpers/scoped_qcoreapplication.h"
 
@@ -294,7 +295,9 @@ TEST_F (ChordTrackCacheTest, PreviewChordStartsAndAutoStopsOnTimeout)
   const units::sample_u32_t  block_length{ units::samples (256u) };
 
   auto * processor = chord_track_->get_track_processor ();
-  processor->prepare_for_processing (nullptr, sample_rate, block_length);
+  processor->prepare_for_processing (sample_rate, block_length);
+
+  const auto graph = test_helpers::make_processor_graph (*processor);
 
   const auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -319,7 +322,9 @@ TEST_F (ChordTrackCacheTest, PreviewChordStartsAndAutoStopsOnTimeout)
 
   // Start a short preview; the next block produces the chord's note-ons.
   chord_track_->previewChord (&c_major, /*duration_ms=*/10);
-  processor->process_block (time_nfo, *transport_, *tempo_map_);
+  processor->process_block (
+    test_helpers::wiring_of (graph, *processor), time_nfo, *transport_,
+    *tempo_map_);
   {
     const auto &out = processor->get_midi_out_port ();
     const auto  ons = collect (out.buffer_, true);
@@ -335,7 +340,9 @@ TEST_F (ChordTrackCacheTest, PreviewChordStartsAndAutoStopsOnTimeout)
 
   // The next block sends note-offs: the note-off is owned by ChordTrack, so no
   // QML Timer is required.
-  processor->process_block (time_nfo, *transport_, *tempo_map_);
+  processor->process_block (
+    test_helpers::wiring_of (graph, *processor), time_nfo, *transport_,
+    *tempo_map_);
   {
     const auto &out = processor->get_midi_out_port ();
     EXPECT_TRUE (collect (out.buffer_, true).empty ());
@@ -361,7 +368,9 @@ TEST_F (ChordTrackCacheTest, PreviewChordRetriggerStopsPrevious)
   const units::sample_u32_t  block_length{ units::samples (256u) };
 
   auto * processor = chord_track_->get_track_processor ();
-  processor->prepare_for_processing (nullptr, sample_rate, block_length);
+  processor->prepare_for_processing (sample_rate, block_length);
+
+  const auto graph = test_helpers::make_processor_graph (*processor);
 
   const auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -380,7 +389,9 @@ TEST_F (ChordTrackCacheTest, PreviewChordRetriggerStopsPrevious)
   chord_track_->previewChord (&c_major, /*duration_ms=*/10000);
   chord_track_->previewChord (&d_minor, /*duration_ms=*/10000);
 
-  processor->process_block (time_nfo, *transport_, *tempo_map_);
+  processor->process_block (
+    test_helpers::wiring_of (graph, *processor), time_nfo, *transport_,
+    *tempo_map_);
   const auto &out = processor->get_midi_out_port ();
   const auto  ons = note_ons (out.buffer_);
   // Only D minor is active: D=50, F=53, A=57.

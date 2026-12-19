@@ -49,7 +49,8 @@ protected:
     units::sample_u32_t  max_block_length) override;
 
   void process_impl (
-    dsp::graph::ProcessBlockInfo time_info,
+    const dsp::graph::NodeWiring &wiring,
+    dsp::graph::ProcessBlockInfo  time_info,
     const dsp::ITransport &,
     const dsp::TempoMap &) noexcept [[clang::nonblocking]] override;
 

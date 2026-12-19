@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "dsp/graph_node.h"
 #include "dsp/midi_event.h"
 #include "dsp/midi_port.h"
 #include "dsp/port.h"
@@ -47,6 +48,7 @@ public:
 
 private:
   void process_impl (
+    const dsp::graph::NodeWiring &,
     dsp::graph::ProcessBlockInfo time_nfo,
     const dsp::ITransport &,
     const dsp::TempoMap &) noexcept override

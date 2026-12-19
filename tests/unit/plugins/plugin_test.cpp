@@ -14,6 +14,7 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include "helpers/graph_wiring.h"
 #include "helpers/scoped_qcoreapplication.h"
 
 #include "unit/dsp/graph_helpers.h"
@@ -58,6 +59,7 @@ public:
   }
 
   void process_impl (
+    const dsp::graph::NodeWiring &,
     dsp::graph::ProcessBlockInfo time_info,
     const dsp::ITransport &,
     const dsp::TempoMap &) noexcept override
@@ -168,6 +170,15 @@ protected:
       }
   }
 
+  /**
+   * @brief Rebuilds the graph of the plugin, like a graph recalculation
+   * does after preparing the nodes.
+   */
+  void rebuild_graph ()
+  {
+    graph_ = test_helpers::make_processor_graph (*plugin_);
+  }
+
   std::unique_ptr<utils::ObjectRegistry>    registry_;
   std::unique_ptr<discovery::PluginCatalog> plugin_catalog_;
   units::sample_rate_t        sample_rate_{ units::sample_rate (48000) };
@@ -175,6 +186,7 @@ protected:
   std::unique_ptr<TestPlugin> plugin_;
   std::unique_ptr<dsp::graph_test::MockTransport> mock_transport_;
   std::unique_ptr<dsp::TempoMap>                  tempo_map_;
+  dsp::graph::FinalizedGraph                      graph_;
 };
 
 TEST_F (PluginTest, BypassedPropertyReflectsBypassParameter)
@@ -183,7 +195,7 @@ TEST_F (PluginTest, BypassedPropertyReflectsBypassParameter)
   ASSERT_NE (bypass, nullptr);
   ASSERT_FALSE (plugin_->bypassed ());
 
-  plugin_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  plugin_->prepare_for_processing (sample_rate_, max_block_length_);
 
   int  bypassed_change_count = 0;
   bool last_bypassed = false;
@@ -448,7 +460,7 @@ TEST_F (PluginTest, PrepareAndReleaseResources)
   plugin_->set_configuration (config);
 
   // Prepare for processing
-  plugin_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  plugin_->prepare_for_processing (sample_rate_, max_block_length_);
 
   EXPECT_TRUE (plugin_->prepare_called_);
   EXPECT_EQ (plugin_->last_sample_rate_, sample_rate_);
@@ -468,7 +480,8 @@ TEST_F (PluginTest, ProcessingWhenEnabled)
   plugin_->set_configuration (config);
 
   // Prepare for processing
-  plugin_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  plugin_->prepare_for_processing (sample_rate_, max_block_length_);
+  rebuild_graph ();
 
   // Create bypass parameter
   auto * bypass = plugin_->bypassParameter ();
@@ -477,7 +490,9 @@ TEST_F (PluginTest, ProcessingWhenEnabled)
   // Process
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   EXPECT_TRUE (plugin_->process_called_);
   EXPECT_EQ (plugin_->last_time_info_.nframes_, units::samples (512));
@@ -491,7 +506,8 @@ TEST_F (PluginTest, ProcessingRegistersDspLoadAndLatency)
   config.descr_ = std::move (descriptor);
   plugin_->set_configuration (config);
 
-  plugin_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  plugin_->prepare_for_processing (sample_rate_, max_block_length_);
+  rebuild_graph ();
 
   // Nothing measured yet
   EXPECT_DOUBLE_EQ (plugin_->dspLoadPercentage (), 0.0);
@@ -507,7 +523,9 @@ TEST_F (PluginTest, ProcessingRegistersDspLoadAndLatency)
   double load = 0.0;
   for (int i = 0; i < 100 && load <= 0.0; ++i)
     {
-      plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+      plugin_->process_block (
+        test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+        *tempo_map_);
       load = plugin_->dspLoadPercentage ();
     }
   EXPECT_TRUE (plugin_->process_called_);
@@ -528,7 +546,8 @@ TEST_F (PluginTest, ProcessingWhenBypassed)
   plugin_->set_configuration (config);
 
   // Prepare for processing
-  plugin_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  plugin_->prepare_for_processing (sample_rate_, max_block_length_);
+  rebuild_graph ();
 
   // Create bypass parameter and set to bypassed
   auto * bypass = plugin_->bypassParameter ();
@@ -537,7 +556,9 @@ TEST_F (PluginTest, ProcessingWhenBypassed)
   // Process
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   EXPECT_FALSE (plugin_->process_called_);
 
@@ -547,7 +568,9 @@ TEST_F (PluginTest, ProcessingWhenBypassed)
   double load = 0.0;
   for (int i = 0; i < 100 && load <= 0.0; ++i)
     {
-      plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+      plugin_->process_block (
+        test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+        *tempo_map_);
       load = plugin_->dspLoadPercentage ();
     }
   EXPECT_GT (load, 0.0);
@@ -563,7 +586,8 @@ TEST_F (PluginTest, ProcessingWhenInstantiationFailed)
   plugin_->set_configuration (config);
 
   // Prepare for processing
-  plugin_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  plugin_->prepare_for_processing (sample_rate_, max_block_length_);
+  rebuild_graph ();
 
   // Simulate instantiation failure
   plugin_->set_instantiation_failed (true);
@@ -571,7 +595,9 @@ TEST_F (PluginTest, ProcessingWhenInstantiationFailed)
   // Process
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   EXPECT_FALSE (plugin_->process_called_);
 }
@@ -586,7 +612,8 @@ TEST_F (PluginTest, CurrentlyEnabled)
   plugin_->set_configuration (config);
 
   // Prepare for processing
-  plugin_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  plugin_->prepare_for_processing (sample_rate_, max_block_length_);
+  rebuild_graph ();
 
   // Create bypass parameter
   auto * bypass = plugin_->bypassParameter ();
@@ -596,12 +623,16 @@ TEST_F (PluginTest, CurrentlyEnabled)
 
   // Test enabled
   bypass->setBaseValue (0.0f);
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
   EXPECT_TRUE (plugin_->currently_enabled ());
 
   // Test bypassed
   bypass->setBaseValue (1.0f);
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
   EXPECT_FALSE (plugin_->currently_enabled ());
 }
 
@@ -615,7 +646,7 @@ TEST_F (PluginTest, GenerateDefaultParameters)
   plugin_->set_configuration (config);
 
   // Prepare for processing
-  plugin_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  plugin_->prepare_for_processing (sample_rate_, max_block_length_);
 
   // Test bypass parameter
   auto * bypass = plugin_->bypassParameter ();
@@ -910,7 +941,8 @@ TEST_F (PluginTest, ProcessPassthroughImpl)
   plugin_->add_output_port (audio_out);
 
   // Prepare for processing
-  plugin_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  plugin_->prepare_for_processing (sample_rate_, max_block_length_);
+  rebuild_graph ();
 
   // Fill input buffer
   auto * in_port = audio_in.get_object_as<dsp::AudioPort> ();
@@ -926,7 +958,9 @@ TEST_F (PluginTest, ProcessPassthroughImpl)
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // Verify passthrough
   for (size_t i = 0; i < 512; i++)

@@ -55,7 +55,7 @@ protected:
   {
     auto * observer = manager_.get_observer (*port_);
     ASSERT_NE (observer, nullptr);
-    observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+    observer->prepare_for_processing (sample_rate_, block_length_);
 
     std::array<float, block_length_.in<std::size_t> (units::samples)> samples{};
     samples.fill (value);

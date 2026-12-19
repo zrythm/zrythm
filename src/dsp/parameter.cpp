@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <cassert>
 #include <utility>
 
 #include "dsp/parameter.h"
@@ -173,11 +174,14 @@ ProcessorParameter::automatedOrModulated () const
 }
 
 void
-ProcessorParameter::process_block (
-  dsp::graph::ProcessBlockInfo time_nfo,
-  const dsp::ITransport       &transport,
-  const dsp::TempoMap         &tempo_map) noexcept
+ProcessorParameter::process (
+  const graph::NodeWiring::Parameter &wiring,
+  dsp::graph::ProcessBlockInfo        time_nfo,
+  const dsp::ITransport              &transport,
+  const dsp::TempoMap                &tempo_map) noexcept
 {
+  assert (wiring.parameter == this);
+
   float current_val = base_value_.load ();
 
   if (during_gesture_.load ())
@@ -203,48 +207,32 @@ ProcessorParameter::process_block (
       last_automated_value_.store (current_val);
     }
 
-  /* whether this is the first CV processed on this control port */
-  const auto * cv_mod_in = modulation_input_;
-  for (const auto &[src_port, config] : cv_mod_in->port_sources ())
+  /* modulation sources */
+  if (wiring.modulation_input != nullptr)
     {
-      if (!config.enabled_) [[unlikely]]
-        continue;
-
-      // modulation value [0, 1]
-      auto modulation_base_val =
-        src_port->buf_[time_nfo.buffer_offset_.in (units::samples)];
-
-      // if bipolar, convert to [-1, 1]
-      if (config.bipolar_)
+      for (
+        const auto &[src_port, config] :
+        wiring.modulation_input->sources<dsp::CVPort> ())
         {
-          modulation_base_val = modulation_base_val * 2.f - 1.f;
-        }
+          if (!config.enabled_) [[unlikely]]
+            continue;
 
-      current_val = std::clamp<float> (
-        current_val + (modulation_base_val * config.multiplier_), 0.f, 1.f);
+          // modulation value [0, 1]
+          auto modulation_base_val =
+            src_port->buf_[time_nfo.buffer_offset_.in (units::samples)];
+
+          // if bipolar, convert to [-1, 1]
+          if (config.bipolar_)
+            {
+              modulation_base_val = modulation_base_val * 2.f - 1.f;
+            }
+
+          current_val = std::clamp<float> (
+            current_val + (modulation_base_val * config.multiplier_), 0.f, 1.f);
+        }
     }
 
   last_modulated_value_.store (current_val);
-}
-
-void
-ProcessorParameter::prepare_for_processing_impl (
-  const graph::GraphNode * node,
-  units::sample_rate_t     sample_rate,
-  units::sample_u32_t      max_block_length)
-{
-  modulation_input_ = modulation_input_uuid_.get_object_as<dsp::CVPort> ();
-}
-void
-ProcessorParameter::release_resources ()
-{
-  modulation_input_ = nullptr;
-}
-
-utils::Utf8String
-ProcessorParameter::get_node_name () const
-{
-  return label_;
 }
 
 QStringList

@@ -286,13 +286,14 @@ Modulator::prepare_plugin_for_processing (
 
 void
 Modulator::process_impl (
-  dsp::graph::ProcessBlockInfo time_info,
-  const dsp::ITransport       &transport,
-  const dsp::TempoMap         &tempo_map) noexcept
+  const dsp::graph::NodeWiring &wiring,
+  dsp::graph::ProcessBlockInfo  time_info,
+  const dsp::ITransport        &transport,
+  const dsp::TempoMap          &tempo_map) noexcept
 {
   if (impl_ == nullptr || impl_->engine_ == nullptr)
     return;
-  impl_->engine_->process (time_info, transport, tempo_map);
+  impl_->engine_->process (wiring, time_info, transport, tempo_map);
 }
 
 void

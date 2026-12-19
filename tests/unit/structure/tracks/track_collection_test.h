@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "dsp/graph_node.h"
 #include "dsp/tempo_map.h"
 #include "plugins/plugin.h"
 
@@ -25,6 +26,7 @@ public:
   }
 
   void process_impl (
+    const dsp::graph::NodeWiring &,
     dsp::graph::ProcessBlockInfo,
     const dsp::ITransport &,
     const dsp::TempoMap &) noexcept override

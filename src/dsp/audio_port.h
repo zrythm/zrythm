@@ -17,10 +17,7 @@
 namespace zrythm::dsp
 {
 
-class AudioPort final
-    : public Port,
-      public PortConnectionsCacheMixin<AudioPort>,
-      private utils::QElapsedTimeProvider
+class AudioPort final : public Port, private utils::QElapsedTimeProvider
 {
   Q_OBJECT
   QML_ELEMENT
@@ -46,6 +43,7 @@ public:
     Purpose            purpose = Purpose::Main);
 
   [[gnu::hot]] void process_block (
+    const graph::NodeWiring     &wiring,
     dsp::graph::ProcessBlockInfo time_nfo,
     const dsp::ITransport       &transport,
     const dsp::TempoMap         &tempo_map) noexcept override;
@@ -144,9 +142,10 @@ public:
     utils::ObjectCloneType clone_type);
 
   void prepare_for_processing_impl (
-    const graph::GraphNode * node,
-    units::sample_rate_t     sample_rate,
-    units::sample_u32_t      max_block_length) override;
+    units::sample_rate_t sample_rate,
+    units::sample_u32_t  max_block_length) override;
+  void complete_wiring (graph::NodeWiring &wiring, const graph::Graph &graph)
+    override;
   void release_resources () override;
 
 Q_SIGNALS:

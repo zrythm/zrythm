@@ -115,6 +115,7 @@ AdsrEngine::release_resources () noexcept
 
 void
 AdsrEngine::process (
+  const dsp::graph::NodeWiring &,
   dsp::graph::ProcessBlockInfo time_info,
   const dsp::ITransport &,
   const dsp::TempoMap &) noexcept

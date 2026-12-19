@@ -1343,6 +1343,7 @@ ClapPlugin::release_resources_impl ()
 
 void
 ClapPlugin::process_impl (
+  const dsp::graph::NodeWiring &,
   dsp::graph::ProcessBlockInfo time_info,
   const dsp::ITransport       &transport,
   const dsp::TempoMap         &tempo_map) noexcept

@@ -248,11 +248,12 @@ GraphScheduler::trigger_feeds (GraphThread &thread, GraphNode &node) noexcept
   for (const auto child_ref : node.feeds ())
     {
       auto &child = child_ref.get ();
+      auto &wiring = child.wiring ();
       /* check if we can run */
-      if (child.refcount_.fetch_sub (1) == 1)
+      if (wiring.refcount_.fetch_sub (1) == 1)
         {
           /* reset reference count for next cycle */
-          child.refcount_.store (child.init_refcount_);
+          wiring.refcount_.store (wiring.init_refcount_);
 
           /* all nodes that feed this node have completed, so this node can
            * be processed now */
@@ -377,7 +378,7 @@ GraphScheduler::prepare_generation (
         for (const auto &node : nodes)
           {
             node->get_processable ().prepare_for_processing (
-              node.get (), sample_rate, max_block_length);
+              sample_rate, max_block_length);
             ++prepared;
           }
       }

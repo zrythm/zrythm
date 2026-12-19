@@ -9,6 +9,7 @@
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 
+#include "helpers/graph_wiring.h"
 #include "helpers/scoped_qcoreapplication.h"
 
 #include "graph_helpers.h"
@@ -43,16 +44,19 @@ TEST_F (PortObserverTest, AudioCaptureToRingBuffer)
   auto port_ref = utils::create_object<AudioPort> (
     registry_, u8"Test Audio", PortFlow::Output, SpeakerArrangement::stereo ());
   auto * port = port_ref.get_object_as<AudioPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   auto observer = std::make_unique<PortObserver> (registry_, *port);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*observer);
+  const auto &wiring = test_helpers::wiring_of (graph, *observer);
 
   port->buffers ()->clear ();
   port->buffers ()->getWritePointer (0)[0] = 0.5f;
   port->buffers ()->getWritePointer (1)[0] = -0.8f;
 
-  observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+  observer->process_block (
+    wiring, default_time_nfo (), mock_transport_, tempo_map_);
 
   EXPECT_GT (observer->audio_ring (0).read_space (), 0u);
   EXPECT_GT (observer->audio_ring (1).read_space (), 0u);
@@ -69,16 +73,19 @@ TEST_F (PortObserverTest, AudioMultiChannel)
   auto port_ref = utils::create_object<AudioPort> (
     registry_, u8"Stereo", PortFlow::Output, SpeakerArrangement::stereo ());
   auto * port = port_ref.get_object_as<AudioPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   auto observer = std::make_unique<PortObserver> (registry_, *port);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*observer);
+  const auto &wiring = test_helpers::wiring_of (graph, *observer);
 
   port->buffers ()->clear ();
   port->buffers ()->getWritePointer (0)[0] = 0.25f;
   port->buffers ()->getWritePointer (1)[0] = 0.75f;
 
-  observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+  observer->process_block (
+    wiring, default_time_nfo (), mock_transport_, tempo_map_);
 
   EXPECT_EQ (observer->num_channels (), 2);
 
@@ -96,9 +103,12 @@ TEST_F (PortObserverTest, AudioEmptyBufferNoop)
   auto * port = port_ref.get_object_as<AudioPort> ();
 
   auto observer = std::make_unique<PortObserver> (registry_, *port);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*observer);
+  const auto &wiring = test_helpers::wiring_of (graph, *observer);
 
-  observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+  observer->process_block (
+    wiring, default_time_nfo (), mock_transport_, tempo_map_);
 
   EXPECT_EQ (observer->audio_ring (0).read_space (), 0u);
 }
@@ -111,10 +121,12 @@ TEST_F (PortObserverTest, FullRingDropsNewBlocksAndKeepsEarlierSamples)
   auto port_ref = utils::create_object<AudioPort> (
     registry_, u8"Full", PortFlow::Output, SpeakerArrangement::mono ());
   auto * port = port_ref.get_object_as<AudioPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   auto observer = std::make_unique<PortObserver> (registry_, *port);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*observer);
+  const auto &wiring = test_helpers::wiring_of (graph, *observer);
 
   const auto block_frames = block_length_.in<int> (units::samples);
   const auto write_block = [&] (float value) {
@@ -123,7 +135,8 @@ TEST_F (PortObserverTest, FullRingDropsNewBlocksAndKeepsEarlierSamples)
       {
         data[i] = value;
       }
-    observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+    observer->process_block (
+      wiring, default_time_nfo (), mock_transport_, tempo_map_);
   };
 
   auto &ring = observer->audio_ring (0);
@@ -158,19 +171,23 @@ TEST_F (PortObserverTest, MidiCaptureToRingBuffer)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test MIDI", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   auto observer = std::make_unique<PortObserver> (registry_, *port);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*observer);
+  const auto &wiring = test_helpers::wiring_of (graph, *observer);
 
-  observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+  observer->process_block (
+    wiring, default_time_nfo (), mock_transport_, tempo_map_);
   EXPECT_EQ (observer->midi_ring ().read_space (), 0u);
 
   {
     const auto _ev = midi_event::make_note_on (0, 60, 100, units::samples (0));
     port->buffer_.push_back (_ev.time_, _ev.data ());
   }
-  observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+  observer->process_block (
+    wiring, default_time_nfo (), mock_transport_, tempo_map_);
   EXPECT_EQ (observer->midi_ring ().read_space (), 1u);
 
   RealtimeMidiEvent event;
@@ -183,10 +200,12 @@ TEST_F (PortObserverTest, MidiMultipleEvents)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test MIDI", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   auto observer = std::make_unique<PortObserver> (registry_, *port);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*observer);
+  const auto &wiring = test_helpers::wiring_of (graph, *observer);
 
   {
     const auto _ev1 = midi_event::make_note_on (0, 60, 100, units::samples (0));
@@ -203,7 +222,8 @@ TEST_F (PortObserverTest, MidiMultipleEvents)
     port->buffer_.push_back (_ev3.time_, _ev3.data ());
   }
 
-  observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+  observer->process_block (
+    wiring, default_time_nfo (), mock_transport_, tempo_map_);
   EXPECT_EQ (observer->midi_ring ().read_space (), 3u);
 }
 
@@ -212,12 +232,15 @@ TEST_F (PortObserverTest, MidiEmptyBufferNoop)
   auto port_ref = utils::create_object<MidiPort> (
     registry_, u8"Empty MIDI", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   auto observer = std::make_unique<PortObserver> (registry_, *port);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*observer);
+  const auto &wiring = test_helpers::wiring_of (graph, *observer);
 
-  observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+  observer->process_block (
+    wiring, default_time_nfo (), mock_transport_, tempo_map_);
   EXPECT_EQ (observer->midi_ring ().read_space (), 0u);
 }
 
@@ -226,16 +249,19 @@ TEST_F (PortObserverTest, CVCaptureToRingBuffer)
   auto port_ref =
     utils::create_object<CVPort> (registry_, u8"Test CV", PortFlow::Output);
   auto * port = port_ref.get_object_as<CVPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   auto observer = std::make_unique<PortObserver> (registry_, *port);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*observer);
+  const auto &wiring = test_helpers::wiring_of (graph, *observer);
 
   port->buf_.resize (256);
   port->buf_[0] = 0.5f;
   port->buf_[1] = -0.3f;
 
-  observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+  observer->process_block (
+    wiring, default_time_nfo (), mock_transport_, tempo_map_);
 
   EXPECT_GT (observer->audio_ring (0).read_space (), 0u);
 
@@ -261,7 +287,7 @@ TEST_F (PortObserverTest, HasRingBuffersByPortType)
   auto * audio_port = audio_ref.get_object_as<AudioPort> ();
 
   PortObserver audio_obs (registry_, *audio_port);
-  audio_obs.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  audio_obs.prepare_for_processing (sample_rate_, block_length_);
   EXPECT_TRUE (audio_obs.has_audio_rings ());
   EXPECT_FALSE (audio_obs.has_midi_ring ());
 
@@ -270,7 +296,7 @@ TEST_F (PortObserverTest, HasRingBuffersByPortType)
   auto * midi_port = midi_ref.get_object_as<MidiPort> ();
 
   PortObserver midi_obs (registry_, *midi_port);
-  midi_obs.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  midi_obs.prepare_for_processing (sample_rate_, block_length_);
   EXPECT_FALSE (midi_obs.has_audio_rings ());
   EXPECT_TRUE (midi_obs.has_midi_ring ());
 }
@@ -282,7 +308,7 @@ TEST_F (PortObserverTest, ReleaseResourcesClearsRings)
   auto * port = port_ref.get_object_as<AudioPort> ();
 
   auto observer = std::make_unique<PortObserver> (registry_, *port);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
   EXPECT_TRUE (observer->has_audio_rings ());
 
   observer->release_resources ();

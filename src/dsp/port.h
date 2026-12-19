@@ -5,7 +5,6 @@
 
 #include <functional>
 #include <optional>
-#include <stdexcept>
 #include <string_view>
 
 #include "dsp/graph_node.h"
@@ -15,8 +14,6 @@
 #include "utils/uuid_identifiable_object.h"
 
 #include <QtQmlIntegration/qqmlintegration.h>
-
-#include <fmt/format.h>
 
 using namespace std::string_view_literals;
 
@@ -227,63 +224,6 @@ private:
     (),
     (),
     (label_, sym_, port_group_, detached_))
-};
-
-template <typename PortT> class PortConnectionsCacheMixin
-{
-  using ElementType = std::pair<const PortT *, graph::ConnectionConfig>;
-
-public:
-  virtual ~PortConnectionsCacheMixin () = default;
-
-  auto &port_sources () const { return port_sources_; }
-
-  /**
-   * @brief Rebuilds the cache of upstream sources and their connection
-   * configurations from the given (source port, configuration) pairs.
-   *
-   * A nullopt configuration means the edge carries no user connection and
-   * gets the default unity/derived configuration.
-   */
-  void set_port_sources (
-    this auto                                          &self,
-    utils::RangeOf<graph::PortSourceConfig<PortT>> auto source_ports)
-    [[clang::blocking]]
-  {
-    self.port_sources_.clear ();
-    if (self.flow () != PortFlow::Input)
-      {
-        throw std::runtime_error (
-          fmt::format (
-            "Destination port '{}' must be an input port (is {})",
-            self.get_full_designation (),
-            self.flow () == PortFlow::Output ? "Output" : "Unknown"));
-      }
-    for (const auto &[source_port, config] : source_ports)
-      {
-        if (source_port->flow () != PortFlow::Output)
-          {
-            throw std::runtime_error (
-              fmt::format (
-                "Source port '{}' must be an output port (is {}), destination '{}'",
-                source_port->get_full_designation (),
-                source_port->flow () == PortFlow::Input ? "Input" : "Unknown",
-                self.get_full_designation ()));
-          }
-        self.port_sources_.push_back (
-          std::make_pair (
-            source_port, config.value_or (graph::ConnectionConfig{})));
-      }
-  }
-
-private:
-  /**
-   * @brief Caches filled when recalculating the graph.
-   *
-   * Used during processing.
-   */
-  std::vector<ElementType> port_sources_;
-  // std::vector<ElementType> port_destinations_;
 };
 
 using PortUuidReference = utils::TypedUuidReference<Port>;

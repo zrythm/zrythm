@@ -40,9 +40,8 @@ PortObserver::observed_port () const
 
 void
 PortObserver::custom_prepare_for_processing (
-  const graph::GraphNode * node,
-  units::sample_rate_t     sample_rate,
-  units::sample_u32_t      max_block_length)
+  units::sample_rate_t sample_rate,
+  units::sample_u32_t  max_block_length)
 {
   dropped_blocks_.store (0, std::memory_order_relaxed);
   std::visit (
@@ -82,6 +81,7 @@ PortObserver::custom_release_resources ()
 
 void
 PortObserver::custom_process_block (
+  const graph::NodeWiring     &wiring,
   dsp::graph::ProcessBlockInfo time_nfo,
   const dsp::ITransport       &transport,
   const dsp::TempoMap         &tempo_map) noexcept

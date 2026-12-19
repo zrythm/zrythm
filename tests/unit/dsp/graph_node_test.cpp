@@ -46,7 +46,7 @@ protected:
       .WillByDefault (Return (u8"test_node"));
     ON_CALL (*processable_, get_single_playback_latency ())
       .WillByDefault (Return (units::samples (0)));
-    ON_CALL (*processable_, prepare_for_processing_impl (_, _, _))
+    ON_CALL (*processable_, prepare_for_processing_impl (_, _))
       .WillByDefault (Return ());
     ON_CALL (*processable_, release_resources ()).WillByDefault (Return ());
 
@@ -73,7 +73,7 @@ TEST_F (GraphNodeTest, Construction)
 
 TEST_F (GraphNodeTest, ProcessingBasics)
 {
-  EXPECT_CALL (*processable_, process_block (_, _, _)).Times (Exactly (1));
+  EXPECT_CALL (*processable_, process_block (_, _, _, _)).Times (Exactly (1));
 
   auto node = create_test_node ();
   const auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
@@ -90,7 +90,7 @@ TEST_F (GraphNodeTest, LatencyHandling)
   EXPECT_EQ (node.get_single_playback_latency (), units::samples (512));
 
   node.set_route_playback_latency (units::samples (1024));
-  EXPECT_EQ (node.route_playback_latency_, units::samples (1024));
+  EXPECT_EQ (node.wiring ().route_playback_latency_, units::samples (1024));
 }
 
 TEST_F (GraphNodeTest, NodeConnections)
@@ -104,8 +104,8 @@ TEST_F (GraphNodeTest, NodeConnections)
   EXPECT_EQ (node1.feeds ().size (), 1);
   EXPECT_FALSE (node1.terminal_);
   EXPECT_FALSE (node2.initial_);
-  EXPECT_EQ (node2.init_refcount_, 1);
-  EXPECT_EQ (node2.refcount_, 1);
+  EXPECT_EQ (node2.wiring ().init_refcount_, 1);
+  EXPECT_EQ (node2.wiring ().refcount_.load (), 1);
 }
 
 TEST_F (GraphNodeTest, ConnectionConfigStoredOnTargetNode)
@@ -166,7 +166,7 @@ TEST_F (GraphNodeTest, ConnectionConfigReplacedOnDuplicateEdge)
 
 TEST_F (GraphNodeTest, SkipProcessing)
 {
-  EXPECT_CALL (*processable_, process_block (_, _, _)).Times (0);
+  EXPECT_CALL (*processable_, process_block (_, _, _, _)).Times (0);
 
   auto node = create_test_node ();
   node.set_skip_processing (true);
@@ -180,7 +180,7 @@ TEST_F (GraphNodeTest, ProcessingWithTransport)
 {
   EXPECT_CALL (*transport_, play_state ())
     .WillOnce (Return (ITransport::PlayState::Rolling));
-  EXPECT_CALL (*processable_, process_block (_, _, _)).Times (1);
+  EXPECT_CALL (*processable_, process_block (_, _, _, _)).Times (1);
 
   auto node = create_test_node ();
   const auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
@@ -196,7 +196,7 @@ TEST_F (GraphNodeTest, LoopPointProcessing)
       Return (std::make_pair (units::samples (0), units::samples (128))));
   EXPECT_CALL (*transport_, play_state ())
     .WillRepeatedly (Return (ITransport::PlayState::Rolling));
-  EXPECT_CALL (*processable_, process_block (_, _, _)).Times (2);
+  EXPECT_CALL (*processable_, process_block (_, _, _, _)).Times (2);
 
   auto node = create_test_node ();
   const auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
@@ -215,10 +215,11 @@ TEST_F (GraphNodeTest, LoopPointSplittingPreservesForkJoinExecutor)
     .WillRepeatedly (Return (ITransport::PlayState::Rolling));
 
   std::vector<ProcessBlockInfo> captured;
-  EXPECT_CALL (*processable_, process_block (_, _, _))
+  EXPECT_CALL (*processable_, process_block (_, _, _, _))
     .Times (2)
     .WillRepeatedly (
-      [&captured] (ProcessBlockInfo info, const auto &, const auto &) {
+      [&captured] (
+        const auto &, ProcessBlockInfo info, const auto &, const auto &) {
         captured.push_back (info);
       });
 
@@ -251,7 +252,7 @@ TEST_F (GraphNodeTest, MultipleNodeConnections)
   EXPECT_EQ (node1.feeds ().size (), 2);
   EXPECT_EQ (node2.feeds ().size (), 1);
   EXPECT_EQ (node3.feeds ().size (), 0);
-  EXPECT_EQ (node3.init_refcount_, 2);
+  EXPECT_EQ (node3.wiring ().init_refcount_, 2);
 }
 
 // New test for latency propagation
@@ -267,9 +268,9 @@ TEST_F (GraphNodeTest, LatencyPropagation)
 
   node3.set_route_playback_latency (units::samples (1000));
 
-  EXPECT_EQ (node3.route_playback_latency_, units::samples (1000));
-  EXPECT_EQ (node2.route_playback_latency_, units::samples (1000));
-  EXPECT_EQ (node1.route_playback_latency_, units::samples (1000));
+  EXPECT_EQ (node3.wiring ().route_playback_latency_, units::samples (1000));
+  EXPECT_EQ (node2.wiring ().route_playback_latency_, units::samples (1000));
+  EXPECT_EQ (node1.wiring ().route_playback_latency_, units::samples (1000));
 }
 
 TEST_F (GraphNodeTest, ProcessingWithLoopAndLatency)
@@ -289,10 +290,11 @@ TEST_F (GraphNodeTest, ProcessingWithLoopAndLatency)
   node.set_route_playback_latency (units::samples (256));
 
   std::vector<ProcessBlockInfo> captured;
-  EXPECT_CALL (*processable_, process_block (_, _, _))
+  EXPECT_CALL (*processable_, process_block (_, _, _, _))
     .Times (2)
     .WillRepeatedly (
-      [&captured] (ProcessBlockInfo info, const auto &, const auto &) {
+      [&captured] (
+        const auto &, ProcessBlockInfo info, const auto &, const auto &) {
         captured.push_back (info);
       });
 
@@ -338,11 +340,13 @@ TEST_F (GraphNodeTest, LatencyCompensationWithBufferOffset)
 
   ProcessBlockInfo captured{ ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (0)) };
-  EXPECT_CALL (*processable_, process_block (_, _, _))
+  EXPECT_CALL (*processable_, process_block (_, _, _, _))
     .Times (1)
-    .WillOnce ([&captured] (ProcessBlockInfo info, const auto &, const auto &) {
-      captured = info;
-    });
+    .WillOnce (
+      [&captured] (
+        const auto &, ProcessBlockInfo info, const auto &, const auto &) {
+        captured = info;
+      });
 
   // Simulate an engine split: base playhead=1000, buffer_offset=128,
   // nframes=128
@@ -378,11 +382,13 @@ TEST_F (GraphNodeTest, NonRollingTransportPositionIncludesBufferOffset)
 
   ProcessBlockInfo captured{ ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (0)) };
-  EXPECT_CALL (*processable_, process_block (_, _, _))
+  EXPECT_CALL (*processable_, process_block (_, _, _, _))
     .Times (1)
-    .WillOnce ([&captured] (ProcessBlockInfo info, const auto &, const auto &) {
-      captured = info;
-    });
+    .WillOnce (
+      [&captured] (
+        const auto &, ProcessBlockInfo info, const auto &, const auto &) {
+        captured = info;
+      });
 
   // Simulate an engine split during Paused transport:
   // playhead=500, buffer_offset=64, nframes=192
@@ -425,10 +431,10 @@ TEST_F (GraphNodeTest, ComplexGraphTopology)
   EXPECT_EQ (node4.feeds ().size (), 0);
 
   // Verify reference counts
-  EXPECT_EQ (node1.init_refcount_, 0);
-  EXPECT_EQ (node2.init_refcount_, 1);
-  EXPECT_EQ (node3.init_refcount_, 1);
-  EXPECT_EQ (node4.init_refcount_, 2);
+  EXPECT_EQ (node1.wiring ().init_refcount_, 0);
+  EXPECT_EQ (node2.wiring ().init_refcount_, 1);
+  EXPECT_EQ (node3.wiring ().init_refcount_, 1);
+  EXPECT_EQ (node4.wiring ().init_refcount_, 2);
 }
 
 TEST_F (GraphNodeTest, NodeCollection)

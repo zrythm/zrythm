@@ -22,8 +22,8 @@ Graph::is_valid () const
   queue.reserve (nodes_.size ());
   for (const auto &node : nodes_)
     {
-      remaining.emplace (node.get (), node->init_refcount_);
-      if (node->init_refcount_ == 0)
+      remaining.emplace (node.get (), node->wiring ().init_refcount_);
+      if (node->wiring ().init_refcount_ == 0)
         {
           queue.push_back (*node);
         }
@@ -126,6 +126,10 @@ FinalizedGraph
 Graph::finalize () &&
 {
   assert (is_valid ());
+  for (const auto &node : nodes_)
+    {
+      node->build_wiring (*this);
+    }
   FinalizedGraph collection;
   collection.graph_nodes_ = std::move (nodes_);
   collection.initial_processor_ = std::move (initial_processor_);

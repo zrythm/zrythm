@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "dsp/graph.h"
@@ -12,6 +12,8 @@
 #include "utils/registry_utils.h"
 
 #include <QObject>
+
+#include "helpers/graph_wiring.h"
 
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
@@ -202,7 +204,7 @@ TEST_F (ChannelSendTest, DestinationPortFlowValidation)
 
 TEST_F (ChannelSendTest, PrepareAndReleaseResources)
 {
-  audio_send_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  audio_send_->prepare_for_processing (sample_rate_, max_block_length_);
 
   auto &stereo_in = audio_send_->get_stereo_in_port ();
   auto &stereo_out = audio_send_->get_stereo_out_port ();
@@ -220,7 +222,9 @@ TEST_F (ChannelSendTest, PrepareAndReleaseResources)
 
 TEST_F (ChannelSendTest, AudioProcessing)
 {
-  audio_send_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  audio_send_->prepare_for_processing (sample_rate_, max_block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (*audio_send_);
 
   auto &stereo_in = audio_send_->get_stereo_in_port ();
   auto &stereo_out = audio_send_->get_stereo_out_port ();
@@ -240,7 +244,9 @@ TEST_F (ChannelSendTest, AudioProcessing)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
   fill_input_bufs ();
-  audio_send_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  audio_send_->process_block (
+    test_helpers::wiring_of (graph, *audio_send_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   for (int i = 0; i < 512; i++)
     {
@@ -252,7 +258,9 @@ TEST_F (ChannelSendTest, AudioProcessing)
   audio_send_->amountParam ()->setBaseValue (
     audio_send_->amountParam ()->range ().convertTo0To1 (0.5f));
   fill_input_bufs ();
-  audio_send_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  audio_send_->process_block (
+    test_helpers::wiring_of (graph, *audio_send_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   for (int i = 0; i < 512; i++)
     {
@@ -264,7 +272,9 @@ TEST_F (ChannelSendTest, AudioProcessing)
   audio_send_->amountParam ()->setBaseValue (
     audio_send_->amountParam ()->range ().convertTo0To1 (2.0f));
   fill_input_bufs ();
-  audio_send_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  audio_send_->process_block (
+    test_helpers::wiring_of (graph, *audio_send_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   for (int i = 0; i < 512; i++)
     {
@@ -275,7 +285,9 @@ TEST_F (ChannelSendTest, AudioProcessing)
 
 TEST_F (ChannelSendTest, AudioProcessingWhenDisabled)
 {
-  audio_send_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  audio_send_->prepare_for_processing (sample_rate_, max_block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (*audio_send_);
 
   auto &stereo_in = audio_send_->get_stereo_in_port ();
   auto &stereo_out = audio_send_->get_stereo_out_port ();
@@ -296,7 +308,9 @@ TEST_F (ChannelSendTest, AudioProcessingWhenDisabled)
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
-  audio_send_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  audio_send_->process_block (
+    test_helpers::wiring_of (graph, *audio_send_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // Output should be silent when disabled
   for (int i = 0; i < 512; i++)
@@ -308,7 +322,9 @@ TEST_F (ChannelSendTest, AudioProcessingWhenDisabled)
 
 TEST_F (ChannelSendTest, MidiProcessing)
 {
-  midi_send_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  midi_send_->prepare_for_processing (sample_rate_, max_block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (*midi_send_);
 
   auto &midi_in = midi_send_->get_midi_in_port ();
   auto &midi_out = midi_send_->get_midi_out_port ();
@@ -329,7 +345,9 @@ TEST_F (ChannelSendTest, MidiProcessing)
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
-  midi_send_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  midi_send_->process_block (
+    test_helpers::wiring_of (graph, *midi_send_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // Verify MIDI events are copied
   EXPECT_EQ (midi_out.buffer_.size (), 3);
@@ -337,7 +355,9 @@ TEST_F (ChannelSendTest, MidiProcessing)
 
 TEST_F (ChannelSendTest, MidiProcessingWhenDisabled)
 {
-  midi_send_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  midi_send_->prepare_for_processing (sample_rate_, max_block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (*midi_send_);
 
   auto &midi_in = midi_send_->get_midi_in_port ();
   auto &midi_out = midi_send_->get_midi_out_port ();
@@ -355,7 +375,9 @@ TEST_F (ChannelSendTest, MidiProcessingWhenDisabled)
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
-  midi_send_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  midi_send_->process_block (
+    test_helpers::wiring_of (graph, *midi_send_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // Output should be empty when disabled
   EXPECT_EQ (midi_out.buffer_.size (), 0);
@@ -363,7 +385,7 @@ TEST_F (ChannelSendTest, MidiProcessingWhenDisabled)
 
 TEST_F (ChannelSendTest, JsonSerializationRoundtrip)
 {
-  audio_send_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  audio_send_->prepare_for_processing (sample_rate_, max_block_length_);
 
   // Set some parameter values
   audio_send_->amountParam ()->setBaseValue (0.75f);
@@ -384,7 +406,7 @@ TEST_F (ChannelSendTest, JsonSerializationRoundtrip)
   from_json (j, deserialized);
 
   // Reinitialize after deserialization
-  deserialized.prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  deserialized.prepare_for_processing (sample_rate_, max_block_length_);
 
   // Verify ports & params
   EXPECT_EQ (
@@ -410,7 +432,7 @@ TEST_F (ChannelSendTest, JsonSerializationRoundtrip)
 
 TEST_F (ChannelSendTest, JsonSerializationMidiRoundtrip)
 {
-  midi_send_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  midi_send_->prepare_for_processing (sample_rate_, max_block_length_);
 
   // Set some parameter values
   midi_send_->amountParam ()->setBaseValue (0.7f);
@@ -425,7 +447,7 @@ TEST_F (ChannelSendTest, JsonSerializationMidiRoundtrip)
   from_json (j, deserialized);
 
   // Reinitialize after deserialization
-  deserialized.prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  deserialized.prepare_for_processing (sample_rate_, max_block_length_);
 
   // Verify properties
   EXPECT_EQ (
@@ -441,7 +463,7 @@ TEST_F (ChannelSendTest, JsonSerializationMidiRoundtrip)
 
 TEST_F (ChannelSendTest, JsonSerializationWithoutDestination)
 {
-  audio_send_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  audio_send_->prepare_for_processing (sample_rate_, max_block_length_);
 
   // Don't set a destination port
 
@@ -488,17 +510,21 @@ TEST_F (ChannelSendTest, DistinctSendsHaveDistinctParameterIds)
 TEST_F (ChannelSendTest, EdgeCases)
 {
   // Test with zero frames
-  audio_send_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  audio_send_->prepare_for_processing (sample_rate_, max_block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (*audio_send_);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (0));
-  EXPECT_NO_THROW (
-    audio_send_->process_block (time_nfo, *mock_transport_, *tempo_map_));
+  EXPECT_NO_THROW (audio_send_->process_block (
+    test_helpers::wiring_of (graph, *audio_send_), time_nfo, *mock_transport_,
+    *tempo_map_));
 
   // Test with maximum amount
   audio_send_->amountParam ()->setBaseValue (1.0f);
-  EXPECT_NO_THROW (
-    audio_send_->process_block (time_nfo, *mock_transport_, *tempo_map_));
+  EXPECT_NO_THROW (audio_send_->process_block (
+    test_helpers::wiring_of (graph, *audio_send_), time_nfo, *mock_transport_,
+    *tempo_map_));
 
   // Test with zero amount (silence)
   audio_send_->amountParam ()->setBaseValue (0.0f);
@@ -513,7 +539,9 @@ TEST_F (ChannelSendTest, EdgeCases)
     }
 
   time_nfo.nframes_ = units::samples (10);
-  audio_send_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  audio_send_->process_block (
+    test_helpers::wiring_of (graph, *audio_send_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   for (int i = 0; i < 10; i++)
     {
@@ -524,7 +552,9 @@ TEST_F (ChannelSendTest, EdgeCases)
 
 TEST_F (ChannelSendTest, BufferClearingBetweenProcessCalls)
 {
-  audio_send_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  audio_send_->prepare_for_processing (sample_rate_, max_block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (*audio_send_);
 
   auto &stereo_in = audio_send_->get_stereo_in_port ();
   auto &stereo_out = audio_send_->get_stereo_out_port ();
@@ -547,7 +577,9 @@ TEST_F (ChannelSendTest, BufferClearingBetweenProcessCalls)
 
   // First process call
   fill_input_bufs (1.f, 2.f);
-  audio_send_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  audio_send_->process_block (
+    test_helpers::wiring_of (graph, *audio_send_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // Verify output contains expected values
   for (int i = 0; i < 512; i++)
@@ -558,7 +590,9 @@ TEST_F (ChannelSendTest, BufferClearingBetweenProcessCalls)
 
   // Second process call with same input data
   fill_input_bufs (1.f, 2.f);
-  audio_send_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  audio_send_->process_block (
+    test_helpers::wiring_of (graph, *audio_send_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // Verify output still contains expected values (no accumulation)
   for (int i = 0; i < 512; i++)
@@ -569,7 +603,9 @@ TEST_F (ChannelSendTest, BufferClearingBetweenProcessCalls)
 
   // Third process call with different input data
   fill_input_bufs (0.5f, 1.5f);
-  audio_send_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  audio_send_->process_block (
+    test_helpers::wiring_of (graph, *audio_send_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // Verify output contains new expected values
   for (int i = 0; i < 512; i++)
@@ -580,7 +616,9 @@ TEST_F (ChannelSendTest, BufferClearingBetweenProcessCalls)
 
   // Fourth process call with zero input
   fill_input_bufs (0.f, 0.f);
-  audio_send_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  audio_send_->process_block (
+    test_helpers::wiring_of (graph, *audio_send_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // Verify output is zero (no residual from previous calls)
   for (int i = 0; i < 512; i++)
@@ -592,7 +630,9 @@ TEST_F (ChannelSendTest, BufferClearingBetweenProcessCalls)
 
 TEST_F (ChannelSendTest, MidiBufferClearingBetweenProcessCalls)
 {
-  midi_send_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  midi_send_->prepare_for_processing (sample_rate_, max_block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (*midi_send_);
 
   auto &midi_in = midi_send_->get_midi_in_port ();
   auto &midi_out = midi_send_->get_midi_out_port ();
@@ -618,7 +658,9 @@ TEST_F (ChannelSendTest, MidiBufferClearingBetweenProcessCalls)
 
   // First process call
   add_events ();
-  midi_send_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  midi_send_->process_block (
+    test_helpers::wiring_of (graph, *midi_send_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // Verify MIDI events are copied
   EXPECT_EQ (midi_out.buffer_.size (), 3);
@@ -628,7 +670,9 @@ TEST_F (ChannelSendTest, MidiBufferClearingBetweenProcessCalls)
 
   // Second process call with same input
   add_events ();
-  midi_send_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  midi_send_->process_block (
+    test_helpers::wiring_of (graph, *midi_send_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // Verify MIDI events are copied again (no accumulation)
   EXPECT_EQ (midi_out.buffer_.size (), 3);
@@ -637,7 +681,9 @@ TEST_F (ChannelSendTest, MidiBufferClearingBetweenProcessCalls)
   midi_in.buffer_.clear ();
   midi_out.buffer_.clear ();
 
-  midi_send_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  midi_send_->process_block (
+    test_helpers::wiring_of (graph, *midi_send_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // Verify no events are output when input is empty
   EXPECT_EQ (midi_out.buffer_.size (), 0);

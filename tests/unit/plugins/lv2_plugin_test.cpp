@@ -32,6 +32,7 @@
 #include <QEventLoop>
 #include <QSignalSpy>
 
+#include "helpers/graph_wiring.h"
 #include "helpers/mock_plugin_host_window.h"
 #include "helpers/scoped_juce_qapplication.h"
 
@@ -144,8 +145,18 @@ protected:
     if (prepare)
       {
         plugin_->prepare_for_processing (
-          nullptr, units::sample_rate (48000), units::samples (256));
+          units::sample_rate (48000), units::samples (256));
+        rebuild_graph ();
       }
+  }
+
+  /**
+   * @brief Rebuilds the graph of the plugin, like a graph recalculation
+   * does after preparing the nodes.
+   */
+  void rebuild_graph ()
+  {
+    graph_ = test_helpers::make_processor_graph (*plugin_);
   }
 
   dsp::ProcessorParameter * find_param_by_unique_id (std::string_view unique_id)
@@ -195,7 +206,9 @@ protected:
     };
     for (int i = 0; i < num_blocks; ++i)
       {
-        plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+        plugin_->process_block (
+          test_helpers::wiring_of (graph_, *plugin_), time_nfo,
+          *mock_transport_, *tempo_map_);
       }
   }
 
@@ -380,6 +393,7 @@ protected:
   std::unique_ptr<discovery::PluginCatalog>                plugin_catalog_;
   std::unique_ptr<Lv2Plugin>                               plugin_;
   std::shared_ptr<test_helpers::MockPluginHostWindowState> window_state_;
+  dsp::graph::FinalizedGraph                               graph_;
 };
 
 // Ungrouped mono audio ports form one mono bus per flow, and the control
@@ -1234,7 +1248,7 @@ TEST_F (Lv2PluginTest, SampleRateChangeRestoresUiSession)
   const auto clean_after_show = stub.cleanups ();
 
   plugin_->prepare_for_processing (
-    nullptr, units::sample_rate (96000), units::samples (256));
+    units::sample_rate (96000), units::samples (256));
   EXPECT_GT (stub.cleanups (), clean_after_show);
   EXPECT_TRUE (pump_until ([&] {
     return stub.instantiations () > inst_after_show;
@@ -1264,7 +1278,7 @@ TEST_F (Lv2PluginTest, ReleaseResourcesKeepsUiSessionAlive)
 
   // Re-preparation reactivates the instance without disturbing the UI
   plugin_->prepare_for_processing (
-    nullptr, units::sample_rate (48000), units::samples (256));
+    units::sample_rate (48000), units::samples (256));
   EXPECT_EQ (stub.instantiations (), inst_after_show);
   EXPECT_EQ (stub.cleanups (), clean_after_show);
 }
@@ -1330,7 +1344,8 @@ TEST_F (Lv2PluginTest, SampleRateChangeCarriesStateOver)
   EXPECT_NEAR (read_first_output_sample (), 2.f, 0.01f);
 
   plugin_->prepare_for_processing (
-    nullptr, units::sample_rate (44100), units::samples (256));
+    units::sample_rate (44100), units::samples (256));
+  rebuild_graph ();
 
   fill_input_with (1.f);
   process_blocks (1);
@@ -1354,7 +1369,8 @@ TEST_F (Lv2PluginTest, OversizedBlocksAreDroppedOnAStaleInstance)
   plugin_->set_main_thread_services (
     *main_dispatcher_, PluginHostMainThreadCallbacks{});
   plugin_->prepare_for_processing (
-    nullptr, units::sample_rate (48000), units::samples (4096));
+    units::sample_rate (48000), units::samples (4096));
+  rebuild_graph ();
 
   // A block within the stale instance's bounds is processed normally
   // (the default 0 dB gain passes the input through)
@@ -1368,7 +1384,9 @@ TEST_F (Lv2PluginTest, OversizedBlocksAreDroppedOnAStaleInstance)
     .buffer_offset_ = units::samples (256),
     .nframes_ = units::samples (3840),
   };
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // The output the first chunk wrote survives the dropped chunk
   EXPECT_NEAR (read_first_output_sample (), 1.f, 0.01f);
@@ -1799,7 +1817,8 @@ TEST_F (Lv2PluginTest, StateSurvivesReleaseAndReprepare)
 
   plugin_->release_resources ();
   plugin_->prepare_for_processing (
-    nullptr, units::sample_rate (48000), units::samples (256));
+    units::sample_rate (48000), units::samples (256));
+  rebuild_graph ();
 
   fill_input_with (1.f);
   process_blocks (1);
@@ -1831,10 +1850,11 @@ TEST_F (Lv2PluginTest, GarbageStateIsRefusedAndInstanceStaysHealthy)
     utils::to_std_string (QByteArray ("not a zip archive").toBase64 ());
   EXPECT_FALSE (plugin_->load_state (garbage_state));
   plugin_->prepare_for_processing (
-    nullptr, units::sample_rate (48000), units::samples (256));
+    units::sample_rate (48000), units::samples (256));
   // Repeated preparations on a live, unchanged instance are harmless
   plugin_->prepare_for_processing (
-    nullptr, units::sample_rate (48000), units::samples (256));
+    units::sample_rate (48000), units::samples (256));
+  rebuild_graph ();
 
   // The refused state leaves a healthy instance that still processes
   fill_input_with (1.f);
@@ -1932,12 +1952,12 @@ TEST_F (Lv2PluginTest, MalformedPluginIsRefusedCleanly)
     << "Malformed plugin was not refused";
 
   plugin_->prepare_for_processing (
-    nullptr, units::sample_rate (48000), units::samples (256));
+    units::sample_rate (48000), units::samples (256));
   EXPECT_TRUE (plugin_->save_state ().empty ())
     << "A refused load left a live instance behind";
 
   plugin_->prepare_for_processing (
-    nullptr, units::sample_rate (48000), units::samples (256));
+    units::sample_rate (48000), units::samples (256));
 }
 
 } // namespace zrythm::plugins

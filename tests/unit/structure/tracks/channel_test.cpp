@@ -17,6 +17,8 @@
 
 #include <QObject>
 
+#include "helpers/graph_wiring.h"
+
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
 
@@ -342,9 +344,10 @@ TEST_F (ChannelTest, ShouldBeMutedCallback)
     false, custom_should_be_muted);
 
   EXPECT_FALSE (callback_called); // Not called during construction
-  channel->fader ()->prepare_for_processing (
-    nullptr, sample_rate_, max_block_length_);
+  channel->fader ()->prepare_for_processing (sample_rate_, max_block_length_);
+  const auto graph = test_helpers::make_processor_graph (*channel->fader ());
   channel->fader ()->process_block (
+    test_helpers::wiring_of (graph, *channel->fader ()),
     { .transport_position_ = units::samples (0),
       .buffer_offset_ = units::samples (0),
       .nframes_ = max_block_length_ },

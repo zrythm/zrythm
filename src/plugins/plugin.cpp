@@ -349,9 +349,8 @@ Plugin::set_configuration (const PluginConfiguration &setting)
 
 void
 Plugin::custom_prepare_for_processing (
-  const dsp::graph::GraphNode * node,
-  units::sample_rate_t          sample_rate,
-  units::sample_u32_t           max_block_length)
+  units::sample_rate_t sample_rate,
+  units::sample_u32_t  max_block_length)
 {
   init_param_caches ();
   param_sync_.prepare (get_parameters ().size ());
@@ -370,6 +369,7 @@ Plugin::custom_prepare_for_processing (
 
 void
 Plugin::custom_process_block (
+  const dsp::graph::NodeWiring      &wiring,
   const dsp::graph::ProcessBlockInfo time_nfo,
   const dsp::ITransport             &transport,
   const dsp::TempoMap               &tempo_map) noexcept
@@ -395,11 +395,11 @@ Plugin::custom_process_block (
 
   if (!currently_enabled_rt ())
     {
-      process_passthrough_impl (time_nfo, transport, tempo_map);
+      process_passthrough_impl (wiring, time_nfo, transport, tempo_map);
       return;
     }
 
-  process_impl (time_nfo, transport, tempo_map);
+  process_impl (wiring, time_nfo, transport, tempo_map);
 }
 
 void
@@ -415,12 +415,14 @@ Plugin::custom_release_resources ()
 
 void
 Plugin::process_passthrough_impl (
+  const dsp::graph::NodeWiring      &wiring,
   const dsp::graph::ProcessBlockInfo time_nfo,
   const dsp::ITransport             &transport,
   const dsp::TempoMap               &tempo_map) noexcept
 {
   // ProcessorBase's processing logic does passthrough
-  dsp::ProcessorBase::custom_process_block (time_nfo, transport, tempo_map);
+  dsp::ProcessorBase::custom_process_block (
+    wiring, time_nfo, transport, tempo_map);
 }
 
 // ============================================================================

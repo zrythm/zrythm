@@ -103,6 +103,7 @@ public:
   }
 
   void process_block (
+    const NodeWiring &,
     dsp::graph::ProcessBlockInfo,
     const dsp::ITransport &,
     const dsp::TempoMap &) noexcept override

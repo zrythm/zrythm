@@ -100,6 +100,7 @@ LfoEngine::release_resources () noexcept
 
 void
 LfoEngine::process (
+  const dsp::graph::NodeWiring &,
   dsp::graph::ProcessBlockInfo time_info,
   const dsp::ITransport &,
   const dsp::TempoMap &tempo_map) noexcept

@@ -61,7 +61,8 @@ public:
   virtual void release_resources () noexcept = 0;
 
   virtual void process (
-    dsp::graph::ProcessBlockInfo time_info,
+    const dsp::graph::NodeWiring &wiring,
+    dsp::graph::ProcessBlockInfo  time_info,
     const dsp::ITransport &,
     const dsp::TempoMap &) noexcept [[clang::nonblocking]] = 0;
 };

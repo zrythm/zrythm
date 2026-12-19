@@ -6,6 +6,8 @@
 #include "dsp/graph_node.h"
 #include "utils/object_registry.h"
 
+#include "helpers/graph_wiring.h"
+
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
 
@@ -50,8 +52,14 @@ protected:
 
     processor_ = std::make_unique<AudioInputProcessor> (
       provider, units::channels (num_channels), *registry_);
-    processor_->prepare_for_processing (
-      nullptr, sample_rate_, max_block_length_);
+    processor_->prepare_for_processing (sample_rate_, max_block_length_);
+    graph_ = test_helpers::make_processor_graph (*processor_);
+  }
+
+  /// The wiring of the processor's node.
+  const dsp::graph::NodeWiring &wiring () const
+  {
+    return test_helpers::wiring_of (graph_, *processor_);
   }
 
   std::unique_ptr<utils::ObjectRegistry>     registry_;
@@ -60,6 +68,7 @@ protected:
   std::unique_ptr<graph_test::MockTransport> mock_transport_;
   std::unique_ptr<dsp::TempoMap>             tempo_map_;
   std::unique_ptr<AudioInputProcessor>       processor_;
+  dsp::graph::FinalizedGraph                 graph_;
   std::vector<std::vector<float>>            input_data_;
   std::vector<const float *>                 input_ptrs_;
   int                                        num_channels_ = 0;
@@ -100,7 +109,7 @@ TEST_F (AudioInputProcessorTest, OddChannelCountCreatesFewerStereoPorts)
   auto provider = [] () -> std::span<const float * const> { return {}; };
   processor_ = std::make_unique<AudioInputProcessor> (
     provider, units::channels (3), *registry_);
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  processor_->prepare_for_processing (sample_rate_, max_block_length_);
 
   const auto &outputs = processor_->get_all_output_ports ();
   // 3 channels: 1 stereo (1-2) + 3 mono = 4 ports
@@ -118,14 +127,15 @@ TEST_F (AudioInputProcessorTest, ZeroChannelsCreatesNoPorts)
   auto provider = [] () -> std::span<const float * const> { return {}; };
   processor_ = std::make_unique<AudioInputProcessor> (
     provider, units::channels (0), *registry_);
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  processor_->prepare_for_processing (sample_rate_, max_block_length_);
+  graph_ = test_helpers::make_processor_graph (*processor_);
 
   const auto &outputs = processor_->get_all_output_ports ();
   EXPECT_EQ (outputs.size (), 0);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), max_block_length_);
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring (), time_nfo, *mock_transport_, *tempo_map_);
 }
 
 // ========================================================================
@@ -143,7 +153,7 @@ TEST_F (AudioInputProcessorTest, ProcessBlockCopiesDataToStereoPorts)
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), max_block_length_);
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring (), time_nfo, *mock_transport_, *tempo_map_);
 
   const auto &outputs = processor_->get_all_output_ports ();
   // Stereo port "1-2" (index 0): channels 0 and 1
@@ -168,7 +178,7 @@ TEST_F (AudioInputProcessorTest, ProcessBlockCopiesDataToMonoPorts)
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), max_block_length_);
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring (), time_nfo, *mock_transport_, *tempo_map_);
 
   const auto &outputs = processor_->get_all_output_ports ();
   // Mono ports start at index 2: channel 0, 1, 2, 3
@@ -188,12 +198,13 @@ TEST_F (AudioInputProcessorTest, ProcessBlockWithEmptyProviderIsNoOp)
 
   processor_ = std::make_unique<AudioInputProcessor> (
     empty_provider, units::channels (4), *registry_);
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  processor_->prepare_for_processing (sample_rate_, max_block_length_);
+  graph_ = test_helpers::make_processor_graph (*processor_);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), max_block_length_);
   // Should not crash or modify any buffers
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring (), time_nfo, *mock_transport_, *tempo_map_);
 
   const auto &outputs = processor_->get_all_output_ports ();
   auto *      stereo = outputs[0].get_object_as<AudioPort> ();
@@ -218,7 +229,7 @@ TEST_F (AudioInputProcessorTest, ProcessBlockWithOffset)
     .buffer_offset_ = units::samples (offset),
     .nframes_ = units::samples (block_size - offset)
   };
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring (), time_nfo, *mock_transport_, *tempo_map_);
 
   const auto &outputs = processor_->get_all_output_ports ();
   auto *      stereo = outputs[0].get_object_as<AudioPort> ();
@@ -243,7 +254,7 @@ TEST_F (AudioInputProcessorTest, ProcessBlockWithFewerChannelsThanPorts)
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), max_block_length_);
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring (), time_nfo, *mock_transport_, *tempo_map_);
 
   const auto &outputs = processor_->get_all_output_ports ();
   // Stereo "1-2" (channels 0,1): should have data

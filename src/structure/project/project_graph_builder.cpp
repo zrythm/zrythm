@@ -459,6 +459,18 @@ ProjectGraphBuilder::build_graph_impl (dsp::graph::Graph &graph)
                   : dest_port_base->get_full_designation ().view ()));
             continue;
           }
+        // an edge goes from an output port to an input port
+        if (!src_port_base->is_output () || !dest_port_base->is_input ())
+          {
+            warn_once_skipped (
+              *conn,
+              fmt::format (
+                "the source port '{}' is not an output port or the "
+                "destination port '{}' is not an input port",
+                src_port_base->get_full_designation ().view (),
+                dest_port_base->get_full_designation ().view ()));
+            continue;
+          }
         auto src_port_var =
           convert_to_variant_qobj<dsp::PortPtrVariant> (src_port_base);
         auto dest_port_var =
@@ -485,6 +497,10 @@ ProjectGraphBuilder::build_graph_impl (dsp::graph::Graph &graph)
                     .enabled_ = conn->enabled_,
                     .bipolar_ = conn->bipolar_,
                     .routing_ = conn->audio_bus_channel_routing_ });
+              }
+            else
+              {
+                warn_once_skipped (*conn, "the ports have different types"sv);
               }
           },
           src_port_var, dest_port_var);

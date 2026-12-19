@@ -42,6 +42,7 @@ public:
   void prepare (const ModulatorRuntimeContext &context) noexcept override;
   void release_resources () noexcept override;
   void process (
+    const dsp::graph::NodeWiring &,
     dsp::graph::ProcessBlockInfo time_info,
     const dsp::ITransport &,
     const dsp::TempoMap &) noexcept [[clang::nonblocking]] override;

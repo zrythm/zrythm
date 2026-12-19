@@ -28,11 +28,19 @@
 
 #pragma once
 
+#include <algorithm>
+#include <atomic>
+#include <memory>
 #include <optional>
+#include <span>
+#include <type_traits>
 #include <utility>
+#include <variant>
+#include <vector>
 
 #include "dsp/audio_bus_channel_routing.h"
 #include "dsp/itransport.h"
+#include "dsp/port_fwd.h"
 #include "dsp/tempo_map.h"
 #include "utils/units.h"
 
@@ -43,17 +51,24 @@ namespace zrythm::utils
 class Utf8String;
 }
 
+namespace zrythm::dsp
+{
+class ProcessorParameter;
+}
+
 namespace zrythm::dsp::graph
 {
 class ForkJoinExecutor;
+class Graph;
 class GraphNode;
 
 /**
  * @brief Processing-relevant configuration of a connection between two ports.
  *
- * Carried by graph edges at build time and cached by destination ports for
- * processing. The default-constructed configuration is the unity/derived
- * configuration used for automatic wiring (edges without a user connection).
+ * Carried by graph edges at build time and recorded in the wiring of the
+ * destination node for processing. The default-constructed configuration is
+ * the unity/derived configuration used for automatic wiring (edges without a
+ * user connection).
  */
 struct ConnectionConfig
 {
@@ -80,9 +95,223 @@ struct ConnectionConfig
   operator== (const ConnectionConfig &, const ConnectionConfig &) = default;
 };
 
-/** (Port, optional connection configuration) pair. */
+/** A port that feeds a node, with the configuration of the edge. */
+template <typename PortT> struct PortSource
+{
+  PortT *          port;
+  ConnectionConfig config;
+};
+
+/**
+ * @brief What the edges of a graph imply for one node.
+ *
+ * A node is its processable plus this record, so a processable can be in
+ * two generations with a different record in each.
+ *
+ * The sources, ports and parameters are fixed when the graph is finalized.
+ * The latencies are written by FinalizedGraph::update_latencies(): before
+ * the generation is published, and again on a soft recalculation. The
+ * reference count changes in every processing cycle.
+ */
+class NodeWiring
+{
+public:
+  /**
+   * @brief An input port of the node's processor, with the wiring of the
+   * node of that port.
+   *
+   * The sources of the port are in that wiring.
+   */
+  struct Input
+  {
+    dsp::PortPtrVariant port;
+    const NodeWiring *  wiring;
+  };
+
+  /** A parameter of the node's processor. */
+  struct Parameter
+  {
+    /**
+     * @brief Null when the reference of the processor to the parameter does
+     * not resolve. The entry then only keeps the position.
+     */
+    dsp::ProcessorParameter * parameter;
+    /**
+     * @brief The wiring of the node of the parameter's modulation input
+     * port.
+     *
+     * Null when that port has no node in the graph, which is the case while
+     * the port is detached.
+     */
+    const NodeWiring * modulation_input;
+  };
+
+  /**
+   * @brief The ports that feed this node.
+   *
+   * Only an input port has sources.
+   */
+  template <typename PortT>
+  std::span<const PortSource<PortT>>
+  sources () const noexcept [[clang::nonblocking]];
+
+  /** The input ports of this node. Only a processor has input ports. */
+  std::span<const Input> inputs () const noexcept [[clang::nonblocking]]
+  {
+    return inputs_;
+  }
+
+  /** The output ports of this node. Only a processor has output ports. */
+  std::span<const dsp::PortPtrVariant>
+  outputs () const noexcept [[clang::nonblocking]]
+  {
+    return outputs_;
+  }
+
+  /** The parameters of this node. Only a processor has parameters. */
+  std::span<const Parameter> parameters () const noexcept [[clang::nonblocking]]
+  {
+    return parameters_;
+  }
+
+  /**
+   * @brief The sources of the input port @p port.
+   *
+   * Empty when @p port does not feed this node.
+   */
+  template <typename PortT>
+  std::span<const PortSource<PortT>>
+  input_sources (const PortT &port) const noexcept [[clang::nonblocking]];
+
+  /**
+   * @name Building the record
+   *
+   * These run while the graph is finalized. The sources, ports and
+   * parameters do not change after that.
+   * @{
+   */
+
+  /** Adds a port that feeds this node. */
+  template <typename PortT>
+  void add_source (PortT * port, ConnectionConfig config);
+
+  /** Adds an input port of this node. */
+  void add_input (dsp::PortPtrVariant port, const NodeWiring * wiring)
+  {
+    inputs_.push_back ({ port, wiring });
+  }
+
+  /** Adds an output port of this node. */
+  void add_output (dsp::PortPtrVariant port) { outputs_.push_back (port); }
+
+  /**
+   * @brief Adds a parameter of this node.
+   *
+   * @param parameter The parameter, or null when the reference of the
+   * processor to it does not resolve.
+   * @param modulation_input The wiring of the node of the parameter's
+   * modulation input port, or null if that port has no node in the graph.
+   */
+  void add_parameter (
+    dsp::ProcessorParameter * parameter,
+    const NodeWiring *        modulation_input)
+  {
+    parameters_.push_back ({ parameter, modulation_input });
+  }
+
+  /** @} */
+
+  /**
+   * @brief Incoming node count.
+   *
+   * Mutable: the scheduler counts it down and resets it in every cycle
+   * through a const reference.
+   */
+  mutable std::atomic<int> refcount_{ 0 };
+
+  /** Initial incoming node count. */
+  int init_refcount_{};
+
+  /**
+   * @brief The playback latency of the node, in samples.
+   *
+   * @see Page 116 of "The Ardour DAW - Latency Compensation and
+   * Anywhere-to-Anywhere Signal Routing Systems".
+   */
+  units::sample_u32_t playback_latency_{};
+
+  // TODO
+  /**
+   * @brief The capture latency of the node, in samples.
+   *
+   * @see Page 116 of "The Ardour DAW - Latency Compensation and
+   * Anywhere-to-Anywhere Signal Routing Systems".
+   */
+  units::sample_u32_t capture_latency_{};
+
+  /** The route's playback latency so far. */
+  units::sample_u32_t route_playback_latency_{};
+
+private:
+  std::vector<PortSource<dsp::AudioPort>> audio_sources_;
+  std::vector<PortSource<dsp::CVPort>>    cv_sources_;
+  std::vector<PortSource<dsp::MidiPort>>  midi_sources_;
+  std::vector<Input>                      inputs_;
+  std::vector<dsp::PortPtrVariant>        outputs_;
+  std::vector<Parameter>                  parameters_;
+};
+
 template <typename PortT>
-using PortSourceConfig = std::pair<PortT *, std::optional<ConnectionConfig>>;
+void
+NodeWiring::add_source (PortT * port, ConnectionConfig config)
+{
+  static_assert (dsp::FinalPortSubclass<PortT>);
+  if constexpr (std::is_same_v<PortT, dsp::AudioPort>)
+    {
+      audio_sources_.push_back ({ port, config });
+    }
+  else if constexpr (std::is_same_v<PortT, dsp::CVPort>)
+    {
+      cv_sources_.push_back ({ port, config });
+    }
+  else
+    {
+      midi_sources_.push_back ({ port, config });
+    }
+}
+
+template <typename PortT>
+std::span<const PortSource<PortT>>
+NodeWiring::sources () const noexcept [[clang::nonblocking]]
+{
+  static_assert (dsp::FinalPortSubclass<PortT>);
+  if constexpr (std::is_same_v<PortT, dsp::AudioPort>)
+    {
+      return audio_sources_;
+    }
+  else if constexpr (std::is_same_v<PortT, dsp::CVPort>)
+    {
+      return cv_sources_;
+    }
+  else
+    {
+      return midi_sources_;
+    }
+}
+
+template <typename PortT>
+std::span<const PortSource<PortT>>
+NodeWiring::input_sources (const PortT &port) const noexcept
+  [[clang::nonblocking]]
+{
+  const auto it = std::ranges::find_if (inputs_, [&port] (const Input &input) {
+    const auto * input_port = std::get_if<PortT *> (&input.port);
+    return input_port != nullptr && *input_port == std::addressof (port);
+  });
+  return it != inputs_.end () && it->wiring != nullptr
+           ? it->wiring->template sources<PortT> ()
+           : std::span<const PortSource<PortT>>{};
+}
 
 /**
  * Common struct to pass around during processing to avoid repeating the data in
@@ -169,26 +398,42 @@ public:
   /**
    * @brief Called to allocate resources required for processing.
    *
-   * @param node The node in the processing graph. Null means we are processing
-   * outside of a graph context and must be handled gracefully.
    * @param sample_rate
    * @param max_block_length
    */
   void prepare_for_processing (
-    const GraphNode *    node,
     units::sample_rate_t sample_rate,
     units::sample_u32_t  max_block_length);
 
 protected:
   virtual void prepare_for_processing_impl (
-    const GraphNode *    node,
     units::sample_rate_t sample_rate,
     units::sample_u32_t  max_block_length)
   {
   }
 
 public:
+  /**
+   * @brief Completes the wiring of the node of this processable.
+   *
+   * Called for the node of this processable when the graph is finalized,
+   * after the sources of the node were added.
+   *
+   * @pre No processing cycle is in progress. A processable may write state
+   * here that process_block() reads.
+   *
+   * @param wiring The wiring of the node of this processable.
+   * @param graph The graph being finalized.
+   */
+  virtual void complete_wiring (NodeWiring &wiring, const Graph &graph) { }
+
+  /**
+   * @brief Processes one block.
+   *
+   * @param wiring The wiring of the node this processable runs in.
+   */
   [[gnu::hot]] virtual void process_block (
+    const NodeWiring            &wiring,
     dsp::graph::ProcessBlockInfo time_nfo,
     const dsp::ITransport       &transport,
     const dsp::TempoMap         &tempo_map) noexcept [[clang::nonblocking]] { };
@@ -218,6 +463,8 @@ public:
  * properties to handle the processing, latency compensation, and connection
  * management within the graph.
  *
+ * A node is its processable plus its wiring record.
+ *
  * The class provides the following key features:
  * - Configurable processing function and name getter
  * - Playback latency management and compensation
@@ -245,6 +492,15 @@ public:
 
   // For debugging purposes.
   NodeId get_id () const { return node_id_; }
+
+  /**
+   * @brief The wiring record of this node: its sources, ports, parameters,
+   * latencies and reference count.
+   *
+   * The record is read-only here. It is built when the graph is finalized.
+   * Only the latencies and the reference count change after that.
+   */
+  const NodeWiring &wiring () const noexcept { return wiring_; }
 
   /**
    * Processes the GraphNode.
@@ -310,6 +566,7 @@ public:
 
 private:
   friend class Graph;
+  friend class FinalizedGraph;
 
   /**
    * @brief Connects this node to @p target (this node feeds target).
@@ -337,6 +594,15 @@ private:
 
   /** Stores or replaces the configuration for the edge from @p parent. */
   void store_config_for_dependency (GraphNode &parent, ConnectionConfig config);
+
+  /**
+   * @brief Fills the wiring record from the incoming edges and from the
+   * objects the processable owns.
+   *
+   * @pre Every node of the graph exists, because the processable looks up
+   * the nodes of the ports it owns.
+   */
+  void build_wiring (const Graph &graph);
 
   /**
    * Handles latency compensation when transport is rolling.
@@ -369,37 +635,13 @@ private:
     const dsp::TempoMap          &tempo_map) const;
 
 public:
-  /** Incoming node count. */
-  std::atomic<int> refcount_ = 0;
-
-  /**
-   * @brief The playback latency of the node, in samples.
-   *
-   * @see Page 116 of "The Ardour DAW - Latency Compensation and
-   * Anywhere-to-Anywhere Signal Routing Systems".
-   */
-  units::sample_u32_t playback_latency_;
-
-  // TODO
-  /**
-   * @brief The capture latency of the node, in samples.
-   *
-   * @see Page 116 of "The Ardour DAW - Latency Compensation and
-   * Anywhere-to-Anywhere Signal Routing Systems".
-   */
-  units::sample_u32_t capture_latency_;
-
-  /** Initial incoming node count. */
-  int init_refcount_{};
-
-  /** The route's playback latency so far. */
-  units::sample_u32_t route_playback_latency_;
-
   /* For debugging. These are set when the owning graph is finalized. */
   bool terminal_{ false };
   bool initial_{ false };
 
 private:
+  NodeWiring wiring_;
+
   NodeId node_id_ = 0;
 
   /**
@@ -414,8 +656,8 @@ private:
    * @brief Connection configurations carried by edges from dependency nodes.
    *
    * Sparse: only edges created with a configuration have an entry. Written
-   * at graph-build time on the main thread and read during the following
-   * prepare pass; never accessed during processing.
+   * at graph-build time on the main thread and read when the graph is
+   * finalized; never accessed during processing.
    */
   std::vector<std::pair<GraphNode *, ConnectionConfig>> dependency_configs_;
 

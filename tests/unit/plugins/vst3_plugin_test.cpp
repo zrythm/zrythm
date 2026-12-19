@@ -20,6 +20,7 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include "helpers/graph_wiring.h"
 #include "helpers/mock_plugin_host_window.h"
 #include "helpers/scoped_juce_qapplication.h"
 #include "helpers/test_plugin_finder.h"
@@ -133,7 +134,17 @@ protected:
       << "Plugin failed to load";
 
     plugin_->prepare_for_processing (
-      nullptr, units::sample_rate (48000), units::samples (256));
+      units::sample_rate (48000), units::samples (256));
+    rebuild_graph ();
+  }
+
+  /**
+   * @brief Rebuilds the graph of the plugin, like a graph recalculation
+   * does after preparing the nodes.
+   */
+  void rebuild_graph ()
+  {
+    graph_ = test_helpers::make_processor_graph (*plugin_);
   }
 
   dsp::AudioPort * find_audio_port (bool input)
@@ -196,7 +207,9 @@ protected:
       .nframes_ = units::samples (256),
     };
     for (int i = 0; i < num_blocks; ++i)
-      plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+      plugin_->process_block (
+        test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+        *tempo_map_);
   }
 
   std::unique_ptr<utils::ObjectRegistry> registry_;
@@ -208,6 +221,7 @@ protected:
   std::unique_ptr<discovery::PluginCatalog>                plugin_catalog_;
   std::unique_ptr<Vst3Plugin>                              plugin_;
   std::shared_ptr<test_helpers::MockPluginHostWindowState> window_state_;
+  dsp::graph::FinalizedGraph                               graph_;
   int paused_processing_calls_ = 0;
 };
 
@@ -382,7 +396,9 @@ TEST_F (Vst3PluginTest, MidiCcReachesPluginAsParamChange)
     .buffer_offset_ = units::samples (0),
     .nframes_ = units::samples (256),
   };
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   auto * audio_out = find_audio_port (false);
   ASSERT_NE (audio_out, nullptr);
@@ -414,7 +430,9 @@ TEST_F (Vst3PluginTest, NoteOnProducesAudio)
     .nframes_ = units::samples (256),
   };
   for (int i = 0; i < 5; ++i)
-    plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+    plugin_->process_block (
+      test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+      *tempo_map_);
 
   auto * audio_out = find_audio_port (false);
   ASSERT_NE (audio_out, nullptr);
@@ -446,7 +464,9 @@ TEST_F (Vst3PluginTest, NoteOffVelocityReachesPlugin)
     .buffer_offset_ = units::samples (0),
     .nframes_ = units::samples (256),
   };
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   auto * audio_out = find_audio_port (false);
   ASSERT_NE (audio_out, nullptr);
@@ -478,7 +498,9 @@ TEST_F (Vst3PluginTest, TransportContextCarriesHostTransport)
     .buffer_offset_ = units::samples (0),
     .nframes_ = units::samples (256),
   };
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   const auto state = read_controller_state_json (*plugin_);
   ASSERT_TRUE (state.contains ("transport"));
@@ -511,7 +533,9 @@ TEST_F (Vst3PluginTest, TransportContextCarriesHostTransport)
   // concept; that flag is covered in the CLAP transport test)
   ON_CALL (*mock_transport_, recording_enabled ())
     .WillByDefault (::testing::Return (true));
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
   const auto recording_state = read_controller_state_json (*plugin_);
   const auto recording_flags =
     recording_state["transport"]["state"].get<uint32_t> ();
@@ -554,7 +578,9 @@ TEST_F (Vst3PluginTest, NoteOutputIsForwardedToMidiOut)
     .buffer_offset_ = units::samples (0),
     .nframes_ = units::samples (256),
   };
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // Velocities round-trip verbatim (nearest-int through the VST3 0..1
   // float domain)
@@ -594,7 +620,9 @@ TEST_F (Vst3PluginTest, GainAppliedToAudio)
     .buffer_offset_ = units::samples (0),
     .nframes_ = units::samples (256),
   };
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   auto * audio_out = find_audio_port (false);
   ASSERT_NE (audio_out, nullptr);
@@ -615,7 +643,8 @@ TEST_F (Vst3PluginTest, ReprepareForProcessing)
   ASSERT_NO_FATAL_FAILURE (load_test_plugin ("Test Gain"));
   plugin_->release_resources ();
   plugin_->prepare_for_processing (
-    nullptr, units::sample_rate (44100), units::samples (512));
+    units::sample_rate (44100), units::samples (512));
+  rebuild_graph ();
 
   auto * audio_in = find_audio_port (true);
   ASSERT_NE (audio_in, nullptr);
@@ -633,7 +662,9 @@ TEST_F (Vst3PluginTest, ReprepareForProcessing)
     .buffer_offset_ = units::samples (0),
     .nframes_ = units::samples (512),
   };
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   auto * audio_out = find_audio_port (false);
   ASSERT_NE (audio_out, nullptr);
@@ -682,7 +713,9 @@ TEST_F (Vst3PluginTest, ParameterChangeAffectsAudio)
     .buffer_offset_ = units::samples (0),
     .nframes_ = units::samples (256),
   };
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   auto * audio_out = find_audio_port (false);
   ASSERT_NE (audio_out, nullptr);
@@ -709,7 +742,9 @@ TEST_F (Vst3PluginTest, StateSaveLoadRoundtrip)
     .buffer_offset_ = units::samples (0),
     .nframes_ = units::samples (256),
   };
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   const auto saved_state = plugin_->save_state ();
   ASSERT_FALSE (saved_state.empty ());
@@ -1390,10 +1425,11 @@ TEST_F (Vst3PluginTest, IoChangeLeavesPortBuffersPreparedBeforeResume)
 
   PluginHostMainThreadCallbacks callbacks{};
   // Stand in for the graph recalculation: it re-prepares the plugin,
-  // reallocating the port buffers
+  // reallocating the port buffers, and rebuilds the plugin's graph
   callbacks.graph_recalc_ = [this] {
     plugin_->prepare_for_processing (
-      nullptr, units::sample_rate (48000), units::samples (256));
+      units::sample_rate (48000), units::samples (256));
+    rebuild_graph ();
   };
   callbacks.with_paused_processing_ = [this] (const std::function<void ()> &fn) {
     ++paused_processing_calls_;

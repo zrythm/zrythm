@@ -20,26 +20,9 @@ CVPort::clear_buffer (std::size_t offset, std::size_t nframes)
 
 void
 CVPort::prepare_for_processing_impl (
-  const graph::GraphNode * node,
-  units::sample_rate_t     sample_rate,
-  units::sample_u32_t      max_block_length)
+  units::sample_rate_t sample_rate,
+  units::sample_u32_t  max_block_length)
 {
-  if (node != nullptr && flow () == PortFlow::Input)
-    {
-      auto source_ports =
-        node->depends ()
-        | std::views::transform ([node] (const auto &child_node) {
-            return std::pair{
-              dynamic_cast<CVPort *> (&child_node.get ().get_processable ()),
-              node->connection_for_dependency (child_node.get ())
-            };
-          })
-        | std::views::filter ([] (const auto &pair) {
-            return pair.first != nullptr;
-          });
-      set_port_sources (source_ports);
-    }
-
   size_t max = std::max (max_block_length.in (units::samples), 1u);
   buf_.resize (max);
 }
@@ -52,6 +35,7 @@ CVPort::release_resources ()
 
 void
 CVPort::process_block (
+  const graph::NodeWiring     &wiring,
   dsp::graph::ProcessBlockInfo time_nfo,
   const dsp::ITransport       &transport,
   const dsp::TempoMap         &tempo_map) noexcept
@@ -61,7 +45,7 @@ CVPort::process_block (
   /* Input ports: aggregate from sources. */
   if (flow () == PortFlow::Input)
     {
-      for (const auto &[src_port, config] : port_sources ())
+      for (const auto &[src_port, config] : wiring.sources<CVPort> ())
         {
           if (!config.enabled_)
             continue;

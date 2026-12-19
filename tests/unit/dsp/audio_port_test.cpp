@@ -8,6 +8,8 @@
 #include "dsp/port_all.h"
 #include "utils/icloneable.h"
 
+#include "helpers/graph_wiring.h"
+
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -30,8 +32,8 @@ protected:
       u8"StereoOut", PortFlow::Output, SpeakerArrangement::stereo ());
 
     // Prepare for processing
-    mono_input->prepare_for_processing (nullptr, SAMPLE_RATE, BLOCK_LENGTH);
-    stereo_output->prepare_for_processing (nullptr, SAMPLE_RATE, BLOCK_LENGTH);
+    mono_input->prepare_for_processing (SAMPLE_RATE, BLOCK_LENGTH);
+    stereo_output->prepare_for_processing (SAMPLE_RATE, BLOCK_LENGTH);
 
     mock_transport_ = std::make_unique<graph_test::MockTransport> ();
     tempo_map_ = std::make_unique<dsp::TempoMap> (SAMPLE_RATE);
@@ -73,7 +75,7 @@ TEST_F (AudioPortTest, ArrangementChangeReleasesBufferUntilReprepare)
   EXPECT_EQ (stereo_output->num_channels (), 1);
   EXPECT_EQ (stereo_output->buffers ().get (), nullptr);
 
-  stereo_output->prepare_for_processing (nullptr, SAMPLE_RATE, BLOCK_LENGTH);
+  stereo_output->prepare_for_processing (SAMPLE_RATE, BLOCK_LENGTH);
   ASSERT_NE (stereo_output->buffers ().get (), nullptr);
   EXPECT_EQ (stereo_output->buffers ()->getNumChannels (), 1);
 }
@@ -146,7 +148,7 @@ TEST_F (AudioPortTest, LimitingFunctionality)
 {
   auto port = std::make_unique<AudioPort> (
     u8"TestPort", PortFlow::Output, SpeakerArrangement::mono ());
-  port->prepare_for_processing (nullptr, SAMPLE_RATE, BLOCK_LENGTH);
+  port->prepare_for_processing (SAMPLE_RATE, BLOCK_LENGTH);
 
   // Initially should not require limiting
   EXPECT_FALSE (port->requires_limiting ());
@@ -197,7 +199,8 @@ TEST_F (AudioPortTest, OutputPortPreservesDataThroughProcessBlock)
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), BLOCK_LENGTH);
-  stereo_output->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  stereo_output->process_block (
+    graph::NodeWiring{}, time_nfo, *mock_transport_, *tempo_map_);
 
   // Output port should not clear — processor-written data survives
   for (const auto i : std::views::iota (0, BLOCK_LENGTH.in (units::samples)))
@@ -240,7 +243,7 @@ protected:
   {
     auto port =
       std::make_unique<AudioPort> (u8"Src", PortFlow::Output, arrangement);
-    port->prepare_for_processing (nullptr, SAMPLE_RATE, BLOCK_LENGTH);
+    port->prepare_for_processing (SAMPLE_RATE, BLOCK_LENGTH);
     for (const auto ch : std::views::iota (0, int{ port->num_channels () }))
       {
         for (
@@ -258,7 +261,7 @@ protected:
   {
     auto port =
       std::make_unique<AudioPort> (u8"Dest", PortFlow::Input, arrangement);
-    port->prepare_for_processing (nullptr, SAMPLE_RATE, BLOCK_LENGTH);
+    port->prepare_for_processing (SAMPLE_RATE, BLOCK_LENGTH);
     port->buffers ()->clear ();
     return port;
   }
@@ -484,43 +487,39 @@ TEST_F (AudioPortRoutingTest, AddSumsStereoSourceIntoSingleChannelDestination)
     first_sample (*dest, 0), (gains.first * 1.f) + (gains.second * 2.f));
 }
 
-TEST_F (AudioPortRoutingTest, CachedConnectionMultiplierIsApplied)
+TEST_F (AudioPortRoutingTest, ConnectionMultiplierIsApplied)
 {
   auto src = make_source (SpeakerArrangement::stereo ());
   auto dest = make_destination (SpeakerArrangement::stereo ());
 
-  graph::GraphNode src_node{ 0, *src };
-  graph::GraphNode dest_node{ 1, *dest };
-  graph::Graph     graph;
-  graph.connect (
-    src_node, dest_node, graph::ConnectionConfig{ .multiplier_ = 0.5f });
-  dest->prepare_for_processing (&dest_node, SAMPLE_RATE, BLOCK_LENGTH);
+  const auto graph = test_helpers::make_graph_with_edge (
+    *src, *dest, graph::ConnectionConfig{ .multiplier_ = 0.5f });
 
-  dest->process_block (whole_block (), *mock_transport_, *tempo_map_);
+  dest->process_block (
+    test_helpers::wiring_of (graph, *dest), whole_block (), *mock_transport_,
+    *tempo_map_);
 
   EXPECT_FLOAT_EQ (first_sample (*dest, 0), 0.5f);
   EXPECT_FLOAT_EQ (first_sample (*dest, 1), 1.f);
 }
 
-TEST_F (AudioPortRoutingTest, DisabledCachedConnectionSkipsSource)
+TEST_F (AudioPortRoutingTest, DisabledConnectionSkipsSource)
 {
   auto src = make_source (SpeakerArrangement::stereo ());
   auto dest = make_destination (SpeakerArrangement::stereo ());
 
-  graph::GraphNode src_node{ 0, *src };
-  graph::GraphNode dest_node{ 1, *dest };
-  graph::Graph     graph;
-  graph.connect (
-    src_node, dest_node, graph::ConnectionConfig{ .enabled_ = false });
-  dest->prepare_for_processing (&dest_node, SAMPLE_RATE, BLOCK_LENGTH);
+  const auto graph = test_helpers::make_graph_with_edge (
+    *src, *dest, graph::ConnectionConfig{ .enabled_ = false });
 
-  dest->process_block (whole_block (), *mock_transport_, *tempo_map_);
+  dest->process_block (
+    test_helpers::wiring_of (graph, *dest), whole_block (), *mock_transport_,
+    *tempo_map_);
 
   EXPECT_FLOAT_EQ (first_sample (*dest, 0), 0.f);
   EXPECT_FLOAT_EQ (first_sample (*dest, 1), 0.f);
 }
 
-TEST_F (AudioPortRoutingTest, CachedExplicitRoutingOverridesArrangements)
+TEST_F (AudioPortRoutingTest, ExplicitRoutingOnEdgeOverridesArrangements)
 {
   auto src = make_source (SpeakerArrangement::stereo ());
   auto dest = make_destination (SpeakerArrangement::stereo ());
@@ -532,13 +531,11 @@ TEST_F (AudioPortRoutingTest, CachedExplicitRoutingOverridesArrangements)
      { .source_channel = 0, .destination_channel = 1 } }
   };
 
-  graph::GraphNode src_node{ 0, *src };
-  graph::GraphNode dest_node{ 1, *dest };
-  graph::Graph     graph;
-  graph.connect (src_node, dest_node, config);
-  dest->prepare_for_processing (&dest_node, SAMPLE_RATE, BLOCK_LENGTH);
+  const auto graph = test_helpers::make_graph_with_edge (*src, *dest, config);
 
-  dest->process_block (whole_block (), *mock_transport_, *tempo_map_);
+  dest->process_block (
+    test_helpers::wiring_of (graph, *dest), whole_block (), *mock_transport_,
+    *tempo_map_);
 
   EXPECT_FLOAT_EQ (first_sample (*dest, 0), 2.f);
   EXPECT_FLOAT_EQ (first_sample (*dest, 1), 1.f);
@@ -549,13 +546,11 @@ TEST_F (AudioPortRoutingTest, EdgeWithoutConnectionUsesUnityDefaults)
   auto src = make_source (SpeakerArrangement::stereo ());
   auto dest = make_destination (SpeakerArrangement::stereo ());
 
-  graph::GraphNode src_node{ 0, *src };
-  graph::GraphNode dest_node{ 1, *dest };
-  graph::Graph     graph;
-  graph.connect (src_node, dest_node);
-  dest->prepare_for_processing (&dest_node, SAMPLE_RATE, BLOCK_LENGTH);
+  const auto graph = test_helpers::make_graph_with_edge (*src, *dest);
 
-  dest->process_block (whole_block (), *mock_transport_, *tempo_map_);
+  dest->process_block (
+    test_helpers::wiring_of (graph, *dest), whole_block (), *mock_transport_,
+    *tempo_map_);
 
   EXPECT_FLOAT_EQ (first_sample (*dest, 0), 1.f);
   EXPECT_FLOAT_EQ (first_sample (*dest, 1), 2.f);

@@ -39,10 +39,8 @@ public:
     return utils::Utf8String (u8"counting");
   }
 
-  void prepare_for_processing_impl (
-    const GraphNode *,
-    units::sample_rate_t,
-    units::sample_u32_t) override
+  void
+  prepare_for_processing_impl (units::sample_rate_t, units::sample_u32_t) override
   {
     ++prepared_;
   }
@@ -50,6 +48,7 @@ public:
   void release_resources () override { released_.store (true); }
 
   void process_block (
+    const NodeWiring &,
     dsp::graph::ProcessBlockInfo,
     const dsp::ITransport &,
     const dsp::TempoMap &) noexcept override
@@ -83,8 +82,8 @@ class BlockedCycle
 public:
   explicit BlockedCycle (zrythm::dsp::graph_test::MockProcessable &processable)
   {
-    ON_CALL (processable, process_block (_, _, _))
-      .WillByDefault ([this] (auto, auto &, auto &) {
+    ON_CALL (processable, process_block (_, _, _, _))
+      .WillByDefault ([this] (const auto &, auto, auto &, auto &) {
         std::unique_lock lock (mutex_);
         node_started_ = true;
         cv_.notify_all ();
@@ -130,7 +129,7 @@ protected:
       .WillByDefault (Return (u8"test_node"));
     ON_CALL (*processable, get_single_playback_latency ())
       .WillByDefault (Return (units::samples (0)));
-    ON_CALL (*processable, prepare_for_processing_impl (_, _, _))
+    ON_CALL (*processable, prepare_for_processing_impl (_, _))
       .WillByDefault (Return ());
     ON_CALL (*processable, release_resources ()).WillByDefault (Return ());
     processables_.push_back (std::move (processable));
@@ -213,7 +212,7 @@ protected:
    * order. */
   void log_calls ()
   {
-    ON_CALL (*processable_, prepare_for_processing_impl (_, _, _))
+    ON_CALL (*processable_, prepare_for_processing_impl (_, _))
       .WillByDefault ([this] { calls_.push_back ("prepare"); });
     ON_CALL (*processable_, release_resources ()).WillByDefault ([this] {
       calls_.push_back ("release");
@@ -264,8 +263,8 @@ TEST_F (GraphSchedulerTest, CycleWithoutNodesCompletes)
 
 TEST_F (GraphSchedulerTest, ProcessingCycle)
 {
-  EXPECT_CALL (*processable_, process_block (_, _, _)).Times (3); // Once for
-                                                                  // each node
+  EXPECT_CALL (*processable_, process_block (_, _, _, _))
+    .Times (3); // Once for each node
 
   publish (*processable_, 3);
   scheduler_->start_threads (2);
@@ -277,10 +276,9 @@ TEST_F (GraphSchedulerTest, ProcessingCycle)
 TEST_F (GraphSchedulerTest, MultiThreadedProcessing)
 {
   std::atomic<int> process_count{ 0 };
-  ON_CALL (*processable_, process_block (_, _, _))
-    .WillByDefault ([&] (auto, auto &, auto &) {
+  ON_CALL (*processable_, process_block (_, _, _, _))
+    .WillByDefault ([&] (const auto &, auto, auto &, auto &) {
       process_count++;
-      std::this_thread::sleep_for (10ms);
     });
 
   publish (*processable_, 3);
@@ -295,8 +293,8 @@ TEST_F (GraphSchedulerTest, NodeTriggeringOrder)
 {
   std::vector<int> process_order;
   std::mutex       mutex;
-  ON_CALL (*processable_, process_block (_, _, _))
-    .WillByDefault ([&] (auto, auto &, auto &) {
+  ON_CALL (*processable_, process_block (_, _, _, _))
+    .WillByDefault ([&] (const auto &, auto, auto &, auto &) {
       std::lock_guard<std::mutex> lock (mutex);
       process_order.push_back (static_cast<int> (process_order.size ()));
     });
@@ -320,8 +318,8 @@ TEST_F (GraphSchedulerTest, NodeCanForkJoinDuringProcessingCycle)
   };
   TaskCounter counter;
 
-  ON_CALL (*processable_, process_block (_, _, _))
-    .WillByDefault ([&counter] (auto time_nfo, auto &, auto &) {
+  ON_CALL (*processable_, process_block (_, _, _, _))
+    .WillByDefault ([&counter] (const auto &, auto time_nfo, auto &, auto &) {
       auto * executor = time_nfo.fork_join_executor_;
       if (executor == nullptr)
         return;
@@ -387,10 +385,14 @@ TEST_F (GraphSchedulerTest, PublishedGenerationRunsFromTheNextCycle)
 {
   std::atomic<int> installed_processes{ 0 };
   std::atomic<int> published_processes{ 0 };
-  ON_CALL (*processable_, process_block (_, _, _))
-    .WillByDefault ([&] (auto, auto &, auto &) { ++installed_processes; });
-  ON_CALL (*other_processable_, process_block (_, _, _))
-    .WillByDefault ([&] (auto, auto &, auto &) { ++published_processes; });
+  ON_CALL (*processable_, process_block (_, _, _, _))
+    .WillByDefault ([&] (const auto &, auto, auto &, auto &) {
+      ++installed_processes;
+    });
+  ON_CALL (*other_processable_, process_block (_, _, _, _))
+    .WillByDefault ([&] (const auto &, auto, auto &, auto &) {
+      ++published_processes;
+    });
 
   publish (*processable_, 3);
   scheduler_->start_threads (2);
@@ -411,10 +413,10 @@ TEST_F (GraphSchedulerTest, PublishedGenerationRunsFromTheNextCycle)
 
 TEST_F (GraphSchedulerTest, PublishDiscardsGenerationThatWasNotInstalled)
 {
-  EXPECT_CALL (*processable_, prepare_for_processing_impl (_, _, _)).Times (2);
+  EXPECT_CALL (*processable_, prepare_for_processing_impl (_, _)).Times (2);
   EXPECT_CALL (*processable_, release_resources ()).Times (2);
-  EXPECT_CALL (*processable_, process_block (_, _, _)).Times (0);
-  EXPECT_CALL (*other_processable_, process_block (_, _, _)).Times (2);
+  EXPECT_CALL (*processable_, process_block (_, _, _, _)).Times (0);
+  EXPECT_CALL (*other_processable_, process_block (_, _, _, _)).Times (2);
 
   publish (*processable_, 2);
   // The first generation is not installed by a cycle before this one
@@ -435,8 +437,8 @@ TEST_F (GraphSchedulerTest, DrainReleasesTheReplacedGeneration)
   ON_CALL (*processable_, release_resources ()).WillByDefault ([&] {
     installed_released.store (true);
   });
-  ON_CALL (*processable_, process_block (_, _, _))
-    .WillByDefault ([&] (auto, auto &, auto &) {
+  ON_CALL (*processable_, process_block (_, _, _, _))
+    .WillByDefault ([&] (const auto &, auto, auto &, auto &) {
       EXPECT_FALSE (installed_released.load ())
         << "a node of the installed generation was released";
     });
@@ -460,8 +462,8 @@ TEST_F (GraphSchedulerTest, DrainReleasesTheReplacedGeneration)
 TEST_F (GraphSchedulerTest, PublishThatThrowsKeepsTheInstalledGeneration)
 {
   std::atomic<int> processes{ 0 };
-  ON_CALL (*processable_, process_block (_, _, _))
-    .WillByDefault ([&] (auto, auto &, auto &) { ++processes; });
+  ON_CALL (*processable_, process_block (_, _, _, _))
+    .WillByDefault ([&] (const auto &, auto, auto &, auto &) { ++processes; });
 
   publish (*processable_, 1);
   scheduler_->start_threads (2);
@@ -469,7 +471,7 @@ TEST_F (GraphSchedulerTest, PublishThatThrowsKeepsTheInstalledGeneration)
   ASSERT_EQ (processes.load (), 1);
 
   // Preparing the nodes of the published generation fails
-  EXPECT_CALL (*other_processable_, prepare_for_processing_impl (_, _, _))
+  EXPECT_CALL (*other_processable_, prepare_for_processing_impl (_, _))
     .WillOnce (Throw (ZrythmException ("prepare failed")));
   try
     {
@@ -491,11 +493,11 @@ TEST_F (GraphSchedulerTest, PublishThatThrowsKeepsTheInstalledGeneration)
 TEST_F (GraphSchedulerTest, PublishThatThrowsReleasesThePreparedNodes)
 {
   // The first node is prepared, preparing the second one throws
-  EXPECT_CALL (*other_processable_, prepare_for_processing_impl (_, _, _))
+  EXPECT_CALL (*other_processable_, prepare_for_processing_impl (_, _))
     .WillOnce (Return ())
     .WillOnce (Throw (ZrythmException ("prepare failed")));
   EXPECT_CALL (*other_processable_, release_resources ()).Times (1);
-  EXPECT_CALL (*other_processable_, process_block (_, _, _)).Times (0);
+  EXPECT_CALL (*other_processable_, process_block (_, _, _, _)).Times (0);
 
   try
     {
@@ -524,7 +526,7 @@ TEST_F (GraphSchedulerTest, ResourceManagement)
   EXPECT_CALL (
     *processable_,
     prepare_for_processing_impl (
-      _, units::sample_rate (48000), units::samples (256u)))
+      units::sample_rate (48000), units::samples (256u)))
     .Times (3);
 
   // Expect release to be called when scheduler is destroyed
@@ -556,7 +558,7 @@ TEST_F (GraphSchedulerTest, ReplaceThatThrowsLeavesReplacedGenerationPrepared)
   replace_while_suspended (*processable_, 1);
 
   // Preparing the nodes of the new generation fails
-  EXPECT_CALL (*other_processable_, prepare_for_processing_impl (_, _, _))
+  EXPECT_CALL (*other_processable_, prepare_for_processing_impl (_, _))
     .WillOnce (Throw (ZrythmException ("prepare failed")));
   EXPECT_CALL (*other_processable_, release_resources ()).Times (0);
   try
@@ -573,8 +575,8 @@ TEST_F (GraphSchedulerTest, ReplaceThatThrowsLeavesReplacedGenerationPrepared)
   EXPECT_THAT (calls_, ElementsAre ("prepare", "release", "prepare"));
 
   std::atomic<int> processes{ 0 };
-  ON_CALL (*processable_, process_block (_, _, _))
-    .WillByDefault ([&] (auto, auto &, auto &) { ++processes; });
+  ON_CALL (*processable_, process_block (_, _, _, _))
+    .WillByDefault ([&] (const auto &, auto, auto &, auto &) { ++processes; });
   scheduler_->start_threads (2);
   run_cycle ();
   EXPECT_EQ (processes.load (), 1);
@@ -589,13 +591,13 @@ TEST_F (
   // The scheduler releases the node when it is destroyed, after this
   // function returned
   const auto released = std::make_shared<std::atomic<bool>> (false);
-  ON_CALL (*processable_, prepare_for_processing_impl (_, _, _))
+  ON_CALL (*processable_, prepare_for_processing_impl (_, _))
     .WillByDefault ([released] { released->store (false); });
   ON_CALL (*processable_, release_resources ()).WillByDefault ([released] {
     released->store (true);
   });
-  ON_CALL (*processable_, process_block (_, _, _))
-    .WillByDefault ([released] (auto, auto &, auto &) {
+  ON_CALL (*processable_, process_block (_, _, _, _))
+    .WillByDefault ([released] (const auto &, auto, auto &, auto &) {
       EXPECT_FALSE (released->load ())
         << "a node of the installed generation was released";
     });
@@ -618,16 +620,16 @@ TEST_F (
 TEST_F (GraphSchedulerTest, ReplaceThatThrowsTwiceLeavesAnEmptyGeneration)
 {
   std::atomic<int> processes{ 0 };
-  ON_CALL (*processable_, process_block (_, _, _))
-    .WillByDefault ([&] (auto, auto &, auto &) { ++processes; });
+  ON_CALL (*processable_, process_block (_, _, _, _))
+    .WillByDefault ([&] (const auto &, auto, auto &, auto &) { ++processes; });
 
   replace_while_suspended (*processable_, 1);
 
   // Preparing the nodes of the new generation fails
-  EXPECT_CALL (*other_processable_, prepare_for_processing_impl (_, _, _))
+  EXPECT_CALL (*other_processable_, prepare_for_processing_impl (_, _))
     .WillOnce (Throw (ZrythmException ("prepare failed")));
   // Preparing the installed generation again fails as well
-  EXPECT_CALL (*processable_, prepare_for_processing_impl (_, _, _))
+  EXPECT_CALL (*processable_, prepare_for_processing_impl (_, _))
     .WillOnce (Throw (ZrythmException ("prepare failed again")));
   try
     {
@@ -654,7 +656,7 @@ TEST_F (GraphSchedulerTest, ReplaceWithLargerBufferSize)
   EXPECT_CALL (
     *processable_,
     prepare_for_processing_impl (
-      _, units::sample_rate (48000), units::samples (256u)))
+      units::sample_rate (48000), units::samples (256u)))
     .Times (3);
   publish (*processable_, 3);
 
@@ -664,7 +666,7 @@ TEST_F (GraphSchedulerTest, ReplaceWithLargerBufferSize)
 
   EXPECT_CALL (
     *processable_,
-    prepare_for_processing_impl (_, new_sample_rate, new_block_length))
+    prepare_for_processing_impl (new_sample_rate, new_block_length))
     .Times (3);
   scheduler_->replace_generation_while_suspended (
     create_chain (*processable_, 3), new_sample_rate, new_block_length);
@@ -696,8 +698,10 @@ protected:
   MockProcessable &make_counting_processable ()
   {
     auto &processable = new_processable ();
-    ON_CALL (processable, process_block (_, _, _))
-      .WillByDefault ([this] (auto, auto &, auto &) { process_count_++; });
+    ON_CALL (processable, process_block (_, _, _, _))
+      .WillByDefault ([this] (const auto &, auto, auto &, auto &) {
+        process_count_++;
+      });
     return processable;
   }
 

@@ -13,6 +13,9 @@
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 
+#include <QSignalSpy>
+
+#include "helpers/graph_wiring.h"
 #include "helpers/scoped_qcoreapplication.h"
 
 #include "../../../dsp/graph_helpers.h"
@@ -61,14 +64,17 @@ protected:
     auto * note_provider = facade.midiActivityProvider ();
     auto * port = qobject_cast<dsp::MidiPort *> (note_provider->port ());
     ASSERT_NE (port, nullptr);
-    port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+    port->prepare_for_processing (sample_rate_, block_length_);
 
     auto * observer = manager.get_observer (*port);
     ASSERT_NE (observer, nullptr);
-    observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+    observer->prepare_for_processing (sample_rate_, block_length_);
 
     port->buffer_.push_back (units::samples (0), message);
-    observer->process_block (time_nfo (), *mock_transport_, *tempo_map_);
+    const auto graph = test_helpers::make_processor_graph (*observer);
+    observer->process_block (
+      test_helpers::wiring_of (graph, *observer), time_nfo (), *mock_transport_,
+      *tempo_map_);
     manager.drain_all ();
     note_provider->update ();
     port->buffer_.clear ();

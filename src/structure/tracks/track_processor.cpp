@@ -721,9 +721,10 @@ TrackProcessor::fill_audio_events (
 
 void
 TrackProcessor::custom_process_block (
-  dsp::graph::ProcessBlockInfo time_nfo,
-  const dsp::ITransport       &transport,
-  const dsp::TempoMap         &tempo_map) noexcept
+  const dsp::graph::NodeWiring &wiring,
+  dsp::graph::ProcessBlockInfo  time_nfo,
+  const dsp::ITransport        &transport,
+  const dsp::TempoMap          &tempo_map) noexcept
 {
   // Output ports are already cleared by ProcessorBase::process_block.
 
@@ -895,9 +896,8 @@ TrackProcessor::custom_process_block (
 
 void
 TrackProcessor::custom_prepare_for_processing (
-  const dsp::graph::GraphNode * node,
-  units::sample_rate_t          sample_rate,
-  units::sample_u32_t           max_block_length)
+  units::sample_rate_t sample_rate,
+  units::sample_u32_t  max_block_length)
 {
   impl_->processing_caches_ = std::make_unique<Impl::ProcessingCaches> ();
 

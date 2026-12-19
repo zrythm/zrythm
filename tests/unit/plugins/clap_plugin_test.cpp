@@ -30,6 +30,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include "helpers/graph_wiring.h"
 #include "helpers/mock_plugin_host_window.h"
 #include "helpers/scoped_juce_qapplication.h"
 #include "helpers/test_plugin_finder.h"
@@ -129,7 +130,17 @@ protected:
       << "Plugin failed to load";
 
     plugin_->prepare_for_processing (
-      nullptr, units::sample_rate (48000), units::samples (256));
+      units::sample_rate (48000), units::samples (256));
+    rebuild_graph ();
+  }
+
+  /**
+   * @brief Rebuilds the graph of the plugin, like a graph recalculation
+   * does after preparing the nodes.
+   */
+  void rebuild_graph ()
+  {
+    graph_ = test_helpers::make_processor_graph (*plugin_);
   }
 
   dsp::ProcessorParameter * find_param_by_label (std::string_view label)
@@ -147,7 +158,8 @@ protected:
    * Runs paused-processing requests synchronously, counting them.
    *
    * The graph recalculation callback re-prepares the plugin, reallocating
-   * port buffers, mirroring how a real recalculation prepares the nodes.
+   * port buffers, and rebuilds the plugin's graph, mirroring how a real
+   * recalculation prepares the nodes and builds their wiring.
    *
    * @param pause_hook When given, invoked inside each pause with the pause
    * number (1-based) and the paused action, which the hook must invoke —
@@ -161,7 +173,8 @@ protected:
     callbacks.graph_recalc_ = [this] {
       ++graph_recalc_calls_;
       plugin_->prepare_for_processing (
-        nullptr, units::sample_rate (48000), units::samples (256));
+        units::sample_rate (48000), units::samples (256));
+      rebuild_graph ();
     };
     callbacks.with_paused_processing_ =
       [this, hook = std::move (pause_hook)] (const std::function<void ()> &fn) {
@@ -199,7 +212,10 @@ protected:
    */
   void pump_main_thread () { main_dispatcher_->process_pending (); }
 
-  void process_blocks (Plugin &plugin, int num_blocks)
+  void process_blocks (
+    Plugin                       &plugin,
+    const dsp::graph::NodeWiring &wiring,
+    int                           num_blocks)
   {
     const dsp::graph::ProcessBlockInfo time_nfo{
       .transport_position_ = units::samples (0),
@@ -208,12 +224,13 @@ protected:
       .fork_join_executor_ = &fork_join_executor_,
     };
     for (int i = 0; i < num_blocks; ++i)
-      plugin.process_block (time_nfo, *mock_transport_, *tempo_map_);
+      plugin.process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
   }
 
   void process_blocks (int num_blocks)
   {
-    process_blocks (*plugin_, num_blocks);
+    process_blocks (
+      *plugin_, test_helpers::wiring_of (graph_, *plugin_), num_blocks);
   }
 
   std::unique_ptr<utils::ObjectRegistry> registry_;
@@ -225,6 +242,7 @@ protected:
   dsp::graph::ForkJoinExecutor                             fork_join_executor_;
   std::unique_ptr<ClapPlugin>                              plugin_;
   std::shared_ptr<test_helpers::MockPluginHostWindowState> window_state_;
+  dsp::graph::FinalizedGraph                               graph_;
   int paused_processing_calls_ = 0;
   int graph_recalc_calls_ = 0;
 
@@ -249,7 +267,9 @@ protected:
       .nframes_ = units::samples (256),
     };
     for (int i = 0; i < 5; ++i)
-      plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+      plugin_->process_block (
+        test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+        *tempo_map_);
 
     bool has_audio = false;
     for (const auto &port_ref : plugin_->get_all_output_ports ())
@@ -496,7 +516,9 @@ TEST_P (ClapPluginTest, NoteOutputIsForwardedToMidiOut)
     .buffer_offset_ = units::samples (0),
     .nframes_ = units::samples (256),
   };
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // Velocities round-trip verbatim in both dialects (raw bytes for MIDI,
   // nearest-int through the CLAP 0..1 double domain for CLAP notes)
@@ -540,7 +562,9 @@ TEST_P (ClapPluginTest, TransportContextCarriesHostTransport)
     .buffer_offset_ = units::samples (0),
     .nframes_ = units::samples (256),
   };
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   const auto state = read_plugin_state_json (*plugin_);
   ASSERT_TRUE (state.contains ("transport"));
@@ -574,7 +598,9 @@ TEST_P (ClapPluginTest, TransportContextCarriesHostTransport)
     .WillByDefault (::testing::Return (true));
   ON_CALL (*mock_transport_, recording_preroll_frames_remaining ())
     .WillByDefault (::testing::Return (units::samples (256)));
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
   const auto recording_state = read_plugin_state_json (*plugin_);
   const auto recording_flags =
     recording_state["transport"]["flags"].get<uint32_t> ();
@@ -614,7 +640,9 @@ TEST_P (ClapPluginTest, OutputEventWithOutOfBlockTimeIsDropped)
     .buffer_offset_ = units::samples (0),
     .nframes_ = units::samples (256),
   };
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   for (const auto &ev : midi_out->buffer_)
     {
@@ -837,7 +865,8 @@ TEST_F (ClapPluginTest, UntrustworthyPortReportRefusesActivationRepeatedly)
   // The prepare inside load already failed; preparing again must not trip
   // the state machine
   plugin_->prepare_for_processing (
-    nullptr, units::sample_rate (48000), units::samples (256));
+    units::sample_rate (48000), units::samples (256));
+  rebuild_graph ();
 
   // The plugin never activated: no audio ports were created from the
   // untrustworthy report and nothing processes
@@ -1304,7 +1333,9 @@ TEST_F (ClapPluginTest, ThreadPoolRejectedWithoutExecutorFallsBackToSerial)
     .nframes_ = units::samples (256),
   };
   for (const auto _ : std::views::iota (0, kNumBlocks))
-    plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+    plugin_->process_block (
+      test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+      *tempo_map_);
 
   const auto state = read_plugin_state_json (*plugin_);
   ASSERT_FALSE (state.is_discarded ());
@@ -1368,15 +1399,16 @@ TEST_F (ClapPluginTest, ThreadPoolConcurrentInstancesDoNotInterfere)
   ASSERT_FALSE (second_plugin->get_all_output_ports ().empty ())
     << "Second plugin failed to load";
   second_plugin->prepare_for_processing (
-    nullptr, units::sample_rate (48000), units::samples (256));
+    units::sample_rate (48000), units::samples (256));
+  const auto second_graph = test_helpers::make_processor_graph (*second_plugin);
 
   static constexpr int kBlocksPerThread = 50;
   {
-    std::jthread first ([this] {
-      process_blocks (*plugin_, kBlocksPerThread);
-    });
-    std::jthread second ([this, &second_plugin] {
-      process_blocks (*second_plugin, kBlocksPerThread);
+    std::jthread first ([this] { process_blocks (kBlocksPerThread); });
+    std::jthread second ([this, &second_plugin, &second_graph] {
+      process_blocks (
+        *second_plugin, test_helpers::wiring_of (second_graph, *second_plugin),
+        kBlocksPerThread);
     });
   }
 

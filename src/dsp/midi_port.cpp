@@ -20,31 +20,9 @@ init_from (MidiPort &obj, const MidiPort &other, utils::ObjectCloneType clone_ty
 
 void
 MidiPort::prepare_for_processing_impl (
-  const graph::GraphNode * node,
-  units::sample_rate_t     sample_rate,
-  units::sample_u32_t      max_block_length)
+  units::sample_rate_t sample_rate,
+  units::sample_u32_t  max_block_length)
 {
-  assert (
-    node == nullptr
-    || std::addressof (node->get_processable ())
-         == static_cast<graph::IProcessable *> (this));
-
-  if (node != nullptr && flow () == PortFlow::Input)
-    {
-      auto source_ports =
-        node->depends ()
-        | std::views::transform ([node] (const auto &child_node) {
-            return std::pair{
-              dynamic_cast<MidiPort *> (&child_node.get ().get_processable ()),
-              node->connection_for_dependency (child_node.get ())
-            };
-          })
-        | std::views::filter ([] (const auto &pair) {
-            return pair.first != nullptr;
-          });
-      set_port_sources (source_ports);
-    }
-
   buffer_.reserve (dsp::MidiEventBuffer::kMaxReserveBytes);
 }
 
@@ -64,6 +42,7 @@ MidiPort::clear_buffer (std::size_t offset, std::size_t nframes)
 
 void
 MidiPort::process_block (
+  const graph::NodeWiring     &wiring,
   dsp::graph::ProcessBlockInfo time_nfo,
   const dsp::ITransport       &transport,
   const dsp::TempoMap         &tempo_map) noexcept
@@ -73,7 +52,7 @@ MidiPort::process_block (
     {
       buffer_.clear ();
 
-      for (const auto &[src_port, config] : port_sources ())
+      for (const auto &[src_port, config] : wiring.sources<MidiPort> ())
         {
           if (!config.enabled_)
             continue;

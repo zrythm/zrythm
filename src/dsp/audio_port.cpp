@@ -180,45 +180,27 @@ AudioPort::clear_buffer (std::size_t offset, std::size_t nframes)
 
 void
 AudioPort::prepare_for_processing_impl (
-  const graph::GraphNode * node,
-  units::sample_rate_t     sample_rate,
-  units::sample_u32_t      max_block_length)
+  units::sample_rate_t sample_rate,
+  units::sample_u32_t  max_block_length)
 {
-  assert (
-    node == nullptr
-    || std::addressof (node->get_processable ())
-         == static_cast<graph::IProcessable *> (this));
+  const auto max_frames = max (max_block_length, units::samples (1u));
+  buf_ = std::make_unique<juce::AudioSampleBuffer> (
+    num_channels (), max_frames.in<int> (units::samples));
+  buf_->clear ();
+}
 
-  if (node != nullptr && flow () == PortFlow::Input)
+void
+AudioPort::complete_wiring (graph::NodeWiring &wiring, const graph::Graph &graph)
+{
+  for (const auto &source : wiring.sources<AudioPort> ())
     {
-      auto source_audio_ports =
-        node->depends ()
-        | std::views::transform ([node] (const auto &child_node) {
-            return std::pair{
-              dynamic_cast<AudioPort *> (&child_node.get ().get_processable ()),
-              node->connection_for_dependency (child_node.get ())
-            };
-          })
-        | std::views::filter ([] (const auto &pair) {
-            return pair.first != nullptr;
-          });
-      set_port_sources (source_audio_ports);
-
-      for (const auto &[src_port, config] : port_sources ())
+      // only derived routings drop content unintentionally; explicit
+      // matrices are user intent
+      if (source.config.routing_.is_derived ())
         {
-          // only derived routings drop content unintentionally; explicit
-          // matrices are user intent
-          if (config.routing_.is_derived ())
-            {
-              warn_once_if_routing_drops_content (*src_port, *this);
-            }
+          warn_once_if_routing_drops_content (*source.port, *this);
         }
     }
-
-  auto max = std::max (max_block_length, units::samples (1u));
-  buf_ = std::make_unique<juce::AudioSampleBuffer> (
-    num_channels (), max.in<int> (units::samples));
-  buf_->clear ();
 }
 
 void
@@ -229,6 +211,7 @@ AudioPort::release_resources ()
 
 void
 AudioPort::process_block (
+  const graph::NodeWiring     &wiring,
   dsp::graph::ProcessBlockInfo time_nfo,
   const dsp::ITransport       &transport,
   const dsp::TempoMap         &tempo_map) noexcept
@@ -240,13 +223,13 @@ AudioPort::process_block (
   /* Input ports: aggregate from sources. */
   if (flow () == PortFlow::Input)
     {
-      for (const auto &[_src_port, config] : port_sources ())
+      for (const auto &[src_port, config] : wiring.sources<AudioPort> ())
         {
           if (!config.enabled_)
             continue;
 
           add_source_rt (
-            *_src_port, config.routing_, time_nfo, config.multiplier_);
+            *src_port, config.routing_, time_nfo, config.multiplier_);
         }
     }
 

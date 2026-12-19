@@ -254,13 +254,8 @@ DEFINE_UUID_TYPE (ProcessorParameterUuid)
 /**
  * @brief Processor parameter that accepts automation and modulation sources and
  * integrates with QML and the DSP graph.
- *
- * While ProcessorParameter inherits from IProcessable, it is not part of the
- * DSP graph and is expected to be processed manually by its processor.
  */
-class ProcessorParameter
-    : public utils::UuidIdentifiableObject,
-      public dsp::graph::IProcessable
+class ProcessorParameter : public utils::UuidIdentifiableObject
 {
   Q_OBJECT
   // Read-only from QML: writes must state their intent via the invokable
@@ -441,35 +436,22 @@ public:
   Q_SIGNAL void userGestureStarted ();
   Q_SIGNAL void userGestureFinished ();
 
-  // ========================================================================
-
-  // ========================================================================
-  // IProcessable Implementation
-  // ========================================================================
-
-  utils::Utf8String get_node_name () const override;
-
   /**
    * @brief Processes automation and modulation.
    *
-   * Since parameters are not part of the graph, this should be spinned manually
-   * by the owning processor.
+   * The parameter has no node of the graph. Its modulation sources are in
+   * the wiring entry.
+   *
+   * @pre wiring.parameter is this parameter.
    */
-  void process_block (
-    dsp::graph::ProcessBlockInfo time_nfo,
-    const dsp::ITransport       &transport,
-    const dsp::TempoMap         &tempo_map) noexcept override;
-
-  void prepare_for_processing_impl (
-    const graph::GraphNode * node,
-    units::sample_rate_t     sample_rate,
-    units::sample_u32_t      max_block_length) override;
-  void release_resources () override;
-
-  // ========================================================================
+  void process (
+    const graph::NodeWiring::Parameter &wiring,
+    dsp::graph::ProcessBlockInfo        time_nfo,
+    const dsp::ITransport              &transport,
+    const dsp::TempoMap &tempo_map) noexcept [[clang::nonblocking]];
 
   /**
-   * @brief Sets the automation value provider invoked by process_block().
+   * @brief Sets the automation value provider invoked by process().
    *
    * @pre The audio engine is paused: the provider is read and invoked on
    * the processing thread without synchronization.
@@ -571,7 +553,7 @@ private:
    * @brief Parameter range (min, max, default, etc.).
    *
    * This member must not be mutated while the audio engine is active (i.e.,
-   * while process_block() may be called concurrently). It is only written to
+   * while process() may be called concurrently). It is only written to
    * during construction and during project deserialization (from_json), both
    * of which occur while the engine is stopped.
    */
@@ -619,9 +601,6 @@ private:
    * value) are expected to connect to this.
    */
   PortUuidReference modulation_input_uuid_;
-
-  // Processing cache
-  dsp::CVPort * modulation_input_{};
 
   /**
    * @brief Automation value provider.

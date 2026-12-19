@@ -25,6 +25,7 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include "helpers/graph_wiring.h"
 #include "helpers/mock_plugin_host_window.h"
 #include "helpers/project_fixture.h"
 #include "helpers/project_json_comparators.h"
@@ -642,7 +643,8 @@ TEST_F (ProjectSerializationRoundtripTest, SaveLoadSaveRoundtripWithFaustPlugin)
           // Process the plugin directly (the engine is deactivated after the
           // resave, so no audio thread races)
           pl->prepare_for_processing (
-            nullptr, units::sample_rate (48000), units::samples (256));
+            units::sample_rate (48000), units::samples (256));
+          const auto graph = test_helpers::make_processor_graph (*pl);
           const dsp::graph::ProcessBlockInfo time_nfo{
             .transport_position_ = units::samples (0),
             .buffer_offset_ = units::samples (0),
@@ -654,7 +656,9 @@ TEST_F (ProjectSerializationRoundtripTest, SaveLoadSaveRoundtripWithFaustPlugin)
 
           const auto process_blocks = [&] (int count) {
             for (int i = 0; i < count; ++i)
-              pl->process_block (time_nfo, transport_snapshot, tempo_map);
+              pl->process_block (
+                test_helpers::wiring_of (graph, *pl), time_nfo,
+                transport_snapshot, tempo_map);
           };
           const auto measure_peak = [&] () {
             float peak = 0.f;

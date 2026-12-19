@@ -125,13 +125,14 @@ protected:
       .WillByDefault (Return (u8"test_node"));
     ON_CALL (*processable_, get_single_playback_latency ())
       .WillByDefault (Return (units::samples (0)));
-    ON_CALL (*processable_, prepare_for_processing_impl (_, _, _))
+    ON_CALL (*processable_, prepare_for_processing_impl (_, _))
       .WillByDefault (Return ());
     ON_CALL (*processable_, release_resources ()).WillByDefault (Return ());
-    ON_CALL (*processable_, process_block (_, _, _))
-      .WillByDefault ([this] (auto time_nfo, const auto &transport, const auto &) {
-        return sine_generator_->process_block (time_nfo, transport);
-      });
+    ON_CALL (*processable_, process_block (_, _, _, _))
+      .WillByDefault (
+        [this] (const auto &, auto time_nfo, const auto &transport, const auto &) {
+          return sine_generator_->process_block (time_nfo, transport);
+        });
 
     tempo_map_ = std::make_unique<TempoMap> (options_.sample_rate_);
   }
@@ -165,17 +166,17 @@ protected:
       .WillByDefault (Return (u8"no_latency_node"));
     ON_CALL (*processable_no_latency, get_single_playback_latency ())
       .WillByDefault (Return (units::samples (0)));
-    ON_CALL (*processable_no_latency, prepare_for_processing_impl (_, _, _))
+    ON_CALL (*processable_no_latency, prepare_for_processing_impl (_, _))
       .WillByDefault (Return ());
     ON_CALL (*processable_no_latency, release_resources ())
       .WillByDefault (Return ());
     auto no_latency_generator = std::make_unique<SineWaveGenerator> (
       *audio_port_, 0.05f, 440.0f, 48000.0f, units::samples (0));
     auto * no_latency_generator_ptr = no_latency_generator.get ();
-    ON_CALL (*processable_no_latency, process_block (_, _, _))
+    ON_CALL (*processable_no_latency, process_block (_, _, _, _))
       .WillByDefault (
         [no_latency_generator_ptr] (
-          auto time_nfo, const auto &transport, const auto &) {
+          const auto &, auto time_nfo, const auto &transport, const auto &) {
           no_latency_generator_ptr->process_block (time_nfo, transport);
         });
 
@@ -184,17 +185,17 @@ protected:
       .WillByDefault (Return (u8"latency_node"));
     ON_CALL (*processable_with_latency, get_single_playback_latency ())
       .WillByDefault (Return (latency));
-    ON_CALL (*processable_with_latency, prepare_for_processing_impl (_, _, _))
+    ON_CALL (*processable_with_latency, prepare_for_processing_impl (_, _))
       .WillByDefault (Return ());
     ON_CALL (*processable_with_latency, release_resources ())
       .WillByDefault (Return ());
     auto latency_generator = std::make_unique<SineWaveGenerator> (
       *extra_audio_port_, 0.05f, 660.0f, 48000.0f, latency);
     auto * latency_generator_ptr = latency_generator.get ();
-    ON_CALL (*processable_with_latency, process_block (_, _, _))
+    ON_CALL (*processable_with_latency, process_block (_, _, _, _))
       .WillByDefault (
         [latency_generator_ptr] (
-          auto time_nfo, const auto &transport, const auto &) {
+          const auto &, auto time_nfo, const auto &transport, const auto &) {
           latency_generator_ptr->process_block (time_nfo, transport);
         });
 
@@ -321,7 +322,7 @@ TEST_F (GraphRendererTest, RenderSingleBlock)
   auto range = create_test_range (0, 256);
 
   // Expect processing to be called once
-  EXPECT_CALL (*processable_, process_block (_, _, _)).Times (1);
+  EXPECT_CALL (*processable_, process_block (_, _, _, _)).Times (1);
 
   auto future = GraphRenderer::render_async (
     options_, std::move (collection),
@@ -343,7 +344,7 @@ TEST_F (GraphRendererTest, RenderMultipleBlocks)
   auto range = create_test_range (0, 512); // 2 blocks
 
   // Expect processing to be called twice
-  EXPECT_CALL (*processable_, process_block (_, _, _)).Times (2);
+  EXPECT_CALL (*processable_, process_block (_, _, _, _)).Times (2);
 
   auto future = GraphRenderer::render_async (
     options_, std::move (collection),
@@ -372,12 +373,13 @@ TEST_F (GraphRendererTest, RenderWithLatency)
   SineWaveGenerator generator{
     *audio_port_, 0.1f, 440.0f, 48000.0f, units::samples (128)
   };
-  ON_CALL (*processable_, process_block (_, _, _))
+  ON_CALL (*processable_, process_block (_, _, _, _))
     .WillByDefault (
-      [&generator] (auto time_nfo, const auto &transport, const auto &) {
+      [&generator] (
+        const auto &, auto time_nfo, const auto &transport, const auto &) {
         generator.process_block (time_nfo, transport);
       });
-  EXPECT_CALL (*processable_, process_block (_, _, _)).Times (2);
+  EXPECT_CALL (*processable_, process_block (_, _, _, _)).Times (2);
 
   auto future = GraphRenderer::render_async (
     options_, std::move (collection),
@@ -409,9 +411,9 @@ TEST_F (GraphRendererTest, RenderWithMixedLatency)
   auto range = create_test_range (0, 256);
 
   // Expect processing for both nodes
-  EXPECT_CALL (*mixed_latency_processables_[0], process_block (_, _, _))
+  EXPECT_CALL (*mixed_latency_processables_[0], process_block (_, _, _, _))
     .Times (1);
-  EXPECT_CALL (*mixed_latency_processables_[1], process_block (_, _, _))
+  EXPECT_CALL (*mixed_latency_processables_[1], process_block (_, _, _, _))
     .Times (2);
 
   auto future = GraphRenderer::render_async (
@@ -472,7 +474,7 @@ TEST_F (GraphRendererTest, RenderDifferentBlockLengths)
   auto collection = create_simple_test_collection ();
   auto range = create_test_range (0, 256); // 2 blocks of 128
 
-  EXPECT_CALL (*processable_, process_block (_, _, _)).Times (2);
+  EXPECT_CALL (*processable_, process_block (_, _, _, _)).Times (2);
 
   auto future = GraphRenderer::render_async (
     block_options, std::move (collection),
@@ -497,7 +499,7 @@ TEST_F (GraphRendererTest, ResourceManagement)
   EXPECT_CALL (
     *processable_,
     prepare_for_processing_impl (
-      _, units::sample_rate (48000), units::samples (256u)))
+      units::sample_rate (48000), units::samples (256u)))
     .Times (1);
   EXPECT_CALL (*processable_, release_resources ()).Times (1);
 
@@ -520,7 +522,7 @@ TEST_F (GraphRendererTest, AudioPortCollection)
   auto collection = create_simple_test_collection ();
   auto range = create_test_range (0, 256);
 
-  EXPECT_CALL (*processable_, process_block (_, _, _)).Times (1);
+  EXPECT_CALL (*processable_, process_block (_, _, _, _)).Times (1);
 
   auto future = GraphRenderer::render_async (
     options_, std::move (collection),
@@ -542,7 +544,7 @@ TEST_F (GraphRendererTest, LargeRangeRendering)
   auto range = create_test_range (0, 48000); // 1 second at 48kHz
 
   // Should process in multiple blocks
-  EXPECT_CALL (*processable_, process_block (_, _, _))
+  EXPECT_CALL (*processable_, process_block (_, _, _, _))
     .Times (static_cast<int> (std::ceil (48000.0 / 256.0))); // 188 blocks
 
   auto future = GraphRenderer::render_async (
@@ -582,7 +584,7 @@ TEST_F (GraphRendererTest, RenderWithProgressReporting)
   auto collection = create_simple_test_collection ();
   auto range = create_test_range (0, 512); // Multiple blocks
 
-  EXPECT_CALL (*processable_, process_block (_, _, _)).Times (2);
+  EXPECT_CALL (*processable_, process_block (_, _, _, _)).Times (2);
 
   auto future = GraphRenderer::render_async (
     options_, std::move (collection),

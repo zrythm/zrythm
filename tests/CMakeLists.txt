@@ -61,6 +61,7 @@ target_sources(zrythm_test_helpers_lib
     FILES
       helpers/test_plugin_finder.h
       helpers/file_import_test_helpers.h
+      helpers/graph_wiring.h
       helpers/in_memory_settings_backend.h
       helpers/mock_hardware_audio_interface.h
       helpers/mock_plugin_host_window.h

@@ -23,12 +23,15 @@ public:
   MOCK_METHOD (
     void,
     prepare_for_processing_impl,
-    (const graph::GraphNode *, units::sample_rate_t, units::sample_u32_t),
+    (units::sample_rate_t, units::sample_u32_t),
     (override));
   MOCK_METHOD (
     void,
     process_block,
-    (dsp::graph::ProcessBlockInfo, const dsp::ITransport &, const dsp::TempoMap &),
+    (const graph::NodeWiring &,
+     dsp::graph::ProcessBlockInfo,
+     const dsp::ITransport &,
+     const dsp::TempoMap &),
     (noexcept, override));
   MOCK_METHOD (void, release_resources, (), (override));
 };

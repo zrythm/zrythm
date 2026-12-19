@@ -46,9 +46,8 @@ MidiInputProcessor::~MidiInputProcessor () = default;
 
 void
 MidiInputProcessor::custom_prepare_for_processing (
-  const dsp::graph::GraphNode * node,
-  units::sample_rate_t          sample_rate,
-  units::sample_u32_t           max_block_length)
+  units::sample_rate_t sample_rate,
+  units::sample_u32_t  max_block_length)
 {
   impl_->sample_rate = sample_rate;
   impl_->drain_buffer.ensureSize (dsp::MidiEventBuffer::kMaxReserveBytes);
@@ -63,9 +62,10 @@ MidiInputProcessor::set_block_start_time (units::precise_second_t time)
 
 void
 MidiInputProcessor::custom_process_block (
-  dsp::graph::ProcessBlockInfo time_nfo,
-  const dsp::ITransport       &transport,
-  const dsp::TempoMap         &tempo_map) noexcept
+  const dsp::graph::NodeWiring &wiring,
+  dsp::graph::ProcessBlockInfo  time_nfo,
+  const dsp::ITransport        &transport,
+  const dsp::TempoMap          &tempo_map) noexcept
 {
   impl_->drain_buffer.clear ();
   impl_->buffer_rt->drain (

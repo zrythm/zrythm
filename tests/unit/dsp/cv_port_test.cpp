@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include <numbers>
-
 #include "dsp/cv_port.h"
 #include "dsp/graph.h"
+
+#include "helpers/graph_wiring.h"
 
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
@@ -29,20 +29,8 @@ protected:
     mock_transport_ = std::make_unique<graph_test::MockTransport> ();
     tempo_map_ = std::make_unique<dsp::TempoMap> (SAMPLE_RATE);
 
-    input_port->prepare_for_processing (nullptr, SAMPLE_RATE, BLOCK_LENGTH);
-    output_port->prepare_for_processing (nullptr, SAMPLE_RATE, BLOCK_LENGTH);
-
-    // Fill output buffer with test signal
-    for (
-      const auto i :
-      std::views::iota (size_t{ 0 }, BLOCK_LENGTH.in<size_t> (units::samples)))
-      {
-        output_port->buf_[i] =
-          0.5f
-          * std::cos (
-            2.0f * std::numbers::pi_v<float> * 1.0f * static_cast<float> (i)
-            / BLOCK_LENGTH.in<float> (units::samples));
-      }
+    input_port->prepare_for_processing (SAMPLE_RATE, BLOCK_LENGTH);
+    output_port->prepare_for_processing (SAMPLE_RATE, BLOCK_LENGTH);
   }
 
   std::unique_ptr<CVPort>                    input_port;
@@ -75,17 +63,6 @@ TEST_F (CVPortTest, BufferClearing)
     }
 }
 
-TEST_F (CVPortTest, SignalProcessing)
-{
-  // Process output port (signal generation)
-  auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
-    units::samples (0), BLOCK_LENGTH);
-  output_port->process_block (time_info, *mock_transport_, *tempo_map_);
-
-  // Verify signal was processed
-  EXPECT_NE (output_port->buf_[0], 0.0f);
-}
-
 TEST_F (CVPortTest, ResourceManagement)
 {
   EXPECT_FALSE (output_port->buf_.empty ());
@@ -107,7 +84,8 @@ TEST_F (CVPortTest, OutputPortPreservesDataThroughProcessBlock)
 
   auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), BLOCK_LENGTH);
-  output_port->process_block (time_info, *mock_transport_, *tempo_map_);
+  output_port->process_block (
+    graph::NodeWiring{}, time_info, *mock_transport_, *tempo_map_);
 
   // Output port should not clear — processor-written data survives
   for (
@@ -118,40 +96,36 @@ TEST_F (CVPortTest, OutputPortPreservesDataThroughProcessBlock)
     }
 }
 
-TEST_F (CVPortTest, CachedConnectionMultiplierIsApplied)
+TEST_F (CVPortTest, ConnectionMultiplierIsApplied)
 {
   std::ranges::fill (output_port->buf_, 1.0f);
 
-  graph::GraphNode src_node{ 0, *output_port };
-  graph::GraphNode dest_node{ 1, *input_port };
-  graph::Graph     graph;
-  graph.connect (
-    src_node, dest_node, graph::ConnectionConfig{ .multiplier_ = 0.5f });
-  input_port->prepare_for_processing (&dest_node, SAMPLE_RATE, BLOCK_LENGTH);
+  const auto graph = test_helpers::make_graph_with_edge (
+    *output_port, *input_port, graph::ConnectionConfig{ .multiplier_ = 0.5f });
   std::ranges::fill (input_port->buf_, 0.0f);
 
   auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), BLOCK_LENGTH);
-  input_port->process_block (time_info, *mock_transport_, *tempo_map_);
+  input_port->process_block (
+    test_helpers::wiring_of (graph, *input_port), time_info, *mock_transport_,
+    *tempo_map_);
 
   EXPECT_FLOAT_EQ (input_port->buf_[0], 0.5f);
 }
 
-TEST_F (CVPortTest, DisabledCachedConnectionSkipsSource)
+TEST_F (CVPortTest, DisabledConnectionSkipsSource)
 {
   std::ranges::fill (output_port->buf_, 1.0f);
 
-  graph::GraphNode src_node{ 0, *output_port };
-  graph::GraphNode dest_node{ 1, *input_port };
-  graph::Graph     graph;
-  graph.connect (
-    src_node, dest_node, graph::ConnectionConfig{ .enabled_ = false });
-  input_port->prepare_for_processing (&dest_node, SAMPLE_RATE, BLOCK_LENGTH);
+  const auto graph = test_helpers::make_graph_with_edge (
+    *output_port, *input_port, graph::ConnectionConfig{ .enabled_ = false });
   std::ranges::fill (input_port->buf_, 0.0f);
 
   auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), BLOCK_LENGTH);
-  input_port->process_block (time_info, *mock_transport_, *tempo_map_);
+  input_port->process_block (
+    test_helpers::wiring_of (graph, *input_port), time_info, *mock_transport_,
+    *tempo_map_);
 
   EXPECT_FLOAT_EQ (input_port->buf_[0], 0.0f);
 }

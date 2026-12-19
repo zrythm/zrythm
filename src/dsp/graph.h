@@ -132,8 +132,11 @@ public:
   }
 
   /**
-   * @brief Computes the derived trigger/terminal node sets and returns the
-   * finalized collection.
+   * @brief Builds the wiring record of every node, computes the derived
+   * trigger/terminal node sets and returns the finalized collection.
+   *
+   * @pre No processing cycle is in progress on a processable of the graph,
+   * because complete_wiring() runs for every node here.
    *
    * The graph is consumed: it owns no nodes afterwards.
    */

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "dsp/audio_port.h"
@@ -6,6 +6,8 @@
 #include "dsp/port.h"
 #include "dsp/processor_base.h"
 #include "utils/object_registry.h"
+
+#include "helpers/graph_wiring.h"
 
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
@@ -25,6 +27,9 @@ protected:
     sample_rate_ = units::sample_rate (48000);
     max_block_length_ = units::samples (1024);
 
+    // The processor creates its output port in its constructor
+    graph_ = test_helpers::make_processor_graph (*processor_);
+
     // Set up mock transport
     mock_transport_ = std::make_unique<graph_test::MockTransport> ();
     tempo_map_ = std::make_unique<dsp::TempoMap> (sample_rate_);
@@ -40,8 +45,13 @@ protected:
 
   void prepare_processor ()
   {
-    processor_->prepare_for_processing (
-      nullptr, sample_rate_, max_block_length_);
+    processor_->prepare_for_processing (sample_rate_, max_block_length_);
+  }
+
+  /// The wiring of the processor's node.
+  const dsp::graph::NodeWiring &wiring () const
+  {
+    return test_helpers::wiring_of (graph_, *processor_);
   }
 
   std::unique_ptr<utils::ObjectRegistry>     registry_;
@@ -50,6 +60,7 @@ protected:
   units::sample_u32_t                        max_block_length_;
   std::unique_ptr<graph_test::MockTransport> mock_transport_;
   std::unique_ptr<dsp::TempoMap>             tempo_map_;
+  dsp::graph::FinalizedGraph                 graph_;
 };
 
 TEST_F (AudioSampleProcessorTest, ConstructionAndBasicProperties)
@@ -133,7 +144,7 @@ TEST_F (AudioSampleProcessorTest, BasicAudioProcessing)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (5));
 
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring (), time_nfo, *mock_transport_, *tempo_map_);
 
   // Check that the sample was processed
   for (size_t i = 0; i < 5; ++i)
@@ -164,7 +175,7 @@ TEST_F (AudioSampleProcessorTest, VolumeScaling)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (3));
 
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring (), time_nfo, *mock_transport_, *tempo_map_);
 
   for (size_t i = 0; i < 3; ++i)
     {
@@ -193,7 +204,7 @@ TEST_F (AudioSampleProcessorTest, StartOffset)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (5));
 
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring (), time_nfo, *mock_transport_, *tempo_map_);
 
   // First 2 frames should be 0 (due to start offset)
   EXPECT_NEAR (port->buffers ()->getSample (0, 0), 0.0f, 0.001f);
@@ -235,7 +246,7 @@ TEST_F (AudioSampleProcessorTest, MultipleSamples)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (3));
 
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring (), time_nfo, *mock_transport_, *tempo_map_);
 
   // Check both channels
   for (size_t i = 0; i < 3; ++i)
@@ -267,7 +278,8 @@ TEST_F (AudioSampleProcessorTest, SampleSpanningMultipleCycles)
   auto time_nfo1 = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (5));
 
-  processor_->process_block (time_nfo1, *mock_transport_, *tempo_map_);
+  processor_->process_block (
+    wiring (), time_nfo1, *mock_transport_, *tempo_map_);
 
   // Check first 5 frames
   for (size_t i = 0; i < 5; ++i)
@@ -279,7 +291,8 @@ TEST_F (AudioSampleProcessorTest, SampleSpanningMultipleCycles)
   auto time_nfo2 = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (5), units::samples (5));
 
-  processor_->process_block (time_nfo2, *mock_transport_, *tempo_map_);
+  processor_->process_block (
+    wiring (), time_nfo2, *mock_transport_, *tempo_map_);
 
   // Check next 5 frames
   for (size_t i = 0; i < 5; ++i)
@@ -309,7 +322,7 @@ TEST_F (AudioSampleProcessorTest, LargeStartOffset)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (5));
 
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring (), time_nfo, *mock_transport_, *tempo_map_);
 
   // All frames should be 0 (sample hasn't started yet)
   for (size_t i = 0; i < 5; ++i)
@@ -322,7 +335,8 @@ TEST_F (AudioSampleProcessorTest, LargeStartOffset)
   auto time_nfo2 = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (5), units::samples (5));
 
-  processor_->process_block (time_nfo2, *mock_transport_, *tempo_map_);
+  processor_->process_block (
+    wiring (), time_nfo2, *mock_transport_, *tempo_map_);
 
   // All frames should still be 0 (sample starts at frame 10)
   for (size_t i = 0; i < 5; ++i)
@@ -334,7 +348,8 @@ TEST_F (AudioSampleProcessorTest, LargeStartOffset)
   auto time_nfo3 = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (10), units::samples (5));
 
-  processor_->process_block (time_nfo3, *mock_transport_, *tempo_map_);
+  processor_->process_block (
+    wiring (), time_nfo3, *mock_transport_, *tempo_map_);
 
   // Now we should have sample data starting from frame 10
   EXPECT_NEAR (port->buffers ()->getSample (0, 0), 1.0f, 0.001f);
@@ -365,7 +380,7 @@ TEST_F (AudioSampleProcessorTest, ChannelIndexValidation)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (3));
 
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring (), time_nfo, *mock_transport_, *tempo_map_);
 
   // Should not crash and should not modify output
   for (size_t i = 0; i < 3; ++i)
@@ -395,7 +410,7 @@ TEST_F (AudioSampleProcessorTest, EmptyBuffer)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (5));
 
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring (), time_nfo, *mock_transport_, *tempo_map_);
 
   // Should not crash and should not modify output
   for (size_t i = 0; i < 5; ++i)
@@ -423,8 +438,8 @@ TEST_F (AudioSampleProcessorTest, ZeroFrames)
     units::samples (0), units::samples (0)); // Zero frames
 
   // Should not crash
-  EXPECT_NO_THROW (
-    processor_->process_block (time_nfo, *mock_transport_, *tempo_map_));
+  EXPECT_NO_THROW (processor_->process_block (
+    wiring (), time_nfo, *mock_transport_, *tempo_map_));
 }
 
 TEST_F (AudioSampleProcessorTest, PrepareForProcessing)
@@ -442,7 +457,7 @@ TEST_F (AudioSampleProcessorTest, PrepareForProcessing)
   processor_->add_sample_to_process (sample);
 
   // Prepare should clear the queue
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  processor_->prepare_for_processing (sample_rate_, max_block_length_);
 
   // After prepare, the queue should be empty
   // We can verify this by processing and checking no samples are played
@@ -451,7 +466,7 @@ TEST_F (AudioSampleProcessorTest, PrepareForProcessing)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (5));
 
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring (), time_nfo, *mock_transport_, *tempo_map_);
 
   // Should not have any sample data
   for (size_t i = 0; i < 5; ++i)
@@ -490,7 +505,7 @@ TEST_F (AudioSampleProcessorTest, ConcurrentSampleProcessing)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (4));
 
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring (), time_nfo, *mock_transport_, *tempo_map_);
 
   // Check mixed results
   EXPECT_NEAR (port->buffers ()->getSample (0, 0), 0.5f, 0.001f); // Only sample1

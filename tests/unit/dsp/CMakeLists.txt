@@ -34,6 +34,7 @@ add_executable(zrythm_dsp_unit_tests
   graph_renderer_test.cpp
   graph_scheduler_test.cpp
   graph_test.cpp
+  graph_wiring_test.cpp
   kmeter_dsp_test.cpp
   loop_tempo_estimator_test.cpp
   metronome_test.cpp

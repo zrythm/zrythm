@@ -105,14 +105,14 @@ public:
   auto get_output_audio_port_rt () const { return audio_out_; }
 
   void custom_process_block (
+    const graph::NodeWiring     &wiring,
     dsp::graph::ProcessBlockInfo time_nfo,
     const dsp::ITransport       &transport,
     const dsp::TempoMap         &tempo_map) noexcept override;
 
   void custom_prepare_for_processing (
-    const graph::GraphNode * node,
-    units::sample_rate_t     sample_rate,
-    units::sample_u32_t      max_block_length) override
+    units::sample_rate_t sample_rate,
+    units::sample_u32_t  max_block_length) override
   {
     samples_to_play_.clear ();
     audio_out_ = get_all_output_ports ()[0].get_object_as<dsp::AudioPort> ();

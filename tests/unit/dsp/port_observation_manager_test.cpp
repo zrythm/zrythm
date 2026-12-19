@@ -11,6 +11,7 @@
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 
+#include "helpers/graph_wiring.h"
 #include "helpers/scoped_qcoreapplication.h"
 
 #include "graph_helpers.h"
@@ -40,6 +41,15 @@ protected:
       .buffer_offset_ = units::samples (0),
       .nframes_ = block_length_
     };
+  }
+
+  void
+  process_block (PortObserver &observer, const graph::ProcessBlockInfo &time_nfo)
+  {
+    const auto graph = test_helpers::make_processor_graph (observer);
+    observer.process_block (
+      test_helpers::wiring_of (graph, observer), time_nfo, mock_transport_,
+      tempo_map_);
   }
 
   void SetUp () override
@@ -166,19 +176,19 @@ TEST_F (PortObservationManagerTest, DrainFillsMidiCache)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test MIDI", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   ObservationToken token (manager_, *port);
   auto *           observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   {
     const auto _ev = midi_event::make_note_on (0, 64, 127, units::samples (0));
     port->buffer_.push_back (_ev.time_, _ev.data ());
   }
 
-  observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+  process_block (*observer, default_time_nfo ());
 
   manager_.drain_all ();
 
@@ -194,17 +204,17 @@ TEST_F (PortObservationManagerTest, PausedTokenCacheStaysEmptyUntilResumed)
   auto port_ref = utils::create_object<AudioPort> (
     registry_, u8"Test", PortFlow::Output, SpeakerArrangement::mono ());
   auto * port = port_ref.get_object_as<AudioPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   ObservationToken token (manager_, *port);
   auto *           observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   const auto push_and_drain = [&] (float value) {
     port->buffers ()->clear ();
     port->buffers ()->getWritePointer (0)[0] = value;
-    observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+    process_block (*observer, default_time_nfo ());
     manager_.drain_all ();
   };
 
@@ -231,12 +241,12 @@ TEST_F (PortObservationManagerTest, DrainTrimsAudioCacheWhenBatchExceedsCap)
   auto port_ref = utils::create_object<AudioPort> (
     registry_, u8"Test", PortFlow::Output, SpeakerArrangement::mono ());
   auto * port = port_ref.get_object_as<AudioPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   ObservationToken token (manager_, *port);
   auto *           observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   const auto         time_nfo = default_time_nfo ();
   const unsigned int block_size =
@@ -252,7 +262,7 @@ TEST_F (PortObservationManagerTest, DrainTrimsAudioCacheWhenBatchExceedsCap)
       float * data = port->buffers ()->getWritePointer (0);
       for (unsigned int i = 0; i < block_size; ++i)
         data[i] = 1.0f;
-      observer->process_block (time_nfo, mock_transport_, tempo_map_);
+      process_block (*observer, time_nfo);
     }
 
   manager_.drain_all ();
@@ -269,12 +279,12 @@ TEST_F (PortObservationManagerTest, DrainTrimsMidiCacheWhenBatchExceedsCap)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test MIDI", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   ObservationToken token (manager_, *port);
   auto *           observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   const auto   time_nfo = default_time_nfo ();
   const auto   ev = midi_event::make_note_on (0, 64, 127, units::samples (0));
@@ -285,7 +295,7 @@ TEST_F (PortObservationManagerTest, DrainTrimsMidiCacheWhenBatchExceedsCap)
     {
       port->buffer_.clear ();
       port->buffer_.push_back (ev.time_, ev.data ());
-      observer->process_block (time_nfo, mock_transport_, tempo_map_);
+      process_block (*observer, time_nfo);
     }
 
   manager_.drain_all ();
@@ -346,19 +356,19 @@ TEST_F (PortObservationManagerTest, DrainCopiesAudioToCache)
   auto port_ref = utils::create_object<AudioPort> (
     registry_, u8"Test", PortFlow::Output, SpeakerArrangement::mono ());
   auto * port = port_ref.get_object_as<AudioPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   ObservationToken token (manager_, *port);
   auto *           observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   port->buffers ()->clear ();
   float * data = port->buffers ()->getWritePointer (0);
   for (int i = 0; i < 256; ++i)
     data[i] = 1.0f;
 
-  observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+  process_block (*observer, default_time_nfo ());
 
   manager_.drain_all ();
 
@@ -372,17 +382,17 @@ TEST_F (PortObservationManagerTest, TokenCacheClear)
   auto port_ref = utils::create_object<AudioPort> (
     registry_, u8"Test", PortFlow::Output, SpeakerArrangement::mono ());
   auto * port = port_ref.get_object_as<AudioPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   ObservationToken token (manager_, *port);
   auto *           observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   port->buffers ()->clear ();
   port->buffers ()->getWritePointer (0)[0] = 0.5f;
 
-  observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+  process_block (*observer, default_time_nfo ());
   manager_.drain_all ();
 
   EXPECT_FALSE (token.cache ().audio[0].empty ());
@@ -397,19 +407,19 @@ TEST_F (PortObservationManagerTest, MultipleTokensForSamePortGetIndependentCache
   auto port_ref = utils::create_object<AudioPort> (
     registry_, u8"Test", PortFlow::Output, SpeakerArrangement::mono ());
   auto * port = port_ref.get_object_as<AudioPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   ObservationToken token1 (manager_, *port);
   ObservationToken token2 (manager_, *port);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   port->buffers ()->clear ();
   port->buffers ()->getWritePointer (0)[0] = 0.42f;
 
-  observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+  process_block (*observer, default_time_nfo ());
   manager_.drain_all ();
 
   EXPECT_FALSE (token1.cache ().audio[0].empty ());
@@ -440,12 +450,12 @@ TEST_F (PortObservationManagerTest, TokenMoveTransfersOwnership)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
   port->buffers ()->clear ();
   port->buffers ()->getWritePointer (0)[0] = 0.9f;
-  observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+  process_block (*observer, default_time_nfo ());
 
   manager_.drain_all ();
 
@@ -490,20 +500,20 @@ TEST_F (PortObservationManagerTest, MultiCycleDrainAccumulatesData)
   auto port_ref = utils::create_object<AudioPort> (
     registry_, u8"Test", PortFlow::Output, SpeakerArrangement::mono ());
   auto * port = port_ref.get_object_as<AudioPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   ObservationToken token (manager_, *port);
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   const auto time_nfo = default_time_nfo ();
 
   port->buffers ()->clear ();
   port->buffers ()->getWritePointer (0)[0] = 0.1f;
 
-  observer->process_block (time_nfo, mock_transport_, tempo_map_);
+  process_block (*observer, time_nfo);
   manager_.drain_all ();
 
   EXPECT_FALSE (token.cache ().audio[0].empty ());
@@ -512,7 +522,7 @@ TEST_F (PortObservationManagerTest, MultiCycleDrainAccumulatesData)
 
   port->buffers ()->getWritePointer (0)[0] = 0.2f;
 
-  observer->process_block (time_nfo, mock_transport_, tempo_map_);
+  process_block (*observer, time_nfo);
   manager_.drain_all ();
 
   ASSERT_FALSE (token.cache ().audio[0].empty ());

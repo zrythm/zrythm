@@ -388,6 +388,7 @@ JucePlugin::prepare_plugin_for_processing (
 
 void
 JucePlugin::process_impl (
+  const dsp::graph::NodeWiring &,
   dsp::graph::ProcessBlockInfo time_info,
   const dsp::ITransport &,
   const dsp::TempoMap &) noexcept

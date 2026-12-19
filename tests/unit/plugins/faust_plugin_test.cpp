@@ -8,6 +8,7 @@
 #include "utils/audio.h"
 #include "utils/object_registry.h"
 
+#include "helpers/graph_wiring.h"
 #include "helpers/scoped_qcoreapplication.h"
 
 #include "unit/dsp/graph_helpers.h"
@@ -53,7 +54,17 @@ protected:
     // Instantiation is synchronous
     plugin_->set_configuration (*config);
     plugin_->prepare_for_processing (
-      nullptr, units::sample_rate (48000), units::samples (256));
+      units::sample_rate (48000), units::samples (256));
+    rebuild_graph ();
+  }
+
+  /**
+   * @brief Rebuilds the graph of the plugin, like a graph recalculation
+   * does after preparing the nodes.
+   */
+  void rebuild_graph ()
+  {
+    graph_ = test_helpers::make_processor_graph (*plugin_);
   }
 
   dsp::ProcessorParameter * find_param_by_label (const char8_t * label)
@@ -75,7 +86,9 @@ protected:
       .nframes_ = units::samples (256),
     };
     for (int i = 0; i < num_blocks; ++i)
-      plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+      plugin_->process_block (
+        test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+        *tempo_map_);
   }
 
   dsp::AudioPort * get_audio_out ()
@@ -113,6 +126,7 @@ protected:
   std::unique_ptr<dsp::graph_test::MockTransport> mock_transport_;
   std::unique_ptr<dsp::TempoMap>                  tempo_map_;
   std::unique_ptr<FaustPlugin>                    plugin_;
+  dsp::graph::FinalizedGraph                      graph_;
 };
 
 // Parameters are created from the Faust UI metadata (label, unit, scale,
@@ -297,7 +311,8 @@ TEST_F (FaustPluginTest, ParamMappingSurvivesDeserialization)
   ASSERT_NE (config->descr_, nullptr);
   plugin2->set_configuration (*config);
   plugin2->prepare_for_processing (
-    nullptr, units::sample_rate (48000), units::samples (256));
+    units::sample_rate (48000), units::samples (256));
+  const auto graph2 = test_helpers::make_processor_graph (*plugin2);
 
   auto * out_port = out_port_ref.get_object_as<dsp::AudioPort> ();
   ASSERT_NE (out_port, nullptr);
@@ -311,13 +326,17 @@ TEST_F (FaustPluginTest, ParamMappingSurvivesDeserialization)
   // The deserialized 10 dB value must have been pushed to the Faust zone on
   // setup — loud output without touching the param.
   for (int i = 0; i < 100; ++i)
-    plugin2->process_block (block, *mock_transport_, *tempo_map_);
+    plugin2->process_block (
+      test_helpers::wiring_of (graph2, *plugin2), block, *mock_transport_,
+      *tempo_map_);
   const float loud_peak = output_peak (*out_port, 256);
 
   // Changing the param must still propagate to the zone.
   amp2->setBaseValue (amp2->range ().convertTo0To1 (-70.f));
   for (int i = 0; i < 100; ++i)
-    plugin2->process_block (block, *mock_transport_, *tempo_map_);
+    plugin2->process_block (
+      test_helpers::wiring_of (graph2, *plugin2), block, *mock_transport_,
+      *tempo_map_);
   const float quiet_peak = output_peak (*out_port, 256);
 
   EXPECT_GT (loud_peak, quiet_peak * 100.f)

@@ -176,6 +176,7 @@ ChannelSend::clear_destination_port ()
 
 void
 ChannelSend::custom_process_block (
+  const dsp::graph::NodeWiring      &wiring,
   const dsp::graph::ProcessBlockInfo time_nfo,
   const dsp::ITransport             &transport,
   const dsp::TempoMap               &tempo_map) noexcept
@@ -216,9 +217,8 @@ ChannelSend::custom_process_block (
 
 void
 ChannelSend::custom_prepare_for_processing (
-  const dsp::graph::GraphNode * node,
-  units::sample_rate_t          sample_rate,
-  units::sample_u32_t           max_block_length)
+  units::sample_rate_t sample_rate,
+  units::sample_u32_t  max_block_length)
 {
   processing_caches_ = std::make_unique<ChannelSendProcessingCaches> ();
 

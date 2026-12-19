@@ -49,8 +49,7 @@ protected:
         ON_CALL (
           *processables_.back (),
           prepare_for_processing_impl (
-            An<const graph::GraphNode *> (), An<units::sample_rate_t> (),
-            An<units::sample_u32_t> ()))
+            An<units::sample_rate_t> (), An<units::sample_u32_t> ()))
           .WillByDefault (Return ());
         ON_CALL (*processables_.back (), release_resources ())
           .WillByDefault (Return ());
@@ -152,17 +151,17 @@ TEST_F (DspGraphDispatcherTest, RecalcGraphWithSoftFalse)
   EXPECT_CALL (
     *processables_[0],
     prepare_for_processing_impl (
-      _, units::sample_rate (48000), units::samples (256u)))
+      units::sample_rate (48000), units::samples (256u)))
     .Times (1);
   EXPECT_CALL (
     *processables_[1],
     prepare_for_processing_impl (
-      _, units::sample_rate (48000), units::samples (256u)))
+      units::sample_rate (48000), units::samples (256u)))
     .Times (1);
   EXPECT_CALL (
     *processables_[2],
     prepare_for_processing_impl (
-      _, units::sample_rate (48000), units::samples (256u)))
+      units::sample_rate (48000), units::samples (256u)))
     .Times (1);
 
   // Adjust playback latency for a node
@@ -341,9 +340,9 @@ TEST_F (DspGraphDispatcherTest, StartCycleInRealtimeContext)
   dispatcher_->recalc_graph (false);
 
   // Expect process_block to be called for each node
-  EXPECT_CALL (*processables_[0], process_block (_, _, _)).Times (1);
-  EXPECT_CALL (*processables_[1], process_block (_, _, _)).Times (1);
-  EXPECT_CALL (*processables_[2], process_block (_, _, _)).Times (1);
+  EXPECT_CALL (*processables_[0], process_block (_, _, _, _)).Times (1);
+  EXPECT_CALL (*processables_[1], process_block (_, _, _, _)).Times (1);
+  EXPECT_CALL (*processables_[2], process_block (_, _, _, _)).Times (1);
 
   const auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -372,9 +371,9 @@ TEST_F (DspGraphDispatcherTest, StartCycleInNonRealtimeContext)
   dispatcher_->recalc_graph (false);
 
   // Expect process_block to be called for each node
-  EXPECT_CALL (*processables_[0], process_block (_, _, _)).Times (1);
-  EXPECT_CALL (*processables_[1], process_block (_, _, _)).Times (1);
-  EXPECT_CALL (*processables_[2], process_block (_, _, _)).Times (1);
+  EXPECT_CALL (*processables_[0], process_block (_, _, _, _)).Times (1);
+  EXPECT_CALL (*processables_[1], process_block (_, _, _, _)).Times (1);
+  EXPECT_CALL (*processables_[2], process_block (_, _, _, _)).Times (1);
 
   const auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -410,11 +409,11 @@ TEST_F (DspGraphDispatcherTest, StartCycleWithLatencyPreroll)
   create_dispatcher ();
   dispatcher_->recalc_graph (false);
 
-  EXPECT_CALL (*processables_[0], process_block (_, _, _)).Times (1);
-  EXPECT_CALL (*processables_[1], process_block (_, _, _)).Times (1);
+  EXPECT_CALL (*processables_[0], process_block (_, _, _, _)).Times (1);
+  EXPECT_CALL (*processables_[1], process_block (_, _, _, _)).Times (1);
   // Latency preroll means this will not be processed in this cycle
   // TODO: I haven't done the calculations yet to see if this is correct
-  EXPECT_CALL (*processables_[2], process_block (_, _, _)).Times (0);
+  EXPECT_CALL (*processables_[2], process_block (_, _, _, _)).Times (0);
 
   const auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -464,9 +463,9 @@ TEST_F (DspGraphDispatcherTest, ProcessingThreadDetection)
   // Initially should not be a processing thread
   EXPECT_FALSE (dispatcher_->is_processing_thread ());
 
-  EXPECT_CALL (*processables_[0], process_block (_, _, _)).Times (1);
-  EXPECT_CALL (*processables_[1], process_block (_, _, _)).Times (1);
-  EXPECT_CALL (*processables_[2], process_block (_, _, _)).Times (1);
+  EXPECT_CALL (*processables_[0], process_block (_, _, _, _)).Times (1);
+  EXPECT_CALL (*processables_[1], process_block (_, _, _, _)).Times (1);
+  EXPECT_CALL (*processables_[2], process_block (_, _, _, _)).Times (1);
 
   const auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -499,17 +498,17 @@ TEST_F (DspGraphDispatcherTest, MultipleRecalcGraphCalls)
   EXPECT_CALL (
     *processables_[0],
     prepare_for_processing_impl (
-      _, units::sample_rate (48000), units::samples (256u)))
+      units::sample_rate (48000), units::samples (256u)))
     .Times (1);
   EXPECT_CALL (
     *processables_[1],
     prepare_for_processing_impl (
-      _, units::sample_rate (48000), units::samples (256u)))
+      units::sample_rate (48000), units::samples (256u)))
     .Times (1);
   EXPECT_CALL (
     *processables_[2],
     prepare_for_processing_impl (
-      _, units::sample_rate (48000), units::samples (256u)))
+      units::sample_rate (48000), units::samples (256u)))
     .Times (1);
 
   dispatcher_->recalc_graph (false);
@@ -522,17 +521,17 @@ TEST_F (DspGraphDispatcherTest, MultipleRecalcGraphCalls)
   EXPECT_CALL (
     *processables_[0],
     prepare_for_processing_impl (
-      _, units::sample_rate (48000), units::samples (256u)))
+      units::sample_rate (48000), units::samples (256u)))
     .Times (1);
   EXPECT_CALL (
     *processables_[1],
     prepare_for_processing_impl (
-      _, units::sample_rate (48000), units::samples (256u)))
+      units::sample_rate (48000), units::samples (256u)))
     .Times (1);
   EXPECT_CALL (
     *processables_[2],
     prepare_for_processing_impl (
-      _, units::sample_rate (48000), units::samples (256u)))
+      units::sample_rate (48000), units::samples (256u)))
     .Times (1);
 
   dispatcher_->recalc_graph (false);
@@ -576,20 +575,17 @@ TEST_F (DspGraphDispatcherTest, DynamicTerminalProviderAffectsPruning)
 
   create_dispatcher ();
 
-  EXPECT_CALL (*processables_[0], prepare_for_processing_impl (_, _, _))
-    .Times (1);
-  EXPECT_CALL (*processables_[1], prepare_for_processing_impl (_, _, _))
-    .Times (1);
-  EXPECT_CALL (*processables_[2], prepare_for_processing_impl (_, _, _))
-    .Times (1);
+  EXPECT_CALL (*processables_[0], prepare_for_processing_impl (_, _)).Times (1);
+  EXPECT_CALL (*processables_[1], prepare_for_processing_impl (_, _)).Times (1);
+  EXPECT_CALL (*processables_[2], prepare_for_processing_impl (_, _)).Times (1);
   dispatcher_->recalc_graph (false);
 
   const auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  EXPECT_CALL (*processables_[0], process_block (_, _, _)).Times (1);
-  EXPECT_CALL (*processables_[1], process_block (_, _, _)).Times (1);
-  EXPECT_CALL (*processables_[2], process_block (_, _, _)).Times (1);
+  EXPECT_CALL (*processables_[0], process_block (_, _, _, _)).Times (1);
+  EXPECT_CALL (*processables_[1], process_block (_, _, _, _)).Times (1);
+  EXPECT_CALL (*processables_[2], process_block (_, _, _, _)).Times (1);
   dispatcher_->start_cycle (
     *transport_, time_info, units::samples (0), true, *tempo_map_);
 
@@ -599,15 +595,13 @@ TEST_F (DspGraphDispatcherTest, DynamicTerminalProviderAffectsPruning)
   EXPECT_CALL (*processables_[0], release_resources ()).Times (1);
   EXPECT_CALL (*processables_[1], release_resources ()).Times (1);
   EXPECT_CALL (*processables_[2], release_resources ()).Times (1);
-  EXPECT_CALL (*processables_[0], prepare_for_processing_impl (_, _, _))
-    .Times (1);
-  EXPECT_CALL (*processables_[1], prepare_for_processing_impl (_, _, _))
-    .Times (1);
+  EXPECT_CALL (*processables_[0], prepare_for_processing_impl (_, _)).Times (1);
+  EXPECT_CALL (*processables_[1], prepare_for_processing_impl (_, _)).Times (1);
   dispatcher_->recalc_graph (false);
 
-  EXPECT_CALL (*processables_[0], process_block (_, _, _)).Times (1);
-  EXPECT_CALL (*processables_[1], process_block (_, _, _)).Times (1);
-  EXPECT_CALL (*processables_[2], process_block (_, _, _)).Times (0);
+  EXPECT_CALL (*processables_[0], process_block (_, _, _, _)).Times (1);
+  EXPECT_CALL (*processables_[1], process_block (_, _, _, _)).Times (1);
+  EXPECT_CALL (*processables_[2], process_block (_, _, _, _)).Times (0);
   dispatcher_->start_cycle (
     *transport_, time_info, units::samples (0), true, *tempo_map_);
 

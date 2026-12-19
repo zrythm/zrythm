@@ -7,6 +7,7 @@
 #include <fmt/std.h>
 
 #include "dsp/cv_port.h"
+#include "dsp/graph_node.h"
 #include "dsp/parameter.h"
 #include "dsp/tempo_map.h"
 #include "utils/enum_utils.h"
@@ -50,13 +51,13 @@ protected:
       PortFlow::Output);
     mod_source = mod_source_ref->get_object_as<CVPort> ();
 
-    // Set up processing
-    param->prepare_for_processing (nullptr, SAMPLE_RATE, BLOCK_LENGTH);
-    mod_source->prepare_for_processing (nullptr, SAMPLE_RATE, BLOCK_LENGTH);
+    // A parameter reads the buffer of its modulation sources and has no
+    // resources of its own
+    mod_source->prepare_for_processing (SAMPLE_RATE, BLOCK_LENGTH);
 
-    // Create connection between CV port and parameter
-    mod_sources.emplace_back (mod_source, graph::ConnectionConfig{});
-    param_mod_input->set_port_sources (mod_sources);
+    mod_sources.push_back (
+      graph::PortSource<CVPort>{
+        .port = mod_source, .config = graph::ConnectionConfig{} });
 
     // Fill modulation source with test signal
     for (
@@ -81,15 +82,29 @@ protected:
   CVPort *                                         param_mod_input{};
   std::optional<utils::TypedUuidReference<CVPort>> mod_source_ref;
   CVPort *                                         mod_source{};
-  std::vector<graph::PortSourceConfig<CVPort>>     mod_sources;
+  std::vector<graph::PortSource<CVPort>>           mod_sources;
   std::unique_ptr<graph_test::MockTransport>       mock_transport_;
   std::unique_ptr<dsp::TempoMap>                   tempo_map_;
 
-  /** Re-applies the single modulation source with the given configuration. */
+  /** Sets the configuration of the single modulation source. */
   void set_mod_source_config (const graph::ConnectionConfig &config)
   {
-    mod_sources[0].second = config;
-    param_mod_input->set_port_sources (mod_sources);
+    mod_sources[0].config = config;
+  }
+
+  /** Processes the parameter with its modulation input fed by @ref
+   * mod_sources. */
+  void process_param (const dsp::graph::ProcessBlockInfo &time_nfo = {})
+  {
+    graph::NodeWiring mod_in;
+    for (const auto &source : mod_sources)
+      {
+        mod_in.add_source (source.port, source.config);
+      }
+    const graph::NodeWiring::Parameter entry{
+      .parameter = param, .modulation_input = &mod_in
+    };
+    param->process (entry, time_nfo, *mock_transport_, *tempo_map_);
   }
 };
 
@@ -192,11 +207,10 @@ TEST_F (ProcessorParameterTest, AutomationValueApplication)
     return std::optional{ auto_value };
   });
 
-  param->process_block (
+  process_param (
     { .transport_position_ = units::samples (0),
       .buffer_offset_ = units::samples (0),
-      .nframes_ = BLOCK_LENGTH },
-    *mock_transport_, *tempo_map_);
+      .nframes_ = BLOCK_LENGTH });
 
   EXPECT_FLOAT_EQ (param->currentValue (), auto_value);
   EXPECT_FLOAT_EQ (param->valueAfterAutomationApplied (), auto_value);
@@ -208,11 +222,10 @@ TEST_F (ProcessorParameterTest, ModulationApplication)
   param->setBaseValue (0.5f);
 
   // Process block with modulation
-  param->process_block (
+  process_param (
     { .transport_position_ = units::samples (0),
       .buffer_offset_ = units::samples (0),
-      .nframes_ = BLOCK_LENGTH },
-    *mock_transport_, *tempo_map_);
+      .nframes_ = BLOCK_LENGTH });
 
   // Verify modulation applied (0.5 base + 0.5 * 1.0 = 1.0)
   EXPECT_NEAR (param->currentValue (), 1.0f, 1e-5f);
@@ -223,11 +236,10 @@ TEST_F (ProcessorParameterTest, ModulationWithMultiplier)
   param->setBaseValue (0.5f);
   set_mod_source_config ({ .multiplier_ = 0.5f });
 
-  param->process_block (
+  process_param (
     { .transport_position_ = units::samples (0),
       .buffer_offset_ = units::samples (0),
-      .nframes_ = BLOCK_LENGTH },
-    *mock_transport_, *tempo_map_);
+      .nframes_ = BLOCK_LENGTH });
 
   // Verify scaled modulation (0.5 base + 0.5 * 0.5 = 0.75)
   EXPECT_NEAR (param->currentValue (), 0.75f, 1e-5f);
@@ -238,11 +250,10 @@ TEST_F (ProcessorParameterTest, BipolarModulation)
   param->setBaseValue (0.5f);
   set_mod_source_config ({ .bipolar_ = true });
 
-  param->process_block (
+  process_param (
     { .transport_position_ = units::samples (0),
       .buffer_offset_ = units::samples (0),
-      .nframes_ = BLOCK_LENGTH },
-    *mock_transport_, *tempo_map_);
+      .nframes_ = BLOCK_LENGTH });
 
   // 0.5 CV value becomes 0 after bipolar conversion
   // Modulation amount: (0.5 * 2 - 1) * 0.5 = 0
@@ -256,11 +267,10 @@ TEST_F (ProcessorParameterTest, ModulationWithAutomation)
     return 0.7f; // Automation value
   });
 
-  param->process_block (
+  process_param (
     { .transport_position_ = units::samples (0),
       .buffer_offset_ = units::samples (0),
-      .nframes_ = BLOCK_LENGTH },
-    *mock_transport_, *tempo_map_);
+      .nframes_ = BLOCK_LENGTH });
 
   // Verify automation + modulation (0.7 auto + 0.5 mod = 1.2 -> clamped to 1.0)
   EXPECT_NEAR (param->currentValue (), 1.0f, 1e-5f);
@@ -273,7 +283,7 @@ TEST_F (ProcessorParameterTest, MultipleModulationSources)
     registry, utils::Utf8String::from_utf8_encoded_string ("LFO2"),
     PortFlow::Output);
   auto mod_source2 = mod_source2_ref.get_object_as<CVPort> ();
-  mod_source2->prepare_for_processing (nullptr, SAMPLE_RATE, BLOCK_LENGTH);
+  mod_source2->prepare_for_processing (SAMPLE_RATE, BLOCK_LENGTH);
 
   // Fill with different signal
   for (
@@ -284,17 +294,16 @@ TEST_F (ProcessorParameterTest, MultipleModulationSources)
     }
 
   // Add second connection
-  mod_sources.emplace_back (
-    mod_source2, graph::ConnectionConfig{ .multiplier_ = 0.5f });
-  param_mod_input->set_port_sources (mod_sources);
+  mod_sources.push_back (
+    graph::PortSource<CVPort>{
+      mod_source2, graph::ConnectionConfig{ .multiplier_ = 0.5f } });
 
   param->setBaseValue (0.5f);
 
-  param->process_block (
+  process_param (
     { .transport_position_ = units::samples (0),
       .buffer_offset_ = units::samples (0),
-      .nframes_ = BLOCK_LENGTH },
-    *mock_transport_, *tempo_map_);
+      .nframes_ = BLOCK_LENGTH });
 
   // Verify combined modulation:
   // Source1: 0.5 * 1.0 = 0.5
@@ -308,11 +317,10 @@ TEST_F (ProcessorParameterTest, GestureBlocksAutomation)
   param->beginUserGesture ();
   const float initial_value = param->baseValue ();
 
-  param->process_block (
+  process_param (
     { .transport_position_ = units::samples (0),
       .buffer_offset_ = units::samples (0),
-      .nframes_ = BLOCK_LENGTH },
-    *mock_transport_, *tempo_map_);
+      .nframes_ = BLOCK_LENGTH });
   param->endUserGesture ();
 
   EXPECT_FLOAT_EQ (param->currentValue (), initial_value);
@@ -323,11 +331,10 @@ TEST_F (ProcessorParameterTest, GestureBlocksModulation)
   param->beginUserGesture ();
   param->setBaseValue (0.5f);
 
-  param->process_block (
+  process_param (
     { .transport_position_ = units::samples (0),
       .buffer_offset_ = units::samples (0),
-      .nframes_ = BLOCK_LENGTH },
-    *mock_transport_, *tempo_map_);
+      .nframes_ = BLOCK_LENGTH });
 
   // During gesture, modulation should not be applied
   EXPECT_FLOAT_EQ (param->currentValue (), 0.5f);
@@ -440,16 +447,13 @@ TEST_F (ProcessorParameterTest, ValueClamping)
   EXPECT_FLOAT_EQ (param->baseValue (), 0.0f);
 }
 
-TEST_F (ProcessorParameterTest, NodeNameVerification)
-{
-  EXPECT_EQ (param->get_node_name ().view (), "Cutoff");
-}
-
-TEST_F (ProcessorParameterTest, PreparationAndRelease)
+// A parameter has no processing resources of its own: its modulation input
+// port is what gets prepared and released
+TEST_F (ProcessorParameterTest, ModulationInputPreparationAndRelease)
 {
   EXPECT_NO_THROW (
-    param->prepare_for_processing (nullptr, SAMPLE_RATE, BLOCK_LENGTH));
-  EXPECT_NO_THROW (param->release_resources ());
+    param_mod_input->prepare_for_processing (SAMPLE_RATE, BLOCK_LENGTH));
+  EXPECT_NO_THROW (param_mod_input->release_resources ());
 }
 
 TEST_F (ProcessorParameterTest, SignalEmissions)
@@ -502,16 +506,28 @@ TEST_F (ProcessorParameterTest, DefaultNormalizedValue)
 TEST_F (ProcessorParameterTest, DisabledAutomation)
 {
   param->unset_automation_provider ();
-  param->process_block ({}, *mock_transport_, *tempo_map_);
+  process_param ({});
   EXPECT_FLOAT_EQ (param->valueAfterAutomationApplied (), param->baseValue ());
 }
 
-TEST_F (ProcessorParameterTest, NoModulationSources)
+// A parameter without a modulation input port keeps its base value
+TEST_F (ProcessorParameterTest, DetachedModulationInputKeepsBaseValue)
 {
-  mod_sources.clear ();
-  param_mod_input->set_port_sources (mod_sources);
+  const graph::NodeWiring::Parameter entry{
+    .parameter = param, .modulation_input = nullptr
+  };
   param->setBaseValue (0.5f);
-  param->process_block ({}, *mock_transport_, *tempo_map_);
+  param->process (entry, {}, *mock_transport_, *tempo_map_);
+  EXPECT_FLOAT_EQ (param->currentValue (), 0.5f);
+}
+
+// A parameter whose modulation input port has no sources keeps its base
+// value
+TEST_F (ProcessorParameterTest, ModulationInputWithoutSourcesKeepsBaseValue)
+{
+  param->setBaseValue (0.5f);
+  mod_sources.clear ();
+  process_param ({});
   EXPECT_FLOAT_EQ (param->currentValue (), 0.5f);
 }
 TEST_F (ProcessorParameterTest, ParameterRegistryLifecycle)

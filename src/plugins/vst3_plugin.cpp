@@ -2692,6 +2692,7 @@ Vst3Plugin::release_resources_impl ()
 
 void
 Vst3Plugin::process_impl (
+  const dsp::graph::NodeWiring &,
   dsp::graph::ProcessBlockInfo time_info,
   const dsp::ITransport       &transport,
   const dsp::TempoMap         &tempo_map) noexcept

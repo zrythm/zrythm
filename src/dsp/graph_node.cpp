@@ -30,8 +30,10 @@
 #include <stdexcept>
 #include <utility>
 
+#include "dsp/graph.h"
 #include "dsp/graph_node.h"
 #include "dsp/itransport.h"
+#include "dsp/port_all.h"
 #include "utils/debug.h"
 #include "utils/utf8_string.h"
 
@@ -42,15 +44,10 @@ namespace zrythm::dsp::graph
 
 void
 IProcessable::prepare_for_processing (
-  const GraphNode *    node,
   units::sample_rate_t sample_rate,
   units::sample_u32_t  max_block_length)
 {
-  assert (
-    node == nullptr
-    || std::addressof (node->get_processable ())
-         == static_cast<const IProcessable *> (this));
-  prepare_for_processing_impl (node, sample_rate, max_block_length);
+  prepare_for_processing_impl (sample_rate, max_block_length);
 }
 
 utils::Utf8String
@@ -70,7 +67,8 @@ GraphNode::print_node_to_str () const
   std::string name = processable_.get_node_name ().str ();
   std::string str1 = fmt::format (
     "node [({}) {}] refcount: {} | terminal: {} | initial: {} | playback latency: {}",
-    node_id_, name, refcount_.load (), terminal_, initial_, playback_latency_);
+    node_id_, name, wiring_.refcount_.load (), terminal_, initial_,
+    wiring_.playback_latency_);
   std::string str2;
   for (const auto dest : childnodes_)
     {
@@ -96,11 +94,11 @@ GraphNode::compensate_latency (
    * if the position is before loop-end and position + frames is after
    * loop end (there is a loop inside the range), that should be handled
    * by the ports/processors instead */
-  assert (route_playback_latency_ >= remaining_preroll_frames);
+  assert (wiring_.route_playback_latency_ >= remaining_preroll_frames);
   const auto playhead_pos = transport.playhead_position_in_audio_thread ();
   auto       adjusted_playhead_position =
     transport.playhead_position_after_adding_frames_in_audio_thread (
-      playhead_pos, route_playback_latency_ - remaining_preroll_frames);
+      playhead_pos, wiring_.route_playback_latency_ - remaining_preroll_frames);
   time_nfo.transport_position_ =
     adjusted_playhead_position + time_nfo.buffer_offset_;
 }
@@ -122,6 +120,7 @@ GraphNode::process_chunks_after_splitting_at_loop_points (
     {
       // process chunk
       processable_.process_block (
+        wiring_,
         dsp::graph::ProcessBlockInfo{
           .transport_position_ = time_nfo.transport_position_,
           .buffer_offset_ = time_nfo.buffer_offset_,
@@ -153,7 +152,7 @@ GraphNode::process (
   // z_info ("processing {}", get_name ());
 
   /* skip if we are doing a no-roll */
-  if (route_playback_latency_ < remaining_preroll_frames)
+  if (wiring_.route_playback_latency_ < remaining_preroll_frames)
     {
       return;
     }
@@ -175,7 +174,7 @@ GraphNode::process (
 
   if (time_nfo.nframes_ > units::samples (0))
     {
-      processable_.process_block (time_nfo, transport, tempo_map);
+      processable_.process_block (wiring_, time_nfo, transport, tempo_map);
     }
 }
 
@@ -198,8 +197,8 @@ GraphNode::add_feeds (GraphNode &dest)
 void
 GraphNode::add_depends (GraphNode &src)
 {
-  ++init_refcount_;
-  refcount_ = init_refcount_;
+  ++wiring_.init_refcount_;
+  wiring_.refcount_ = wiring_.init_refcount_;
 
   /* add parent nodes */
   parentnodes_.emplace_back (src);
@@ -229,8 +228,8 @@ GraphNode::remove_depend (const GraphNode &depend)
     });
   if (erased_elements > 0)
     {
-      --init_refcount_;
-      refcount_ = init_refcount_;
+      --wiring_.init_refcount_;
+      wiring_.refcount_ = wiring_.init_refcount_;
     }
   return erased_elements > 0;
 }
@@ -241,9 +240,9 @@ GraphNode::set_route_playback_latency (units::sample_u32_t dest_latency)
   /*long max_latency = 0, parent_latency;*/
 
   /* set route playback latency */
-  if (dest_latency > route_playback_latency_)
+  if (dest_latency > wiring_.route_playback_latency_)
     {
-      route_playback_latency_ = dest_latency;
+      wiring_.route_playback_latency_ = dest_latency;
     }
   else
     {
@@ -255,7 +254,7 @@ GraphNode::set_route_playback_latency (units::sample_u32_t dest_latency)
 
   for (const auto parent : parentnodes_)
     {
-      parent.get ().set_route_playback_latency (route_playback_latency_);
+      parent.get ().set_route_playback_latency (wiring_.route_playback_latency_);
 #if 0
       z_info (
         "added %d route playback latency from node %s to "
@@ -329,6 +328,41 @@ GraphNode::store_config_for_dependency (
     }
 }
 
+void
+GraphNode::build_wiring (const Graph &graph)
+{
+  auto * port = dynamic_cast<dsp::Port *> (&processable_);
+  if (port != nullptr && port->is_input ())
+    {
+      for (const auto &parent : parentnodes_)
+        {
+          auto * source =
+            dynamic_cast<dsp::Port *> (&parent.get ().get_processable ());
+          if (source == nullptr)
+            {
+              continue;
+            }
+          assert (source->is_output ());
+          const auto config =
+            connection_for_dependency (parent).value_or (ConnectionConfig{});
+          if (auto * audio = dynamic_cast<dsp::AudioPort *> (source))
+            {
+              wiring_.add_source (audio, config);
+            }
+          else if (auto * cv = dynamic_cast<dsp::CVPort *> (source))
+            {
+              wiring_.add_source (cv, config);
+            }
+          else if (auto * midi = dynamic_cast<dsp::MidiPort *> (source))
+            {
+              wiring_.add_source (midi, config);
+            }
+        }
+    }
+
+  processable_.complete_wiring (wiring_, graph);
+}
+
 units::sample_u32_t
 FinalizedGraph::get_max_route_playback_latency () const
 {
@@ -341,7 +375,7 @@ FinalizedGraph::get_max_route_playback_latency () const
 
   return std::ranges::max (
     trigger_nodes_ | std::views::transform ([] (const auto &node) {
-      return node.get ().route_playback_latency_;
+      return node.get ().wiring ().route_playback_latency_;
     }));
 }
 
@@ -355,8 +389,8 @@ FinalizedGraph::update_latencies ()
   z_debug ("setting all latencies to 0");
   for (auto &node : nodes)
     {
-      node->playback_latency_ = units::samples (0);
-      node->route_playback_latency_ = units::samples (0);
+      node->wiring_.playback_latency_ = units::samples (0);
+      node->wiring_.route_playback_latency_ = units::samples (0);
     }
   z_debug ("done setting all latencies to 0");
 
@@ -364,13 +398,14 @@ FinalizedGraph::update_latencies ()
   units::sample_u32_t max_playback_latency = units::samples (0);
   for (auto &node : nodes)
     {
-      node->playback_latency_ = node->get_single_playback_latency ();
-      if (node->playback_latency_ > units::samples (0))
+      auto &wiring = node->wiring_;
+      wiring.playback_latency_ = node->get_single_playback_latency ();
+      if (wiring.playback_latency_ > units::samples (0))
         {
-          node->set_route_playback_latency (node->playback_latency_);
+          node->set_route_playback_latency (wiring.playback_latency_);
 
           max_playback_latency =
-            std::max (node->playback_latency_, max_playback_latency);
+            max (wiring.playback_latency_, max_playback_latency);
         }
     }
   z_debug ("iterating done...");
@@ -395,7 +430,7 @@ FinalizedGraph::set_initial_and_terminal_nodes ()
           node->terminal_ = true;
           terminal_nodes_.emplace_back (*node);
         }
-      if (node->init_refcount_ == 0)
+      if (node->wiring ().init_refcount_ == 0)
         {
           /* initial node */
           node->initial_ = true;

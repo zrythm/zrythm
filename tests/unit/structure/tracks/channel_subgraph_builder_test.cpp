@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <optional>
+#include <unordered_map>
 
 #include "dsp/fader.h"
 #include "dsp/graph.h"
+#include "dsp/graph_node.h"
 #include "dsp/midi_event.h"
 #include "dsp/midi_port.h"
 #include "dsp/port.h"
@@ -42,12 +44,15 @@ public:
   MOCK_METHOD (
     void,
     custom_process_block,
-    (dsp::graph::ProcessBlockInfo, const dsp::ITransport &, const dsp::TempoMap &),
+    (const dsp::graph::NodeWiring &,
+     dsp::graph::ProcessBlockInfo,
+     const dsp::ITransport &,
+     const dsp::TempoMap &),
     (noexcept, override));
   MOCK_METHOD (
     void,
     custom_prepare_for_processing,
-    (const dsp::graph::GraphNode *, units::sample_rate_t, units::sample_u32_t),
+    (units::sample_rate_t, units::sample_u32_t),
     (override));
   MOCK_METHOD (void, custom_release_resources, (), (override));
 };
@@ -65,6 +70,7 @@ public:
   }
 
   void custom_process_block (
+    const dsp::graph::NodeWiring &,
     dsp::graph::ProcessBlockInfo,
     const dsp::ITransport &,
     const dsp::TempoMap &) noexcept override
@@ -322,14 +328,17 @@ protected:
     for (const auto &node : nodes)
       {
         node->get_processable ().prepare_for_processing (
-          node.get (), sample_rate_, max_block_length_);
+          sample_rate_, max_block_length_);
       }
     finalized_graph_->update_latencies ();
 
-    std::vector<dsp::graph::GraphNode *> ready;
+    // Remaining incoming edges per node, as the scheduler counts them
+    std::unordered_map<const dsp::graph::GraphNode *, int> remaining_edges;
+    std::vector<dsp::graph::GraphNode *>                   ready;
     for (const auto &node : nodes)
       {
-        if (node->init_refcount_ == 0)
+        remaining_edges.emplace (node.get (), node->wiring ().init_refcount_);
+        if (node->wiring ().init_refcount_ == 0)
           {
             ready.push_back (node.get ());
           }
@@ -346,7 +355,7 @@ protected:
           units::samples (0), *mock_transport_, *tempo_map_);
         for (auto &child : node->feeds ())
           {
-            if (--child.get ().init_refcount_ == 0)
+            if (--remaining_edges.at (&child.get ()) == 0)
               {
                 ready.push_back (&child.get ());
               }

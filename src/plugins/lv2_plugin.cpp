@@ -3159,6 +3159,7 @@ Lv2Plugin::Lv2PluginImpl::connect_sample_ports (
 
 void
 Lv2Plugin::process_impl (
+  const dsp::graph::NodeWiring &,
   dsp::graph::ProcessBlockInfo time_info,
   const dsp::ITransport       &transport,
   const dsp::TempoMap         &tempo_map) noexcept

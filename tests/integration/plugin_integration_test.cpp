@@ -24,6 +24,7 @@
 
 #include <QTest>
 
+#include "helpers/graph_wiring.h"
 #include "helpers/project_fixture.h"
 #include "helpers/test_plugin_finder.h"
 #include "helpers/test_project_operations.h"
@@ -208,7 +209,8 @@ protected:
       return nullptr;
 
     plugin->prepare_for_processing (
-      nullptr, units::sample_rate (48000), units::samples (256));
+      units::sample_rate (48000), units::samples (256));
+    graph_ = test_helpers::make_processor_graph (*plugin);
 
     owned_project_ = std::move (project);
     owned_undo_stack_ = std::move (undo_stack);
@@ -221,7 +223,8 @@ protected:
   std::unique_ptr<structure::project::Project>         owned_project_;
   utils::QObjectUniquePtr<undo::UndoStack>             owned_undo_stack_;
   std::unique_ptr<test_helpers::TestProjectOperations> owned_operations_;
-  plugins::Plugin * tracked_plugin_ = nullptr;
+  plugins::Plugin *          tracked_plugin_ = nullptr;
+  dsp::graph::FinalizedGraph graph_;
 };
 
 // ============================================================================
@@ -253,7 +256,9 @@ TEST_P (PluginInstrumentTest, FreshInstanceProducesSound)
   auto &tempo_map = owned_project_->tempo_map ();
   auto  transport_snapshot = transport.get_snapshot ();
   for (int i = 0; i < 5; ++i)
-    plugin->process_block (time_nfo, transport_snapshot, tempo_map);
+    plugin->process_block (
+      test_helpers::wiring_of (graph_, *plugin), time_nfo, transport_snapshot,
+      tempo_map);
 
   auto audio_outs = find_audio_output_ports (*plugin);
   ASSERT_FALSE (audio_outs.empty ());
@@ -286,7 +291,9 @@ TEST_P (PluginInstrumentTest, SaveLoadRoundtripProducesSound)
   target_param->setBaseValue (0.8f);
   auto transport_snapshot = transport.get_snapshot ();
   for (int i = 0; i < 3; ++i)
-    plugin->process_block (time_nfo, transport_snapshot, tempo_map);
+    plugin->process_block (
+      test_helpers::wiring_of (graph_, *plugin), time_nfo, transport_snapshot,
+      tempo_map);
 
   auto saved_state = plugin->save_state ();
   ASSERT_FALSE (saved_state.empty ());
@@ -342,7 +349,8 @@ TEST_P (PluginInstrumentTest, SaveLoadRoundtripProducesSound)
   plugin2->load_state (saved_state);
 
   plugin2->prepare_for_processing (
-    nullptr, units::sample_rate (48000), units::samples (256));
+    units::sample_rate (48000), units::samples (256));
+  const auto graph2 = test_helpers::make_processor_graph (*plugin2);
 
   auto * midi_in2 = find_midi_input_port (*plugin2);
   ASSERT_NE (midi_in2, nullptr);
@@ -353,7 +361,9 @@ TEST_P (PluginInstrumentTest, SaveLoadRoundtripProducesSound)
   auto  transport2_snapshot = transport2.get_snapshot ();
 
   for (int i = 0; i < 5; ++i)
-    plugin2->process_block (time_nfo, transport2_snapshot, tempo_map2);
+    plugin2->process_block (
+      test_helpers::wiring_of (graph2, *plugin2), time_nfo, transport2_snapshot,
+      tempo_map2);
 
   auto audio_outs2 = find_audio_output_ports (*plugin2);
   ASSERT_FALSE (audio_outs2.empty ());
@@ -409,7 +419,9 @@ TEST_P (PluginParamSyncTest, ParameterChangesReachPlugin)
 
   auto transport_snapshot = transport.get_snapshot ();
   for (int i = 0; i < 3; ++i)
-    plugin->process_block (time_nfo, transport_snapshot, tempo_map);
+    plugin->process_block (
+      test_helpers::wiring_of (graph_, *plugin), time_nfo, transport_snapshot,
+      tempo_map);
 
   auto state_default = plugin->save_state ();
   ASSERT_FALSE (state_default.empty ());
@@ -418,7 +430,9 @@ TEST_P (PluginParamSyncTest, ParameterChangesReachPlugin)
   auto state_changed = state_default;
   ASSERT_TRUE (QTest::qWaitFor ([&] () {
     auto transport_snap = transport.get_snapshot ();
-    plugin->process_block (time_nfo, transport_snap, tempo_map);
+    plugin->process_block (
+      test_helpers::wiring_of (graph_, *plugin), time_nfo, transport_snap,
+      tempo_map);
     state_changed = plugin->save_state ();
     return state_changed != state_default;
   }));
@@ -447,7 +461,9 @@ TEST_P (PluginParamSyncTest, NoFeedbackLoopOnRepeatedCycles)
 
   auto transport_snapshot = transport.get_snapshot ();
   for (int i = 0; i < 5; ++i)
-    plugin->process_block (time_nfo, transport_snapshot, tempo_map);
+    plugin->process_block (
+      test_helpers::wiring_of (graph_, *plugin), time_nfo, transport_snapshot,
+      tempo_map);
 
   std::vector<float> values_before;
   for (const auto &param_ref : plugin->get_parameters ())
@@ -458,7 +474,9 @@ TEST_P (PluginParamSyncTest, NoFeedbackLoopOnRepeatedCycles)
 
   transport_snapshot = transport.get_snapshot ();
   for (int i = 0; i < 20; ++i)
-    plugin->process_block (time_nfo, transport_snapshot, tempo_map);
+    plugin->process_block (
+      test_helpers::wiring_of (graph_, *plugin), time_nfo, transport_snapshot,
+      tempo_map);
 
   std::vector<float> values_after;
   for (const auto &param_ref : plugin->get_parameters ())
@@ -532,7 +550,9 @@ TEST_P (PluginChunkGainTest, ProcessesCorrectChunkWhenBufferOffsetIsNonZero)
     .buffer_offset_ = units::samples (kOffset),
     .nframes_ = units::samples (kNframes),
   };
-  plugin->process_block (time_nfo, transport_snapshot, tempo_map);
+  plugin->process_block (
+    test_helpers::wiring_of (graph_, *plugin), time_nfo, transport_snapshot,
+    tempo_map);
 
   for (const auto ch : { 0, 1 })
     {
@@ -593,7 +613,9 @@ TEST_P (PluginChunkSynthTest, NoteEventsAreFilteredAndRebasedAroundChunkSplits)
     .buffer_offset_ = units::samples (0u),
     .nframes_ = units::samples (64u),
   };
-  plugin->process_block (first_chunk, transport_snapshot, tempo_map);
+  plugin->process_block (
+    test_helpers::wiring_of (graph_, *plugin), first_chunk, transport_snapshot,
+    tempo_map);
   EXPECT_TRUE (midi_out->buffer_.empty ())
     << "Note outside the chunk was delivered to the plugin";
   EXPECT_FALSE (
@@ -605,7 +627,9 @@ TEST_P (PluginChunkSynthTest, NoteEventsAreFilteredAndRebasedAroundChunkSplits)
     .buffer_offset_ = units::samples (64u),
     .nframes_ = units::samples (128u),
   };
-  plugin->process_block (second_chunk, transport_snapshot, tempo_map);
+  plugin->process_block (
+    test_helpers::wiring_of (graph_, *plugin), second_chunk, transport_snapshot,
+    tempo_map);
 
   ASSERT_EQ (midi_out->buffer_.size (), 1u);
   const auto echoed = midi_out->buffer_.front ();

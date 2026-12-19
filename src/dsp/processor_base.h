@@ -45,11 +45,12 @@ public:
   /**
    * @brief Tracks parameter value changes across processing cycles.
    *
-   * Built during the existing parameter loop in process_block() — no extra
-   * passes. At prepare time, previously unseen parameters are seeded from
-   * their base value and already-tracked parameters keep their last known
-   * value, so parameters whose values have not changed since then (e.g.,
-   * values that originate from a plugin itself) are not reported.
+   * Built during the parameter loop in process_block(). When the wiring of
+   * the node of the processor is completed, previously unseen parameters
+   * are seeded from their base value and already-tracked parameters keep
+   * their last known value, so parameters whose values have not changed
+   * since then (e.g., values that originate from a plugin itself) are not
+   * reported.
    *
    * Only valid to read during custom_process_block(); cleared afterward.
    */
@@ -80,7 +81,7 @@ public:
       float                     modulated_value{};
     };
 
-    /** Previously tracked values, parallel to live_params_. */
+    /** Previously tracked values, parallel to the node's parameters. */
     std::vector<TrackedValue> prev_values_;
 
     /**
@@ -89,10 +90,12 @@ public:
      * Parameters seen for the first time are seeded from their base value
      * (the effective value before automation/modulation is applied);
      * already-tracked parameters keep their previous value so that edits
-     * made since the last process cycle (or before a re-prepare) are still
-     * detected.
+     * made since the last process cycle are still detected. An entry with a
+     * null parameter only keeps its position: no change is recorded for it.
+     *
+     * @pre No processing cycle is in progress.
      */
-    void prepare (std::span<dsp::ProcessorParameter * const> params);
+    void prepare (std::span<const graph::NodeWiring::Parameter> params);
 
     /** Compares current modulated value against previous cycle; records a
      * Change if different. Called once per parameter per process_block(). */
@@ -119,10 +122,6 @@ private:
   {
     units::sample_rate_t sample_rate_;
     units::sample_u32_t  max_block_length_{};
-
-    std::vector<dsp::ProcessorParameter *> live_params_;
-    std::vector<dsp::PortPtrVariant>       live_input_ports_;
-    std::vector<dsp::PortPtrVariant>       live_output_ports_;
 
     /**
      * @brief True while inside process_block(), false otherwise.
@@ -281,13 +280,15 @@ public:
    * processor implementations to do.
    */
   void process_block (
+    const graph::NodeWiring     &wiring,
     dsp::graph::ProcessBlockInfo time_nfo,
     const dsp::ITransport       &transport,
     const dsp::TempoMap         &tempo_map) noexcept final;
   void prepare_for_processing_impl (
-    const graph::GraphNode * node,
-    units::sample_rate_t     sample_rate,
-    units::sample_u32_t      max_block_length) final;
+    units::sample_rate_t sample_rate,
+    units::sample_u32_t  max_block_length) final;
+  void
+  complete_wiring (graph::NodeWiring &wiring, const graph::Graph &graph) final;
   void release_resources () final;
 
   // ============================================================================
@@ -299,14 +300,14 @@ protected:
    * By default, this does passthrough to same-type ports.
    */
   virtual void custom_process_block (
+    const graph::NodeWiring     &wiring,
     dsp::graph::ProcessBlockInfo time_nfo,
     const dsp::ITransport       &transport,
     const dsp::TempoMap         &tempo_map) noexcept [[clang::nonblocking]];
 
   virtual void custom_prepare_for_processing (
-    const graph::GraphNode * node,
-    units::sample_rate_t     sample_rate,
-    units::sample_u32_t      max_block_length)
+    units::sample_rate_t sample_rate,
+    units::sample_u32_t  max_block_length)
   {
   }
 
@@ -366,9 +367,9 @@ private:
   /**
    * Parameter change tracking state.
    *
-   * Kept outside processing_caches_ so that tracked values survive
-   * re-preparation (processing_caches_ is recreated on each
-   * prepare_for_processing()).
+   * Kept outside processing_caches_, which is released and recreated with
+   * each preparation: the tracked values last until prepare() reseeds them
+   * for a new wiring.
    */
   ParameterChangeTracker change_tracker_;
 

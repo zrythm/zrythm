@@ -90,6 +90,7 @@ EnvelopeFollowerEngine::release_resources () noexcept
 
 void
 EnvelopeFollowerEngine::process (
+  const dsp::graph::NodeWiring &,
   dsp::graph::ProcessBlockInfo time_info,
   const dsp::ITransport &,
   const dsp::TempoMap &) noexcept

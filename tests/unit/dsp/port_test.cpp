@@ -26,7 +26,10 @@ public:
   MOCK_METHOD (
     void,
     process_block,
-    (dsp::graph::ProcessBlockInfo, const dsp::ITransport &, const dsp::TempoMap &),
+    (const dsp::graph::NodeWiring &,
+     dsp::graph::ProcessBlockInfo,
+     const dsp::ITransport &,
+     const dsp::TempoMap &),
     (noexcept, override));
 };
 

@@ -617,7 +617,8 @@ AudioEngine::process (
       /* loop through each route */
       for (const auto start_node : graph_dispatcher_.current_trigger_nodes ())
         {
-          const auto route_latency = start_node.get ().route_playback_latency_;
+          const auto route_latency =
+            start_node.get ().wiring ().route_playback_latency_;
 
           if (remaining_latency_preroll_ > route_latency + num_preroll_frames)
             {
@@ -816,8 +817,8 @@ AudioEngine::OfflineRenderSession::finish () noexcept
   // keep the engine paused
   try
     {
-      // FIXME: this is needed because node caches are not per-graph and
-      // they were destroyed via the renderer.
+      // FIXME: the resources of the processables are not per graph: the
+      // renderer released them, so the graph is built and prepared again
       engine_.graph_dispatcher_.recalc_graph (false);
     }
   catch (...)

@@ -476,14 +476,14 @@ public:
   // ============================================================================
 
   void custom_prepare_for_processing (
-    const dsp::graph::GraphNode * node,
-    units::sample_rate_t          sample_rate,
-    units::sample_u32_t           max_block_length) final;
+    units::sample_rate_t sample_rate,
+    units::sample_u32_t  max_block_length) final;
 
   [[gnu::hot]] void custom_process_block (
-    dsp::graph::ProcessBlockInfo time_nfo,
-    const dsp::ITransport       &transport,
-    const dsp::TempoMap         &tempo_map) noexcept final;
+    const dsp::graph::NodeWiring &wiring,
+    dsp::graph::ProcessBlockInfo  time_nfo,
+    const dsp::ITransport        &transport,
+    const dsp::TempoMap          &tempo_map) noexcept final;
 
   void custom_release_resources () final;
 
@@ -710,9 +710,10 @@ private:
   virtual bool apply_preset_impl (const PresetId &) { return true; }
 
   virtual void process_impl (
-    dsp::graph::ProcessBlockInfo time_info,
-    const dsp::ITransport       &transport,
-    const dsp::TempoMap         &tempo_map) noexcept = 0;
+    const dsp::graph::NodeWiring &wiring,
+    dsp::graph::ProcessBlockInfo  time_info,
+    const dsp::ITransport        &transport,
+    const dsp::TempoMap          &tempo_map) noexcept = 0;
 
   virtual void release_resources_impl () { }
 
@@ -725,9 +726,10 @@ private:
    * override this.
    */
   [[gnu::hot]] virtual void process_passthrough_impl (
-    dsp::graph::ProcessBlockInfo time_nfo,
-    const dsp::ITransport       &transport,
-    const dsp::TempoMap         &tempo_map) noexcept;
+    const dsp::graph::NodeWiring &wiring,
+    dsp::graph::ProcessBlockInfo  time_nfo,
+    const dsp::ITransport        &transport,
+    const dsp::TempoMap          &tempo_map) noexcept;
 
   virtual std::string save_state_impl () const = 0;
   virtual bool        load_state_impl (const std::string &base64_state) = 0;
@@ -958,7 +960,10 @@ protected:
       }
     };
 
-    /** Parallel to ProcessorBase's live_params_. */
+    /**
+     * @brief Parallel to get_parameters() and to the parameters of the node
+     * of the plugin.
+     */
     std::vector<Entry> entries;
 
     /** Whether any entry has a pending value (fast path for flushes). */

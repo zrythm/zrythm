@@ -14,9 +14,27 @@
 namespace zrythm::dsp
 {
 
+namespace
+{
+
+/**
+ * @brief The modulation input port of @p param when it has a node in a
+ * graph of its processor, else null.
+ *
+ * A detached port has no node.
+ */
+dsp::Port *
+get_modulation_input_in_graph (const dsp::ProcessorParameter &param)
+{
+  auto * mod_port = param.get_modulation_input_port_ref ().get ();
+  return mod_port != nullptr && !mod_port->detached () ? mod_port : nullptr;
+}
+
+} // namespace
+
 void
 ProcessorBase::ParameterChangeTracker::prepare (
-  std::span<dsp::ProcessorParameter * const> params)
+  std::span<const graph::NodeWiring::Parameter> params)
 {
   std::unordered_map<dsp::ProcessorParameter *, float> prev_by_param;
   prev_by_param.reserve (prev_values_.size ());
@@ -25,14 +43,24 @@ ProcessorBase::ParameterChangeTracker::prepare (
 
   prev_values_.clear ();
   prev_values_.reserve (params.size ());
-  for (auto * param : params)
+  for (const auto &param : params)
     {
-      const auto it = prev_by_param.find (param);
-      // No automation/modulation has been applied at prepare time, so the
-      // base value is the effective current value (currentValue() is only
-      // updated during process_block())
+      // An entry with a null parameter only keeps the position of a
+      // reference that does not resolve
+      float modulated_value = 0.f;
+      if (param.parameter != nullptr)
+        {
+          const auto it = prev_by_param.find (param.parameter);
+          // No automation/modulation has been applied yet, so the base value
+          // is the effective current value (currentValue() is only updated
+          // during process())
+          modulated_value =
+            it != prev_by_param.end ()
+              ? it->second
+              : param.parameter->baseValue ();
+        }
       prev_values_.push_back (
-        { param, it != prev_by_param.end () ? it->second : param->baseValue () });
+        { .param = param.parameter, .modulated_value = modulated_value });
     }
   changes_.clear ();
   changes_.reserve (params.size ());
@@ -86,42 +114,66 @@ ProcessorBase::add_parameter (const dsp::ProcessorParameterUuidReference &uuid)
 
 void
 ProcessorBase::prepare_for_processing_impl (
-  const graph::GraphNode * node,
-  units::sample_rate_t     sample_rate,
-  units::sample_u32_t      max_block_length)
+  units::sample_rate_t sample_rate,
+  units::sample_u32_t  max_block_length)
 {
   processing_caches_ = std::make_unique<BaseProcessingCache> ();
   processing_caches_->sample_rate_ = sample_rate;
   processing_caches_->max_block_length_ = max_block_length;
 
-  processing_caches_->live_params_.clear ();
-  processing_caches_->live_input_ports_.clear ();
-  processing_caches_->live_output_ports_.clear ();
-
   for (const auto &in_ref : get_attached_input_ports ())
     {
-      auto * raw = in_ref.get ();
-      auto   var = utils::convert_to_variant_qobj<dsp::PortPtrVariant> (raw);
-      raw->prepare_for_processing (nullptr, sample_rate, max_block_length);
-      processing_caches_->live_input_ports_.push_back (var);
+      in_ref->prepare_for_processing (sample_rate, max_block_length);
     }
   for (const auto &out_ref : get_attached_output_ports ())
     {
-      auto * raw = out_ref.get ();
-      auto   var = utils::convert_to_variant_qobj<dsp::PortPtrVariant> (raw);
-      raw->prepare_for_processing (nullptr, sample_rate, max_block_length);
-      processing_caches_->live_output_ports_.push_back (var);
+      out_ref->prepare_for_processing (sample_rate, max_block_length);
+    }
+
+  custom_prepare_for_processing (sample_rate, max_block_length);
+}
+
+void
+ProcessorBase::complete_wiring (
+  graph::NodeWiring  &wiring,
+  const graph::Graph &graph)
+{
+  // The wiring of the node of the port, or null if the port has no node.
+  const auto wiring_of = [&graph] (const dsp::Port &port) {
+    auto * node = graph.find_node_for_processable (port);
+    assert (node != nullptr);
+    return node != nullptr ? &node->wiring () : nullptr;
+  };
+  const auto to_variant = [] (dsp::Port * port) {
+    return utils::convert_to_variant_qobj<dsp::PortPtrVariant> (port);
+  };
+
+  for (const auto &in_ref : get_attached_input_ports ())
+    {
+      auto * port = in_ref.get ();
+      wiring.add_input (to_variant (port), wiring_of (*port));
+    }
+  for (const auto &out_ref : get_attached_output_ports ())
+    {
+      wiring.add_output (to_variant (out_ref.get ()));
     }
   for (const auto &param_ref : params_)
     {
-      processing_caches_->live_params_.push_back (param_ref.get ());
-      processing_caches_->live_params_.back ()->prepare_for_processing (
-        nullptr, sample_rate, max_block_length);
+      // A reference that does not resolve keeps its entry, so that the
+      // positions stay parallel to get_parameters()
+      auto * param = param_ref.get ();
+      if (param == nullptr)
+        {
+          z_warning (
+            "A parameter reference of '{}' does not resolve", name_.view ());
+        }
+      const auto * mod_port =
+        param != nullptr ? get_modulation_input_in_graph (*param) : nullptr;
+      wiring.add_parameter (
+        param, mod_port != nullptr ? wiring_of (*mod_port) : nullptr);
     }
 
-  change_tracker_.prepare (processing_caches_->live_params_);
-
-  custom_prepare_for_processing (node, sample_rate, max_block_length);
+  change_tracker_.prepare (wiring.parameters ());
 }
 
 void
@@ -143,6 +195,7 @@ ProcessorBase::release_resources ()
 
 void
 ProcessorBase::process_block (
+  const graph::NodeWiring     &wiring,
   dsp::graph::ProcessBlockInfo time_nfo,
   const dsp::ITransport       &transport,
   const dsp::TempoMap         &tempo_map) noexcept
@@ -176,16 +229,17 @@ ProcessorBase::process_block (
 
   // process all parameters first and detect changes
   const ScopedBool processing_guard (processing_caches_->is_processing_);
-  for (
-    const auto &[i, param] :
-    utils::views::enumerate (processing_caches_->live_params_))
+  for (const auto &[i, param] : utils::views::enumerate (wiring.parameters ()))
     {
-      param->process_block (time_nfo, transport, tempo_map);
-      change_tracker_.record_if_changed (i, param);
+      if (param.parameter == nullptr)
+        continue;
+
+      param.parameter->process (param, time_nfo, transport, tempo_map);
+      change_tracker_.record_if_changed (i, param.parameter);
     }
 
   // clear output ports before processing
-  for (const auto &out_var : processing_caches_->live_output_ports_)
+  for (const auto &out_var : wiring.outputs ())
     {
       std::visit (
         [&] (auto * out_port) {
@@ -197,13 +251,13 @@ ProcessorBase::process_block (
     }
 
   // do processor logic
-  custom_process_block (time_nfo, transport, tempo_map);
+  custom_process_block (wiring, time_nfo, transport, tempo_map);
 
   // clear changes for next cycle
   change_tracker_.clear ();
 
   // clear input ports for next cycle
-  for (const auto &in_var : processing_caches_->live_input_ports_)
+  for (const auto &in_var : wiring.inputs ())
     {
       std::visit (
         [&] (auto * in_port) {
@@ -211,18 +265,19 @@ ProcessorBase::process_block (
             time_nfo.buffer_offset_.in (units::samples),
             time_nfo.nframes_.in (units::samples));
         },
-        in_var);
+        in_var.port);
     }
 }
 
 void
 ProcessorBase::custom_process_block (
+  const graph::NodeWiring     &wiring,
   dsp::graph::ProcessBlockInfo time_nfo,
   const dsp::ITransport       &transport,
   const dsp::TempoMap         &tempo_map) noexcept
 {
-  const auto &in_ports = processing_caches_->live_input_ports_;
-  const auto &out_ports = processing_caches_->live_output_ports_;
+  const auto in_ports = wiring.inputs ();
+  const auto out_ports = wiring.outputs ();
 
   for (const auto &[in_var, out_var] : std::views::zip (in_ports, out_ports))
     {
@@ -258,7 +313,7 @@ ProcessorBase::custom_process_block (
                 std::span (in_port->buf_).subspan (sub_offset, sub_nframes));
             }
         },
-        in_var, out_var);
+        in_var.port, out_var);
     }
 }
 
@@ -274,21 +329,19 @@ ProcessorGraphBuilder::add_nodes (
   add_node_for_processable (processor);
   for (const auto &port_ref : processor.get_attached_input_ports ())
     {
-      add_node_for_processable (*port_ref.get ());
+      add_node_for_processable (*port_ref);
     }
   for (const auto &port_ref : processor.get_attached_output_ports ())
     {
-      add_node_for_processable (*port_ref.get ());
+      add_node_for_processable (*port_ref);
     }
   for (const auto &param_ref : processor.get_parameters ())
     {
       const auto * param = param_ref.get ();
       if (param == nullptr)
         continue;
-      auto * mod_port = param->get_modulation_input_port_ref ().get ();
-      // Modulation inputs join the graph only while attached, i.e. while
-      // the parameter has a connection.
-      if (mod_port != nullptr && !mod_port->detached ())
+      auto * mod_port = get_modulation_input_in_graph (*param);
+      if (mod_port != nullptr)
         add_node_for_processable (*mod_port);
     }
 }
@@ -302,13 +355,13 @@ ProcessorGraphBuilder::add_connections (
   z_return_if_fail (processor_node);
   for (const auto &port_ref : processor.get_attached_input_ports ())
     {
-      auto * port_node = graph.find_node_for_processable (*port_ref.get ());
+      auto * port_node = graph.find_node_for_processable (*port_ref);
       z_return_if_fail (port_node);
       graph.connect (*port_node, *processor_node);
     }
   for (const auto &port_ref : processor.get_attached_output_ports ())
     {
-      auto * port_node = graph.find_node_for_processable (*port_ref.get ());
+      auto * port_node = graph.find_node_for_processable (*port_ref);
       z_return_if_fail (port_node);
       graph.connect (*processor_node, *port_node);
     }
@@ -317,8 +370,8 @@ ProcessorGraphBuilder::add_connections (
       const auto * param = param_ref.get ();
       if (param == nullptr)
         continue;
-      auto * mod_port = param->get_modulation_input_port_ref ().get ();
-      if (mod_port == nullptr || mod_port->detached ())
+      auto * mod_port = get_modulation_input_in_graph (*param);
+      if (mod_port == nullptr)
         continue;
       auto * port_node = graph.find_node_for_processable (*mod_port);
       z_return_if_fail (port_node);

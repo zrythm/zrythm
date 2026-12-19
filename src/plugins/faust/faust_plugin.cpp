@@ -337,6 +337,7 @@ FaustPlugin::sync_params_to_zones () noexcept
 
 void
 FaustPlugin::process_impl (
+  const dsp::graph::NodeWiring &,
   dsp::graph::ProcessBlockInfo time_info,
   const dsp::ITransport &,
   const dsp::TempoMap &) noexcept

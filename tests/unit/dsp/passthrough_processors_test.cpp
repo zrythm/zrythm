@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "dsp/midi_event.h"
@@ -7,6 +7,8 @@
 #include "utils/serialization.h"
 
 #include <QObject>
+
+#include "helpers/graph_wiring.h"
 
 #include "unit/dsp/graph_helpers.h"
 #include <gmock/gmock.h>
@@ -39,6 +41,17 @@ protected:
       audio_proc_->release_resources ();
   }
 
+  /// Processes one block of @p processor with the wiring of its node.
+  void process_block (
+    ProcessorBase                      &processor,
+    const dsp::graph::ProcessBlockInfo &time_nfo)
+  {
+    const auto graph = test_helpers::make_processor_graph (processor);
+    processor.process_block (
+      test_helpers::wiring_of (graph, processor), time_nfo, *mock_transport_,
+      *tempo_map_);
+  }
+
   std::unique_ptr<utils::ObjectRegistry>      registry_;
   units::sample_rate_t                        sample_rate_;
   units::sample_u32_t                         max_block_length_;
@@ -51,7 +64,7 @@ protected:
 TEST_F (PassthroughProcessorsTest, MidiPassthroughBasic)
 {
   midi_proc_ = std::make_unique<MidiPassthroughProcessor> (*registry_);
-  midi_proc_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  midi_proc_->prepare_for_processing (sample_rate_, max_block_length_);
 
   // Get ports through public accessors
   auto &midi_in = midi_proc_->get_midi_in_port (0);
@@ -65,7 +78,7 @@ TEST_F (PassthroughProcessorsTest, MidiPassthroughBasic)
   // Process
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
-  midi_proc_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  process_block (*midi_proc_, time_nfo);
 
   // Verify
   ASSERT_EQ (midi_out.buffer_.size (), 1);
@@ -78,7 +91,7 @@ TEST_F (PassthroughProcessorsTest, MidiPassthroughBasic)
 TEST_F (PassthroughProcessorsTest, AudioPassthroughBasic)
 {
   audio_proc_ = std::make_unique<StereoPassthroughProcessor> (*registry_);
-  audio_proc_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  audio_proc_->prepare_for_processing (sample_rate_, max_block_length_);
 
   // Get ports through public accessors
   auto &in = audio_proc_->get_audio_in_port ();
@@ -96,7 +109,7 @@ TEST_F (PassthroughProcessorsTest, AudioPassthroughBasic)
   // Process
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
-  audio_proc_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  process_block (*audio_proc_, time_nfo);
 
   // Verify
   for (int i = 0; i < 512; i++)
@@ -113,8 +126,8 @@ TEST_F (PassthroughProcessorsTest, ResourceManagement)
   audio_proc_ = std::make_unique<StereoPassthroughProcessor> (*registry_);
 
   // Prepare resources
-  midi_proc_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
-  audio_proc_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  midi_proc_->prepare_for_processing (sample_rate_, max_block_length_);
+  audio_proc_->prepare_for_processing (sample_rate_, max_block_length_);
 
   // Verify buffers are allocated
   auto &audio_in = audio_proc_->get_audio_in_port ();
@@ -135,15 +148,14 @@ TEST_F (PassthroughProcessorsTest, JsonSerializationRoundtrip)
   // MIDI processor
   {
     MidiPassthroughProcessor orig (*registry_);
-    orig.prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+    orig.prepare_for_processing (sample_rate_, max_block_length_);
 
     nlohmann::json           j = orig;
     MidiPassthroughProcessor deserialized (*registry_);
     from_json (j, deserialized);
 
     // Reinitialize after deserialization
-    deserialized.prepare_for_processing (
-      nullptr, sample_rate_, max_block_length_);
+    deserialized.prepare_for_processing (sample_rate_, max_block_length_);
 
     // Verify ports
     EXPECT_EQ (
@@ -157,15 +169,14 @@ TEST_F (PassthroughProcessorsTest, JsonSerializationRoundtrip)
   // Audio processor
   {
     StereoPassthroughProcessor orig (*registry_);
-    orig.prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+    orig.prepare_for_processing (sample_rate_, max_block_length_);
 
     nlohmann::json             j = orig;
     StereoPassthroughProcessor deserialized (*registry_);
     from_json (j, deserialized);
 
     // Reinitialize after deserialization
-    deserialized.prepare_for_processing (
-      nullptr, sample_rate_, max_block_length_);
+    deserialized.prepare_for_processing (sample_rate_, max_block_length_);
 
     // Verify ports
     EXPECT_EQ (
@@ -182,8 +193,8 @@ TEST_F (PassthroughProcessorsTest, PortInitialization)
   midi_proc_ = std::make_unique<MidiPassthroughProcessor> (*registry_);
   audio_proc_ = std::make_unique<StereoPassthroughProcessor> (*registry_);
 
-  midi_proc_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
-  audio_proc_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  midi_proc_->prepare_for_processing (sample_rate_, max_block_length_);
+  audio_proc_->prepare_for_processing (sample_rate_, max_block_length_);
 
   // Verify MIDI ports
   auto &midi_in = midi_proc_->get_midi_in_port (0);
@@ -208,15 +219,15 @@ TEST_F (PassthroughProcessorsTest, ZeroFramesProcessing)
   midi_proc_ = std::make_unique<MidiPassthroughProcessor> (*registry_);
   audio_proc_ = std::make_unique<StereoPassthroughProcessor> (*registry_);
 
-  midi_proc_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
-  audio_proc_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  midi_proc_->prepare_for_processing (sample_rate_, max_block_length_);
+  audio_proc_->prepare_for_processing (sample_rate_, max_block_length_);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (0));
 
   // Should handle without crashing
-  midi_proc_->process_block (time_nfo, *mock_transport_, *tempo_map_);
-  audio_proc_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  process_block (*midi_proc_, time_nfo);
+  process_block (*audio_proc_, time_nfo);
 }
 
 TEST_F (PassthroughProcessorsTest, LargeBufferHandling)
@@ -224,7 +235,7 @@ TEST_F (PassthroughProcessorsTest, LargeBufferHandling)
   const int large_size = 8192;
   audio_proc_ = std::make_unique<StereoPassthroughProcessor> (*registry_);
   audio_proc_->prepare_for_processing (
-    nullptr, sample_rate_, units::samples (large_size));
+    sample_rate_, units::samples (large_size));
 
   // Get ports
   auto &in = audio_proc_->get_audio_in_port ();
@@ -239,7 +250,7 @@ TEST_F (PassthroughProcessorsTest, LargeBufferHandling)
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (large_size));
-  audio_proc_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  process_block (*audio_proc_, time_nfo);
 
   // Verify
   for (int i = 0; i < large_size; i++)
@@ -252,7 +263,7 @@ TEST_F (PassthroughProcessorsTest, LargeBufferHandling)
 TEST_F (PassthroughProcessorsTest, MultipleProcessingCallsStereo)
 {
   audio_proc_ = std::make_unique<StereoPassthroughProcessor> (*registry_);
-  audio_proc_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  audio_proc_->prepare_for_processing (sample_rate_, max_block_length_);
 
   // Get ports through public accessors
   auto &in = audio_proc_->get_audio_in_port ();
@@ -268,7 +279,7 @@ TEST_F (PassthroughProcessorsTest, MultipleProcessingCallsStereo)
   // First process call
   auto time_nfo1 = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
-  audio_proc_->process_block (time_nfo1, *mock_transport_, *tempo_map_);
+  process_block (*audio_proc_, time_nfo1);
 
   // Verify first processing
   for (int i = 0; i < 256; i++)
@@ -288,7 +299,7 @@ TEST_F (PassthroughProcessorsTest, MultipleProcessingCallsStereo)
   // Second process call
   auto time_nfo2 = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (256), units::samples (256));
-  audio_proc_->process_block (time_nfo2, *mock_transport_, *tempo_map_);
+  process_block (*audio_proc_, time_nfo2);
 
   // Verify second processing (should not accumulate with first)
   for (int i = 0; i < 256; i++)
@@ -307,7 +318,7 @@ TEST_F (PassthroughProcessorsTest, MultipleProcessingCallsStereo)
 
   auto time_nfo3 = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (512), units::samples (128));
-  audio_proc_->process_block (time_nfo3, *mock_transport_, *tempo_map_);
+  process_block (*audio_proc_, time_nfo3);
 
   // Verify third processing
   for (int i = 0; i < 128; i++)

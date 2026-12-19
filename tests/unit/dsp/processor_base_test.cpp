@@ -10,6 +10,8 @@
 
 #include <QObject>
 
+#include "helpers/graph_wiring.h"
+
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -42,7 +44,10 @@ public:
   MOCK_METHOD (
     void,
     custom_process_block,
-    (dsp::graph::ProcessBlockInfo, const dsp::ITransport &, const dsp::TempoMap &),
+    (const graph::NodeWiring &,
+     dsp::graph::ProcessBlockInfo,
+     const dsp::ITransport &,
+     const dsp::TempoMap &),
     (noexcept, override));
 
 private:
@@ -68,9 +73,12 @@ protected:
   {
     EXPECT_CALL (
       *processor_,
-      custom_process_block (::testing::_, ::testing::_, ::testing::_))
+      custom_process_block (
+        ::testing::_, ::testing::_, ::testing::_, ::testing::_))
       .WillRepeatedly (
-        [&] (dsp::graph::ProcessBlockInfo time_nfo, auto &, auto &) {
+        [&] (
+          const graph::NodeWiring &, dsp::graph::ProcessBlockInfo time_nfo,
+          auto &, auto &) {
           // Simple passthrough
           auto &in =
             processor_->get_all_input_ports ()
@@ -121,7 +129,7 @@ TEST_F (ProcessorBaseTest, ConstructionAndBasicProperties)
 
 TEST_F (ProcessorBaseTest, PrepareAndReleaseResources)
 {
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  processor_->prepare_for_processing (sample_rate_, max_block_length_);
 
   // Verify ports are prepared
   auto input_port =
@@ -136,7 +144,9 @@ TEST_F (ProcessorBaseTest, PrepareAndReleaseResources)
 
 TEST_F (ProcessorBaseTest, Processing)
 {
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  processor_->prepare_for_processing (sample_rate_, max_block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*processor_);
+  const auto &wiring = test_helpers::wiring_of (graph, *processor_);
 
   auto input_port =
     processor_->get_all_input_ports ()[0].get_object_as<dsp::AudioPort> ();
@@ -154,7 +164,7 @@ TEST_F (ProcessorBaseTest, Processing)
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
 
   // Verify processing (half volume)
   for (int i = 0; i < 512; i++)
@@ -167,7 +177,9 @@ TEST_F (ProcessorBaseTest, Processing)
 
 TEST_F (ProcessorBaseTest, InputBufferClearedBetweenProcessCalls)
 {
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  processor_->prepare_for_processing (sample_rate_, max_block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*processor_);
+  const auto &wiring = test_helpers::wiring_of (graph, *processor_);
 
   auto input_port =
     processor_->get_all_input_ports ()[0].get_object_as<dsp::AudioPort> ();
@@ -187,7 +199,7 @@ TEST_F (ProcessorBaseTest, InputBufferClearedBetweenProcessCalls)
     units::samples (0), units::samples (512));
 
   // First process call
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
 
   // Verify first processing (should be 0.5 due to half volume)
   for (int i = 0; i < 512; i++)
@@ -211,7 +223,7 @@ TEST_F (ProcessorBaseTest, InputBufferClearedBetweenProcessCalls)
     }
 
   // Second process call - should produce zeros since input was cleared
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
 
   // Verify second processing produces zeros (no accumulation)
   for (int i = 0; i < 512; i++)
@@ -228,7 +240,7 @@ TEST_F (ProcessorBaseTest, InputBufferClearedBetweenProcessCalls)
     }
 
   // Third process call
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
 
   // Verify third processing (should be 0.4 due to half volume)
   for (int i = 0; i < 512; i++)
@@ -243,7 +255,7 @@ TEST_F (ProcessorBaseTest, JsonSerializationRoundtrip)
     utils::create_object<dsp::ProcessorParameter> (
       *registry_, *registry_, dsp::ProcessorParameter::UniqueId (u8"unique-id"),
       dsp::ParameterRange::make_toggle (true), u8"my-toggle"));
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  processor_->prepare_for_processing (sample_rate_, max_block_length_);
 
   // Serialize
   nlohmann::json j = *processor_;
@@ -253,7 +265,7 @@ TEST_F (ProcessorBaseTest, JsonSerializationRoundtrip)
   from_json (j, deserialized);
 
   // Reinitialize after deserialization
-  deserialized.prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  deserialized.prepare_for_processing (sample_rate_, max_block_length_);
 
   // Verify ports && params
   EXPECT_EQ (
@@ -269,7 +281,7 @@ TEST_F (ProcessorBaseTest, JsonSerializationRoundtrip)
 
 TEST_F (ProcessorBaseTest, GraphBuilderIntegration)
 {
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  processor_->prepare_for_processing (sample_rate_, max_block_length_);
 
   graph::Graph graph;
 
@@ -290,21 +302,24 @@ TEST_F (ProcessorBaseTest, ChangeTrackerReportsNothingOnFirstCycleWhenUntouched)
     u8"TestParam");
   processor_->add_parameter (param_ref);
 
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  processor_->prepare_for_processing (sample_rate_, max_block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*processor_);
+  const auto &wiring = test_helpers::wiring_of (graph, *processor_);
 
   // Untouched params are not reported on the first cycle - their values
   // originate from the processor itself, so there is nothing to send back
   std::vector<ProcessorBase::ParameterChangeTracker::Change> captured;
   EXPECT_CALL (
-    *processor_, custom_process_block (::testing::_, ::testing::_, ::testing::_))
-    .WillOnce ([&] (auto, auto &, auto &) {
+    *processor_,
+    custom_process_block (::testing::_, ::testing::_, ::testing::_, ::testing::_))
+    .WillOnce ([&] (const auto &, auto, auto &, auto &) {
       const auto &ct = processor_->change_tracker ();
       captured = ct.changes ();
     });
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
 
   EXPECT_EQ (captured.size (), 0u);
 }
@@ -317,26 +332,30 @@ TEST_F (ProcessorBaseTest, ChangeTrackerSkipsUnchangedParams)
     u8"TestParam");
   processor_->add_parameter (param_ref);
 
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  processor_->prepare_for_processing (sample_rate_, max_block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*processor_);
+  const auto &wiring = test_helpers::wiring_of (graph, *processor_);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
   // First cycle: no change
   EXPECT_CALL (
-    *processor_, custom_process_block (::testing::_, ::testing::_, ::testing::_))
-    .WillOnce ([&] (auto, auto &, auto &) {
+    *processor_,
+    custom_process_block (::testing::_, ::testing::_, ::testing::_, ::testing::_))
+    .WillOnce ([&] (const auto &, auto, auto &, auto &) {
       EXPECT_EQ (processor_->change_tracker ().changes ().size (), 0u);
     });
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
 
   // Second cycle: still no change
   EXPECT_CALL (
-    *processor_, custom_process_block (::testing::_, ::testing::_, ::testing::_))
-    .WillOnce ([&] (auto, auto &, auto &) {
+    *processor_,
+    custom_process_block (::testing::_, ::testing::_, ::testing::_, ::testing::_))
+    .WillOnce ([&] (const auto &, auto, auto &, auto &) {
       EXPECT_EQ (processor_->change_tracker ().changes ().size (), 0u);
     });
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
 }
 
 TEST_F (ProcessorBaseTest, ChangeTrackerDetectsParamEdit)
@@ -348,18 +367,21 @@ TEST_F (ProcessorBaseTest, ChangeTrackerDetectsParamEdit)
   processor_->add_parameter (param_ref);
   auto * param = param_ref.get_object_as<dsp::ProcessorParameter> ();
 
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  processor_->prepare_for_processing (sample_rate_, max_block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*processor_);
+  const auto &wiring = test_helpers::wiring_of (graph, *processor_);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
   // First cycle: no change
   EXPECT_CALL (
-    *processor_, custom_process_block (::testing::_, ::testing::_, ::testing::_))
-    .WillOnce ([&] (auto, auto &, auto &) {
+    *processor_,
+    custom_process_block (::testing::_, ::testing::_, ::testing::_, ::testing::_))
+    .WillOnce ([&] (const auto &, auto, auto &, auto &) {
       EXPECT_EQ (processor_->change_tracker ().changes ().size (), 0u);
     });
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
 
   // Edit param
   param->setBaseValue (0.8f);
@@ -367,12 +389,13 @@ TEST_F (ProcessorBaseTest, ChangeTrackerDetectsParamEdit)
   // Next cycle should detect the change
   std::vector<ProcessorBase::ParameterChangeTracker::Change> captured;
   EXPECT_CALL (
-    *processor_, custom_process_block (::testing::_, ::testing::_, ::testing::_))
-    .WillOnce ([&] (auto, auto &, auto &) {
+    *processor_,
+    custom_process_block (::testing::_, ::testing::_, ::testing::_, ::testing::_))
+    .WillOnce ([&] (const auto &, auto, auto &, auto &) {
       const auto &ct = processor_->change_tracker ();
       captured = ct.changes ();
     });
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
 
   ASSERT_EQ (captured.size (), 1u);
   EXPECT_FLOAT_EQ (captured[0].base_value, 0.8f);
@@ -388,29 +411,34 @@ TEST_F (ProcessorBaseTest, ChangeTrackerDetectsEditBetweenPrepareAndFirstProcess
   processor_->add_parameter (param_ref);
   auto * param = param_ref.get_object_as<dsp::ProcessorParameter> ();
 
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  processor_->prepare_for_processing (sample_rate_, max_block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*processor_);
+  const auto &wiring = test_helpers::wiring_of (graph, *processor_);
 
   // Edit after prepare but before the first process cycle
   param->setBaseValue (0.8f);
 
   std::vector<ProcessorBase::ParameterChangeTracker::Change> captured;
   EXPECT_CALL (
-    *processor_, custom_process_block (::testing::_, ::testing::_, ::testing::_))
-    .WillOnce ([&] (auto, auto &, auto &) {
+    *processor_,
+    custom_process_block (::testing::_, ::testing::_, ::testing::_, ::testing::_))
+    .WillOnce ([&] (const auto &, auto, auto &, auto &) {
       const auto &ct = processor_->change_tracker ();
       captured = ct.changes ();
     });
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
 
   ASSERT_EQ (captured.size (), 1u);
   EXPECT_FLOAT_EQ (captured[0].base_value, 0.8f);
   EXPECT_FLOAT_EQ (captured[0].modulated_value, 0.8f);
 }
 
-TEST_F (ProcessorBaseTest, ChangeTrackerPreservesPendingEditsAcrossReprepare)
+TEST_F (
+  ProcessorBaseTest,
+  ChangeTrackerPreservesPendingEditsAcrossGraphGenerations)
 {
   auto param_ref = utils::create_object<dsp::ProcessorParameter> (
     *registry_, *registry_, dsp::ProcessorParameter::UniqueId (u8"test-param"),
@@ -419,24 +447,29 @@ TEST_F (ProcessorBaseTest, ChangeTrackerPreservesPendingEditsAcrossReprepare)
   processor_->add_parameter (param_ref);
   auto * param = param_ref.get_object_as<dsp::ProcessorParameter> ();
 
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  processor_->prepare_for_processing (sample_rate_, max_block_length_);
+  auto graph = test_helpers::make_processor_graph (*processor_);
 
-  // Edit, then get re-prepared before the edit could be processed
+  // Edit, then finalize a new graph before the edit could be processed. The
+  // new graph reseeds the tracker, which keeps the values it already
+  // tracked.
   param->setBaseValue (0.8f);
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  graph = test_helpers::make_processor_graph (*processor_);
+  const auto &wiring = test_helpers::wiring_of (graph, *processor_);
 
   // The pending edit must still be detected
   std::vector<ProcessorBase::ParameterChangeTracker::Change> captured;
   EXPECT_CALL (
-    *processor_, custom_process_block (::testing::_, ::testing::_, ::testing::_))
-    .WillOnce ([&] (auto, auto &, auto &) {
+    *processor_,
+    custom_process_block (::testing::_, ::testing::_, ::testing::_, ::testing::_))
+    .WillOnce ([&] (const auto &, auto, auto &, auto &) {
       const auto &ct = processor_->change_tracker ();
       captured = ct.changes ();
     });
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
 
   ASSERT_EQ (captured.size (), 1u);
   EXPECT_FLOAT_EQ (captured[0].base_value, 0.8f);
@@ -457,36 +490,42 @@ TEST_F (ProcessorBaseTest, ChangeTrackerRecordsMultipleParams)
   processor_->add_parameter (param2_ref);
   auto * param1 = param1_ref.get_object_as<dsp::ProcessorParameter> ();
 
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  processor_->prepare_for_processing (sample_rate_, max_block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*processor_);
+  const auto &wiring = test_helpers::wiring_of (graph, *processor_);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
   // First cycle: no changes
   EXPECT_CALL (
-    *processor_, custom_process_block (::testing::_, ::testing::_, ::testing::_))
-    .WillOnce ([&] (auto, auto &, auto &) {
+    *processor_,
+    custom_process_block (::testing::_, ::testing::_, ::testing::_, ::testing::_))
+    .WillOnce ([&] (const auto &, auto, auto &, auto &) {
       EXPECT_EQ (processor_->change_tracker ().changes ().size (), 0u);
     });
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
 
   // Edit only param1
   param1->setBaseValue (0.5f);
 
   // Next cycle: only param1 changes
   EXPECT_CALL (
-    *processor_, custom_process_block (::testing::_, ::testing::_, ::testing::_))
-    .WillOnce ([&] (auto, auto &, auto &) {
+    *processor_,
+    custom_process_block (::testing::_, ::testing::_, ::testing::_, ::testing::_))
+    .WillOnce ([&] (const auto &, auto, auto &, auto &) {
       const auto &ct = processor_->change_tracker ();
       ASSERT_EQ (ct.changes ().size (), 1u);
       EXPECT_EQ (ct.changes ()[0].index, 0u);
     });
-  processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
 }
 
 TEST_F (ProcessorBaseTest, EdgeCases)
 {
-  processor_->prepare_for_processing (nullptr, sample_rate_, max_block_length_);
+  processor_->prepare_for_processing (sample_rate_, max_block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*processor_);
+  const auto &wiring = test_helpers::wiring_of (graph, *processor_);
 
   auto * input_port =
     processor_->get_all_input_ports ()[0].get_object_as<dsp::AudioPort> ();
@@ -510,16 +549,19 @@ TEST_F (ProcessorBaseTest, EdgeCases)
 
     EXPECT_CALL (
       *processor_,
-      custom_process_block (::testing::_, ::testing::_, ::testing::_))
+      custom_process_block (
+        ::testing::_, ::testing::_, ::testing::_, ::testing::_))
       .WillOnce (
-        [&] (dsp::graph::ProcessBlockInfo corrected_time_nfo, auto &, auto &) {
+        [&] (
+          const auto &, dsp::graph::ProcessBlockInfo corrected_time_nfo, auto &,
+          auto &) {
           // Verify correction was applied
           EXPECT_EQ (corrected_time_nfo.nframes_, max_block_length_);
           EXPECT_EQ (corrected_time_nfo.buffer_offset_, units::samples (0));
           EXPECT_EQ (corrected_time_nfo.transport_position_, units::samples (0));
         });
 
-    processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+    processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
   }
 
   // Test Case 2: local_offset + nframes exceeds max_block_length_
@@ -533,9 +575,12 @@ TEST_F (ProcessorBaseTest, EdgeCases)
 
     EXPECT_CALL (
       *processor_,
-      custom_process_block (::testing::_, ::testing::_, ::testing::_))
+      custom_process_block (
+        ::testing::_, ::testing::_, ::testing::_, ::testing::_))
       .WillOnce (
-        [&] (dsp::graph::ProcessBlockInfo corrected_time_nfo, auto &, auto &) {
+        [&] (
+          const auto &, dsp::graph::ProcessBlockInfo corrected_time_nfo, auto &,
+          auto &) {
           // Verify correction was applied
           EXPECT_EQ (
             corrected_time_nfo.nframes_,
@@ -544,7 +589,7 @@ TEST_F (ProcessorBaseTest, EdgeCases)
           EXPECT_EQ (corrected_time_nfo.transport_position_, units::samples (0));
         });
 
-    processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+    processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
   }
 
   // Test Case 3: local_offset >= max_block_length_ (should result in 0 frames)
@@ -558,16 +603,19 @@ TEST_F (ProcessorBaseTest, EdgeCases)
 
     EXPECT_CALL (
       *processor_,
-      custom_process_block (::testing::_, ::testing::_, ::testing::_))
+      custom_process_block (
+        ::testing::_, ::testing::_, ::testing::_, ::testing::_))
       .WillOnce (
-        [&] (dsp::graph::ProcessBlockInfo corrected_time_nfo, auto &, auto &) {
+        [&] (
+          const auto &, dsp::graph::ProcessBlockInfo corrected_time_nfo, auto &,
+          auto &) {
           // Verify correction was applied - should process 0 frames
           EXPECT_EQ (corrected_time_nfo.nframes_, units::samples (0));
           EXPECT_LT (corrected_time_nfo.buffer_offset_, max_block_length_);
           EXPECT_LT (corrected_time_nfo.transport_position_, max_block_length_);
         });
 
-    processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+    processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
   }
 
   // Test Case 4: Edge case where local_offset + nframes equals
@@ -581,16 +629,19 @@ TEST_F (ProcessorBaseTest, EdgeCases)
 
     EXPECT_CALL (
       *processor_,
-      custom_process_block (::testing::_, ::testing::_, ::testing::_))
+      custom_process_block (
+        ::testing::_, ::testing::_, ::testing::_, ::testing::_))
       .WillOnce (
-        [&] (dsp::graph::ProcessBlockInfo corrected_time_nfo, auto &, auto &) {
+        [&] (
+          const auto &, dsp::graph::ProcessBlockInfo corrected_time_nfo, auto &,
+          auto &) {
           // Verify no correction was applied
           EXPECT_EQ (corrected_time_nfo.nframes_, max_block_length_);
           EXPECT_EQ (corrected_time_nfo.buffer_offset_, units::samples (0));
           EXPECT_EQ (corrected_time_nfo.transport_position_, units::samples (0));
         });
 
-    processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+    processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
   }
 
   // Test Case 5: Small offset with nframes exceeding max_block_length_
@@ -603,9 +654,12 @@ TEST_F (ProcessorBaseTest, EdgeCases)
 
     EXPECT_CALL (
       *processor_,
-      custom_process_block (::testing::_, ::testing::_, ::testing::_))
+      custom_process_block (
+        ::testing::_, ::testing::_, ::testing::_, ::testing::_))
       .WillOnce (
-        [&] (dsp::graph::ProcessBlockInfo corrected_time_nfo, auto &, auto &) {
+        [&] (
+          const auto &, dsp::graph::ProcessBlockInfo corrected_time_nfo, auto &,
+          auto &) {
           // Verify correction was applied
           EXPECT_EQ (
             corrected_time_nfo.nframes_,
@@ -615,7 +669,7 @@ TEST_F (ProcessorBaseTest, EdgeCases)
             corrected_time_nfo.transport_position_, units::samples (1000));
         });
 
-    processor_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+    processor_->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
   }
 }
 

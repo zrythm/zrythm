@@ -86,7 +86,8 @@ MathEngine::release_resources () noexcept
 
 void
 MathEngine::process (
-  dsp::graph::ProcessBlockInfo time_info,
+  const dsp::graph::NodeWiring &wiring,
+  dsp::graph::ProcessBlockInfo  time_info,
   const dsp::ITransport &,
   const dsp::TempoMap &) noexcept
 {
@@ -96,8 +97,8 @@ MathEngine::process (
 
   // Inputs without sources read as zero instead of their (cleared) buffers
   // so operations stay meaningful with one input connected.
-  const bool a_connected = !a_in_->port_sources ().empty ();
-  const bool b_connected = !b_in_->port_sources ().empty ();
+  const bool a_connected = !wiring.input_sources<dsp::CVPort> (*a_in_).empty ();
+  const bool b_connected = !wiring.input_sources<dsp::CVPort> (*b_in_).empty ();
   const auto a_values = std::span (a_in_->buf_).subspan (offset, nframes);
   const auto b_values = std::span (b_in_->buf_).subspan (offset, nframes);
 

@@ -34,13 +34,13 @@ public:
   ~MidiInputProcessor () override;
 
   void custom_prepare_for_processing (
-    const dsp::graph::GraphNode * node,
-    units::sample_rate_t          sample_rate,
-    units::sample_u32_t           max_block_length) override;
+    units::sample_rate_t sample_rate,
+    units::sample_u32_t  max_block_length) override;
 
   void custom_process_block (
-    dsp::graph::ProcessBlockInfo time_nfo,
-    const dsp::ITransport       &transport,
+    const dsp::graph::NodeWiring &wiring,
+    dsp::graph::ProcessBlockInfo  time_nfo,
+    const dsp::ITransport        &transport,
     const dsp::TempoMap &tempo_map) noexcept [[clang::nonblocking]] override;
 
   dsp::MidiPort &get_output_port () const noexcept;

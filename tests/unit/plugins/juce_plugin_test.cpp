@@ -17,6 +17,7 @@
 
 #include <QTest>
 
+#include "helpers/graph_wiring.h"
 #include "helpers/scoped_juce_qapplication.h"
 
 #include "unit/dsp/graph_helpers.h"
@@ -149,6 +150,15 @@ protected:
       });
   }
 
+  /**
+   * @brief Rebuilds the graph of the plugin, like a graph recalculation
+   * does after preparing the nodes.
+   */
+  void rebuild_graph ()
+  {
+    graph_ = test_helpers::make_processor_graph (*plugin_);
+  }
+
   std::unique_ptr<utils::ObjectRegistry>    registry_;
   std::unique_ptr<discovery::PluginCatalog> plugin_catalog_;
   std::unique_ptr<JucePlugin>               plugin_;
@@ -159,6 +169,7 @@ protected:
   units::sample_u32_t buffer_size_{ units::samples (1024) };
   std::unique_ptr<dsp::graph_test::MockTransport> mock_transport_;
   std::unique_ptr<dsp::TempoMap>                  tempo_map_;
+  dsp::graph::FinalizedGraph                      graph_;
 
 private:
   void setupJucePlugin (JucePlugin::CreatePluginInstanceAsyncFunc func)
@@ -237,14 +248,17 @@ TEST_F (JucePluginTest, AsyncInstantiationFailure)
   EXPECT_EQ (error_message, "Plugin not found");
 
   // Prepare for processing
-  plugin_->prepare_for_processing (nullptr, sample_rate_, buffer_size_);
+  plugin_->prepare_for_processing (sample_rate_, buffer_size_);
+  rebuild_graph ();
 
   // Test processing without instantiation
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
 
   // This should not crash even if plugin is not instantiated
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 }
 
 // load_state() on an already-instantiated plugin must apply the state
@@ -306,13 +320,16 @@ TEST_F (JucePluginTest, ProcessingWithInstantiatedPlugin)
   ASSERT_TRUE (QTest::qWaitFor ([&] () { return instantiation_finished; }));
 
   // Prepare for processing
-  plugin_->prepare_for_processing (nullptr, sample_rate_, buffer_size_);
+  plugin_->prepare_for_processing (sample_rate_, buffer_size_);
+  rebuild_graph ();
 
   // Process a block
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
 
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 }
 
 TEST_F (JucePluginTest, ParameterMapping)
@@ -469,13 +486,16 @@ TEST_F (JucePluginTest, MidiProcessing)
 
   ASSERT_TRUE (QTest::qWaitFor ([&] () { return instantiation_finished; }));
 
-  plugin_->prepare_for_processing (nullptr, sample_rate_, buffer_size_);
+  plugin_->prepare_for_processing (sample_rate_, buffer_size_);
+  rebuild_graph ();
 
   // Process with MIDI input
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
 
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   const auto &midi_out =
     plugin_->get_all_output_ports ().at (1).get_object_as<dsp::MidiPort> ();
@@ -516,12 +536,15 @@ TEST_F (JucePluginTest, OutputMidiEventWithOutOfBlockPositionIsDropped)
 
   ASSERT_TRUE (QTest::qWaitFor ([&] () { return instantiation_finished; }));
 
-  plugin_->prepare_for_processing (nullptr, sample_rate_, buffer_size_);
+  plugin_->prepare_for_processing (sample_rate_, buffer_size_);
+  rebuild_graph ();
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
 
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   const auto &midi_out =
     plugin_->get_all_output_ports ().at (1).get_object_as<dsp::MidiPort> ();
@@ -570,7 +593,8 @@ TEST_F (JucePluginTest, BidirectionalParameterSync)
     }
   ASSERT_NE (zrythm_param, nullptr);
 
-  plugin_->prepare_for_processing (nullptr, sample_rate_, buffer_size_);
+  plugin_->prepare_for_processing (sample_rate_, buffer_size_);
+  rebuild_graph ();
 
   // Change parameter value and verify synchronization
   float new_value = 0.75f;
@@ -580,7 +604,9 @@ TEST_F (JucePluginTest, BidirectionalParameterSync)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
 
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // Verify the change is reflected in the plugin
   auto * juce_param = mock_plugin->getHostedParameter (1);
@@ -590,7 +616,9 @@ TEST_F (JucePluginTest, BidirectionalParameterSync)
 
   // Other way around...
   juce_param->setValueNotifyingHost (0.25f);
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
   EXPECT_FLOAT_EQ (zrythm_param->baseValue (), 0.25f);
 }
 
@@ -660,11 +688,14 @@ TEST_F (JucePluginTest, PluginOnlyParamChangesAreNotOverwrittenOnFirstCycle)
   auto * juce_param = mock_plugin->getHostedParameter (1);
   juce_param->setValue (0.9f);
 
-  plugin_->prepare_for_processing (nullptr, sample_rate_, buffer_size_);
+  plugin_->prepare_for_processing (sample_rate_, buffer_size_);
+  rebuild_graph ();
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // The host's stale value must not be pushed over the plugin's state
   EXPECT_FLOAT_EQ (juce_param->getValue (), 0.9f);
@@ -686,17 +717,22 @@ TEST_F (JucePluginTest, AudioProcessingEdgeCases)
 
   ASSERT_TRUE (QTest::qWaitFor ([&] () { return instantiation_finished; }));
 
-  plugin_->prepare_for_processing (nullptr, sample_rate_, buffer_size_);
+  plugin_->prepare_for_processing (sample_rate_, buffer_size_);
+  rebuild_graph ();
 
   // Test with zero-length buffer
   auto zero_time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (0));
-  plugin_->process_block (zero_time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), zero_time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // Test with very large buffer
   auto large_time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (8192));
-  plugin_->process_block (large_time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), large_time_nfo,
+    *mock_transport_, *tempo_map_);
 
   // Test with non-zero local offset
   dsp::graph::ProcessBlockInfo offset_time_nfo{
@@ -704,7 +740,9 @@ TEST_F (JucePluginTest, AudioProcessingEdgeCases)
     .buffer_offset_ = units::samples (256),
     .nframes_ = units::samples (512)
   };
-  plugin_->process_block (offset_time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), offset_time_nfo,
+    *mock_transport_, *tempo_map_);
 }
 
 TEST_F (JucePluginTest, AdvancedParameterTypes)
@@ -1056,7 +1094,8 @@ TEST_F (JucePluginTest, AudioSignalPassThrough)
 
   ASSERT_TRUE (QTest::qWaitFor ([&] () { return instantiation_finished; }));
 
-  plugin_->prepare_for_processing (nullptr, sample_rate_, buffer_size_);
+  plugin_->prepare_for_processing (sample_rate_, buffer_size_);
+  rebuild_graph ();
 
   // Create test audio signals
   const size_t test_buffer_size = buffer_size_.in<size_t> (units::samples);
@@ -1119,7 +1158,9 @@ TEST_F (JucePluginTest, AudioSignalPassThrough)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (test_buffer_size));
 
-  plugin_->process_block (time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), time_nfo, *mock_transport_,
+    *tempo_map_);
 
   // Verify output signals match input (unity gain pass-through)
   for (size_t i = 0; i < test_buffer_size; ++i)
@@ -1153,7 +1194,8 @@ TEST_F (JucePluginTest, AudioSignalSplitCycles)
 
   ASSERT_TRUE (QTest::qWaitFor ([&] () { return instantiation_finished; }));
 
-  plugin_->prepare_for_processing (nullptr, sample_rate_, buffer_size_);
+  plugin_->prepare_for_processing (sample_rate_, buffer_size_);
+  rebuild_graph ();
 
   // Create test audio signals for the full buffer
   const size_t full_buffer_size = buffer_size_.in<size_t> (units::samples);
@@ -1222,7 +1264,9 @@ TEST_F (JucePluginTest, AudioSignalSplitCycles)
     .nframes_ = units::samples (split_frames)
   };
 
-  plugin_->process_block (split_time_nfo, *mock_transport_, *tempo_map_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph_, *plugin_), split_time_nfo,
+    *mock_transport_, *tempo_map_);
 
   // Verify output signals match input for the processed range
   for (size_t i = 0; i < split_frames; ++i)

@@ -15,6 +15,7 @@
 #include <QSignalSpy>
 #include <QTimer>
 
+#include "helpers/graph_wiring.h"
 #include "helpers/scoped_qcoreapplication.h"
 
 #include "graph_helpers.h"
@@ -47,12 +48,21 @@ protected:
     };
   }
 
+  void
+  process_block (PortObserver &observer, const graph::ProcessBlockInfo &time_nfo)
+  {
+    const auto graph = test_helpers::make_processor_graph (observer);
+    observer.process_block (
+      test_helpers::wiring_of (graph, observer), time_nfo, mock_transport_,
+      tempo_map_);
+  }
+
   void drain_and_update (
     MidiActivityProvider          &provider,
     PortObserver *                 observer,
     const graph::ProcessBlockInfo &time_nfo)
   {
-    observer->process_block (time_nfo, mock_transport_, tempo_map_);
+    process_block (*observer, time_nfo);
     manager_.drain_all ();
     provider.update ();
   }
@@ -168,7 +178,7 @@ TEST_F (MidiActivityProviderTest, InactiveProviderReportsNoHeldNotes)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -177,7 +187,7 @@ TEST_F (MidiActivityProviderTest, InactiveProviderReportsNoHeldNotes)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   push_note_on (*port, 0, 60);
   drain_and_update (provider, observer, default_time_nfo ());
@@ -186,7 +196,7 @@ TEST_F (MidiActivityProviderTest, InactiveProviderReportsNoHeldNotes)
 
   // The note-off reaches the ring while the provider goes inactive
   push_note_off (*port, 0, 60);
-  observer->process_block (default_time_nfo (), mock_transport_, tempo_map_);
+  process_block (*observer, default_time_nfo ());
   QSignalSpy notes_spy (&provider, &MidiActivityProvider::activeNotesChanged);
   provider.setActive (false);
   manager_.drain_all ();
@@ -205,7 +215,7 @@ TEST_F (MidiActivityProviderTest, SingleNoteOnOff)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -214,7 +224,7 @@ TEST_F (MidiActivityProviderTest, SingleNoteOnOff)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   push_note_on (*port, 0, 60);
   drain_and_update (provider, observer, default_time_nfo ());
@@ -235,7 +245,7 @@ TEST_F (MidiActivityProviderTest, OverlappingNoteOns)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -244,7 +254,7 @@ TEST_F (MidiActivityProviderTest, OverlappingNoteOns)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   push_note_on (*port, 0, 60);
   push_note_on (*port, 1, 60);
@@ -271,7 +281,7 @@ TEST_F (MidiActivityProviderTest, NoteOnVelocityZeroIsNoteOff)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -280,7 +290,7 @@ TEST_F (MidiActivityProviderTest, NoteOnVelocityZeroIsNoteOff)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   push_note_on (*port, 0, 64);
   drain_and_update (provider, observer, default_time_nfo ());
@@ -303,7 +313,7 @@ TEST_F (MidiActivityProviderTest, NonNoteMessagesSetActivityOnly)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -312,7 +322,7 @@ TEST_F (MidiActivityProviderTest, NonNoteMessagesSetActivityOnly)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   push_cc (*port, 0, 1, 64);
   drain_and_update (provider, observer, default_time_nfo ());
@@ -328,7 +338,7 @@ TEST_F (MidiActivityProviderTest, HasActivityResetsWhenNoEvents)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -337,7 +347,7 @@ TEST_F (MidiActivityProviderTest, HasActivityResetsWhenNoEvents)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   push_note_on (*port, 0, 60);
   drain_and_update (provider, observer, default_time_nfo ());
@@ -353,7 +363,7 @@ TEST_F (MidiActivityProviderTest, PortChangeResetsState)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -362,7 +372,7 @@ TEST_F (MidiActivityProviderTest, PortChangeResetsState)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   push_note_on (*port, 0, 60);
   drain_and_update (provider, observer, default_time_nfo ());
@@ -390,7 +400,7 @@ TEST_F (MidiActivityProviderTest, AllNotesOffClearsAll)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -399,7 +409,7 @@ TEST_F (MidiActivityProviderTest, AllNotesOffClearsAll)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   push_note_on (*port, 0, 60);
   push_note_on (*port, 0, 64);
@@ -429,7 +439,7 @@ TEST_F (MidiActivityProviderTest, NoteOnAndOffEachEmitClassifiedKinds)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -438,7 +448,7 @@ TEST_F (MidiActivityProviderTest, NoteOnAndOffEachEmitClassifiedKinds)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   auto batches = record_event_batches (provider);
 
@@ -458,7 +468,7 @@ TEST_F (MidiActivityProviderTest, NoteOffWithoutNoteOnEmitsNoteOff)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -467,7 +477,7 @@ TEST_F (MidiActivityProviderTest, NoteOffWithoutNoteOnEmitsNoteOff)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   auto batches = record_event_batches (provider);
 
@@ -482,7 +492,7 @@ TEST_F (MidiActivityProviderTest, VelocityZeroNoteOnIsClassifiedAsNoteOff)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -491,7 +501,7 @@ TEST_F (MidiActivityProviderTest, VelocityZeroNoteOnIsClassifiedAsNoteOff)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   auto batches = record_event_batches (provider);
 
@@ -510,7 +520,7 @@ TEST_F (MidiActivityProviderTest, MixedNoteBatchEmitsUnionOnce)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -519,7 +529,7 @@ TEST_F (MidiActivityProviderTest, MixedNoteBatchEmitsUnionOnce)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   auto batches = record_event_batches (provider);
 
@@ -541,7 +551,7 @@ TEST_F (MidiActivityProviderTest, SameTimestampNoteOffAndRetriggerEmitUnionOnce)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -550,7 +560,7 @@ TEST_F (MidiActivityProviderTest, SameTimestampNoteOffAndRetriggerEmitUnionOnce)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   push_note_on (*port, 0, 60);
   push_and_drain (*port, provider, observer);
@@ -570,7 +580,7 @@ TEST_F (MidiActivityProviderTest, NonNoteMessagesEmitTheirKinds)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -579,7 +589,7 @@ TEST_F (MidiActivityProviderTest, NonNoteMessagesEmitTheirKinds)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   auto batches = record_event_batches (provider);
 
@@ -607,7 +617,7 @@ TEST_F (MidiActivityProviderTest, PressureAndSystemMessagesEmitTheirKinds)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -616,7 +626,7 @@ TEST_F (MidiActivityProviderTest, PressureAndSystemMessagesEmitTheirKinds)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   auto batches = record_event_batches (provider);
 
@@ -646,7 +656,7 @@ TEST_F (MidiActivityProviderTest, AllNotesOffEmitsAllNotesOffKind)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -655,7 +665,7 @@ TEST_F (MidiActivityProviderTest, AllNotesOffEmitsAllNotesOffKind)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   push_note_on (*port, 0, 60);
   push_and_drain (*port, provider, observer);
@@ -675,7 +685,7 @@ TEST_F (MidiActivityProviderTest, EmptyBatchDoesNotEmitEvents)
   auto port_ref =
     utils::create_object<MidiPort> (registry_, u8"Test", PortFlow::Output);
   auto * port = port_ref.get_object_as<MidiPort> ();
-  port->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  port->prepare_for_processing (sample_rate_, block_length_);
 
   MidiActivityProvider provider;
   provider.setPort (port);
@@ -684,7 +694,7 @@ TEST_F (MidiActivityProviderTest, EmptyBatchDoesNotEmitEvents)
 
   auto * observer = manager_.get_observer (*port);
   ASSERT_NE (observer, nullptr);
-  observer->prepare_for_processing (nullptr, sample_rate_, block_length_);
+  observer->prepare_for_processing (sample_rate_, block_length_);
 
   push_note_on (*port, 0, 60);
   push_and_drain (*port, provider, observer);

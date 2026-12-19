@@ -4,6 +4,7 @@
 #pragma once
 
 #include "dsp/audio_port.h"
+#include "dsp/graph_node.h"
 #include "plugins/internal_plugin_base.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
@@ -46,6 +47,7 @@ public:
 
 private:
   void process_impl (
+    const dsp::graph::NodeWiring &,
     dsp::graph::ProcessBlockInfo,
     const dsp::ITransport &,
     const dsp::TempoMap &) noexcept override

@@ -33,6 +33,7 @@ public:
   bool        load_state_impl (const std::string &) override { return true; }
 
   void process_impl (
+    const dsp::graph::NodeWiring &,
     dsp::graph::ProcessBlockInfo,
     const dsp::ITransport &,
     const dsp::TempoMap &) noexcept override

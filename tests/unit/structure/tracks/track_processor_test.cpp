@@ -1,6 +1,7 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
 #include <array>
 
 #include "dsp/midi_event.h"
@@ -10,6 +11,8 @@
 #include "utils/midi.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
+
+#include "helpers/graph_wiring.h"
 
 #include "../../dsp/graph_helpers.h"
 #include <boost/container/static_vector.hpp>
@@ -193,7 +196,9 @@ TEST_F (TrackProcessorTest, DisabledTrackProcessing)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Fill inputs with test data
   auto &stereo_in = processor.get_stereo_in_port ();
@@ -204,7 +209,9 @@ TEST_F (TrackProcessorTest, DisabledTrackProcessing)
     }
 
   // Should not process when disabled
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // Verify output buffers are cleared (no processing occurred)
   auto &stereo_out = processor.get_stereo_out_port ();
@@ -225,7 +232,9 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithMonitoringOff)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Disable monitoring so that input ports are ignored
   processor.get_monitor_audio_param ().setBaseValue (
@@ -241,7 +250,9 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithMonitoringOff)
       stereo_in.buffers ()->setSample (1, i, 0.5f);
     }
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // Verify output is empty
   auto &stereo_out = processor.get_stereo_out_port ();
@@ -266,7 +277,9 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithInputGain)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Set input gain to 2.0
   auto &input_gain_param = processor.get_input_gain_param ();
@@ -289,7 +302,9 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithInputGain)
       stereo_in.buffers ()->setSample (1, i, 0.5f);
     }
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // Verify output is scaled by input gain
   auto &stereo_out = processor.get_stereo_out_port ();
@@ -314,7 +329,9 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithMono)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Enable monitoring so that input ports are used on this audio track
   processor.get_monitor_audio_param ().setBaseValue (
@@ -334,7 +351,9 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithMono)
       stereo_in.buffers ()->setSample (1, i, 0.5f);
     }
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // Verify both outputs use left channel data
   auto &stereo_out = processor.get_stereo_out_port ();
@@ -372,7 +391,9 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithOutputGain)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Set output gain to 0.5
   auto &output_gain_param = processor.get_output_gain_param ();
@@ -383,7 +404,9 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithOutputGain)
   ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // Verify output is scaled by output gain
   auto &stereo_out = processor.get_stereo_out_port ();
@@ -419,7 +442,9 @@ TEST_P (MonitorModeAutoTest, DependsOnRecordingArmed)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   processor.set_recording_armed (recording_armed);
 
@@ -435,7 +460,9 @@ TEST_P (MonitorModeAutoTest, DependsOnRecordingArmed)
       stereo_in.buffers ()->setSample (1, i, 0.6f);
     }
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   const float expected_left = recording_armed ? 0.9f : 0.f;
   const float expected_right = recording_armed ? 0.6f : 0.f;
@@ -493,7 +520,9 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithTransform)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Add some MIDI events to input
   auto      &midi_in = processor.get_midi_in_port ();
@@ -507,7 +536,9 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithTransform)
     0, 60, units::samples (20u));
   midi_in.buffer_.push_back (_e3.time_, _e3.data ());
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // Verify events were transformed
   auto &midi_out = processor.get_midi_out_port ();
@@ -663,7 +694,9 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithAppendFunc)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Add some MIDI events to input
   auto      &midi_in = processor.get_midi_in_port ();
@@ -677,7 +710,9 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithAppendFunc)
     0, 60, units::samples (20u));
   midi_in.buffer_.push_back (_e3.time_, _e3.data ());
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // Verify events were appended and transformed
   auto &midi_out = processor.get_midi_out_port ();
@@ -760,13 +795,17 @@ TEST_F (TrackProcessorTest, RecordingCallback)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (44100), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
   processor.set_recording_armed (true);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   EXPECT_TRUE (recording_called);
   EXPECT_EQ (recorded_timeline_position, units::samples (44100));
@@ -795,7 +834,9 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithPianoRoll)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Add events to piano roll port
   auto      &piano_roll = processor.get_piano_roll_port ();
@@ -803,7 +844,9 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithPianoRoll)
     dsp::midi_event::make_note_on (0, 72, 100, units::samples (0u));
   piano_roll.buffer_.push_back (_ev.time_, _ev.data ());
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // Verify events were processed
   auto &midi_out = processor.get_midi_out_port ();
@@ -843,8 +886,10 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithRecording)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (88200), units::samples (512));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, units::samples (512));
+  processor.prepare_for_processing (sample_rate_, units::samples (512));
   processor.set_recording_armed (true);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Fill input buffers with test pattern
   auto &stereo_in = processor.get_stereo_in_port ();
@@ -860,7 +905,9 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithRecording)
   ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   EXPECT_TRUE (recording_called);
   EXPECT_EQ (recorded_timeline_position, units::samples (88200));
@@ -889,10 +936,14 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithEmptyInput)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Process with no input events
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // Should complete without errors
   auto &midi_out = processor.get_midi_out_port ();
@@ -908,8 +959,9 @@ TEST_F (TrackProcessorTest, AudioBusTrackProcessingWithLargeBuffer)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (1024));
 
-  processor.prepare_for_processing (
-    nullptr, sample_rate_, units::samples (1024));
+  processor.prepare_for_processing (sample_rate_, units::samples (1024));
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   auto &stereo_in = processor.get_stereo_in_port ();
   for (
@@ -919,7 +971,9 @@ TEST_F (TrackProcessorTest, AudioBusTrackProcessingWithLargeBuffer)
       stereo_in.buffers ()->setSample (1, i, 0.3f);
     }
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // Verify processing completed
   auto &stereo_out = processor.get_stereo_out_port ();
@@ -938,7 +992,9 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithMultipleEvents)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Add multiple MIDI events
   auto      &midi_in = processor.get_midi_in_port ();
@@ -952,7 +1008,9 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithMultipleEvents)
     dsp::midi_event::make_note_on (0, 67, 80, units::samples (20u));
   midi_in.buffer_.push_back (_e3.time_, _e3.data ());
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // Verify events were processed
   auto &midi_out = processor.get_midi_out_port ();
@@ -987,7 +1045,9 @@ TEST_P (TrackProcessorHwMidiChannelFilterTest, FiltersHwMidiInputOnly)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   auto      &midi_in = processor.get_midi_in_port ();
   const auto _e1 =
@@ -1008,7 +1068,9 @@ TEST_P (TrackProcessorHwMidiChannelFilterTest, FiltersHwMidiInputOnly)
     dsp::midi_event::make_note_on (4, 67, 80, units::samples (20u));
   hw_in.buffer_.push_back (_e5.time_, _e5.data ());
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   auto       &midi_out = processor.get_midi_out_port ();
   const auto &events = midi_out.buffer_;
@@ -1062,7 +1124,9 @@ TEST_F (TrackProcessorTest, HwMidiChannelFilterPassesSystemMessages)
     });
 
   processor.set_hw_midi_channel (2);
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   auto      &hw_in = processor.get_hw_midi_in_port ();
   const auto _e1 =
@@ -1090,7 +1154,9 @@ TEST_F (TrackProcessorTest, HwMidiChannelFilterPassesSystemMessages)
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   auto       &midi_out = processor.get_midi_out_port ();
   const auto &events = midi_out.buffer_;
@@ -1136,8 +1202,10 @@ TEST_F (TrackProcessorTest, HwMidiInputFilteredEventsReachRecordingCallback)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
   processor.set_recording_armed (true);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   auto      &hw_in = processor.get_hw_midi_in_port ();
   const auto _e1 =
@@ -1159,7 +1227,9 @@ TEST_F (TrackProcessorTest, HwMidiInputFilteredEventsReachRecordingCallback)
   ON_CALL (*transport_, loop_enabled ())
     .WillByDefault (::testing::Return (false));
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   ASSERT_EQ (recorded_events.size (), 1u)
     << "Only channel 2 event should reach recording callback";
@@ -1249,7 +1319,9 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithTransformAndAppend)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   auto &midi_in = processor.get_midi_in_port ();
   {
@@ -1268,7 +1340,9 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithTransformAndAppend)
     midi_in.buffer_.push_back (_ev.time_, _ev.data ());
   }
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // Verify events were both transformed and appended
   auto &midi_out = processor.get_midi_out_port ();
@@ -1345,13 +1419,17 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithCustomMidiEventProvider)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Enable rolling so that events are taken into account
   ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // Verify events were processed and output
   auto &midi_out = processor.get_midi_out_port ();
@@ -1419,13 +1497,17 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithEmptyCustomMidiEventProvider)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Enable rolling so that events would be processed if they existed
   ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // Verify no events were produced from empty sequence
   auto &midi_out = processor.get_midi_out_port ();
@@ -1463,13 +1545,17 @@ TEST_F (
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, units::samples (512));
+  processor.prepare_for_processing (sample_rate_, units::samples (512));
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Enable rolling
   ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // Verify multiple events were processed
   auto &midi_out = processor.get_midi_out_port ();
@@ -1509,13 +1595,17 @@ TEST_F (
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Enable rolling
   ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // Verify overlapping events were processed correctly
   auto &midi_out = processor.get_midi_out_port ();
@@ -1560,7 +1650,7 @@ TEST_F (TrackProcessorTest, RecordingCapability)
     TrackProcessor::Capabilities::AudioTrack
       | TrackProcessor::Capabilities::Recording,
     *registry_);
-  with_rec.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  with_rec.prepare_for_processing (sample_rate_, block_length_);
 
   EXPECT_FALSE (with_rec.is_recording_armed ());
   with_rec.set_recording_armed (true);
@@ -1602,8 +1692,10 @@ TEST_F (TrackProcessorTest, RecordingCallbackSimpleRange)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (44100), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
   processor.set_recording_armed (true);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   ON_CALL (*transport_, recording_preroll_frames_remaining ())
     .WillByDefault (::testing::Return (units::samples (0)));
@@ -1615,7 +1707,9 @@ TEST_F (TrackProcessorTest, RecordingCallbackSimpleRange)
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
 
   recording_calls.reserve (4);
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   ASSERT_EQ (recording_calls.size (), 1u);
   EXPECT_EQ (recording_calls[0].timeline_position, units::samples (44100));
@@ -1642,15 +1736,19 @@ TEST_F (TrackProcessorTest, RecordingCallbackSkippedDuringPreroll)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
   processor.set_recording_armed (true);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   ON_CALL (*transport_, recording_preroll_frames_remaining ())
     .WillByDefault (::testing::Return (units::samples (1024)));
   EXPECT_CALL (*transport_, recording_preroll_frames_remaining ())
     .Times (::testing::AtLeast (1));
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   EXPECT_FALSE (recording_called);
 }
@@ -1700,8 +1798,10 @@ TEST_F (TrackProcessorTest, PunchRecordingPassesCorrectAudioSpanToCallback)
       | TrackProcessor::Capabilities::Recording,
     *registry_, std::nullopt, std::nullopt, std::nullopt, capture_cb);
 
-  processor.prepare_for_processing (nullptr, sample_rate_, max_block_length);
+  processor.prepare_for_processing (sample_rate_, max_block_length);
   processor.set_recording_armed (true);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Fill the stereo input buffer with known per-sample data so we can
   // verify the callback receives the right slice.
@@ -1742,7 +1842,9 @@ TEST_F (TrackProcessorTest, PunchRecordingPassesCorrectAudioSpanToCallback)
     units::samples (0), max_block_length);
 
   calls.reserve (4);
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   // The callback should only fire for the punch range [128, 384).
   // Pre-punch [0, 128) and post-punch [384, 512) should NOT trigger
@@ -1812,8 +1914,10 @@ TEST_F (TrackProcessorTest, RecordingCallbackNotFiredWhenTransportPaused)
       | TrackProcessor::Capabilities::Recording,
     *registry_, std::nullopt, std::nullopt, std::nullopt, capture_cb);
 
-  processor.prepare_for_processing (nullptr, sample_rate_, max_block_length);
+  processor.prepare_for_processing (sample_rate_, max_block_length);
   processor.set_recording_armed (true);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   ON_CALL (*transport_, recording_enabled ())
     .WillByDefault (::testing::Return (true));
@@ -1831,7 +1935,9 @@ TEST_F (TrackProcessorTest, RecordingCallbackNotFiredWhenTransportPaused)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), max_block_length);
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   EXPECT_EQ (callback_count, 0)
     << "Recording callback should not fire when transport is not rolling";
@@ -1874,7 +1980,7 @@ TEST_F (TrackProcessorTest, RecordingAcrossLoopBoundaryViaGraphNode)
       | TrackProcessor::Capabilities::Recording,
     *registry_, std::nullopt, std::nullopt, std::nullopt, recording_cb);
 
-  processor->prepare_for_processing (nullptr, sample_rate_, max_block_length);
+  processor->prepare_for_processing (sample_rate_, max_block_length);
   processor->set_recording_armed (true);
 
   // Fill input buffer with known per-sample data
@@ -1908,14 +2014,15 @@ TEST_F (TrackProcessorTest, RecordingAcrossLoopBoundaryViaGraphNode)
   ON_CALL (*transport_, playhead_position_in_audio_thread ())
     .WillByDefault (::testing::Return (units::samples (256)));
 
-  // Wrap in GraphNode so process_chunks_after_splitting_at_loop_points
-  // handles the loop split.
-  dsp::graph::GraphNode node (1, *processor);
+  // Process through the node of the processor so
+  // process_chunks_after_splitting_at_loop_points handles the loop split.
+  const auto  graph = test_helpers::make_processor_graph (*processor);
+  const auto &node = test_helpers::node_of (graph, *processor);
 
   // 512-frame cycle starting at position 256.
   // Loop end is at 384, so the graph splits into:
   //   Chunk 1: [256, 384) = 128 frames (pre-loop)
-  //   Chunk 2: [0, 128)   = 128 frames (post-loop, wraps to loop start)
+  //   Chunk 2: [0, 384)   = 384 frames (post-loop, wraps to loop start)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (256), max_block_length);
   calls.reserve (4);
@@ -1981,7 +2088,9 @@ TEST_F (TrackProcessorTest, MonitoringPreservesExistingClipMaterialDuringPlaybac
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (num_frames));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   processor.get_monitor_audio_param ().setBaseValue (
     processor.get_monitor_audio_param ().range ().normalized_from_enum (
@@ -1996,7 +2105,9 @@ TEST_F (TrackProcessorTest, MonitoringPreservesExistingClipMaterialDuringPlaybac
       stereo_in.buffers ()->setSample (1, i, input_value);
     }
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   auto &stereo_out = processor.get_stereo_out_port ();
   for (const auto i : std::views::iota (0u, num_frames))
@@ -2036,13 +2147,17 @@ TEST_F (TrackProcessorTest, DisarmedTrackSkipsRecording)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (44100), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   ON_CALL (*transport_, play_state ())
     .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
   EXPECT_CALL (*transport_, play_state ()).Times (::testing::AtLeast (1));
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   EXPECT_FALSE (recording_called)
     << "Recording callback should not fire for disarmed track";
@@ -2089,8 +2204,10 @@ TEST_F (TrackProcessorTest, PunchRecordingPassesCorrectMidiEventsToCallback)
       | TrackProcessor::Capabilities::Recording,
     *registry_, std::nullopt, std::nullopt, std::nullopt, capture_cb);
 
-  processor.prepare_for_processing (nullptr, sample_rate_, max_block_length);
+  processor.prepare_for_processing (sample_rate_, max_block_length);
   processor.set_recording_armed (true);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   auto      &hw_in = processor.get_hw_midi_in_port ();
   const auto _e1 =
@@ -2124,7 +2241,9 @@ TEST_F (TrackProcessorTest, PunchRecordingPassesCorrectMidiEventsToCallback)
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), max_block_length);
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   ASSERT_EQ (calls.size (), 1u)
     << "Expected exactly 1 recording callback (for the punch range)";
@@ -2168,7 +2287,9 @@ TEST_F (TrackProcessorTest, MidiOutputSortedNoteOffBeforeNoteOnAtSameTimestamp)
   const auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
 
-  processor.prepare_for_processing (nullptr, sample_rate_, block_length_);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
 
   // Inject events into midi_in in WRONG order: note-on, then note-off, then
   // another note-on, then all-notes-off — all at timestamp 10.
@@ -2186,7 +2307,9 @@ TEST_F (TrackProcessorTest, MidiOutputSortedNoteOffBeforeNoteOnAtSameTimestamp)
   const auto _e4 = dsp::midi_event::make_all_notes_off (0, units::samples (10));
   midi_in.buffer_.push_back (_e4.time_, _e4.data ());
 
-  processor.process_block (time_nfo, *transport_, *tempo_map_);
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
 
   const auto &midi_out = processor.get_midi_out_port ();
   ASSERT_EQ (midi_out.buffer_.size (), 4u)

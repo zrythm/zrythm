@@ -78,6 +78,7 @@ Metronome::find_and_queue_metronome_samples (
 
 void
 Metronome::custom_process_block (
+  const graph::NodeWiring     &wiring,
   dsp::graph::ProcessBlockInfo time_nfo,
   const dsp::ITransport       &transport,
   const dsp::TempoMap         &tempo_map) noexcept
@@ -86,7 +87,7 @@ Metronome::custom_process_block (
     {
       // Still need to call parent to clear the output buffer
       AudioSampleProcessor::custom_process_block (
-        time_nfo, transport, tempo_map);
+        wiring, time_nfo, transport, tempo_map);
       return;
     }
 
@@ -133,17 +134,17 @@ Metronome::custom_process_block (
       queue_metronome_countin (time_nfo, transport, tempo_map);
     }
 
-  AudioSampleProcessor::custom_process_block (time_nfo, transport, tempo_map);
+  AudioSampleProcessor::custom_process_block (
+    wiring, time_nfo, transport, tempo_map);
 }
 
 void
 Metronome::custom_prepare_for_processing (
-  const graph::GraphNode * node,
-  units::sample_rate_t     sample_rate,
-  units::sample_u32_t      max_block_length)
+  units::sample_rate_t sample_rate,
+  units::sample_u32_t  max_block_length)
 {
   AudioSampleProcessor::custom_prepare_for_processing (
-    node, sample_rate, max_block_length);
+    sample_rate, max_block_length);
 }
 
 void

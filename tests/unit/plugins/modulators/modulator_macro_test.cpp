@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <concepts>
+
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
 #include "plugins/plugin_catalog.h"
@@ -8,6 +10,7 @@
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 
+#include "helpers/graph_wiring.h"
 #include "helpers/scoped_qcoreapplication.h"
 
 #include "unit/dsp/graph_helpers.h"
@@ -76,8 +79,8 @@ protected:
     mod_source_ref_ = utils::create_object<dsp::CVPort> (
       *registry_, u8"LFO", dsp::PortFlow::Output);
     mod_source_ = mod_source_ref_->get ();
-    plugin_->prepare_for_processing (nullptr, kSampleRate, kBlockLength);
-    mod_source_->prepare_for_processing (nullptr, kSampleRate, kBlockLength);
+    plugin_->prepare_for_processing (kSampleRate, kBlockLength);
+    mod_source_->prepare_for_processing (kSampleRate, kBlockLength);
     std::ranges::fill (mod_source_->buf_, 0.5f);
 
     transport_ = std::make_unique<dsp::graph_test::MockTransport> ();
@@ -100,11 +103,23 @@ protected:
       units::samples (0), kBlockLength);
   }
 
-  void process_with_cv_input ()
+  /**
+   * @brief Processes the input port and then the plugin in a graph where
+   * @p sources feed the input port.
+   */
+  template <typename... Sources>
+    requires (std::derived_from<Sources, dsp::graph::IProcessable> && ...)
+  void process_with_cv_input (Sources &... sources)
   {
     const auto time_info = block_info ();
-    cv_in_->process_block (time_info, *transport_, *tempo_map_);
-    plugin_->process_block (time_info, *transport_, *tempo_map_);
+    const auto graph = test_helpers::make_processor_graph_with_sources (
+      *plugin_, *cv_in_, sources...);
+    cv_in_->process_block (
+      test_helpers::wiring_of (graph, *cv_in_), time_info, *transport_,
+      *tempo_map_);
+    plugin_->process_block (
+      test_helpers::wiring_of (graph, *plugin_), time_info, *transport_,
+      *tempo_map_);
   }
 
   void expect_output (float expected) const
@@ -163,38 +178,32 @@ TEST_F (ModulatorMacroTest, CreatesMacroLayout)
 TEST_F (ModulatorMacroTest, EmitsMacroValueWithoutInput)
 {
   macro_param_->setBaseValue (0.8f);
-  plugin_->process_block (block_info (), *transport_, *tempo_map_);
+  const auto graph = test_helpers::make_processor_graph (*plugin_);
+  plugin_->process_block (
+    test_helpers::wiring_of (graph, *plugin_), block_info (), *transport_,
+    *tempo_map_);
   expect_output (0.8f);
 }
 
 TEST_F (ModulatorMacroTest, ScalesConnectedInput)
 {
-  const std::array sources{
-    dsp::graph::PortSourceConfig<dsp::CVPort>{ mod_source_, std::nullopt }
-  };
-  cv_in_->set_port_sources (sources);
   macro_param_->setBaseValue (0.5f);
 
-  process_with_cv_input ();
+  process_with_cv_input (*mod_source_);
 
   expect_output (0.25f);
 }
 
 TEST_F (ModulatorMacroTest, ScalesSummedInputs)
 {
-  std::vector<dsp::graph::PortSourceConfig<dsp::CVPort>> sources{
-    { mod_source_, std::nullopt }
-  };
   auto second_source_ref = utils::create_object<dsp::CVPort> (
     *registry_, u8"LFO 2", dsp::PortFlow::Output);
   auto * second_source = second_source_ref.get ();
-  second_source->prepare_for_processing (nullptr, kSampleRate, kBlockLength);
+  second_source->prepare_for_processing (kSampleRate, kBlockLength);
   std::ranges::fill (second_source->buf_, 0.25f);
-  sources.emplace_back (second_source, std::nullopt);
-  cv_in_->set_port_sources (sources);
   macro_param_->setBaseValue (0.5f);
 
-  process_with_cv_input ();
+  process_with_cv_input (*mod_source_, *second_source);
 
   expect_output (0.375f);
   second_source->release_resources ();
@@ -202,13 +211,9 @@ TEST_F (ModulatorMacroTest, ScalesSummedInputs)
 
 TEST_F (ModulatorMacroTest, ZeroMacroSilencesConnectedInput)
 {
-  const std::array sources{
-    dsp::graph::PortSourceConfig<dsp::CVPort>{ mod_source_, std::nullopt }
-  };
-  cv_in_->set_port_sources (sources);
   macro_param_->setBaseValue (0.f);
 
-  process_with_cv_input ();
+  process_with_cv_input (*mod_source_);
 
   expect_output (0.f);
 }
@@ -234,8 +239,11 @@ TEST_F (ModulatorMacroTest, BasePluginSerializationRestoresMacro)
   auto * restored_output =
     find_cv_port (*restored, dsp::PortFlow::Output, MacroEngine::kOutputSymbol);
   ASSERT_NE (restored_output, nullptr);
-  restored->prepare_for_processing (nullptr, kSampleRate, kBlockLength);
-  restored->process_block (block_info (), *transport_, *tempo_map_);
+  restored->prepare_for_processing (kSampleRate, kBlockLength);
+  const auto restored_graph = test_helpers::make_processor_graph (*restored);
+  restored->process_block (
+    test_helpers::wiring_of (restored_graph, *restored), block_info (),
+    *transport_, *tempo_map_);
   for (
     const auto i :
     std::views::iota (size_t{ 0 }, kBlockLength.in<size_t> (units::samples)))
@@ -258,11 +266,14 @@ TEST_F (ModulatorMacroTest, LayoutMismatchOnRestoreLeavesModulatorInert)
   restored->set_plugin_catalog (*plugin_catalog_);
   from_json (json, static_cast<Plugin &> (*restored));
 
-  restored->prepare_for_processing (nullptr, kSampleRate, kBlockLength);
+  restored->prepare_for_processing (kSampleRate, kBlockLength);
   auto * restored_output =
     find_cv_port (*restored, dsp::PortFlow::Output, MacroEngine::kOutputSymbol);
   ASSERT_NE (restored_output, nullptr);
-  restored->process_block (block_info (), *transport_, *tempo_map_);
+  const auto restored_graph = test_helpers::make_processor_graph (*restored);
+  restored->process_block (
+    test_helpers::wiring_of (restored_graph, *restored), block_info (),
+    *transport_, *tempo_map_);
   for (
     const auto i :
     std::views::iota (size_t{ 0 }, kBlockLength.in<size_t> (units::samples)))

@@ -48,9 +48,10 @@ AudioInputProcessor::AudioInputProcessor (
 
 void
 AudioInputProcessor::custom_process_block (
-  dsp::graph::ProcessBlockInfo time_nfo,
-  const dsp::ITransport       &transport,
-  const dsp::TempoMap         &tempo_map) noexcept
+  const dsp::graph::NodeWiring &wiring,
+  dsp::graph::ProcessBlockInfo  time_nfo,
+  const dsp::ITransport        &transport,
+  const dsp::TempoMap          &tempo_map) noexcept
 {
   auto channels = provider_ ();
 

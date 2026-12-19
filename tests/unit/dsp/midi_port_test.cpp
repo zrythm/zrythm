@@ -10,6 +10,8 @@
 #include "utils/icloneable.h"
 #include "utils/logger.h"
 
+#include "helpers/graph_wiring.h"
+
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
 
@@ -32,8 +34,8 @@ protected:
       utils::Utf8String (u8"MIDI Out"), PortFlow::Output);
 
     // Prepare for processing
-    input_port->prepare_for_processing (nullptr, SAMPLE_RATE, BLOCK_LENGTH);
-    output_port->prepare_for_processing (nullptr, SAMPLE_RATE, BLOCK_LENGTH);
+    input_port->prepare_for_processing (SAMPLE_RATE, BLOCK_LENGTH);
+    output_port->prepare_for_processing (SAMPLE_RATE, BLOCK_LENGTH);
 
     // Set up mock transport
     mock_transport_ = std::make_unique<graph_test::MockTransport> ();
@@ -66,7 +68,8 @@ TEST_F (MidiPortTest, InputPortClearsOnProcessWithNoSources)
   // Process input port (no sources connected)
   auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), BLOCK_LENGTH);
-  input_port->process_block (time_info, *mock_transport_, *tempo_map_);
+  input_port->process_block (
+    graph::NodeWiring{}, time_info, *mock_transport_, *tempo_map_);
 
   // Input port clears and aggregates from sources — with no sources, buffer
   // is empty
@@ -87,7 +90,8 @@ TEST_F (MidiPortTest, OutputPortPreservesEventsThroughProcessBlock)
 
   auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), BLOCK_LENGTH);
-  output_port->process_block (time_info, *mock_transport_, *tempo_map_);
+  output_port->process_block (
+    graph::NodeWiring{}, time_info, *mock_transport_, *tempo_map_);
 
   ASSERT_EQ (output_port->buffer_.size (), 1);
   auto out_data = (*output_port->buffer_.begin ()).data ();
@@ -99,17 +103,17 @@ TEST_F (MidiPortTest, OutputPortPreservesEventsThroughProcessBlock)
 TEST_F (MidiPortTest, InputPortClearsAndAggregatesFromSources)
 {
   // Set up: output_port feeds into input_port
-  input_port->set_port_sources (
-    std::array{
-      graph::PortSourceConfig<MidiPort>{ output_port.get (), std::nullopt }
-  });
+  const auto graph =
+    test_helpers::make_graph_with_edge (*output_port, *input_port);
 
   auto ev = dsp::midi_event::make_note_on (0, 64, 80, units::samples (5));
   output_port->buffer_.push_back (ev.time_, ev.data ());
 
   auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), BLOCK_LENGTH);
-  input_port->process_block (time_info, *mock_transport_, *tempo_map_);
+  input_port->process_block (
+    test_helpers::wiring_of (graph, *input_port), time_info, *mock_transport_,
+    *tempo_map_);
 
   ASSERT_EQ (input_port->buffer_.size (), 1);
   auto out_data = (*input_port->buffer_.begin ()).data ();
@@ -118,20 +122,19 @@ TEST_F (MidiPortTest, InputPortClearsAndAggregatesFromSources)
   EXPECT_TRUE (std::ranges::equal (out_data, ev_data));
 }
 
-TEST_F (MidiPortTest, DisabledCachedConnectionSkipsSource)
+TEST_F (MidiPortTest, DisabledConnectionSkipsSource)
 {
-  std::array sources{
-    graph::PortSourceConfig<MidiPort>{
-                                      output_port.get (), graph::ConnectionConfig{ .enabled_ = false } }
-  };
-  input_port->set_port_sources (sources);
+  const auto graph = test_helpers::make_graph_with_edge (
+    *output_port, *input_port, graph::ConnectionConfig{ .enabled_ = false });
 
   auto ev = dsp::midi_event::make_note_on (0, 64, 80, units::samples (5));
   output_port->buffer_.push_back (ev.time_, ev.data ());
 
   auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), BLOCK_LENGTH);
-  input_port->process_block (time_info, *mock_transport_, *tempo_map_);
+  input_port->process_block (
+    test_helpers::wiring_of (graph, *input_port), time_info, *mock_transport_,
+    *tempo_map_);
 
   EXPECT_TRUE (input_port->buffer_.empty ());
 }

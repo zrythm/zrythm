@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include "dsp/graph_node.h"
 #include "dsp/parameter.h"
 #include "dsp/tempo_map.h"
 #include "structure/arrangement/arranger_object_all.h"
@@ -358,18 +359,19 @@ TEST_F (AutomationTrackTest, DestructorUnhooksParameterProvider)
   automation_track->regeneratePlaybackCaches (
     utils::ExpandableTickRange{ std::make_pair (0.0, 10.0) });
 
-  auto * param = automation_track->parameter ();
-  param->prepare_for_processing (
-    nullptr, units::sample_rate (44100), units::samples (256));
+  auto *                         param = automation_track->parameter ();
   dsp::graph_test::MockTransport transport;
+  // The parameter has no modulation input here, so its entry carries none
+  const dsp::graph::NodeWiring::Parameter entry{
+    .parameter = param, .modulation_input = nullptr
+  };
 
-  param->process_block ({}, transport, *tempo_map);
+  param->process (entry, {}, transport, *tempo_map);
   EXPECT_FLOAT_EQ (param->valueAfterAutomationApplied (), 0.75f);
 
   automation_track.reset ();
-  param->process_block ({}, transport, *tempo_map);
+  param->process (entry, {}, transport, *tempo_map);
   EXPECT_FLOAT_EQ (param->valueAfterAutomationApplied (), param->baseValue ());
-  param->release_resources ();
 }
 
 TEST_F (AutomationTrackTest, Serialization)

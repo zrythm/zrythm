@@ -1,10 +1,12 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "dsp/audio_sample_processor.h"
 #include "dsp/metronome.h"
 #include "dsp/tempo_map.h"
 #include "utils/object_registry.h"
+
+#include "helpers/graph_wiring.h"
 
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
@@ -55,6 +57,19 @@ protected:
         queued_samples_.push_back (sample);
       });
     return metronome;
+  }
+
+  /**
+   * @brief Processes one block of @p metronome with the wiring of its node.
+   */
+  void process_block (
+    Metronome                          &metronome,
+    const dsp::graph::ProcessBlockInfo &time_nfo)
+  {
+    const auto graph = test_helpers::make_processor_graph (metronome);
+    metronome.process_block (
+      test_helpers::wiring_of (graph, metronome), time_nfo, *transport_,
+      *tempo_map_);
   }
 
   /**
@@ -165,7 +180,7 @@ TEST_F (MetronomeTest, PrepareForProcessing)
 
   // Should not throw
   EXPECT_NO_THROW (metronome->prepare_for_processing (
-    nullptr, units::sample_rate (44100), units::samples (256)));
+    units::sample_rate (44100), units::samples (256)));
 }
 
 TEST_F (MetronomeTest, BasicPlaybackNoTicks)
@@ -180,8 +195,8 @@ TEST_F (MetronomeTest, BasicPlaybackNoTicks)
     units::samples (0), units::samples (256));
 
   metronome->prepare_for_processing (
-    nullptr, units::sample_rate (44100), units::samples (256));
-  metronome->process_block (time_nfo, *transport_, *tempo_map_);
+    units::sample_rate (44100), units::samples (256));
+  process_block (*metronome, time_nfo);
 
   // No samples should be queued when not rolling
   EXPECT_TRUE (queued_samples_.empty ());
@@ -199,8 +214,8 @@ TEST_F (MetronomeTest, BasicPlaybackWithTicks)
     units::samples (0), units::samples (256));
 
   metronome->prepare_for_processing (
-    nullptr, units::sample_rate (44100), units::samples (256));
-  metronome->process_block (time_nfo, *transport_, *tempo_map_);
+    units::sample_rate (44100), units::samples (256));
+  process_block (*metronome, time_nfo);
 
   // Should have queued an emphasis sample
   EXPECT_EQ (queued_samples_.size (), 2);
@@ -228,8 +243,8 @@ TEST_F (MetronomeTest, BarAndBeatTicks)
     units::samples (0), samples_per_beat * 4); // 4 beats
 
   metronome->prepare_for_processing (
-    nullptr, units::sample_rate (44100), samples_per_beat * 4);
-  metronome->process_block (time_nfo, *transport_, *tempo_map_);
+    units::sample_rate (44100), samples_per_beat * 4);
+  process_block (*metronome, time_nfo);
 
   // Should have exactly 4 ticks: 1 bar tick + 3 beat ticks
   EXPECT_EQ (queued_samples_.size (), 8);
@@ -275,8 +290,8 @@ TEST_F (MetronomeTest, LoopCrossing)
     samples_per_beat * 2);
 
   metronome->prepare_for_processing (
-    nullptr, units::sample_rate (44100), samples_per_beat * 2);
-  metronome->process_block (time_nfo, *transport_, *tempo_map_);
+    units::sample_rate (44100), samples_per_beat * 2);
+  process_block (*metronome, time_nfo);
 
   // Should handle loop crossing correctly
 
@@ -317,8 +332,8 @@ TEST_F (MetronomeTest, CountinTicks)
     units::samples (0), samples_per_beat * 2);
 
   metronome->prepare_for_processing (
-    nullptr, units::sample_rate (44100), samples_per_beat * 2);
-  metronome->process_block (time_nfo, *transport_, *tempo_map_);
+    units::sample_rate (44100), samples_per_beat * 2);
+  process_block (*metronome, time_nfo);
 
   // Should queue countin ticks
   EXPECT_EQ (queued_samples_.size (), 4);
@@ -347,8 +362,8 @@ TEST_F (MetronomeTest, VolumeAppliedToSamples)
     units::samples (0), samples_per_beat);
 
   metronome->prepare_for_processing (
-    nullptr, units::sample_rate (44100), samples_per_beat);
-  metronome->process_block (time_nfo, *transport_, *tempo_map_);
+    units::sample_rate (44100), samples_per_beat);
+  process_block (*metronome, time_nfo);
 
   // Should have queued samples with correct volume
   ASSERT_EQ (queued_samples_.size (), 2);
@@ -368,8 +383,8 @@ TEST_F (MetronomeTest, EmptyRangeHandling)
     units::samples (0), units::samples (0)); // Empty range
 
   metronome->prepare_for_processing (
-    nullptr, units::sample_rate (44100), units::samples (256));
-  metronome->process_block (time_nfo, *transport_, *tempo_map_);
+    units::sample_rate (44100), units::samples (256));
+  process_block (*metronome, time_nfo);
 
   // Should handle empty range gracefully
   EXPECT_TRUE (queued_samples_.empty ());
@@ -394,8 +409,8 @@ TEST_F (MetronomeTest, DifferentTimeSignatures)
     units::samples (0), samples_per_beat * 3); // 3 beats in 3/4
 
   metronome->prepare_for_processing (
-    nullptr, units::sample_rate (44100), samples_per_beat * 3);
-  metronome->process_block (time_nfo, *transport_, *tempo_map_);
+    units::sample_rate (44100), samples_per_beat * 3);
+  process_block (*metronome, time_nfo);
 
   // Should have 3 ticks: 1 bar tick + 2 beat ticks
   EXPECT_EQ (queued_samples_.size (), 6);
@@ -422,8 +437,8 @@ TEST_F (MetronomeTest, HighTempo)
     units::samples (0), samples_per_beat * 4);
 
   metronome->prepare_for_processing (
-    nullptr, units::sample_rate (44100), samples_per_beat * 4);
-  metronome->process_block (time_nfo, *transport_, *tempo_map_);
+    units::sample_rate (44100), samples_per_beat * 4);
+  process_block (*metronome, time_nfo);
 
   // Should have 4 ticks at high tempo
   EXPECT_EQ (queued_samples_.size (), 8);
@@ -459,8 +474,8 @@ TEST_F (MetronomeTest, EnabledFalsePreventsTicks)
     units::samples (0), samples_per_beat * 4);
 
   metronome->prepare_for_processing (
-    nullptr, units::sample_rate (44100), samples_per_beat * 4);
-  metronome->process_block (time_nfo, *transport_, *tempo_map_);
+    units::sample_rate (44100), samples_per_beat * 4);
+  process_block (*metronome, time_nfo);
 
   // Should have no ticks when disabled
   EXPECT_TRUE (queued_samples_.empty ());
@@ -488,8 +503,8 @@ TEST_F (MetronomeTest, EnabledTrueAllowsTicks)
     units::samples (0), samples_per_beat * 4);
 
   metronome->prepare_for_processing (
-    nullptr, units::sample_rate (44100), samples_per_beat * 4);
-  metronome->process_block (time_nfo, *transport_, *tempo_map_);
+    units::sample_rate (44100), samples_per_beat * 4);
+  process_block (*metronome, time_nfo);
 
   // Should have ticks when enabled
   EXPECT_EQ (queued_samples_.size (), 8);
@@ -517,8 +532,8 @@ TEST_F (MetronomeTest, EnabledToggleDuringProcessing)
 
   // First process with enabled=true (default)
   metronome->prepare_for_processing (
-    nullptr, units::sample_rate (44100), samples_per_beat * 2);
-  metronome->process_block (time_nfo, *transport_, *tempo_map_);
+    units::sample_rate (44100), samples_per_beat * 2);
+  process_block (*metronome, time_nfo);
 
   // Should have ticks
   EXPECT_EQ (queued_samples_.size (), 4);
@@ -530,7 +545,7 @@ TEST_F (MetronomeTest, EnabledToggleDuringProcessing)
   metronome->setEnabled (false);
 
   // Process again
-  metronome->process_block (time_nfo, *transport_, *tempo_map_);
+  process_block (*metronome, time_nfo);
 
   // Should have no ticks when disabled
   EXPECT_TRUE (queued_samples_.empty ());
@@ -556,8 +571,8 @@ TEST_F (MetronomeTest, DisabledDuringPlaybackClearsBuffer)
 
   // First, enable metronome and process to queue samples
   metronome->prepare_for_processing (
-    nullptr, units::sample_rate (44100), samples_per_beat);
-  metronome->process_block (time_nfo, *transport_, *tempo_map_);
+    units::sample_rate (44100), samples_per_beat);
+  process_block (*metronome, time_nfo);
 
   // Should have queued samples
   EXPECT_EQ (queued_samples_.size (), 2);
@@ -579,7 +594,7 @@ TEST_F (MetronomeTest, DisabledDuringPlaybackClearsBuffer)
   metronome->setEnabled (false);
 
   // Process again - this should clear the buffer even though disabled
-  metronome->process_block (time_nfo, *transport_, *tempo_map_);
+  process_block (*metronome, time_nfo);
 
   // Verify the buffer was cleared (should be all zeros)
   for (

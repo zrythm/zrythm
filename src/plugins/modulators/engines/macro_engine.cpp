@@ -74,7 +74,8 @@ MacroEngine::release_resources () noexcept
 
 void
 MacroEngine::process (
-  dsp::graph::ProcessBlockInfo time_info,
+  const dsp::graph::NodeWiring &wiring,
+  dsp::graph::ProcessBlockInfo  time_info,
   const dsp::ITransport &,
   const dsp::TempoMap &) noexcept
 {
@@ -83,7 +84,7 @@ MacroEngine::process (
   auto       output = std::span (cv_out_->buf_).subspan (offset, nframes);
   const auto macro_value = macro_param_->currentValue ();
 
-  if (!cv_in_->port_sources ().empty ())
+  if (!wiring.input_sources<dsp::CVPort> (*cv_in_).empty ())
     {
       utils::float_ranges::copy (
         output, std::span (cv_in_->buf_).subspan (offset, nframes));
