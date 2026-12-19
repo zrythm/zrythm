@@ -37,12 +37,13 @@ The layers keep concerns separate:
   `compute()` derives target states from the input without mutating
   anything. This makes the result snapshottable and testable without an
   undo stack.
-- **Operator** (`actions/arranger_object_selection_operator.*`): extracts
-  the selected objects, parses the option map, computes the result, skips
-  no-ops (nothing is pushed when nothing changes) and pushes the command.
-  Functions that add objects (Flam) clone the grace notes and push one add
-  command per note inside a macro, so a failed clone refuses the whole
-  operation.
+- **Shell** (`frontends/gui/backend/arranger_object_selection_operator.*`):
+  extracts the selected objects, parses the option map and invokes
+  `midi.apply_function` or `automation.apply_function`. The operation
+  computes the result, skips no-ops (nothing is pushed when nothing
+  changes) and pushes the command. Functions that add objects (Flam)
+  clone the grace notes and push one add command per note inside a
+  macro, so a failed clone refuses the whole operation.
 - **Commands** (`commands/`): `TransformArrangerObjectsCommand` writes
   absolute before/after snapshots (idempotent undo/redo). Audio functions
   push `SetAudioClipTransformsCommand`, a before/after snapshot of the

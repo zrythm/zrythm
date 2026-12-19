@@ -4,9 +4,9 @@
 #include <algorithm>
 #include <map>
 
-#include "actions/port_connection_operator.h"
 #include "dsp/port.h"
 #include "frontends/gui/backend/modular_project_model.h"
+#include "frontends/gui/backend/port_connection_operator.h"
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
 #include "plugins/plugin_configuration.h"
@@ -33,6 +33,7 @@
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
+#include "unit/frontends/gui/backend/operation_reporter_test.h"
 #include <gtest/gtest.h>
 
 namespace zrythm::frontends::gui
@@ -1111,8 +1112,10 @@ TEST_F (ModularProjectModelTest, ConnectPortsOperatorRoundTripProducesEdge)
           return structure::project::ProjectGraphBuilder::
             port_wiring_refusal_reason (*project, src, dest);
         } });
+  OperationReporterHarness        reporter_harness (undo_stack);
   operations::OperationDispatcher dispatcher (op_registry, environment);
-  actions::PortConnectionOperator connection_operator (dispatcher);
+  PortConnectionOperator          connection_operator (
+    dispatcher, *reporter_harness.reporter ());
 
   const auto error =
     connection_operator.connectPorts (uuid_of (*cv_out), uuid_of (*mod_port));

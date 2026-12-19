@@ -10,8 +10,8 @@
 #include "dsp/musical_scale.h"
 #include "dsp/tick_types.h"
 #include "frontends/gui/backend/arranger_object_creator.h"
+#include "frontends/gui/backend/operation_reporter.h"
 #include "utils/iobject_registry.h"
-#include "utils/logger.h"
 #include "utils/units.h"
 #include "utils/utf8_string.h"
 #include "utils/views.h"
@@ -19,7 +19,6 @@
 #include "operations/arranger_object_operations.h"
 #include "operations/operation_dispatcher.h"
 #include "operations/param_types.h"
-#include <fmt/format.h>
 
 namespace zrythm::frontends::gui
 {
@@ -69,21 +68,6 @@ created_object (
 
 } // namespace
 
-void
-ArrangerObjectCreator::announce_failure (
-  std::string_view                   what,
-  const operations::OperationReport &report)
-{
-  if (report.applied ())
-    {
-      return;
-    }
-  const auto message = fmt::format ("{} failed: {}", what, report.message);
-  z_warning ("{}", message);
-  Q_EMIT refused (
-    utils::Utf8String::from_utf8_encoded_string (message).to_qstring ());
-}
-
 structure::arrangement::Marker *
 ArrangerObjectCreator::addMarker (
   structure::tracks::MarkerTrack * markerTrack,
@@ -93,7 +77,7 @@ ArrangerObjectCreator::addMarker (
   const auto report = operation_dispatcher_.invoke (
     operations::marker_add_operation (), markerTrack,
     utils::Utf8String::from_qstring (name), timeline_position (startTicks));
-  announce_failure ("Adding the marker", report);
+  reporter_.report ("Adding the marker", report);
   return created_object<structure::arrangement::Marker> (
     report, operations::detail::result_keys::marker,
     registry_of (operation_dispatcher_));
@@ -108,7 +92,7 @@ ArrangerObjectCreator::addTempoObject (
   const auto report = operation_dispatcher_.invoke (
     operations::tempo_add_operation (), timeline_position (startTicks), bpm,
     curveType);
-  announce_failure ("Adding the tempo event", report);
+  reporter_.report ("Adding the tempo event", report);
   return created_object<structure::arrangement::TempoObject> (
     report, operations::detail::result_keys::tempo,
     registry_of (operation_dispatcher_));
@@ -121,7 +105,7 @@ ArrangerObjectCreator::
   const auto report = operation_dispatcher_.invoke (
     operations::tempo_add_time_signature_operation (),
     timeline_position (startTicks), numerator, denominator);
-  announce_failure ("Adding the time signature event", report);
+  reporter_.report ("Adding the time signature event", report);
   return created_object<structure::arrangement::TimeSignatureObject> (
     report, operations::detail::result_keys::time_signature,
     registry_of (operation_dispatcher_));
@@ -135,7 +119,7 @@ ArrangerObjectCreator::addEmptyMidiClip (
   const auto report = operation_dispatcher_.invoke (
     operations::clip_add_midi_operation (), lane,
     timeline_position (startTicks), std::nullopt, std::nullopt, std::nullopt);
-  announce_failure ("Adding the MIDI clip", report);
+  reporter_.report ("Adding the MIDI clip", report);
   return created_object<structure::arrangement::MidiClip> (
     report, operations::detail::result_keys::midi_clip,
     registry_of (operation_dispatcher_));
@@ -148,7 +132,7 @@ ArrangerObjectCreator::addEmptyMidiClipToClip (
   const auto report = operation_dispatcher_.invoke (
     operations::clip_add_midi_operation (), clipSlot, std::nullopt,
     std::nullopt, std::nullopt, std::nullopt);
-  announce_failure ("Adding the MIDI clip to the clip slot", report);
+  reporter_.report ("Adding the MIDI clip to the clip slot", report);
   return created_object<structure::arrangement::MidiClip> (
     report, operations::detail::result_keys::midi_clip,
     registry_of (operation_dispatcher_));
@@ -162,7 +146,7 @@ ArrangerObjectCreator::addEmptyChordClip (
   const auto report = operation_dispatcher_.invoke (
     operations::clip_add_chord_operation (), track,
     timeline_position (startTicks), std::nullopt, std::nullopt);
-  announce_failure ("Adding the chord clip", report);
+  reporter_.report ("Adding the chord clip", report);
   return created_object<structure::arrangement::ChordClip> (
     report, operations::detail::result_keys::chord_clip,
     registry_of (operation_dispatcher_));
@@ -176,7 +160,7 @@ ArrangerObjectCreator::addScaleObject (
   const auto report = operation_dispatcher_.invoke (
     operations::scale_add_operation (), track, timeline_position (startTicks),
     dsp::MusicalNote::A, dsp::MusicalScale::ScaleType::Aeolian);
-  announce_failure ("Adding the scale", report);
+  reporter_.report ("Adding the scale", report);
   return created_object<structure::arrangement::ScaleObject> (
     report, operations::detail::result_keys::scale,
     registry_of (operation_dispatcher_));
@@ -191,7 +175,7 @@ ArrangerObjectCreator::addEmptyAutomationClip (
   const auto report = operation_dispatcher_.invoke (
     operations::clip_add_automation_operation (), track, automationTrack,
     timeline_position (startTicks), std::nullopt, std::nullopt);
-  announce_failure ("Adding the automation clip", report);
+  reporter_.report ("Adding the automation clip", report);
   return created_object<structure::arrangement::AutomationClip> (
     report, operations::detail::result_keys::automation_clip,
     registry_of (operation_dispatcher_));
@@ -206,7 +190,7 @@ ArrangerObjectCreator::addMidiNote (
   const auto report = operation_dispatcher_.invoke (
     operations::note_add_operation (), clip, clip_position (startTicks), pitch,
     std::nullopt, std::nullopt, std::nullopt);
-  announce_failure ("Adding the MIDI note", report);
+  reporter_.report ("Adding the MIDI note", report);
   return created_object<structure::arrangement::MidiNote> (
     report, operations::detail::result_keys::midi_note,
     registry_of (operation_dispatcher_));
@@ -221,7 +205,7 @@ ArrangerObjectCreator::addAutomationPoint (
   const auto report = operation_dispatcher_.invoke (
     operations::automation_add_point_operation (), clip,
     clip_position (startTicks), value);
-  announce_failure ("Adding the automation point", report);
+  reporter_.report ("Adding the automation point", report);
   return created_object<structure::arrangement::AutomationPoint> (
     report, operations::detail::result_keys::automation_point,
     registry_of (operation_dispatcher_));
@@ -246,7 +230,7 @@ ArrangerObjectCreator::addChordObjectFromFields (
   const auto report = operation_dispatcher_.invoke (
     operations::chord_add_operation (), clip, clip_position (startTicks),
     rootNote, chordType, chordAccent, bass_note, inversion);
-  announce_failure ("Adding the chord object", report);
+  reporter_.report ("Adding the chord object", report);
   return created_object<structure::arrangement::ChordObject> (
     report, operations::detail::result_keys::chord_object,
     registry_of (operation_dispatcher_));
@@ -293,7 +277,7 @@ ArrangerObjectCreator::editChordObjectsDescriptor (
     {
       bass_note = bassNote;
     }
-  announce_failure (
+  reporter_.report (
     "Editing the chord",
     operation_dispatcher_.invoke (
       operations::chord_set_descriptor_operation (), std::move (objects),

@@ -189,7 +189,7 @@ The `recordingSessionEnded` signal of the coordinator ends the macro, so a take 
 | `src/bootstrap/recording_materializer.h` | Packets to clips and clip objects |
 | `src/bootstrap/recording_mode.h` | The recording modes |
 | `src/operations/arranger_object_operations.h` | The operations that add the recorded clips, notes and control events |
-| `src/actions/arranger_object_creator.h` | The chord objects of a recorded take |
+| `src/frontends/gui/backend/arranger_object_creator.h` | The chord objects of a recorded take |
 | `src/frontends/gui/backend/project_session.cpp` | Composition root: wires the components together |
 | `src/frontends/gui/qml/components/RecordSplitButton.qml` | Recording mode selection on the record button |
 

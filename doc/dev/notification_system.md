@@ -19,7 +19,7 @@ this document owns the architecture behind it.
 ```mermaid
 flowchart LR
     subgraph producers["Producers (any layer, any thread)"]
-        OPS["Selection operators<br/>(operationRefused, pasteContentModified)"]
+        REP["OperationReporter<br/>(outcomes of GUI shell calls)"]
         PM["ProjectManager<br/>(load/create/save/export)"]
         DEV["DeviceManager<br/>(errorOccurred)"]
         QML["QML views"]
@@ -50,12 +50,36 @@ Three principles drive the design:
 - **Severity decides surface.** Info/Success/Warning/Error are toasts
   with per-severity lifetimes; Critical opens a modal dialog. Every
   notification, including Critical ones, is recorded in the history.
-- **The actions layer stays GUI-free.** Semantic signals
-  (`operationRefused` and friends) are forwarded into the center by the
-  window that receives them; `src/actions/` never depends on
-  `src/frontends/gui/`.
+- **Shells report through one object.** The GUI shells of the
+  operations API hand the outcome of each refused or failed call to
+  `OperationReporter`, which the session owns. A shell holds no
+  notification code of its own.
 
 ## Components
+
+### OperationReporter
+
+`OperationReporter` (`src/frontends/gui/backend/operation_reporter.h`)
+is the producer for the outcome of the calls the GUI shells make.
+`ProjectSession` owns it and hands it to every shell; QML reaches it as
+`session.operationReporter`.
+
+- `report(what, report)` takes the report of a refused or failed call:
+  it logs the problem and posts an Error "Cannot Perform Operation"
+  whose detail is the reason. Inside an open undo macro only the first
+  report is posted, so one gesture shows one message.
+- `report(what, reason)` posts the same Error for a call the shell
+  refused before an operation ran.
+- `log(what, report)` only logs. Drags and property edits that the
+  project refused post nothing.
+- `report_modified_paste(summary)`, `report_plugin_not_added(name,
+  reason)` and `report_failed_import(path, reason)` log a warning and
+  post "Pasted Content Modified" (Warning), "Plugin Not Added" and
+  "Cannot Import File" (Error), with the name or the path and the
+  reason in the detail.
+
+A report of a call that applied is ignored. A report that arrives
+after the notification center is gone is dropped.
 
 ### NotificationCenter
 
@@ -188,9 +212,10 @@ only identical titles.
 
 | Source | Severity | Notes |
 |---|---|---|
-| `operationRefused` (selection operators) | Error | forwarded by ProjectWindow |
-| `pasteContentModified` | Warning | content dropped / references severed summaries |
-| `pluginImporter.instantiationFailed` | Error | |
+| `OperationReporter::report` (refused or failed call) | Error | "Cannot Perform Operation"; once per open undo macro |
+| `OperationReporter::report_modified_paste` | Warning | "Pasted Content Modified"; content dropped / references severed summaries |
+| `OperationReporter::report_plugin_not_added` | Error | "Plugin Not Added"; name and reason in the detail |
+| `OperationReporter::report_failed_import` | Error | "Cannot Import File"; path and reason in the detail |
 | `projectManager.projectLoadingFailed` | Critical | posted by the application; the Greeter only navigates |
 | Save/export/load future failure | Critical | `QFutureQmlWrapper` outcome signals |
 | `deviceManager.errorOccurred` | Error | |

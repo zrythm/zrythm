@@ -4,7 +4,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import ZrythmActions
 import ZrythmGui
 import ZrythmStyle
 

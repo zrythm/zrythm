@@ -4,7 +4,6 @@
 #include <optional>
 #include <string_view>
 
-#include "actions/chord_pad_bank_operator.h"
 #include "bootstrap/recording_materializer.h"
 #include "bootstrap/recording_mode.h"
 #include "dsp/tick_types.h"
@@ -56,26 +55,21 @@ ProjectSession::ProjectSession (
   utils::IObjectRegistry                                &app_registry,
   utils::QObjectUniquePtr<structure::project::Project> &&project_ptr,
   NotificationCenter                                    &notification_center,
-  operations::QuitRequest                                quit_request,
-  bootstrap::Session::ProjectLoadRequest                 load_request,
-  operations::ScriptRunStarter                           script_run_starter,
-  operations::ScriptCheckRequest                         script_check_request,
+  bootstrap::Session::HostHooks                          hooks,
   plugins::discovery::PluginCatalog                     &plugin_catalog)
     : bootstrap::Session (
         settings,
         app_registry,
         clipboard,
         std::unique_ptr<structure::project::Project> (project_ptr.release ()),
-        bootstrap::Session::HostHooks{
-          .selection_provider =
-            [this] (operations::SelectionScope scope) {
-              return selection_source_->selected_items (scope);
-            },
-          .status_message_sink = make_status_message_sink (notification_center),
-          .quit_request = std::move (quit_request),
-          .load_request = std::move (load_request),
-          .script_run_starter = std::move (script_run_starter),
-          .script_check_request = std::move (script_check_request) },
+        [&] {
+          hooks.selection_provider = [this] (operations::SelectionScope scope) {
+            return selection_source_->selected_items (scope);
+          };
+          hooks.status_message_sink =
+            make_status_message_sink (notification_center);
+          return std::move (hooks);
+        }(),
         plugin_catalog),
       clipboard_ (clipboard),
       quantize_opts_editor_ (
@@ -84,34 +78,40 @@ ProjectSession::ProjectSession (
       quantize_opts_timeline_ (
         std::make_unique<old_dsp::QuantizeOptions> (
           dsp::notes::NoteLength::Note_1_1)),
-      arranger_object_creator_ (
+      operation_reporter_ (
         utils::make_qobject_unique<
-          ArrangerObjectCreator> (*operation_dispatcher (), this)),
+          OperationReporter> (*undo_stack (), notification_center, this)),
+      arranger_object_creator_ (
+        utils::make_qobject_unique<ArrangerObjectCreator> (
+          *operation_dispatcher (),
+          *operation_reporter_,
+          this)),
       clip_operator_ (
         utils::make_qobject_unique<
-          actions::ClipOperator> (*operation_dispatcher (), this)),
+          ClipOperator> (*operation_dispatcher (), *operation_reporter_, this)),
       chord_pad_bank_operator_ (
-        utils::make_qobject_unique<
-          actions::ChordPadBankOperator> (*operation_dispatcher (), this)),
-      arranger_object_selection_operator_ (
-        utils::make_qobject_unique<actions::ArrangerObjectSelectionOperator> (
-          *undo_stack (),
+        utils::make_qobject_unique<ChordPadBankOperator> (
           *operation_dispatcher (),
-          [this] (structure::arrangement::ArrangerObject * obj) {
-            return project ()->tracklist ()->getTrackForTimelineObject (obj);
-          },
+          *operation_reporter_,
+          this)),
+      arranger_object_selection_operator_ (
+        utils::make_qobject_unique<ArrangerObjectSelectionOperator> (
+          *operation_dispatcher (),
           clipboard_,
+          *operation_reporter_,
           this)),
       track_creator_ (
         utils::make_qobject_unique<
-          actions::TrackCreator> (*operation_dispatcher (), this)),
+          TrackCreator> (*operation_dispatcher (), *operation_reporter_, this)),
       track_collection_operator_ (
-        utils::make_qobject_unique<
-          actions::TrackCollectionOperator> (*operation_dispatcher (), this)),
+        utils::make_qobject_unique<TrackCollectionOperator> (
+          *operation_dispatcher (),
+          *operation_reporter_,
+          this)),
       generic_plugin_ui_controller_ (
         utils::make_qobject_unique<qquick::GenericPluginUiController> (this)),
       plugin_importer_ (
-        utils::make_qobject_unique<actions::PluginImporter> (
+        utils::make_qobject_unique<PluginImporter> (
           *operation_dispatcher (),
           [this, controller = generic_plugin_ui_controller_.get ()] (
             plugins::PluginUuidReference plugin_ref) {
@@ -131,14 +131,16 @@ ProjectSession::ProjectSession (
               app_settings ().openPluginsOnInstantiation ()
               && !is_native_modulator);
           },
+          *operation_reporter_,
           this)),
       plugin_operator_ (
         utils::make_qobject_unique<
-          actions::PluginOperator> (*operation_dispatcher (), this)),
+          PluginOperator> (*operation_dispatcher (), *operation_reporter_, this)),
       file_importer_ (
-        utils::make_qobject_unique<actions::FileImporter> (
+        utils::make_qobject_unique<FileImporter> (
           *operation_dispatcher (),
           project ()->tempo_map (),
+          *operation_reporter_,
           this)),
       transport_controller_ (
         utils::make_qobject_unique<TransportController> (
@@ -150,22 +152,12 @@ ProjectSession::ProjectSession (
   modular_project_model_ = utils::make_qobject_unique<ModularProjectModel> (
     *project (), *ui_state (), this);
 
-  port_connection_operator_ = utils::make_qobject_unique<
-    actions::PortConnectionOperator> (*operation_dispatcher (), this);
+  port_connection_operator_ = utils::make_qobject_unique<PortConnectionOperator> (
+    *operation_dispatcher (), *operation_reporter_, this);
 
-  processor_parameter_operator_ = utils::make_qobject_unique<
-    actions::ProcessorParameterOperator> (*operation_dispatcher (), this);
-
-  // Posts a refused creation as a warning notification.
-  QObject::connect (
-    arranger_object_creator_.get (), &ArrangerObjectCreator::refused, this,
-    [center_guard = QPointer<NotificationCenter> (&notification_center)] (
-      const QString &message) {
-      if (center_guard != nullptr)
-        {
-          center_guard->post (Notification::Warning, message);
-        }
-    });
+  processor_parameter_operator_ =
+    utils::make_qobject_unique<ProcessorParameterOperator> (
+      *operation_dispatcher (), *operation_reporter_, this);
 
   timeline_arranger_objects_ =
     utils::make_qobject_unique<TimelineArrangerObjectsModel> (this);
@@ -506,43 +498,43 @@ ProjectSession::arrangerObjectCreator () const
   return arranger_object_creator_.get ();
 }
 
-zrythm::actions::ClipOperator *
+ClipOperator *
 ProjectSession::clipOperator () const
 {
   return clip_operator_.get ();
 }
 
-zrythm::actions::ChordPadBankOperator *
+ChordPadBankOperator *
 ProjectSession::chordPadBankOperator () const
 {
   return chord_pad_bank_operator_.get ();
 }
 
-zrythm::actions::TrackCreator *
+TrackCreator *
 ProjectSession::trackCreator () const
 {
   return track_creator_.get ();
 }
 
-zrythm::actions::TrackCollectionOperator *
+TrackCollectionOperator *
 ProjectSession::trackCollectionOperator () const
 {
   return track_collection_operator_.get ();
 }
 
-actions::PluginImporter *
+PluginImporter *
 ProjectSession::pluginImporter () const
 {
   return plugin_importer_.get ();
 }
 
-actions::PluginOperator *
+PluginOperator *
 ProjectSession::pluginOperator () const
 {
   return plugin_operator_.get ();
 }
 
-actions::ProcessorParameterOperator *
+ProcessorParameterOperator *
 ProjectSession::processorParameterOperator () const
 {
   return processor_parameter_operator_.get ();
@@ -560,13 +552,13 @@ ProjectSession::modularProjectModel () const
   return modular_project_model_.get ();
 }
 
-actions::PortConnectionOperator *
+PortConnectionOperator *
 ProjectSession::portConnectionOperator () const
 {
   return port_connection_operator_.get ();
 }
 
-actions::FileImporter *
+FileImporter *
 ProjectSession::fileImporter () const
 {
   return file_importer_.get ();
@@ -590,7 +582,7 @@ ProjectSession::recordingCoordinator () const
   return recording_coordinator_.get ();
 }
 
-actions::ArrangerObjectSelectionOperator *
+ArrangerObjectSelectionOperator *
 ProjectSession::arrangerObjectSelectionOperator () const
 {
   return arranger_object_selection_operator_.get ();

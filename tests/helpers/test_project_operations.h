@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
+#include <optional>
 
 #include "plugins/plugin_catalog.h"
 #include "plugins/plugin_factory.h"
@@ -15,13 +17,17 @@
 #include "undo/undo_stack.h"
 #include "utils/composite_object_registry.h"
 #include "utils/object_registry.h"
+#include "utils/utf8_string.h"
 
+#include <QObject>
 #include <QUuid>
 
 #include "operations/builtin_operations.h"
+#include "operations/job.h"
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
+#include "operations/plugin_operations.h"
 
 namespace zrythm::test_helpers
 {
@@ -115,6 +121,39 @@ public:
     return *environment_;
   }
 
+  /**
+   * @brief Adds @p descriptor through plugin.add, to @p track and @p
+   * index when they are given, and calls @p on_added with the plugin
+   * once it joined its group. The handler also runs in the call when
+   * the plugin instantiated before plugin.add returned.
+   *
+   * An add that did not apply calls no handler.
+   */
+  void add_plugin (
+    const plugins::PluginDescriptor                   &descriptor,
+    std::function<void (plugins::PluginUuidReference)> on_added,
+    std::optional<structure::tracks::Track *>          track = std::nullopt,
+    std::optional<int>                                 index = std::nullopt)
+  {
+    const auto report = dispatcher_->invoke (
+      operations::plugin_add_operation (),
+      operations::PluginDescriptorRef{
+        .identity = descriptor.identity (),
+        .path_or_id = descriptor.source_identifier () },
+      track, index);
+    if (!report.job.has_value ())
+      {
+        report_added (report, on_added);
+        return;
+      }
+    operations::call_when_job_ends (
+      environment_->jobs (), report.job->id, job_context_,
+      [this, on_added = std::move (on_added)] (
+        const operations::OperationReport &ended) {
+        report_added (ended, on_added);
+      });
+  }
+
 private:
   TestProjectOperations (
     structure::project::Project       &project,
@@ -161,6 +200,36 @@ private:
       registry_, *environment_);
   }
 
+  /**
+   * @brief Calls @p on_added with the plugin that @p report names.
+   *
+   * @p report is the final report of a plugin.add. A report that did
+   * not apply, or that names no registered plugin, calls no handler.
+   */
+  void report_added (
+    const operations::OperationReport                        &report,
+    const std::function<void (plugins::PluginUuidReference)> &on_added)
+  {
+    if (
+      !report.applied () || !report.result.is_object ()
+      || !report.result.contains ("plugin"))
+      {
+        return;
+      }
+    auto  &registry = environment_->object_registry ();
+    auto * plugin = qobject_cast<
+      plugins::Plugin *> (registry.find_by_raw_uuid (QUuid (
+      utils::Utf8String::from_utf8_encoded_string (
+        report.result.at ("plugin").get<std::string> ())
+        .to_qstring ())));
+    if (plugin != nullptr)
+      {
+        on_added (plugins::PluginUuidReference{ plugin->get_uuid (), registry });
+      }
+  }
+
+  /** Receives the ends of the jobs that add_plugin() starts. */
+  QObject                       job_context_;
   operations::OperationRegistry registry_;
   /** The registry of the application state of the test; it stays empty. */
   utils::ObjectRegistry                             app_registry_;

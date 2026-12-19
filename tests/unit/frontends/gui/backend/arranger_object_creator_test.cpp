@@ -9,7 +9,6 @@
 #include "structure/tracks/track_all.h"
 #include "utils/qt.h"
 
-#include <QSignalSpy>
 #include <QString>
 #include <QVariant>
 
@@ -84,37 +83,25 @@ TEST_F (ArrangerObjectCreatorTest, AddMarkerReturnsTheMarkerOnTheMarkerTrack)
   EXPECT_EQ (marker_track ()->get_children_view ().size (), markers);
 }
 
-// A request the project refuses returns null and is reported
+// A request the project refuses returns null and is reported as an
+// error that carries the reason
 TEST_F (
   ArrangerObjectCreatorTest,
-  AddMarkerReturnsNullAndEmitsRefusedWhenTheOperationRefuses)
+  AddMarkerReturnsNullAndReportsARefusedOperation)
 {
-  const int  count = undo_count ();
-  QSignalSpy refused (creator_, &ArrangerObjectCreator::refused);
+  const int count = undo_count ();
 
   auto * marker = creator_->addMarker (nullptr, QStringLiteral ("Intro"), 0.0);
 
   EXPECT_EQ (marker, nullptr);
   EXPECT_EQ (undo_count (), count);
-  ASSERT_EQ (refused.size (), 1);
-  const auto message = refused.front ().front ().toString ();
-  EXPECT_TRUE (message.contains (QStringLiteral ("Adding the marker")));
-  EXPECT_TRUE (message.contains (QStringLiteral ("the track is required")));
-}
-
-// The session shows a refused request as a warning
-TEST_F (ArrangerObjectCreatorTest, ARefusedRequestIsShownAsAWarning)
-{
-  QSignalSpy posted (center_.get (), &NotificationCenter::notificationPosted);
-
-  creator_->addMarker (nullptr, QStringLiteral ("Intro"), 0.0);
-
-  ASSERT_EQ (posted.size (), 1);
   ASSERT_EQ (center_->history ()->rowCount (), 1);
   const auto * notification = center_->history ()->entries ().front ();
-  EXPECT_EQ (notification->severity (), Notification::Warning);
-  EXPECT_TRUE (
-    notification->title ().contains (QStringLiteral ("the track is required")));
+  EXPECT_EQ (notification->severity (), Notification::Error);
+  EXPECT_EQ (
+    notification->title (), QStringLiteral ("Cannot Perform Operation"));
+  EXPECT_TRUE (notification->detail ().contains (
+    QStringLiteral ("the track is required")));
 }
 
 TEST_F (ArrangerObjectCreatorTest, AddTempoObjectTakesTheTempoAndTheCurve)

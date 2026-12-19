@@ -19,9 +19,9 @@
 #include "utils/utf8_string.h"
 
 #include "helpers/in_memory_settings_backend.h"
+#include "helpers/mock_undo_stack.h"
 #include "helpers/scoped_qcoreapplication.h"
 
-#include "unit/actions/mock_undo_stack.h"
 #include <gtest/gtest.h>
 
 namespace zrythm::bootstrap
@@ -69,7 +69,7 @@ protected:
       std::make_unique<test_helpers::InMemorySettingsBackend> (),
       utils::UserDirectories{});
     coordinator_ = std::make_unique<dsp::RecordingCoordinator> ();
-    undo_stack_ = zrythm::actions::create_mock_undo_stack ();
+    undo_stack_ = zrythm::test_helpers::create_mock_undo_stack ();
     temp_dir_obj_ = utils::io::make_tmp_dir ();
     block_store_ = std::make_shared<dsp::AudioBlockStore> (
       utils::Utf8String::from_qstring (temp_dir_obj_->path ()).to_path ()

@@ -830,6 +830,12 @@ target_link_libraries(_zrythm_all_compile_options INTERFACE zrythm::sanitizers)
 CPMUsePackageLock(package-lock.cmake)
 
 find_package(nlohmann_json REQUIRED)
+# Project enums serialize as names through utils/serialization.h. Disable
+# nlohmann's default integer enum serialization so a translation unit that
+# lacks that header fails to compile instead of emitting conflicting
+# definitions.
+target_compile_definitions(nlohmann_json::nlohmann_json
+  INTERFACE JSON_DISABLE_ENUM_SERIALIZATION=1)
 find_package(nlohmann_json_schema_validator REQUIRED)
 
 CPMGetPackage(clap)
@@ -1167,7 +1173,6 @@ set(ZRYTHM_NON_GUI_LIBRARIES
   zrythm_undo_lib
   zrythm_services_lib
   zrythm_operations_lib
-  zrythm_actions_lib
   zrythm_mcp_server_lib
   zrythm_frontends_mcp_lib
   zrythm_frontends_scripting_lib

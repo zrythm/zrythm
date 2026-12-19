@@ -23,9 +23,9 @@ Zrythm uses a unified selection system that handles multiple arranger object typ
 - Used by all arranger object views
 
 ### Selection Operator
-[`ArrangerObjectSelectionOperator`](src/actions/arranger_object_selection_operator.h) handles operations on selections:
-- [`moveByTicks()`](src/actions/arranger_object_selection_operator.h:47) with validation
-- Creates [`MoveArrangerObjectsCommand`](src/commands/move_arranger_objects_command.h) for undo/redo
+[`ArrangerObjectSelectionOperator`](src/frontends/gui/backend/arranger_object_selection_operator.h) hands the objects of a selection to the operations that act on them:
+- [`moveByTicks()`](src/frontends/gui/backend/arranger_object_selection_operator.h) moves the selection through `arranger.move`, which refuses a move past the start of the timeline
+- Each operation records its change as an undoable command, such as [`MoveArrangerObjectsCommand`](src/commands/move_arranger_objects_command.h)
 
 ### Selection Feed
 Each view reports its selection model to its session, so that operations can act on what the user selected:

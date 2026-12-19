@@ -14,7 +14,6 @@
 
 #include "utils/format_qt.h"
 
-#include "actions/plugin_importer.h"
 #include "dsp/midi_event.h"
 #include "plugins/plugin.h"
 #include "plugins/plugin_descriptor.h"
@@ -186,18 +185,15 @@ protected:
       },
       nullptr);
 
-    bool instantiation_finished = false;
-    auto handler = [&instantiation_finished] (plugins::PluginUuidReference) {
-      instantiation_finished = true;
-    };
-
     auto project_operations =
       std::make_unique<test_helpers::TestProjectOperations> (
         *project, *undo_stack, *plugin_catalog_);
-    auto importer = std::make_unique<actions::PluginImporter> (
-      project_operations->dispatcher (), std::move (handler), project.get ());
 
-    importer->importPluginToNewTrack (descriptor.get ());
+    bool instantiation_finished = false;
+    project_operations->add_plugin (
+      *descriptor, [&instantiation_finished] (plugins::PluginUuidReference) {
+        instantiation_finished = true;
+      });
 
     EXPECT_TRUE (QTest::qWaitFor ([&] () { return instantiation_finished; }));
 
@@ -323,18 +319,15 @@ TEST_P (PluginInstrumentTest, SaveLoadRoundtripProducesSound)
   // plugin.add finds the plugin in the catalog of the session
   plugin_catalog_->add_descriptor (utils::clone_unique (*descriptor));
 
-  bool instantiation_finished = false;
-  auto handler = [&instantiation_finished] (plugins::PluginUuidReference) {
-    instantiation_finished = true;
-  };
-
   auto project2_operations =
     std::make_unique<test_helpers::TestProjectOperations> (
       *project2, *undo_stack2, *plugin_catalog_);
-  auto importer = std::make_unique<actions::PluginImporter> (
-    project2_operations->dispatcher (), std::move (handler), project2.get ());
 
-  importer->importPluginToNewTrack (descriptor.get ());
+  bool instantiation_finished = false;
+  project2_operations->add_plugin (
+    *descriptor, [&instantiation_finished] (plugins::PluginUuidReference) {
+      instantiation_finished = true;
+    });
 
   ASSERT_TRUE (QTest::qWaitFor ([&] () { return instantiation_finished; }));
 

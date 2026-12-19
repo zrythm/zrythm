@@ -41,9 +41,12 @@ protected:
     service_ = std::make_unique<frontends::scripting::ScriptService> ();
     runner_ = utils::make_qobject_unique<ScriptRunner> (*center_);
     // The session runs its scripts with the service of the fixture
-    session_ = make_session (
-      {}, {}, frontends::scripting::make_script_run_starter (*service_),
-      frontends::scripting::make_script_check_request ());
+    bootstrap::Session::HostHooks hooks;
+    hooks.script_run_starter =
+      frontends::scripting::make_script_run_starter (*service_);
+    hooks.script_check_request =
+      frontends::scripting::make_script_check_request ();
+    session_ = make_session (std::move (hooks));
   }
 
   /**

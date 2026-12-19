@@ -16,6 +16,7 @@ Loader {
   // (unrouting stays available through the combo's context menu)
   property bool compact: false
   required property OperationDispatcher operationDispatcher
+  required property OperationReporter operationReporter
   required property Track track
   required property Tracklist tracklist
 
@@ -27,6 +28,7 @@ Loader {
 
     track: root.track
     operationDispatcher: root.operationDispatcher
+    operationReporter: root.operationReporter
   }
 
   Component {

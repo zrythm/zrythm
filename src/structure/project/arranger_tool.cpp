@@ -3,6 +3,7 @@
 
 #include "structure/project/arranger_tool.h"
 #include "utils/debug.h"
+#include "utils/serialization.h"
 
 #include <nlohmann/json.hpp>
 

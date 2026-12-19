@@ -135,7 +135,7 @@ under valgrind directly (test binaries live in
 `conanbuild/Debug/products/bin/`; use `--gtest_filter`
 to select tests). For example:
 
-    valgrind --tool=massif --num-callers=160 --suppressions=$(pwd)/tools/vg.sup ./conanbuild/Debug/products/bin/zrythm_actions_unit_tests --gtest_filter='*ArrangerObjectSelection*'
+    valgrind --tool=massif --num-callers=160 --suppressions=$(pwd)/tools/vg.sup ./conanbuild/Debug/products/bin/zrythm_frontends_gui_backend_unit_tests --gtest_filter='*ArrangerObjectSelection*'
 
 This will create a file called `massif.out.<pid>`
 that contains memory snapshots in the current
@@ -165,7 +165,7 @@ Logs are written to
 For ad-hoc runs with custom flags, run the test binary
 under valgrind directly:
 
-    valgrind --num-callers=160 --leak-check=full --show-leak-kinds=all --track-origins=yes --verbose --suppressions=$(pwd)/tools/vg.sup ./conanbuild/Debug/products/bin/zrythm_actions_unit_tests --gtest_filter='*ArrangerObjectSelection*'
+    valgrind --num-callers=160 --leak-check=full --show-leak-kinds=all --track-origins=yes --verbose --suppressions=$(pwd)/tools/vg.sup ./conanbuild/Debug/products/bin/zrythm_frontends_gui_backend_unit_tests --gtest_filter='*ArrangerObjectSelection*'
 
 # Real-time safety
 

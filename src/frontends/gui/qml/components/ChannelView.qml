@@ -17,6 +17,7 @@ ColumnLayout {
   required property Channel channel
   property bool hovered: false
   required property OperationDispatcher operationDispatcher
+  required property OperationReporter operationReporter
   required property PluginImporter pluginImporter
   required property PluginOperator pluginOperator
   required property PortObservationManager portObservationManager
@@ -330,6 +331,7 @@ ColumnLayout {
               id: addSendOp
 
               operationDispatcher: root.operationDispatcher
+              operationReporter: root.operationReporter
               track: root.track
             }
 
@@ -340,6 +342,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 channelSendRouting: root.tracklist.channelSendRouting
                 operationDispatcher: root.operationDispatcher
+                operationReporter: root.operationReporter
                 parameterOperator: root.parameterOperator
                 track: root.track
               }
@@ -430,6 +433,7 @@ ColumnLayout {
       TrackRouteControl {
         compact: true
         operationDispatcher: root.operationDispatcher
+        operationReporter: root.operationReporter
         track: root.track
         tracklist: root.tracklist
       }

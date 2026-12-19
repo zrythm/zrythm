@@ -20,6 +20,7 @@ RowLayout {
 
   required property ChannelSendRouting channelSendRouting
   required property OperationDispatcher operationDispatcher
+  required property OperationReporter operationReporter
   required property ProcessorParameterOperator parameterOperator
   required property ChannelSend send
   required property Track track
@@ -54,6 +55,7 @@ RowLayout {
     id: sendOp
 
     operationDispatcher: root.operationDispatcher
+    operationReporter: root.operationReporter
     track: root.track
   }
 

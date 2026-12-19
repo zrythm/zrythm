@@ -7,7 +7,6 @@ import QtQuick
 import QtQuick.Layouts
 import QtQml.Models
 import Zrythm
-import ZrythmActions
 
 ListView {
   id: root

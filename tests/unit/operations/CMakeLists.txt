@@ -29,6 +29,6 @@ target_link_libraries(zrythm_operations_unit_tests PRIVATE
   zrythm_test_warning_suppressions_link_last
 )
 
-target_precompile_headers(zrythm_operations_unit_tests REUSE_FROM zrythm_actions_unit_tests)
+target_precompile_headers(zrythm_operations_unit_tests REUSE_FROM zrythm_structure_project_unit_tests)
 
 zrythm_discover_tests(zrythm_operations_unit_tests)

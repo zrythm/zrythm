@@ -6,7 +6,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Zrythm
-import ZrythmActions
 
 Window {
   id: root

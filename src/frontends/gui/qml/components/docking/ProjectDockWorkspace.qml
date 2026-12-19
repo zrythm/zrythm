@@ -211,6 +211,7 @@ Item {
         anchors.fill: parent
         audioEngine: root.project.engine
         operationDispatcher: root.session.operationDispatcher
+        operationReporter: root.session.operationReporter
         parameterOperator: root.session.processorParameterOperator
         pluginImporter: root.session.pluginImporter
         pluginOperator: root.session.pluginOperator

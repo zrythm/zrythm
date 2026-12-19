@@ -11,6 +11,7 @@
 #include <fmt/std.h>
 
 #include "bootstrap/app_scope.h"
+#include "bootstrap/session.h"
 #include "frontends/gui/backend/os_clipboard.h"
 #include "frontends/gui/backend/project_manager.h"
 #include "frontends/gui/backend/project_session.h"
@@ -37,6 +38,7 @@
 #include <fmt/format.h>
 
 using namespace std::chrono_literals;
+using zrythm::utils::ZrythmException;
 namespace zrythm::frontends::gui
 {
 
@@ -362,9 +364,15 @@ ProjectManager::make_session (const std::filesystem::path &project_dir)
     zapp->pluginManager ()->get_lv2_world ());
   return utils::make_qobject_unique<ProjectSession> (
     app_settings_, *clipboard_, zapp->appScope ().registry (), std::move (prj),
-    *zapp->notificationCenter (), zapp->quit_request (), zapp->load_request (),
-    zapp->script_run_starter (),
-    frontends::scripting::make_script_check_request (),
+    *zapp->notificationCenter (),
+    bootstrap::Session::HostHooks{
+      // ProjectSession fills these two itself
+      .selection_provider = {},
+      .status_message_sink = {},
+      .quit_request = zapp->quit_request (),
+      .load_request = zapp->load_request (),
+      .script_run_starter = zapp->script_run_starter (),
+      .script_check_request = frontends::scripting::make_script_check_request () },
     *zapp->pluginManager ()->getPluginDescriptors ());
 }
 

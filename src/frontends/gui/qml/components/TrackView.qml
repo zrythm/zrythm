@@ -8,7 +8,6 @@ import QtQuick.Controls
 import QtQuick.Controls.impl
 import QtQuick.Layouts
 import Zrythm
-import ZrythmActions
 import ZrythmStyle
 
 Control {

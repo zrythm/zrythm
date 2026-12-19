@@ -232,14 +232,6 @@ ApplicationWindow {
   }
 
   Connections {
-    function onImportFailed(filePath, reason) {
-      root.notificationCenter.postError(qsTr("Cannot Import File"), filePath + "\n" + reason);
-    }
-
-    target: root.session.fileImporter
-  }
-
-  Connections {
     function onMidiNoteOnReceived() {
       if (root.appSettings.startPlaybackOnMidiInput
           && !root.project.transport.isRolling()) {
@@ -248,46 +240,6 @@ ApplicationWindow {
     }
 
     target: root.deviceManager
-  }
-
-  Connections {
-    function onOperationRefused(reason) {
-      root.notificationCenter.postError(qsTr("Cannot Perform Operation"), reason);
-    }
-
-    function onPasteContentModified(summary) {
-      root.notificationCenter.postWarning(qsTr("Pasted Content Modified"), summary);
-    }
-
-    target: root.session.arrangerObjectSelectionOperator
-  }
-
-  Connections {
-    function onOperationRefused(reason) {
-      root.notificationCenter.postError(qsTr("Cannot Perform Operation"), reason);
-    }
-
-    target: root.session.pluginOperator
-  }
-
-  Connections {
-    function onOperationRefused(reason) {
-      root.notificationCenter.postError(qsTr("Cannot Perform Operation"), reason);
-    }
-
-    function onPasteContentModified(summary) {
-      root.notificationCenter.postWarning(qsTr("Pasted Content Modified"), summary);
-    }
-
-    target: root.session.trackCollectionOperator
-  }
-
-  Connections {
-    function onInstantiationFailed(pluginName, error) {
-      root.notificationCenter.postError(qsTr("Plugin Not Added"), error);
-    }
-
-    target: root.session.pluginImporter
   }
 
   Connections {

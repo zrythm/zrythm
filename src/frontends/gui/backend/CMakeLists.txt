@@ -5,10 +5,14 @@ target_sources(zrythm_frontends_gui_lib
   PRIVATE
     action_controller.cpp
     arranger_object_creator.cpp
+    arranger_object_selection_operator.cpp
+    chord_pad_bank_operator.cpp
     chord_preset_manager.cpp
+    clip_operator.cpp
     cursor_manager.cpp
     curve_preset.cpp
     device_manager.cpp
+    file_importer.cpp
     file_system_model.cpp
     mcp_settings_controller.cpp
     modular_project_model.cpp
@@ -16,7 +20,12 @@ target_sources(zrythm_frontends_gui_lib
     notification_center.cpp
     notification_model.cpp
     offscreen_qml_scene.cpp
+    operation_reporter.cpp
     os_clipboard.cpp
+    parameter_operator.cpp
+    plugin_importer.cpp
+    plugin_operator.cpp
+    port_connection_operator.cpp
     project_exporter.cpp
     project_info.cpp
     project_manager.cpp
@@ -28,6 +37,9 @@ target_sources(zrythm_frontends_gui_lib
     script_runner.cpp
     selection_source.cpp
     resource_manager.cpp
+    track_collection_operator.cpp
+    track_creator.cpp
+    track_operator.cpp
     translation_manager.cpp
     transport_controller.cpp
     ui.cpp
@@ -46,10 +58,14 @@ target_sources(zrythm_frontends_gui_lib
     FILES
       action_controller.h
       arranger_object_creator.h
+      arranger_object_selection_operator.h
+      chord_pad_bank_operator.h
       chord_preset_manager.h
+      clip_operator.h
       cursor_manager.h
       curve_preset.h
       device_manager.h
+      file_importer.h
       file_system_model.h
       global_state.h
       mcp_settings_controller.h
@@ -58,7 +74,12 @@ target_sources(zrythm_frontends_gui_lib
       notification_center.h
       notification_model.h
       offscreen_qml_scene.h
+      operation_reporter.h
       os_clipboard.h
+      parameter_operator.h
+      plugin_importer.h
+      plugin_operator.h
+      port_connection_operator.h
       preset_popup_controller.h
       project_exporter.h
       project_info.h
@@ -70,6 +91,9 @@ target_sources(zrythm_frontends_gui_lib
       script_runner.h
       selection_source.h
       resource_manager.h
+      track_collection_operator.h
+      track_creator.h
+      track_operator.h
       translation_manager.h
       transport_controller.h
       ui.h

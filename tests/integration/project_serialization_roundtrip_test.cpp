@@ -11,7 +11,6 @@
 #include <cstring>
 #include <optional>
 
-#include "actions/plugin_importer.h"
 #include "plugins/faust/faust_registry.h"
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
@@ -196,7 +195,7 @@ protected:
   /**
    * @brief Runs the full save -> load -> resave roundtrip cycle with a plugin.
    *
-   * Creates a project, imports a plugin via PluginImporter, saves, loads into a
+   * Creates a project, adds a plugin through plugin.add, saves, loads into a
    * new instance, verifies the plugin runs correctly, and resaves.
    *
    * Verifications performed (for all plugin types):
@@ -205,7 +204,7 @@ protected:
    * 3. Parameter values are preserved through roundtrip
    * 4. Plugin state data is present in the serialized JSON
    *
-   * @param descriptor The plugin descriptor to import.
+   * @param descriptor The plugin descriptor to add.
    * @param expected_param_count Expected number of parameters after import
    *   (including bypass and gain). Use std::nullopt to skip this check.
    * @param param_label Label of the DSP parameter to modify before saving.
@@ -221,12 +220,11 @@ protected:
     const utils::Utf8String         &param_label = u8"Level",
     float                            test_value = 0.75f,
     std::function<void (ProjectBundle &, const plugins::PluginPtrVariant &)>
-         post_load_verifier = nullptr,
-    bool import_to_global_modulator_rack = false)
+      post_load_verifier = nullptr)
   {
     plugin_catalog_->add_descriptor (utils::clone_unique (descriptor));
 
-    // === Step 1: Create project and import plugin via PluginImporter ===
+    // === Step 1: Create project and add the plugin through plugin.add ===
     auto original_bundle = std::make_unique<ProjectBundle> ();
     original_bundle->project = create_minimal_project ();
     ASSERT_NE (original_bundle->project, nullptr);
@@ -244,27 +242,15 @@ protected:
       },
       nullptr);
 
-    bool instantiation_finished = false;
-    auto handler = [&instantiation_finished] (plugins::PluginUuidReference) {
-      instantiation_finished = true;
-    };
-
     original_bundle
       ->operations = std::make_unique<test_helpers::TestProjectOperations> (
       *original_bundle->project, *original_bundle->undo_stack, *plugin_catalog_);
-    auto importer = std::make_unique<actions::PluginImporter> (
-      original_bundle->operations->dispatcher (), std::move (handler),
-      original_bundle->project.get ());
 
-    if (import_to_global_modulator_rack)
-      {
-        importer->importPluginToGroup (
-          &descriptor, original_bundle->project->modulators ());
-      }
-    else
-      {
-        importer->importPluginToNewTrack (&descriptor);
-      }
+    bool instantiation_finished = false;
+    original_bundle->operations->add_plugin (
+      descriptor, [&instantiation_finished] (plugins::PluginUuidReference) {
+        instantiation_finished = true;
+      });
 
     // Wait for instantiation to complete
     ASSERT_TRUE (QTest::qWaitFor ([&] () { return instantiation_finished; }));
@@ -422,7 +408,6 @@ protected:
     }
 
     // Release objects that reference the original project before destroying it
-    importer.reset ();
     original_bundle.reset ();
 
     // === Step 3: Load into a new instance ===
@@ -611,7 +596,7 @@ TEST_F (
     };
 
   save_load_save_roundtrip_with_plugin (
-    *descriptor, 3, u8"Macro", 0.4f, verify_global_rack_member, true);
+    *descriptor, 3, u8"Macro", 0.4f, verify_global_rack_member);
 }
 
 /**
@@ -781,18 +766,14 @@ TEST_F (
     },
     nullptr);
 
-  bool instantiation_finished = false;
-  auto handler = [&instantiation_finished] (plugins::PluginUuidReference) {
-    instantiation_finished = true;
-  };
-
   bundle->operations = std::make_unique<test_helpers::TestProjectOperations> (
     *bundle->project, *bundle->undo_stack, *plugin_catalog_);
-  auto importer = std::make_unique<actions::PluginImporter> (
-    bundle->operations->dispatcher (), std::move (handler),
-    bundle->project.get ());
 
-  importer->importPluginToNewTrack (&*descriptor);
+  bool instantiation_finished = false;
+  bundle->operations->add_plugin (
+    *descriptor, [&instantiation_finished] (plugins::PluginUuidReference) {
+      instantiation_finished = true;
+    });
 
   ASSERT_TRUE (QTest::qWaitFor ([&] () { return instantiation_finished; }));
 
@@ -837,7 +818,6 @@ TEST_F (
   ASSERT_TRUE (save_future.isFinished ());
 
   bundle->project->engine ()->set_running (false);
-  importer.reset ();
   bundle.reset ();
 
   // === Step 2: Verify saved state blob has correct_value ===
@@ -1018,17 +998,14 @@ TEST_P (ProjectPluginUiRestoreTest, LoadWithVisibleUiRestoresEditorDeferred)
     },
     nullptr);
 
-  bool instantiation_finished = false;
-  auto handler = [&instantiation_finished] (plugins::PluginUuidReference) {
-    instantiation_finished = true;
-  };
-
   bundle->operations = std::make_unique<test_helpers::TestProjectOperations> (
     *bundle->project, *bundle->undo_stack, *plugin_catalog_);
-  auto importer = std::make_unique<actions::PluginImporter> (
-    bundle->operations->dispatcher (), std::move (handler),
-    bundle->project.get ());
-  importer->importPluginToNewTrack (&*descriptor);
+
+  bool instantiation_finished = false;
+  bundle->operations->add_plugin (
+    *descriptor, [&instantiation_finished] (plugins::PluginUuidReference) {
+      instantiation_finished = true;
+    });
   ASSERT_TRUE (QTest::qWaitFor ([&] () { return instantiation_finished; }));
 
   auto &registry = bundle->project->get_registry ();
@@ -1048,7 +1025,6 @@ TEST_P (ProjectPluginUiRestoreTest, LoadWithVisibleUiRestoresEditorDeferred)
     *bundle->project, *bundle->ui_state, *bundle->undo_stack, TEST_APP_VERSION,
     "test");
 
-  importer.reset ();
   bundle.reset ();
 
   auto loaded_window_state =

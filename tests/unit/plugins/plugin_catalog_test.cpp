@@ -3,12 +3,14 @@
 
 #include "plugins/plugin_catalog.h"
 #include "utils/exceptions.h"
+#include "utils/serialization.h"
 
 #include <QSignalSpy>
 
 #include "helpers/scoped_qcoreapplication.h"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 using namespace zrythm::test_helpers;
 using namespace Qt::StringLiterals;

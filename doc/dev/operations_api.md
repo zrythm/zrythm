@@ -22,7 +22,7 @@ list the operations. `register_builtin_operations()` in
 
 ```mermaid
 flowchart LR
-    GUI["GUI operators<br/>src/actions"]
+    GUI["GUI shells<br/>src/frontends/gui/backend"]
     SCRIPT["ScriptService"]
     MCP["McpService"]
 

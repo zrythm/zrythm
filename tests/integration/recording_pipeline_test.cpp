@@ -32,9 +32,9 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include "helpers/mock_undo_stack.h"
 #include "helpers/project_fixture.h"
 
-#include "unit/actions/mock_undo_stack.h"
 #include <gtest/gtest.h>
 
 namespace zrythm
@@ -244,7 +244,7 @@ protected:
 
   void create_materializer ()
   {
-    undo_stack_ = zrythm::actions::create_mock_undo_stack ();
+    undo_stack_ = zrythm::test_helpers::create_mock_undo_stack ();
 
     materializer_ = std::make_unique<bootstrap::RecordingMaterializer> (
       *coordinator_, *undo_stack_,

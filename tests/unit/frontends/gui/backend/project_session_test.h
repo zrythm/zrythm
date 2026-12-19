@@ -40,39 +40,30 @@ protected:
   }
 
   /**
-   * @brief Creates a session over a new project. The status messages of
-   * the session's operations go to the notification center of the
-   * fixture.
+   * @brief Creates a session over a new project with @p hooks as the
+   * callouts of its host.
+   *
+   * The status messages of the session's operations and the reports of
+   * its shells go to the notification center of the fixture.
    *
    * The session reads the plugin catalog of the fixture, which starts
    * empty.
    *
-   * @param quit_request Asks the host of the session to end the
-   * application. Empty by default: `app.quit` then refuses.
-   * @param load_request Asks the host of the session to open another
-   * project in place of this one. Empty by default: `project.load`
-   * then refuses.
-   * @param script_run_starter Runs the scripts of the session's
-   * app.run_script calls. Empty by default: `app.run_script` then
-   * refuses.
-   * @param script_check_request Checks the syntax of the scripts of
-   * the session's app.check_script calls. Empty by default:
-   * `app.check_script` then refuses.
+   * @param hooks The callouts of the host, as ProjectSession takes
+   * them. The session fills the selection provider and the status
+   * message sink itself. A hook left empty makes its operation refuse:
+   * `app.quit`, `project.load`, `app.run_script` and `app.check_script`
+   * refuse by default.
    */
-  utils::QObjectUniquePtr<ProjectSession> make_session (
-    operations::QuitRequest                quit_request = {},
-    bootstrap::Session::ProjectLoadRequest load_request = {},
-    operations::ScriptRunStarter           script_run_starter = {},
-    operations::ScriptCheckRequest         script_check_request = {})
+  utils::QObjectUniquePtr<ProjectSession>
+  make_session (bootstrap::Session::HostHooks hooks = {})
   {
     auto project = create_minimal_project_without_recording_callback ();
     utils::QObjectUniquePtr<structure::project::Project> project_ptr (
       project.release ());
     return utils::make_qobject_unique<ProjectSession> (
       *app_settings_, *clipboard_, app_registry_, std::move (project_ptr),
-      *center_, std::move (quit_request), std::move (load_request),
-      std::move (script_run_starter), std::move (script_check_request),
-      *plugin_catalog_);
+      *center_, std::move (hooks), *plugin_catalog_);
   }
 
   // outlive every session a test creates

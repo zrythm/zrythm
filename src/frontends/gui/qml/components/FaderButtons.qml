@@ -4,7 +4,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import ZrythmActions
 import ZrythmStyle
 import Zrythm
 

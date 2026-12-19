@@ -36,6 +36,7 @@ ScrollView {
 
       track: root.track
       operationDispatcher: root.session.operationDispatcher
+      operationReporter: root.session.operationReporter
     }
 
     ExpanderBox {
@@ -496,6 +497,7 @@ ScrollView {
       sourceComponent: ChannelSendsPanel {
         channelSendRouting: root.session.project.tracklist.channelSendRouting
         operationDispatcher: root.session.operationDispatcher
+        operationReporter: root.session.operationReporter
         parameterOperator: root.session.processorParameterOperator
         sends: root.track.channel.sends
         track: root.track

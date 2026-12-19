@@ -3,8 +3,6 @@
 
 #pragma once
 
-#include <string_view>
-
 #include "dsp/chord_descriptor.h"
 #include "dsp/tempo_map_qml_adapter.h"
 #include "structure/arrangement/arranger_object_all.h"
@@ -25,13 +23,15 @@ struct OperationReport;
 namespace zrythm::frontends::gui
 {
 
+class OperationReporter;
+
 /**
  * @brief Creates arranger objects by running the matching operation.
  *
  * Each add method runs the operation that creates the object and
  * returns the created object, or null when the operation did not
- * apply. A request that did not apply is logged and emitted through
- * refused().
+ * apply. A request that did not apply is reported to the user through
+ * the reporter.
  */
 class ArrangerObjectCreator : public QObject
 {
@@ -42,8 +42,10 @@ class ArrangerObjectCreator : public QObject
 public:
   explicit ArrangerObjectCreator (
     operations::OperationDispatcher &operation_dispatcher,
+    OperationReporter               &reporter,
     QObject *                        parent = nullptr)
-      : QObject (parent), operation_dispatcher_ (operation_dispatcher)
+      : QObject (parent), operation_dispatcher_ (operation_dispatcher),
+        reporter_ (reporter)
   {
   }
 
@@ -131,21 +133,9 @@ public:
     dsp::MusicalNote bassNote,
     int              inversion);
 
-Q_SIGNALS:
-  /**
-   * @brief A request did not apply.
-   *
-   * @p message states the request and the reason it did not apply.
-   */
-  void refused (const QString &message);
-
 private:
-  /** Logs a request that did not apply and emits refused() for it. */
-  void announce_failure (
-    std::string_view                   what,
-    const operations::OperationReport &report);
-
   operations::OperationDispatcher &operation_dispatcher_;
+  OperationReporter               &reporter_;
 };
 
 } // namespace zrythm::frontends::gui

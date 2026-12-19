@@ -6,6 +6,7 @@
 #include "frontends/gui/dsp/quantize_options.h"
 #include "utils/algorithms.h"
 #include "utils/pcg_rand.h"
+#include "utils/serialization.h"
 
 #include <nlohmann/json.hpp>
 

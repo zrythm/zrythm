@@ -20,6 +20,7 @@ ExpanderBox {
   required property ChannelSendRouting channelSendRouting
   property string headerIconName: "audio-send.svg"
   required property OperationDispatcher operationDispatcher
+  required property OperationReporter operationReporter
   required property ProcessorParameterOperator parameterOperator
   required property ChannelSendGroup sends
   required property Track track
@@ -27,6 +28,30 @@ ExpanderBox {
   icon.source: root.headerIconName !== "" ? ResourceManager.getIconUrl("zrythm-dark", root.headerIconName) : ""
   title: qsTr("Sends")
 
+  frameContentItem: ColumnLayout {
+    spacing: 4
+
+    TrackOperator {
+      id: panelAddSendOp
+
+      operationDispatcher: root.operationDispatcher
+      operationReporter: root.operationReporter
+      track: root.track
+    }
+
+    Repeater {
+      model: root.sends
+
+      delegate: ChannelSendControls {
+        Layout.fillWidth: true
+        channelSendRouting: root.channelSendRouting
+        operationDispatcher: root.operationDispatcher
+        operationReporter: root.operationReporter
+        parameterOperator: root.parameterOperator
+        track: root.track
+      }
+    }
+  }
   headerAction: Component {
     Button {
       id: panelAddSendButton
@@ -50,29 +75,6 @@ ExpanderBox {
 
       ToolTip {
         text: qsTr("Add a send")
-      }
-    }
-  }
-
-  frameContentItem: ColumnLayout {
-    spacing: 4
-
-    TrackOperator {
-      id: panelAddSendOp
-
-      operationDispatcher: root.operationDispatcher
-      track: root.track
-    }
-
-    Repeater {
-      model: root.sends
-
-      delegate: ChannelSendControls {
-        Layout.fillWidth: true
-        channelSendRouting: root.channelSendRouting
-        operationDispatcher: root.operationDispatcher
-        parameterOperator: root.parameterOperator
-        track: root.track
       }
     }
   }

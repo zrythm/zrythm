@@ -42,14 +42,15 @@ protected:
    * its load requests. */
   utils::QObjectUniquePtr<ProjectSession> make_counting_session ()
   {
-    return make_session (
-      [this] { ++quit_request_count_; },
-      [this] (const std::filesystem::path &project_dir)
-        -> std::expected<void, QString> {
-        ++load_request_count_;
-        loaded_dir_ = project_dir;
-        return {};
-      });
+    bootstrap::Session::HostHooks hooks;
+    hooks.quit_request = [this] { ++quit_request_count_; };
+    hooks.load_request = [this] (const std::filesystem::path &project_dir)
+      -> std::expected<void, QString> {
+      ++load_request_count_;
+      loaded_dir_ = project_dir;
+      return {};
+    };
+    return make_session (std::move (hooks));
   }
 
   /**

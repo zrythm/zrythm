@@ -7,25 +7,26 @@
 #include <filesystem>
 #include <functional>
 
-#include "actions/arranger_object_selection_operator.h"
-#include "actions/chord_pad_bank_operator.h"
-#include "actions/clip_operator.h"
-#include "actions/file_importer.h"
-#include "actions/parameter_operator.h"
-#include "actions/plugin_importer.h"
-#include "actions/plugin_operator.h"
-#include "actions/port_connection_operator.h"
-#include "actions/track_collection_operator.h"
-#include "actions/track_creator.h"
 #include "bootstrap/recording_materializer.h"
 #include "bootstrap/session.h"
 #include "dsp/recording_coordinator.h"
 #include "frontends/gui/backend/arranger_object_creator.h"
+#include "frontends/gui/backend/arranger_object_selection_operator.h"
+#include "frontends/gui/backend/chord_pad_bank_operator.h"
+#include "frontends/gui/backend/clip_operator.h"
 #include "frontends/gui/backend/editor_arranger_objects_model.h"
 #include "frontends/gui/backend/editor_function_registry.h"
+#include "frontends/gui/backend/file_importer.h"
 #include "frontends/gui/backend/modular_project_model.h"
+#include "frontends/gui/backend/operation_reporter.h"
+#include "frontends/gui/backend/parameter_operator.h"
+#include "frontends/gui/backend/plugin_importer.h"
+#include "frontends/gui/backend/plugin_operator.h"
+#include "frontends/gui/backend/port_connection_operator.h"
 #include "frontends/gui/backend/selection_source.h"
 #include "frontends/gui/backend/timeline_arranger_objects_model.h"
+#include "frontends/gui/backend/track_collection_operator.h"
+#include "frontends/gui/backend/track_creator.h"
 #include "frontends/gui/backend/transport_controller.h"
 #include "frontends/gui/qquick/generic_plugin_ui_controller.h"
 #include "frontends/gui/qquick/qfuture_qml_wrapper.h"
@@ -59,10 +60,14 @@ class NotificationCenter;
  * @brief The project session of the GUI.
  *
  * A bootstrap::Session with the objects the views need: the arranger
- * object models, the editor functions, the operators, the transport
- * controller, the selection source, the generic plugin UI controller,
- * the modular project model, the recording coordinator with its
- * materializer, and the application clipboard. QML accesses UI
+ * object models, the editor functions, the object creator, the shells
+ * over the operations (the arranger object selection, the clips, the
+ * chord pads, the parameters, the plugins, the files, the port
+ * connections and the tracks), the reporter of the calls that did not
+ * apply, the transport controller, the selection source, the generic
+ * plugin UI controller, the modular project model, the recording
+ * coordinator with its materializer, and the application clipboard.
+ * QML accesses UI
  * components (tool, clipEditor, timeline, snapGrids) via the uiState
  * property.
  */
@@ -83,6 +88,9 @@ class ProjectSession : public bootstrap::Session
     zrythm::operations::OperationDispatcher * operationDispatcher READ
       operationDispatcher CONSTANT FINAL)
   Q_PROPERTY (
+    zrythm::frontends::gui::OperationReporter * operationReporter READ
+      operationReporter CONSTANT FINAL)
+  Q_PROPERTY (
     zrythm::frontends::gui::TimelineArrangerObjectsModel *
       timelineArrangerObjects READ timelineArrangerObjects CONSTANT FINAL)
   Q_PROPERTY (
@@ -95,29 +103,32 @@ class ProjectSession : public bootstrap::Session
     zrythm::frontends::gui::ArrangerObjectCreator * arrangerObjectCreator READ
       arrangerObjectCreator CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::actions::ClipOperator * clipOperator READ clipOperator CONSTANT FINAL)
+    zrythm::frontends::gui::ClipOperator * clipOperator READ clipOperator
+      CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::actions::ChordPadBankOperator * chordPadBankOperator READ
+    zrythm::frontends::gui::ChordPadBankOperator * chordPadBankOperator READ
       chordPadBankOperator CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::actions::ArrangerObjectSelectionOperator * arrangerObjectSelectionOperator
-      READ arrangerObjectSelectionOperator CONSTANT FINAL)
+    zrythm::frontends::gui::ArrangerObjectSelectionOperator *
+      arrangerObjectSelectionOperator READ arrangerObjectSelectionOperator
+        CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::actions::TrackCreator * trackCreator READ trackCreator CONSTANT FINAL)
-  Q_PROPERTY (
-    zrythm::actions::TrackCollectionOperator * trackCollectionOperator READ
-      trackCollectionOperator CONSTANT FINAL)
-  Q_PROPERTY (
-    zrythm::actions::PluginImporter * pluginImporter READ pluginImporter
+    zrythm::frontends::gui::TrackCreator * trackCreator READ trackCreator
       CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::actions::PluginOperator * pluginOperator READ pluginOperator
+    zrythm::frontends::gui::TrackCollectionOperator * trackCollectionOperator
+      READ trackCollectionOperator CONSTANT FINAL)
+  Q_PROPERTY (
+    zrythm::frontends::gui::PluginImporter * pluginImporter READ pluginImporter
       CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::actions::ProcessorParameterOperator * processorParameterOperator
-      READ processorParameterOperator CONSTANT FINAL)
+    zrythm::frontends::gui::PluginOperator * pluginOperator READ pluginOperator
+      CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::actions::PortConnectionOperator * portConnectionOperator READ
+    zrythm::frontends::gui::ProcessorParameterOperator *
+      processorParameterOperator READ processorParameterOperator CONSTANT FINAL)
+  Q_PROPERTY (
+    zrythm::frontends::gui::PortConnectionOperator * portConnectionOperator READ
       portConnectionOperator CONSTANT FINAL)
   Q_PROPERTY (
     zrythm::frontends::gui::qquick::GenericPluginUiController *
@@ -126,7 +137,8 @@ class ProjectSession : public bootstrap::Session
     zrythm::frontends::gui::ModularProjectModel * modularProjectModel READ
       modularProjectModel CONSTANT FINAL)
   Q_PROPERTY (
-    zrythm::actions::FileImporter * fileImporter READ fileImporter CONSTANT FINAL)
+    zrythm::frontends::gui::FileImporter * fileImporter READ fileImporter
+      CONSTANT FINAL)
   Q_PROPERTY (
     zrythm::frontends::gui::TransportController * transportController READ
       transportController CONSTANT FINAL)
@@ -145,15 +157,12 @@ class ProjectSession : public bootstrap::Session
 public:
   /**
    * @param notification_center Shows the status messages of the
-   * session's operations. The session keeps no ownership of it.
-   * @param quit_request Ends the application when a session operation
-   * asks for it.
-   * @param load_request Opens another project in place of this one
-   * when a session operation asks for it.
-   * @param script_run_starter Runs the scripts of the session's
-   * app.run_script calls.
-   * @param script_check_request Checks the syntax of the scripts of
-   * the session's app.check_script calls.
+   * session's operations and the reports of its operation calls. The
+   * session keeps no ownership of it.
+   * @param hooks The callouts of the host. The session fills the
+   * selection provider and the status message sink itself, from its
+   * selection source and from @p notification_center; the values given
+   * in those two fields are ignored.
    * @param plugin_catalog The catalog of the installed plugins, which
    * the plugin operations of the session read.
    */
@@ -161,12 +170,9 @@ public:
     utils::AppSettings                                    &app_settings,
     services::Clipboard                                   &clipboard,
     utils::IObjectRegistry                                &app_registry,
-    utils::QObjectUniquePtr<structure::project::Project> &&project,
+    utils::QObjectUniquePtr<structure::project::Project> &&project_ptr,
     NotificationCenter                                    &notification_center,
-    operations::QuitRequest                                quit_request,
-    bootstrap::Session::ProjectLoadRequest                 load_request,
-    operations::ScriptRunStarter                           script_run_starter,
-    operations::ScriptCheckRequest                         script_check_request,
+    bootstrap::Session::HostHooks                          hooks,
     plugins::discovery::PluginCatalog                     &plugin_catalog);
 
   ~ProjectSession () override;
@@ -199,23 +205,30 @@ public:
   {
     return Session::operation_dispatcher ();
   }
-  TimelineArrangerObjectsModel *             timelineArrangerObjects () const;
-  EditorArrangerObjectsModel *               editorArrangerObjects () const;
-  EditorFunctionRegistry *                   editorFunctions () const;
-  ArrangerObjectCreator *                    arrangerObjectCreator () const;
-  zrythm::actions::ClipOperator *            clipOperator () const;
-  zrythm::actions::ChordPadBankOperator *    chordPadBankOperator () const;
-  zrythm::actions::TrackCreator *            trackCreator () const;
-  zrythm::actions::TrackCollectionOperator * trackCollectionOperator () const;
-  actions::PluginImporter *                  pluginImporter () const;
-  actions::PluginOperator *                  pluginOperator () const;
-  actions::ProcessorParameterOperator * processorParameterOperator () const;
-  actions::PortConnectionOperator *     portConnectionOperator () const;
-  qquick::GenericPluginUiController *   genericPluginUiController () const;
-  ModularProjectModel *                 modularProjectModel () const;
-  actions::FileImporter *               fileImporter () const;
-  TransportController *                 transportController () const;
-  dsp::RecordingCoordinator *           recordingCoordinator () const;
+
+  /** The reporter of the operation calls of the session's shells. */
+  OperationReporter * operationReporter () const
+  {
+    return operation_reporter_.get ();
+  }
+
+  TimelineArrangerObjectsModel *      timelineArrangerObjects () const;
+  EditorArrangerObjectsModel *        editorArrangerObjects () const;
+  EditorFunctionRegistry *            editorFunctions () const;
+  ArrangerObjectCreator *             arrangerObjectCreator () const;
+  ClipOperator *                      clipOperator () const;
+  ChordPadBankOperator *              chordPadBankOperator () const;
+  TrackCreator *                      trackCreator () const;
+  TrackCollectionOperator *           trackCollectionOperator () const;
+  PluginImporter *                    pluginImporter () const;
+  PluginOperator *                    pluginOperator () const;
+  ProcessorParameterOperator *        processorParameterOperator () const;
+  PortConnectionOperator *            portConnectionOperator () const;
+  qquick::GenericPluginUiController * genericPluginUiController () const;
+  ModularProjectModel *               modularProjectModel () const;
+  FileImporter *                      fileImporter () const;
+  TransportController *               transportController () const;
+  dsp::RecordingCoordinator *         recordingCoordinator () const;
 
   /** The MCP endpoint of the session. */
   mcp::McpEndpoint * mcpEndpoint () const { return Session::mcp_endpoint (); }
@@ -224,13 +237,13 @@ public:
   SelectionSource * selectionSource () const;
 
   /**
-   * @brief Returns the session's arranger object selection operator.
+   * @brief Returns the session's editor of the arranger object
+   * selection.
    *
    * Selection-based operations take the caller's selection model as an
-   * argument, so the operator holds no per-view state.
+   * argument, so the editor holds no per-view state.
    */
-  zrythm::actions::ArrangerObjectSelectionOperator *
-  arrangerObjectSelectionOperator () const;
+  ArrangerObjectSelectionOperator * arrangerObjectSelectionOperator () const;
 
   /**
    * @brief Saves the project to the current project directory.
@@ -282,26 +295,28 @@ private:
   std::unique_ptr<old_dsp::QuantizeOptions> quantize_opts_editor_;
   std::unique_ptr<old_dsp::QuantizeOptions> quantize_opts_timeline_;
 
-  // Action handlers for user operations
+  // The reporter of the shells below, created before them and destroyed
+  // after them
+  utils::QObjectUniquePtr<OperationReporter> operation_reporter_;
+
+  // Shells for user operations
   utils::QObjectUniquePtr<ArrangerObjectCreator> arranger_object_creator_;
-  utils::QObjectUniquePtr<actions::ClipOperator> clip_operator_;
-  utils::QObjectUniquePtr<actions::ChordPadBankOperator> chord_pad_bank_operator_;
-  utils::QObjectUniquePtr<actions::ArrangerObjectSelectionOperator>
-    arranger_object_selection_operator_;
-  utils::QObjectUniquePtr<actions::TrackCreator> track_creator_;
-  utils::QObjectUniquePtr<actions::TrackCollectionOperator>
-    track_collection_operator_;
+  utils::QObjectUniquePtr<ClipOperator>          clip_operator_;
+  utils::QObjectUniquePtr<ChordPadBankOperator>  chord_pad_bank_operator_;
+  utils::QObjectUniquePtr<ArrangerObjectSelectionOperator>
+                                        arranger_object_selection_operator_;
+  utils::QObjectUniquePtr<TrackCreator> track_creator_;
+  utils::QObjectUniquePtr<TrackCollectionOperator> track_collection_operator_;
   utils::QObjectUniquePtr<qquick::GenericPluginUiController>
                                                generic_plugin_ui_controller_;
   utils::QObjectUniquePtr<ModularProjectModel> modular_project_model_;
-  utils::QObjectUniquePtr<actions::PluginImporter> plugin_importer_;
-  utils::QObjectUniquePtr<actions::PluginOperator> plugin_operator_;
-  utils::QObjectUniquePtr<actions::ProcessorParameterOperator>
-    processor_parameter_operator_;
-  utils::QObjectUniquePtr<actions::PortConnectionOperator>
-                                                     port_connection_operator_;
-  utils::QObjectUniquePtr<actions::FileImporter>     file_importer_;
-  utils::QObjectUniquePtr<TransportController>       transport_controller_;
+  utils::QObjectUniquePtr<PluginImporter>      plugin_importer_;
+  utils::QObjectUniquePtr<PluginOperator>      plugin_operator_;
+  utils::QObjectUniquePtr<ProcessorParameterOperator>
+                                                  processor_parameter_operator_;
+  utils::QObjectUniquePtr<PortConnectionOperator> port_connection_operator_;
+  utils::QObjectUniquePtr<FileImporter>           file_importer_;
+  utils::QObjectUniquePtr<TransportController>    transport_controller_;
   utils::QObjectUniquePtr<dsp::RecordingCoordinator> recording_coordinator_;
   utils::QObjectUniquePtr<bootstrap::RecordingMaterializer>
     recording_materializer_;

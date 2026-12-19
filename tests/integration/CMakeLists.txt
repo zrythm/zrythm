@@ -17,7 +17,6 @@ set_target_properties(zrythm_integration_tests PROPERTIES
 
 target_link_libraries(zrythm_integration_tests PRIVATE
   GTest::gmock_main
-  zrythm_actions_lib
   zrythm_bootstrap_lib
   zrythm_dsp_lib
   zrythm_services_lib
