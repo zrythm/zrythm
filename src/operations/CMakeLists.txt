@@ -13,6 +13,7 @@ target_sources(zrythm_operations_lib
     chord_pad_operations.cpp
     clipboard_operations.cpp
     history_operations.cpp
+    import_operations.cpp
     job.cpp
     job_operations.cpp
     operation_dispatcher.cpp
@@ -39,6 +40,7 @@ target_sources(zrythm_operations_lib
       chord_pad_operations.h
       clipboard_operations.h
       history_operations.h
+      import_operations.h
       job.h
       job_operations.h
       operation.h

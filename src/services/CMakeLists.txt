@@ -6,6 +6,7 @@ qt_add_library(zrythm_services_lib STATIC)
 target_sources(zrythm_services_lib
   PRIVATE
     clipboard.cpp
+    file_import.cpp
     project_file.cpp
     project_serialization.cpp
   PUBLIC
@@ -13,6 +14,7 @@ target_sources(zrythm_services_lib
     BASE_DIRS ".."
     FILES
       clipboard.h
+      file_import.h
       project_file.h
       project_serialization.h
 )
@@ -27,6 +29,7 @@ target_precompile_headers(zrythm_services_lib REUSE_FROM zrythm_undo_lib)
 target_link_libraries(zrythm_services_lib
   PUBLIC
     ${zrythm_link_libs}
+    zrythm_dsp_lib
     zrythm_undo_lib
     zrythm::include_dirs
     zrythm::all_compile_options

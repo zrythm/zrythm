@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "plugins/plugin.h"
+#include "plugins/plugin_catalog.h"
 #include "plugins/plugin_descriptor.h"
 #include "plugins/plugin_group.h"
 #include "plugins/plugin_protocol.h"

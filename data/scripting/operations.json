@@ -4992,6 +4992,84 @@
       "summary": "Ask the host to open the project at the path in place of this one"
     },
     {
+      "id": "project.import_files",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "paths",
+          "required": true,
+          "schema": {
+            "description": "Paths of the files to import",
+            "items": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        {
+          "name": "ticks",
+          "required": false,
+          "schema": {
+            "description": "Start of the clips of every file on the timeline in ticks; 0 when absent; 960 ticks per quarter note",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        {
+          "name": "track",
+          "required": false,
+          "schema": {
+            "description": "UUID of the track to import into; absent creates a track per file",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "lane",
+          "required": false,
+          "schema": {
+            "description": "UUID of the lane of the track where the first clip lands; absent starts at the first lane",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Import audio and MIDI files into the project"
+    },
+    {
+      "id": "clip.import_file",
+      "kind": "edit",
+      "parameters": [
+        {
+          "name": "clip_slot",
+          "required": true,
+          "schema": {
+            "description": "UUID of the clip slot that receives the clip",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        {
+          "name": "path",
+          "required": true,
+          "schema": {
+            "description": "Path of the audio or MIDI file to import",
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": true,
+      "summary": "Import an audio or MIDI file into a clip slot"
+    },
+    {
       "id": "job.get",
       "kind": "query",
       "parameters": [

@@ -137,10 +137,7 @@ ProjectSession::ProjectSession (
           actions::PluginOperator> (*operation_dispatcher (), this)),
       file_importer_ (
         utils::make_qobject_unique<actions::FileImporter> (
-          *undo_stack (),
           *operation_dispatcher (),
-          *track_creator_,
-          *project ()->tracklist ()->collection (),
           project ()->tempo_map (),
           this)),
       transport_controller_ (

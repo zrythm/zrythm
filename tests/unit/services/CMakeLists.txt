@@ -3,6 +3,7 @@
 
 add_executable(zrythm_services_unit_tests
   clipboard_test.cpp
+  file_import_test.cpp
   project_json_serializer_roundtrip_test.cpp
   project_json_serializer_structure_test.cpp
   project_json_serializer_validation_test.cpp

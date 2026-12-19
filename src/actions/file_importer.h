@@ -3,21 +3,32 @@
 
 #pragma once
 
-#include <expected>
-#include <filesystem>
-#include <optional>
-#include <vector>
-
-#include "actions/track_creator.h"
-#include "dsp/midi_file.h"
+#include "dsp/tempo_map.h"
+#include "structure/scenes/clip_slot.h"
 #include "structure/scenes/scene.h"
+#include "structure/tracks/track.h"
+#include "structure/tracks/track_lane.h"
 
-#include "operations/operation_dispatcher.h"
-#include <juce_audio_formats/juce_audio_formats.h>
+#include <QObject>
+#include <QString>
+#include <QStringList>
+#include <QtQmlIntegration/qqmlintegration.h>
+
+#include "operations/operation.h"
+
+namespace zrythm::operations
+{
+class OperationDispatcher;
+}
 
 namespace zrythm::actions
 {
 
+/**
+ * @brief Imports audio and MIDI files into the project.
+ *
+ * A file that cannot be imported is reported through importFailed().
+ */
 class FileImporter : public QObject
 {
   Q_OBJECT
@@ -26,12 +37,9 @@ class FileImporter : public QObject
 
 public:
   explicit FileImporter (
-    undo::UndoStack                    &undo_stack,
-    operations::OperationDispatcher    &operation_dispatcher,
-    TrackCreator                       &track_creator,
-    structure::tracks::TrackCollection &track_collection,
-    const dsp::TempoMap                &tempo_map,
-    QObject *                           parent = nullptr);
+    operations::OperationDispatcher &operation_dispatcher,
+    const dsp::TempoMap             &tempo_map,
+    QObject *                        parent = nullptr);
 
   /**
    * @brief Enumeration for supported file types.
@@ -49,10 +57,10 @@ public:
    * @brief Imports the given files.
    *
    * Each file is imported into @p track, when given, otherwise into a newly
-   * created track. Newly created tracks are named after the imported file.
-   * All files are imported in a single undoable macro.
-   *
-   * Files that cannot be imported are reported through importFailed().
+   * created track named after the imported file. Files imported into the
+   * same track place their clips in consecutive lanes. All files are
+   * imported in one undo step. Files that cannot be imported are reported
+   * through importFailed().
    *
    * @param filePaths Files to import.
    * @param startTicks Timeline position to import the contents at.
@@ -66,9 +74,9 @@ public:
   /**
    * @brief Imports the given files, targeting a specific lane.
    *
-   * Like importFiles(), but audio files land in @p lane and multi-track
-   * MIDI files stack their clips in consecutive lanes starting at @p lane.
-   * @p lane is only used when @p track is given and accepts the file type.
+   * Like importFiles(), but the clips land in consecutive lanes starting at
+   * @p lane when @p track is given. A null @p lane starts at the first
+   * lane.
    *
    * @param filePaths Files to import.
    * @param startTicks Timeline position to import the contents at.
@@ -81,22 +89,29 @@ public:
     structure::tracks::Track *     track,
     structure::tracks::TrackLane * lane);
 
+  /**
+   * @brief Imports one file into a clip slot.
+   *
+   * A missing @p track, @p scene or @p clipSlot is reported through
+   * importFailed().
+   *
+   * @param filePath File to import.
+   * @param track Track that owns @p clipSlot.
+   * @param scene Scene that owns @p clipSlot.
+   * @param clipSlot Clip slot that receives the clip.
+   */
   Q_INVOKABLE void importFileToClipSlot (
     const QString                &filePath,
     structure::tracks::Track *    track,
     structure::scenes::Scene *    scene,
     structure::scenes::ClipSlot * clipSlot);
 
-Q_SIGNALS:
-  /** Emitted for each file that was refused or failed to import. */
-  void importFailed (const QString &filePath, const QString &reason);
-
-public:
   /**
    * @brief Determines the type of a file.
    *
    * @param filePath Path to the file to check.
-   * @return FileType indicating whether the file is audio, MIDI, or unsupported.
+   * @return FileType indicating whether the file is audio, MIDI, or
+   * unsupported.
    */
   Q_INVOKABLE FileType getFileType (const QString &filePath) const;
 
@@ -119,8 +134,8 @@ public:
   /**
    * @brief Returns the duration of a file in timeline ticks.
    *
-   * Audio durations are converted at the tempo map's current tempo; MIDI
-   * durations are the furthest note end.
+   * Audio durations are mapped to timeline ticks through the tempo map
+   * from tick 0; MIDI durations are the furthest note end.
    *
    * @param filePath Path to the file to probe.
    * @return The duration in ticks, or a negative value when it cannot be
@@ -128,57 +143,21 @@ public:
    */
   Q_INVOKABLE double getFileDurationTicks (const QString &filePath) const;
 
+Q_SIGNALS:
+  /** Emitted for each file that was refused or failed to import. */
+  void importFailed (const QString &filePath, const QString &reason);
+
 private:
-  /**
-   * @brief Imports an audio file.
-   *
-   * @param lane_index Index of the lane to place the clip in, or none for
-   * the first lane.
-   * @return The number of clips created.
-   */
-  size_t import_audio_file (
-    const std::filesystem::path &filePath,
-    double                       startTicks,
-    structure::tracks::Track *   track,
-    std::optional<size_t>        lane_index);
+  /** Emits importFailed() for each warning entry of @p report. */
+  void report_warnings (const operations::OperationReport &report);
 
-  /**
-   * @brief Imports a MIDI file, placing one clip per note track in
-   * consecutive lanes starting at @p lane_index.
-   *
-   * @return The number of clips created.
-   */
-  size_t import_midi_file (
-    const std::filesystem::path &filePath,
-    double                       startTicks,
-    structure::tracks::Track *   track,
-    std::optional<size_t>        lane_index);
+  /** Emits importFailed() for @p file_path with the reason of @p report. */
+  void report_failure (
+    const QString                     &file_path,
+    const operations::OperationReport &report);
 
-  /**
-   * @brief Parses the note content of a MIDI file.
-   *
-   * @return The note tracks (possibly empty when the file contains no
-   * notes), or an error reason when the file cannot be read.
-   */
-  [[nodiscard]] static std::
-    expected<std::vector<dsp::MidiFile::NoteTrack>, utils::Utf8String>
-    parse_midi_note_tracks (const std::filesystem::path &filePath);
-
-  /**
-   * Renames @p track to @p filePath's basename, made unique against the
-   * track collection.
-   */
-  void rename_track_to_file_basename (
-    structure::tracks::Track    &track,
-    const std::filesystem::path &filePath);
-
-  ::zrythm::actions::TrackCreator    &track_creator_;
-  operations::OperationDispatcher    &operation_dispatcher_;
-  structure::tracks::TrackCollection &track_collection_;
-  undo::UndoStack                    &undo_stack_;
-  const dsp::TempoMap                &tempo_map_;
-
-  /** Audio format manager for detecting audio files. */
-  mutable juce::AudioFormatManager audio_format_manager_;
+  operations::OperationDispatcher &operation_dispatcher_;
+  const dsp::TempoMap             &tempo_map_;
 };
+
 }

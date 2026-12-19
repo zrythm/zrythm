@@ -1092,6 +1092,26 @@ interface ZrythmProjectLoadArgs {
   discard_unsaved_changes: boolean;
 }
 
+/** The arguments of `project.import_files`. */
+interface ZrythmProjectImportFilesArgs {
+  /** Paths of the files to import */
+  paths: string[];
+  /** Start of the clips of every file on the timeline in ticks; 0 when absent; 960 ticks per quarter note */
+  ticks?: number;
+  /** UUID of the track to import into; absent creates a track per file */
+  track?: string;
+  /** UUID of the lane of the track where the first clip lands; absent starts at the first lane */
+  lane?: string;
+}
+
+/** The arguments of `clip.import_file`. */
+interface ZrythmClipImportFileArgs {
+  /** UUID of the clip slot that receives the clip */
+  clip_slot: string;
+  /** Path of the audio or MIDI file to import */
+  path: string;
+}
+
 /** The arguments of `job.get`. */
 interface ZrythmJobGetArgs {
   /** UUID of the job */
@@ -1232,6 +1252,8 @@ declare const zrythm: {
     paste_contents (args: ZrythmClipPasteContentsArgs, expectedRevision: number): ZrythmOperationReport;
     /** Describe a clip and list its objects. Kind: query. */
     get (args: ZrythmClipGetArgs): ZrythmOperationReport;
+    /** Import an audio or MIDI file into a clip slot. Kind: edit. */
+    import_file (args: ZrythmClipImportFileArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   clipboard: {
@@ -1331,6 +1353,8 @@ declare const zrythm: {
     save_as (args: ZrythmProjectSaveAsArgs): ZrythmOperationReport;
     /** Ask the host to open the project at the path in place of this one. Kind: control. */
     load (args: ZrythmProjectLoadArgs): ZrythmOperationReport;
+    /** Import audio and MIDI files into the project. Kind: edit. */
+    import_files (args: ZrythmProjectImportFilesArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   scale: {

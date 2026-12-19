@@ -9,6 +9,7 @@
 #include "operations/chord_pad_operations.h"
 #include "operations/clipboard_operations.h"
 #include "operations/history_operations.h"
+#include "operations/import_operations.h"
 #include "operations/job_operations.h"
 #include "operations/parameter_operations.h"
 #include "operations/plugin_operations.h"
@@ -38,6 +39,7 @@ register_builtin_operations (OperationRegistry &registry)
   registry.register_operations (make_app_operations ());
   registry.register_operations (make_selection_operations ());
   registry.register_operations (make_project_operations ());
+  registry.register_operations (make_import_operations ());
   registry.register_operations (make_job_operations ());
 }
 
