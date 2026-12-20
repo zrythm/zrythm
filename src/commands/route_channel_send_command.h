@@ -29,7 +29,7 @@ public:
     std::optional<dsp::PortUuid>                target_port_id)
       : Command (
           QObject::tr ("Route Channel Send"),
-          EngineRequirement::RecalculateGraph),
+          EngineRequirement::RebuildGraph),
         send_ref_ (std::move (send)), target_port_id_ (std::move (target_port_id))
   {
   }

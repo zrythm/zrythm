@@ -2099,7 +2099,7 @@ Lv2Plugin::create_ports_and_parameters (bool generate_new)
             {
               z_warning (
                 "LV2: the bus topology of '{}' changed against its "
-                "restored ports; the graph must be recalculated",
+                "restored ports; the graph must be rebuilt",
                 get_name ());
             }
           else if (result.metadata_changed)

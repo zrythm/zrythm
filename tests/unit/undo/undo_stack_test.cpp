@@ -22,10 +22,10 @@ protected:
     // objects
     app_ = std::make_unique<test_helpers::ScopedQCoreApplication> ();
 
-    undo_stack_ = std::make_unique<UndoStack> (
-      [this] (auto callback, bool recalculate_graph) {
+    undo_stack_ =
+      std::make_unique<UndoStack> ([this] (auto callback, bool rebuild_graph) {
         ++pause_request_count_;
-        last_requested_graph_recalculation_ = recalculate_graph;
+        last_requested_graph_rebuild_ = rebuild_graph;
         callback ();
       });
     undo_stack_->set_journal_callback ([this] (const JournalEntry &entry) {
@@ -128,7 +128,7 @@ protected:
 
   // Engine cooperation requested by the stack so far
   int  pause_request_count_ = 0;
-  bool last_requested_graph_recalculation_ = false;
+  bool last_requested_graph_rebuild_ = false;
 
   // Journal entries received so far
   std::vector<JournalEntry> journal_entries_;
@@ -546,7 +546,7 @@ TEST_F (UndoStackTest, NoneRequirementRunsCommandWithoutEngineCooperation)
   EXPECT_EQ (pause_request_count_, 0);
 }
 
-TEST_F (UndoStackTest, PauseProcessingCommandRequestsPauseWithoutGraphRecalc)
+TEST_F (UndoStackTest, PauseProcessingCommandRequestsPauseWithoutGraphRebuild)
 {
   using commands::Command;
 
@@ -554,34 +554,34 @@ TEST_F (UndoStackTest, PauseProcessingCommandRequestsPauseWithoutGraphRecalc)
     std::make_unique<RequirementCommand> (
       Command::EngineRequirement::PauseProcessing));
   EXPECT_EQ (pause_request_count_, 1);
-  EXPECT_FALSE (last_requested_graph_recalculation_);
+  EXPECT_FALSE (last_requested_graph_rebuild_);
 
   undo_stack_->undo ();
   EXPECT_EQ (pause_request_count_, 2);
-  EXPECT_FALSE (last_requested_graph_recalculation_);
+  EXPECT_FALSE (last_requested_graph_rebuild_);
 
   undo_stack_->redo ();
   EXPECT_EQ (pause_request_count_, 3);
-  EXPECT_FALSE (last_requested_graph_recalculation_);
+  EXPECT_FALSE (last_requested_graph_rebuild_);
 }
 
-TEST_F (UndoStackTest, RecalculateGraphCommandRequestsPauseWithGraphRecalc)
+TEST_F (UndoStackTest, RebuildGraphCommandRequestsPauseWithGraphRebuild)
 {
   using commands::Command;
 
   undo_stack_->push (
     std::make_unique<RequirementCommand> (
-      Command::EngineRequirement::RecalculateGraph));
+      Command::EngineRequirement::RebuildGraph));
   EXPECT_EQ (pause_request_count_, 1);
-  EXPECT_TRUE (last_requested_graph_recalculation_);
+  EXPECT_TRUE (last_requested_graph_rebuild_);
 
   undo_stack_->undo ();
   EXPECT_EQ (pause_request_count_, 2);
-  EXPECT_TRUE (last_requested_graph_recalculation_);
+  EXPECT_TRUE (last_requested_graph_rebuild_);
 
   undo_stack_->redo ();
   EXPECT_EQ (pause_request_count_, 3);
-  EXPECT_TRUE (last_requested_graph_recalculation_);
+  EXPECT_TRUE (last_requested_graph_rebuild_);
 }
 
 // A macro runs with the strongest requirement any of its children declares
@@ -590,7 +590,7 @@ TEST_F (UndoStackTest, MacroAggregatesStrongestChildRequirement)
   using commands::Command;
 
   // Pause-only children: undo/redo of the macro requests a pause without
-  // graph recalculation
+  // graph rebuild
   undo_stack_->beginMacro (QStringLiteral ("Pause Macro"));
   undo_stack_->push (
     std::make_unique<RequirementCommand> (Command::EngineRequirement::None));
@@ -603,23 +603,23 @@ TEST_F (UndoStackTest, MacroAggregatesStrongestChildRequirement)
 
   undo_stack_->undo ();
   EXPECT_EQ (pause_request_count_, 2);
-  EXPECT_FALSE (last_requested_graph_recalculation_);
+  EXPECT_FALSE (last_requested_graph_rebuild_);
 
-  // One graph-recalculating child upgrades the whole macro to a graph
-  // recalculation
+  // One graph-rebuilding child upgrades the whole macro to a graph
+  // rebuild
   undo_stack_->beginMacro (QStringLiteral ("Graph Macro"));
   undo_stack_->push (
     std::make_unique<RequirementCommand> (
       Command::EngineRequirement::PauseProcessing));
   undo_stack_->push (
     std::make_unique<RequirementCommand> (
-      Command::EngineRequirement::RecalculateGraph));
+      Command::EngineRequirement::RebuildGraph));
   undo_stack_->endMacro ();
   EXPECT_EQ (pause_request_count_, 4);
 
   undo_stack_->undo ();
   EXPECT_EQ (pause_request_count_, 5);
-  EXPECT_TRUE (last_requested_graph_recalculation_);
+  EXPECT_TRUE (last_requested_graph_rebuild_);
 }
 
 TEST_F (UndoStackTest, UndoLimitTrimsOldestCommandsOnPush)

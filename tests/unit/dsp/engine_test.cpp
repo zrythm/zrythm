@@ -409,7 +409,7 @@ TEST_F (AudioEngineTest, MidiDeviceRemovalRemovesProcessor)
 
 // The processing graph's node collection holds raw references to the
 // per-device MIDI input processors. Removing a device must keep its processor
-// alive until the graph recalculation that follows has released the old node
+// alive until the graph rebuild that follows has released the old node
 // collection.
 TEST_F (AudioEngineTest, MidiDeviceRemovalFreesProcessorOnlyAfterGraphRechained)
 {
@@ -933,7 +933,7 @@ TEST_F (AudioEngineTest, TryProcessingLockFailsWhileHeldByAnotherThread)
   engine->activate ();
   engine->set_running (true);
 
-  // Hold the lock, as the main thread would while flushing or recalculating
+  // Hold the lock, as the main thread would while flushing or rebuilding
   // the graph
   auto main_lock = engine->get_processing_lock ();
 
@@ -1108,7 +1108,7 @@ TEST_F (AudioEngineTest, AudioEngineDestructorFinishesAbandonedRenderSession)
   const auto render_session = engine->create_offline_render_session ();
   EXPECT_TRUE (engine->offline_render_active ());
 
-  // The session's finish() recalculates the graph: the builder survives
+  // The session's finish() rebuilds the graph: the builder survives
   // the engine, so this expectation proves the backstop ran it
   EXPECT_CALL (*mock_graph_builder_, build_graph_impl (_)).Times (1);
   engine.reset ();

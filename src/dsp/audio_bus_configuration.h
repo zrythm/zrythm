@@ -57,7 +57,7 @@ struct AudioBusReconcileResult
   /**
    * The port set, an arrangement, a purpose or a detached state changed.
    *
-   * The graph must be recalculated and all nodes re-prepared before
+   * The graph must be rebuilt and all nodes re-prepared before
    * processing resumes: reconciliation may have dropped port buffers or
    * created unprepared ports, and purposes feed graph wiring.
    */
@@ -65,7 +65,7 @@ struct AudioBusReconcileResult
 
   /**
    * Only metadata changed: a port's label or external id. Neither affects
-   * buffers or the graph, so no recalculation is needed.
+   * buffers or the graph, so no rebuild is needed.
    */
   bool metadata_changed;
 };

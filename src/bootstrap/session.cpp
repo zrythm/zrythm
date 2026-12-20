@@ -255,9 +255,9 @@ public:
             structure::project::ProjectUiState> (*project_, app_settings_)),
         undo_stack_ (
           utils::make_qobject_unique<undo::UndoStack> (
-            [this] (auto action, bool recalculate_graph) {
+            [this] (auto action, bool rebuild_graph) {
               project_->engine ()->with_paused_processing (
-                std::move (action), recalculate_graph);
+                std::move (action), rebuild_graph);
             },
             &session)),
         load_request_ (std::move (hooks.load_request)),

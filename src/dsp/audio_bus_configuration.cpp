@@ -41,7 +41,7 @@ reconcile_audio_bus_configuration (
           port.set_label (config.name);
           result.metadata_changed = true;
         }
-      // Purpose feeds graph wiring, so a change needs a recalculation like
+      // Purpose feeds graph wiring, so a change needs a rebuild like
       // an arrangement change does
       if (port.purpose () != config.purpose)
         {

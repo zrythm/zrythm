@@ -12,7 +12,7 @@ AddPortConnectionCommand::AddPortConnectionCommand (
   const dsp::PortUuid                         src,
   const dsp::PortUuid                         dest,
   dsp::Port                                  &destination_port)
-    : Command (QObject::tr ("Connect Ports"), EngineRequirement::RecalculateGraph),
+    : Command (QObject::tr ("Connect Ports"), EngineRequirement::RebuildGraph),
       manager_ (manager), src_ (src), dest_ (dest),
       destination_port_ (destination_port),
       attachment_follows_connections_ (
@@ -41,9 +41,7 @@ RemovePortConnectionCommand::RemovePortConnectionCommand (
   const dsp::PortUuid                         src,
   const dsp::PortUuid                         dest,
   dsp::Port                                  &destination_port)
-    : Command (
-        QObject::tr ("Disconnect Ports"),
-        EngineRequirement::RecalculateGraph),
+    : Command (QObject::tr ("Disconnect Ports"), EngineRequirement::RebuildGraph),
       manager_ (manager), src_ (src), dest_ (dest),
       destination_port_ (destination_port),
       attachment_follows_connections_ (

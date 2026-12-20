@@ -1514,7 +1514,7 @@ ClapPlugin::process_impl (
               continue;
             }
           // Reconciliation drops port buffers; a missed re-prepare (which
-          // must never happen: the graph recalculation precedes the resume)
+          // must never happen: the graph rebuild precedes the resume)
           // surfaces here instead of dereferencing null
           assert (port->buffers () != nullptr);
           const auto scratch_channels = in_buf.getNumChannels ();
@@ -1711,7 +1711,7 @@ ClapPlugin::load_plugin (
       // Ports were restored from the project: negotiate the saved bus
       // topology into the (still inactive) plugin, after its state is
       // applied so the negotiation acts on the final state. Loading always
-      // recalculates the graph afterwards, so the result is discarded
+      // rebuilds the graph afterwards, so the result is discarded
       restore_saved_bus_arrangements ();
     }
 

@@ -25,7 +25,7 @@ RemovePluginsCommand::RemovePluginsCommand (
         plugin_infos.size () == 1
           ? QObject::tr ("Remove Plugin")
           : QObject::tr ("Remove %n Plugin(s)", "", plugin_infos.size ()),
-        EngineRequirement::RecalculateGraph),
+        EngineRequirement::RebuildGraph),
       plugin_infos_ (std::move (plugin_infos)),
       connections_manager_ (connections_manager), registry_ (registry)
 {

@@ -60,7 +60,7 @@ UndoStack::dispatch_with_engine_cooperation (
     {
       callback_with_paused_engine_requester_ (
         std::move (action),
-        requirement == commands::Command::EngineRequirement::RecalculateGraph);
+        requirement == commands::Command::EngineRequirement::RebuildGraph);
     }
 }
 

@@ -139,7 +139,7 @@ public:
    * plugin is deactivated (the reconciliation mutates engine-visible ports
    * and drops buffers, and configuration pushes are only valid on
    * deactivated plugins). When any port changed, the graph must be
-   * recalculated and all nodes re-prepared before processing resumes:
+   * rebuilt and all nodes re-prepared before processing resumes:
    * reconciliation may have dropped port buffers or created unprepared
    * ports.
    */

@@ -325,9 +325,9 @@ cooperates with the engine around `push()`, `undo()` and `redo()`.
   - `None` — the engine keeps processing while the command runs.
   - `PauseProcessing` — the change touches data the audio thread reads
     (e.g. the tempo map) and must not race with it.
-  - `RecalculateGraph` — routing changed (tracks, plugins, port
+  - `RebuildGraph` — routing changed (tracks, plugins, port
     connections): the engine pauses and rebuilds the processing graph.
-  The values are ordered: `RecalculateGraph` implies `PauseProcessing`.
+  The values are ordered: `RebuildGraph` implies `PauseProcessing`.
 - Commands whose requirement varies per instance (e.g. property changes
   that may or may not affect the tempo map) take the requirement as a
   constructor parameter; the operator pushing the command knows which
@@ -352,10 +352,10 @@ sequenceDiagram
     participant C as Command
 
     Q->>O: addTrack()
-    O->>C: new AddEmptyTrackCommand(..., RecalculateGraph)
+    O->>C: new AddEmptyTrackCommand(..., RebuildGraph)
     O->>S: push(C)
     S->>C: engine_requirement()
-    C-->>S: RecalculateGraph
+    C-->>S: RebuildGraph
     S->>E: run with paused processing + graph rebuild
     E->>S: paused
     S->>C: redo()

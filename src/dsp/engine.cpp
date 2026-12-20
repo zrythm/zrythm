@@ -141,7 +141,7 @@ AudioEngine::AudioEngine (
             cached_device_info_ = info;
 
             // The previous processors are still referenced by the current
-            // graph's nodes: retire them only after the recalculation below
+            // graph's nodes: retire them only after the rebuild below
             // releases the old node collection
             auto old_audio_input_processor = std::move (audio_input_processor_);
             audio_input_processor_ = utils::make_qobject_unique<
@@ -152,7 +152,7 @@ AudioEngine::AudioEngine (
               info.input_channel_count, local_registry_, this);
             midi_interface_.set_device_change_callback ([this] () {
               // Processors for removed devices must outlive the
-              // recalculation performed below, which releases the old node
+              // rebuild performed below, which releases the old node
               // collection still referencing them
               std::vector<utils::QObjectUniquePtr<MidiInputProcessor>>
                 removed_processors;
@@ -341,7 +341,7 @@ AudioEngine::activate ()
 {
   activate_impl (true);
 
-  // Pause, recalculate the graph and resume
+  // Pause, rebuild the graph and resume
   with_paused_processing ([] () { }, true);
 }
 
@@ -556,7 +556,7 @@ AudioEngine::process (
     }
 
   // Skip the cycle before touching any shared state when the lock was not
-  // acquired (e.g., the main thread is flushing or recalculating the graph)
+  // acquired (e.g., the main thread is flushing or rebuilding the graph)
   if (!processing_lock.is_acquired ()) [[unlikely]]
     {
       return ProcessReturnStatus::ProcessSkipped;
@@ -813,7 +813,7 @@ AudioEngine::OfflineRenderSession::finish () noexcept
   if (finished_.exchange (true))
     return;
   engine_.release_offline_render ();
-  // Each step runs on its own: a failed graph recalculation must not
+  // Each step runs on its own: a failed graph rebuild must not
   // keep the engine paused
   try
     {
@@ -823,7 +823,7 @@ AudioEngine::OfflineRenderSession::finish () noexcept
     }
   catch (...)
     {
-      z_warning ("graph recalculation after the offline render failed");
+      z_warning ("graph rebuild after the offline render failed");
     }
   pause_scope_.reset ();
 }
@@ -831,7 +831,7 @@ AudioEngine::OfflineRenderSession::finish () noexcept
 void
 AudioEngine::with_paused_processing (
   utils::InplaceCallback func,
-  bool                   recalculate_graph)
+  bool                   rebuild_graph)
 {
   if (offline_render_active_.load ())
     {
@@ -848,10 +848,10 @@ AudioEngine::with_paused_processing (
     }
 
   // The scope restores the engine while the exception unwinds when the
-  // function or the graph recalculation throws
+  // function or the graph rebuild throws
   ProcessingPauseScope pause (*this);
   func ();
-  if (recalculate_graph)
+  if (rebuild_graph)
     {
       graph_dispatcher_.rebuild_graph ();
     }

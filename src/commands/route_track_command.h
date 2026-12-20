@@ -21,7 +21,7 @@ public:
     structure::tracks::TrackRouting              &router,
     structure::tracks::Track::Uuid                source_id,
     std::optional<structure::tracks::Track::Uuid> target_id)
-      : Command (QObject::tr ("Route Track"), EngineRequirement::RecalculateGraph),
+      : Command (QObject::tr ("Route Track"), EngineRequirement::RebuildGraph),
         router_ (router), source_id_ (source_id), target_id_ (target_id)
   {
   }

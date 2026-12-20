@@ -21,9 +21,7 @@ public:
   AddChannelSendCommand (
     structure::tracks::ChannelSendGroup &group,
     bool                                 is_prefader)
-      : Command (
-          QObject::tr ("Add Channel Send"),
-          EngineRequirement::RecalculateGraph),
+      : Command (QObject::tr ("Add Channel Send"), EngineRequirement::RebuildGraph),
         group_ (group), is_prefader_ (is_prefader)
   {
   }
@@ -64,7 +62,7 @@ public:
     structure::tracks::ChannelSend::Uuid send_id)
       : Command (
           QObject::tr ("Remove Channel Send"),
-          EngineRequirement::RecalculateGraph),
+          EngineRequirement::RebuildGraph),
         group_ (group), send_ref_ (send_id, group.registry ())
   {
   }

@@ -28,7 +28,7 @@ protected:
   units::sample_rate_t sample_rate_{ units::sample_rate (48000) };
   units::sample_u32_t  block_length_{ units::samples (256u) };
 
-  int                    recalc_count_ = 0;
+  int                    observation_changed_count_ = 0;
   PortObservationManager manager_{ registry_ };
 
   graph_test::MockTransport mock_transport_;
@@ -56,7 +56,7 @@ protected:
   {
     QObject::connect (
       &manager_, &PortObservationManager::observationChanged, &manager_,
-      [this] () { ++recalc_count_; });
+      [this] () { ++observation_changed_count_; });
   }
 };
 
@@ -116,16 +116,16 @@ TEST_F (PortObservationManagerTest, SignalOnlyOnFirstAndLastToken)
   auto * port = port_ref.get_object_as<AudioPort> ();
 
   auto token1 = std::make_unique<ObservationToken> (manager_, *port);
-  EXPECT_EQ (recalc_count_, 1);
+  EXPECT_EQ (observation_changed_count_, 1);
 
   auto token2 = std::make_unique<ObservationToken> (manager_, *port);
-  EXPECT_EQ (recalc_count_, 1);
+  EXPECT_EQ (observation_changed_count_, 1);
 
   token2.reset ();
-  EXPECT_EQ (recalc_count_, 1);
+  EXPECT_EQ (observation_changed_count_, 1);
 
   token1.reset ();
-  EXPECT_EQ (recalc_count_, 2);
+  EXPECT_EQ (observation_changed_count_, 2);
 }
 
 // ============================================================
@@ -313,16 +313,16 @@ TEST_F (PortObservationManagerTest, TokenRAII)
     registry_, u8"Test", PortFlow::Output, SpeakerArrangement::mono ());
   auto * port = port_ref.get_object_as<AudioPort> ();
 
-  EXPECT_EQ (recalc_count_, 0);
+  EXPECT_EQ (observation_changed_count_, 0);
   EXPECT_EQ (manager_.get_observer (*port), nullptr);
 
   {
     ObservationToken token (manager_, *port);
-    EXPECT_EQ (recalc_count_, 1);
+    EXPECT_EQ (observation_changed_count_, 1);
     ASSERT_NE (manager_.get_observer (*port), nullptr);
   }
 
-  EXPECT_EQ (recalc_count_, 2);
+  EXPECT_EQ (observation_changed_count_, 2);
   EXPECT_EQ (manager_.get_observer (*port), nullptr);
 }
 
@@ -436,16 +436,16 @@ TEST_F (PortObservationManagerTest, TokenMoveTransfersOwnership)
     registry_, u8"Test", PortFlow::Output, SpeakerArrangement::mono ());
   auto * port = port_ref.get_object_as<AudioPort> ();
 
-  EXPECT_EQ (recalc_count_, 0);
+  EXPECT_EQ (observation_changed_count_, 0);
 
   auto token = std::make_unique<ObservationToken> (manager_, *port);
-  EXPECT_EQ (recalc_count_, 1);
+  EXPECT_EQ (observation_changed_count_, 1);
   ASSERT_NE (manager_.get_observer (*port), nullptr);
 
   auto moved_token = std::move (*token);
   token.reset ();
 
-  EXPECT_EQ (recalc_count_, 1);
+  EXPECT_EQ (observation_changed_count_, 1);
   ASSERT_NE (manager_.get_observer (*port), nullptr);
 
   auto * observer = manager_.get_observer (*port);
@@ -476,22 +476,22 @@ TEST_F (PortObservationManagerTest, TokenMoveAssignmentTransfersOwnership)
   auto * port2 = port2_ref.get_object_as<AudioPort> ();
 
   auto token1 = std::make_unique<ObservationToken> (manager_, *port1);
-  EXPECT_EQ (recalc_count_, 1);
+  EXPECT_EQ (observation_changed_count_, 1);
   EXPECT_NE (manager_.get_observer (*port1), nullptr);
 
   auto token2 = std::make_unique<ObservationToken> (manager_, *port2);
-  EXPECT_EQ (recalc_count_, 2);
+  EXPECT_EQ (observation_changed_count_, 2);
   EXPECT_NE (manager_.get_observer (*port2), nullptr);
 
   *token1 = std::move (*token2);
   token2.reset ();
 
-  EXPECT_EQ (recalc_count_, 3);
+  EXPECT_EQ (observation_changed_count_, 3);
   EXPECT_EQ (manager_.get_observer (*port1), nullptr);
   EXPECT_NE (manager_.get_observer (*port2), nullptr);
 
   token1.reset ();
-  EXPECT_EQ (recalc_count_, 4);
+  EXPECT_EQ (observation_changed_count_, 4);
   EXPECT_TRUE (manager_.observers ().empty ());
 }
 

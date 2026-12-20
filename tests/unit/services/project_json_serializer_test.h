@@ -243,9 +243,9 @@ protected:
     auto new_ui_state = utils::make_qobject_unique<
       structure::project::ProjectUiState> (project, *app_settings);
     auto new_undo_stack = utils::make_qobject_unique<undo::UndoStack> (
-      [&project] (auto action, bool recalculate_graph) {
+      [&project] (auto action, bool rebuild_graph) {
         project.engine ()->with_paused_processing (
-          std::move (action), recalculate_graph);
+          std::move (action), rebuild_graph);
       },
       nullptr);
     return { std::move (new_ui_state), std::move (new_undo_stack) };

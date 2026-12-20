@@ -18,7 +18,7 @@ public:
     plugins::PluginGroup        &plugin_group,
     plugins::PluginUuidReference plugin_ref,
     std::optional<int>           index = std::nullopt)
-      : Command (QObject::tr ("Add Plugin"), EngineRequirement::RecalculateGraph),
+      : Command (QObject::tr ("Add Plugin"), EngineRequirement::RebuildGraph),
         plugin_group_ (plugin_group), plugin_ref_ (std::move (plugin_ref)),
         index_ (index)
   {

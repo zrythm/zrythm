@@ -135,13 +135,13 @@ TEST_F (AddPluginCommandTest, CommandText)
 }
 
 // Adding a plugin changes the routing, so the command requires a graph
-// recalculation
+// rebuild
 TEST_F (AddPluginCommandTest, EngineRequirement)
 {
   AddPluginCommand command (*plugin_group_, test_plugin_ref_);
 
   EXPECT_EQ (
-    command.engine_requirement (), Command::EngineRequirement::RecalculateGraph);
+    command.engine_requirement (), Command::EngineRequirement::RebuildGraph);
 }
 
 // Test adding multiple plugins to same group

@@ -18,7 +18,7 @@ DeleteTracksCommand::DeleteTracksCommand (
         track_refs.size () == 1
           ? QObject::tr ("Delete Track")
           : QObject::tr ("Delete Tracks"),
-        EngineRequirement::RecalculateGraph),
+        EngineRequirement::RebuildGraph),
       collection_ (collection), router_ (router)
 {
   tracks_ =

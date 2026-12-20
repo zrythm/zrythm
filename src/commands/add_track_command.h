@@ -16,7 +16,7 @@ public:
   AddEmptyTrackCommand (
     structure::tracks::TrackCollection   &collection,
     structure::tracks::TrackUuidReference track_ref)
-      : Command (QObject::tr ("Add Track"), EngineRequirement::RecalculateGraph),
+      : Command (QObject::tr ("Add Track"), EngineRequirement::RebuildGraph),
         collection_ (collection), track_ref_ (std::move (track_ref))
   {
   }

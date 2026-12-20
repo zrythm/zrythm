@@ -238,7 +238,7 @@ public:
   {
     // Process completed normally
     ProcessCompleted,
-    // Process skipped (e.g., when recalculating the graph)
+    // Process skipped (e.g., when rebuilding the graph)
     ProcessSkipped,
     // Process failed for some reason
     ProcessFailed,
@@ -312,7 +312,7 @@ public:
    * @brief Owns an engine handover to an offline render.
    *
    * The constructor pauses the engine and marks processing as owned
-   * by the render. finish() clears the mark, recalculates the graph
+   * by the render. finish() clears the mark, rebuilds the graph
    * and resumes the engine; it is idempotent and runs at most once,
    * on the engine's thread.
    *
@@ -374,7 +374,7 @@ public:
    * @brief Try-acquires the processing lock without blocking.
    *
    * For the audio thread: failure to acquire is a normal outcome (e.g., the
-   * main thread holds the lock during a flush or graph recalculation) and
+   * main thread holds the lock during a flush or graph rebuild) and
    * the caller must skip the cycle. Re-entrant acquisition from the
    * lock-owning thread fails loudly.
    */
@@ -388,12 +388,12 @@ public:
    * The function is dropped, with a warning, when an offline render owns
    * processing: it must not run until the render finishes.
    *
-   * @param recalculate_graph Whether to also recreate the processing graph
+   * @param rebuild_graph Whether to also recreate the processing graph
    * before resuming processing.
    */
   void with_paused_processing (
     utils::InplaceCallback func,
-    bool                   recalculate_graph = false);
+    bool                   rebuild_graph = false);
 
   /**
    * @brief Runs @p func with processing suspended: the run flag is
@@ -442,8 +442,8 @@ private:
    * @param active_buffers Map of device identifier to MidiDeviceBuffer.
    * @return Processors for devices that are no longer active, removed from
    * this engine. The current processing graph's nodes reference them until
-   * the next graph recalculation releases its old node collection, so the
-   * caller must keep them alive until that recalculation completes.
+   * the next graph rebuild releases its old node collection, so the
+   * caller must keep them alive until that rebuild completes.
    */
   std::vector<utils::QObjectUniquePtr<MidiInputProcessor>>
   update_midi_processors (
@@ -478,8 +478,8 @@ private:
    * monitor fader's stereo output port.
    *
    * @note This port's buffers can be re-allocated when the graph is
-   * recalculated. The copy is safe because the AudioCallback lambda holds
-   * the processing lock across it (graph recalculation also requires the
+   * rebuilt. The copy is safe because the AudioCallback lambda holds
+   * the processing lock across it (a graph rebuild also requires the
    * lock), and only copies after a completed processing cycle. See the
    * AudioCallback lambda for details.
    */

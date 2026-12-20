@@ -803,7 +803,7 @@ track_set_send_prefader_operation ()
           std::make_unique<commands::ChangeUuidIdentifiableObjectPropertyCommand> (
             *send.value (), send.value ()->registry (),
             QStringLiteral ("isPrefader"), is_prefader.value (),
-            commands::Command::EngineRequirement::RecalculateGraph)))
+            commands::Command::EngineRequirement::RebuildGraph)))
         {
           ctx.note_affected (send.uuid_string (), "send");
         }

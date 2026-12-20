@@ -1091,9 +1091,9 @@ TEST_F (ModularProjectModelTest, ConnectPortsControllerRoundTripProducesEdge)
   utils::ObjectRegistry          app_registry;
   utils::CompositeObjectRegistry composite_registry (
     project->get_registry (), app_registry);
-  undo::UndoStack undo_stack ([&project] (auto action, bool recalculate_graph) {
+  undo::UndoStack undo_stack ([&project] (auto action, bool rebuild_graph) {
     project->engine ()->with_paused_processing (
-      std::move (action), recalculate_graph);
+      std::move (action), rebuild_graph);
   });
   operations::OperationRegistry op_registry;
   operations::register_builtin_operations (op_registry);

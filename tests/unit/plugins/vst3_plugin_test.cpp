@@ -139,8 +139,8 @@ protected:
   }
 
   /**
-   * @brief Rebuilds the graph of the plugin, like a graph recalculation
-   * does after preparing the nodes.
+   * @brief Rebuilds the graph of the plugin, as a graph rebuild does
+   * after preparing the nodes.
    */
   void rebuild_graph ()
   {
@@ -1417,14 +1417,14 @@ TEST_F (Vst3PluginTest, IoChangeWithRemovedBusDetachesPort)
 }
 
 // Reconciling ports drops the buffers of ports whose arrangement changed
-// and creates new ports unprepared; the graph recalculation that prepares
+// and creates new ports unprepared; the graph rebuild that prepares
 // them must happen before processing resumes, not after
 TEST_F (Vst3PluginTest, IoChangeLeavesPortBuffersPreparedBeforeResume)
 {
   ASSERT_NO_FATAL_FAILURE (load_test_plugin ("Test Restart"));
 
   PluginHostMainThreadCallbacks callbacks{};
-  // Stand in for the graph recalculation: it re-prepares the plugin,
+  // Stand in for the graph rebuild: it re-prepares the plugin,
   // reallocating the port buffers, and rebuilds the plugin's graph
   callbacks.rebuild_graph_ = [this] {
     plugin_->prepare_for_processing (

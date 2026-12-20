@@ -59,8 +59,8 @@ protected:
   }
 
   /**
-   * @brief Rebuilds the graph of the plugin, like a graph recalculation
-   * does after preparing the nodes.
+   * @brief Rebuilds the graph of the plugin, as a graph rebuild does
+   * after preparing the nodes.
    */
   void rebuild_graph ()
   {

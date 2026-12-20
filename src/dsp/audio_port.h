@@ -76,7 +76,7 @@ public:
    * released immediately and reallocated at the next prepare, so a missed
    * re-prepare fails the null-buffer assertions in the processing path
    * instead of indexing a buffer with the old channel count. Must be called
-   * with the engine paused, followed by a graph recalculation before
+   * with the engine paused, followed by a graph rebuild before
    * processing resumes.
    */
   void set_arrangement (SpeakerArrangement new_arrangement) [[clang::blocking]];

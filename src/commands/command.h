@@ -32,7 +32,7 @@ public:
   /**
    * @brief Cooperation the audio engine needs when this command runs.
    *
-   * The values are ordered by strength: RecalculateGraph implies
+   * The values are ordered by strength: RebuildGraph implies
    * PauseProcessing.
    */
   enum class EngineRequirement : std::uint8_t
@@ -44,7 +44,7 @@ public:
     PauseProcessing,
     /** Routing changed: the engine must pause processing and rebuild the
      * processing graph before resuming. */
-    RecalculateGraph,
+    RebuildGraph,
   };
 
   virtual ~Command () = default;

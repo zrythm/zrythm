@@ -236,10 +236,9 @@ protected:
       utils::make_qobject_unique<structure::project::ProjectUiState> (
         *original_bundle->project, *app_settings_);
     original_bundle->undo_stack = utils::make_qobject_unique<undo::UndoStack> (
-      [proj = original_bundle->project.get ()] (
-        auto action, bool recalculate_graph) {
+      [proj = original_bundle->project.get ()] (auto action, bool rebuild_graph) {
         proj->engine ()->with_paused_processing (
-          std::move (action), recalculate_graph);
+          std::move (action), rebuild_graph);
       },
       nullptr);
 
@@ -422,10 +421,9 @@ protected:
       utils::make_qobject_unique<structure::project::ProjectUiState> (
         *loaded_bundle->project, *app_settings_);
     loaded_bundle->undo_stack = utils::make_qobject_unique<undo::UndoStack> (
-      [proj = loaded_bundle->project.get ()] (
-        auto action, bool recalculate_graph) {
+      [proj = loaded_bundle->project.get ()] (auto action, bool rebuild_graph) {
         proj->engine ()->with_paused_processing (
-          std::move (action), recalculate_graph);
+          std::move (action), rebuild_graph);
       },
       nullptr);
 
@@ -764,9 +762,9 @@ TEST_F (
   bundle->ui_state = utils::make_qobject_unique<
     structure::project::ProjectUiState> (*bundle->project, *app_settings_);
   bundle->undo_stack = utils::make_qobject_unique<undo::UndoStack> (
-    [proj = bundle->project.get ()] (auto action, bool recalculate_graph) {
+    [proj = bundle->project.get ()] (auto action, bool rebuild_graph) {
       proj->engine ()->with_paused_processing (
-        std::move (action), recalculate_graph);
+        std::move (action), rebuild_graph);
     },
     nullptr);
 
@@ -891,9 +889,9 @@ TEST_F (
     utils::make_qobject_unique<structure::project::ProjectUiState> (
       *reload_bundle->project, *app_settings_);
   reload_bundle->undo_stack = utils::make_qobject_unique<undo::UndoStack> (
-    [proj = reload_bundle->project.get ()] (auto action, bool recalculate_graph) {
+    [proj = reload_bundle->project.get ()] (auto action, bool rebuild_graph) {
       proj->engine ()->with_paused_processing (
-        std::move (action), recalculate_graph);
+        std::move (action), rebuild_graph);
     },
     nullptr);
 
@@ -996,9 +994,9 @@ TEST_P (ProjectPluginUiRestoreTest, LoadWithVisibleUiRestoresEditorDeferred)
   bundle->ui_state = utils::make_qobject_unique<
     structure::project::ProjectUiState> (*bundle->project, *app_settings_);
   bundle->undo_stack = utils::make_qobject_unique<undo::UndoStack> (
-    [proj = bundle->project.get ()] (auto action, bool recalculate_graph) {
+    [proj = bundle->project.get ()] (auto action, bool rebuild_graph) {
       proj->engine ()->with_paused_processing (
-        std::move (action), recalculate_graph);
+        std::move (action), rebuild_graph);
     },
     nullptr);
 
@@ -1040,9 +1038,9 @@ TEST_P (ProjectPluginUiRestoreTest, LoadWithVisibleUiRestoresEditorDeferred)
     utils::make_qobject_unique<structure::project::ProjectUiState> (
       *loaded_bundle->project, *app_settings_);
   loaded_bundle->undo_stack = utils::make_qobject_unique<undo::UndoStack> (
-    [proj = loaded_bundle->project.get ()] (auto action, bool recalculate_graph) {
+    [proj = loaded_bundle->project.get ()] (auto action, bool rebuild_graph) {
       proj->engine ()->with_paused_processing (
-        std::move (action), recalculate_graph);
+        std::move (action), rebuild_graph);
     },
     nullptr);
 

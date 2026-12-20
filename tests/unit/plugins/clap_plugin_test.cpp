@@ -135,8 +135,8 @@ protected:
   }
 
   /**
-   * @brief Rebuilds the graph of the plugin, like a graph recalculation
-   * does after preparing the nodes.
+   * @brief Rebuilds the graph of the plugin, as a graph rebuild does
+   * after preparing the nodes.
    */
   void rebuild_graph ()
   {
@@ -157,9 +157,9 @@ protected:
   /**
    * Runs paused-processing requests synchronously, counting them.
    *
-   * The graph recalculation callback re-prepares the plugin, reallocating
+   * The graph rebuild callback re-prepares the plugin, reallocating
    * port buffers, and rebuilds the plugin's graph, mirroring how a real
-   * recalculation prepares the nodes and builds their wiring.
+   * rebuild prepares the nodes and builds their wiring.
    *
    * @param pause_hook When given, invoked inside each pause with the pause
    * number (1-based) and the paused action, which the hook must invoke —
@@ -833,8 +833,8 @@ TEST_F (ClapPluginTest, LoadAssignsStableIdsAndMainPurpose)
 }
 
 // A names-only rescan is legal while the plugin is active: the labels are
-// synced without a graph recalculation (which would restart the plugin)
-TEST_F (ClapPluginTest, RescanNamesSyncsLabelsWithoutGraphRecalc)
+// synced without a graph rebuild (which would restart the plugin)
+TEST_F (ClapPluginTest, RescanNamesSyncsLabelsWithoutGraphRebuild)
 {
   ASSERT_NO_FATAL_FAILURE (load_test_plugin ("Test Restart"));
   install_direct_paused_processing ();
@@ -857,7 +857,7 @@ TEST_F (ClapPluginTest, RescanNamesSyncsLabelsWithoutGraphRecalc)
 }
 
 // An untrustworthy port report refuses activation; a repeated prepare (as a
-// routine graph recalculation would issue) keeps refusing it
+// routine graph rebuild would issue) keeps refusing it
 TEST_F (ClapPluginTest, UntrustworthyPortReportRefusesActivationRepeatedly)
 {
   ASSERT_NO_FATAL_FAILURE (load_test_plugin ("Test Bad Ports"));
@@ -1062,7 +1062,7 @@ TEST_F (ClapPluginTest, RescanChannelCountGrowsPortSafely)
 }
 
 // Reconciling ports drops the buffers of ports whose arrangement changed;
-// the graph recalculation that reallocates them must happen before
+// the graph rebuild that reallocates them must happen before
 // processing resumes, not after
 TEST_F (ClapPluginTest, RescanLeavesPortBuffersPreparedBeforeResume)
 {
