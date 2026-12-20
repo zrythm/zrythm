@@ -37,7 +37,8 @@ public:
    *
    * An unknown id is an Error report; anything the operation rejects
    * is a Refused report. An Edit without an expected revision is refused
-   * with MissingRevision.
+   * with MissingRevision, and an Edit of a caller that does not own the
+   * open group of the undo history with InvalidState.
    */
   [[nodiscard]] OperationReport dispatch (
     OperationId            id,

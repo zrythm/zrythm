@@ -38,8 +38,12 @@ public:
           return op.make_tool_definition (tool_name);
         }),
         invoke_ (
-          [op] (const nlohmann::json &args, OperationEnvironment &env)
-            -> OperationReport { return op.invoke (args, env); })
+          [op] (
+            const nlohmann::json          &args,
+            OperationEnvironment          &env,
+            const std::optional<CallerId> &caller) -> OperationReport {
+            return op.invoke (args, env, caller);
+          })
   {
   }
 
@@ -65,10 +69,16 @@ public:
     return make_tool_definition_ (tool_name);
   }
 
-  OperationReport
-  invoke (const nlohmann::json &args, OperationEnvironment &env) const
+  /**
+   * Runs the operation for @p caller, or for a caller the dispatch
+   * does not name when @p caller is not set.
+   */
+  OperationReport invoke (
+    const nlohmann::json          &args,
+    OperationEnvironment          &env,
+    const std::optional<CallerId> &caller = std::nullopt) const
   {
-    return invoke_ (args, env);
+    return invoke_ (args, env, caller);
   }
 
 private:
@@ -90,7 +100,10 @@ private:
   std::vector<std::string_view>                    parameter_names_;
   bool                                             requires_expected_revision_;
   std::function<nlohmann::json (std::string_view)> make_tool_definition_;
-  std::function<OperationReport (const nlohmann::json &, OperationEnvironment &)>
+  std::function<OperationReport (
+    const nlohmann::json &,
+    OperationEnvironment &,
+    const std::optional<CallerId> &)>
     invoke_;
 };
 
@@ -108,6 +121,16 @@ struct DispatchOptions
    * other operations ignore it.
    */
   std::optional<std::uint64_t> expected_revision;
+
+  /**
+   * The caller of the operation, when the caller names itself.
+   *
+   * A caller that begins a transaction owns it: while it is open, the
+   * caller's Edits pass and the Edits of every other caller are
+   * refused with InvalidState. A dispatch without a caller owns
+   * nothing.
+   */
+  std::optional<CallerId> caller;
 };
 
 /**
@@ -175,8 +198,9 @@ public:
    * Refused report. An operation that requires the expected revision is
    * refused with MissingRevision when it carries none, and with
    * StaleRevision when the revision is not the current one. Both checks run
-   * before argument validation. Dispatch
-   * is not synchronized: every call must happen on one thread.
+   * before argument validation. The operation runs for options.caller,
+   * or for a caller the dispatch does not name. Dispatch is not
+   * synchronized: every call must happen on one thread.
    */
   OperationReport dispatch (
     OperationId            id,
@@ -218,7 +242,7 @@ public:
             *options.expected_revision, current_revision),
           current_revision);
       }
-    return op->invoke (args, env);
+    return op->invoke (args, env, options.caller);
   }
 
 private:

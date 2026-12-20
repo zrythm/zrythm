@@ -19,6 +19,7 @@
 #include "operations/job.h"
 #include "operations/operation.h"
 #include "operations/operation_environment.h"
+#include "operations/transaction_tracker.h"
 #include <fmt/format.h>
 
 namespace zrythm::operations
@@ -33,6 +34,13 @@ class OperationContext;
  * of the operation, which is applied or an error.
  */
 using OperationCompletion = std::function<OperationReport (OperationContext &)>;
+
+/**
+ * Builds the final report of an operation whose asynchronous work ended
+ * without an error and changes nothing at its end. The report is
+ * applied, with the result of the operation, or an error.
+ */
+using OperationReportBuilder = std::function<OperationReport ()>;
 
 namespace detail
 {
@@ -49,6 +57,22 @@ complete_job_report (
   OperationId                id,
   const OperationCompletion &complete,
   OperationReport           &report);
+
+/**
+ * Ends @p report, the report of a job, with @p built, the report a
+ * builder made when the work of the job ended without an error, and
+ * sets the revision after the job to the current revision of the undo
+ * history of @p env. An error of @p built replaces the status, the
+ * message and the result of @p report; otherwise its result replaces
+ * the result of @p report.
+ *
+ * @pre @p built is applied or an error.
+ */
+void
+complete_report_with (
+  OperationEnvironment &env,
+  OperationReport       built,
+  OperationReport      &report);
 } // namespace detail
 
 /**
@@ -64,12 +88,25 @@ complete_job_report (
 class OperationContext
 {
 public:
-  explicit OperationContext (OperationEnvironment &env, OperationId id)
-      : env_ (&env), id_ (id)
+  /**
+   * The context of one invocation of the operation @p id, made by @p
+   * caller or by a caller the dispatch does not name.
+   */
+  explicit OperationContext (
+    OperationEnvironment   &env,
+    OperationId             id,
+    std::optional<CallerId> caller = std::nullopt)
+      : env_ (&env), id_ (id), caller_ (std::move (caller))
   {
   }
 
   OperationEnvironment &environment () const { return *env_; }
+
+  /** The caller the dispatch named, or no value when it named none. */
+  [[nodiscard]] const std::optional<CallerId> &caller () const
+  {
+    return caller_;
+  }
 
   /**
    * Pushes an undo command (taking ownership) and records its text for
@@ -169,6 +206,34 @@ public:
         return complete (*this);
       }
     start_job (std::move (work), std::move (complete));
+    return applied (std::move (result));
+  }
+
+  /**
+   * Builds the applied report of a handler that started asynchronous
+   * work whose end changes nothing in the session.
+   *
+   * The report carries @p result while the work runs. When the work
+   * ended without an error, @p build runs on the thread of the session
+   * and returns the final report of the operation: applied, with its
+   * result, or an error with its message. A work that ends with an
+   * error or is canceled fails the job without running @p build.
+   *
+   * Work that ended successfully before this call runs @p build in the
+   * call and returns its report; the report carries no job.
+   */
+  template <typename T>
+  [[nodiscard]] OperationReport job_started (
+    QFuture<T>             work,
+    nlohmann::json         result,
+    OperationReportBuilder build)
+  {
+    if (work.isFinished () && !work.isCanceled ())
+      {
+        // the work ended inside the handler
+        return build ();
+      }
+    start_job (std::move (work), std::move (build));
     return applied (std::move (result));
   }
 
@@ -311,15 +376,41 @@ private:
     // The id holds string views with static storage duration. The
     // environment owns the job tracker, so the completion never
     // outlives the environment
+    const bool ends_with_edit = static_cast<bool> (complete);
     start_job_ =
       [id = id_, env = env_, job_work = std::move (work),
-       on_complete = std::move (complete)] (
+       on_complete = std::move (complete), ends_with_edit] (
         JobTracker &jobs, const OperationReport &started) mutable {
         return jobs.start (
           id, started, job_work,
           [env, id, on_complete] (OperationReport &report) {
             detail::complete_job_report (*env, id, on_complete, report);
-          });
+          },
+          env->transactions ().open_id (), ends_with_edit);
+      };
+  }
+
+  /**
+   * Registers the asynchronous work @p work, whose end changes nothing
+   * in the session, and @p build, which makes the final report of the
+   * operation when the work ended.
+   */
+  template <typename T>
+  void start_job (QFuture<T> work, OperationReportBuilder build)
+  {
+    assert (!start_job_);
+    start_job_ =
+      [id = id_, env = env_, job_work = std::move (work),
+       build = std::move (build)] (
+        JobTracker &jobs, const OperationReport &started) mutable {
+        // The end of this work pushes no command
+        constexpr bool ends_with_edit = false;
+        return jobs.start (
+          id, started, job_work,
+          [env, build] (OperationReport &report) {
+            detail::complete_report_with (*env, build (), report);
+          },
+          env->transactions ().open_id (), ends_with_edit);
       };
   }
 
@@ -368,6 +459,7 @@ private:
 
   OperationEnvironment *   env_;
   OperationId              id_;
+  std::optional<CallerId>  caller_;
   std::vector<std::string> pending_command_texts_;
   std::vector<ObjectRef>   pending_affected_;
   int                      failed_push_count_ = 0;
@@ -452,6 +544,25 @@ complete_job_report (
       return;
     }
   report.result = std::move (final.result);
+}
+
+inline void
+complete_report_with (
+  OperationEnvironment &env,
+  OperationReport       built,
+  OperationReport      &report)
+{
+  // a builder completes its operation: it never refuses
+  assert (!built.refused ());
+  report.revision_after = env.undo_stack ().revision ();
+  if (built.failed ())
+    {
+      report.status = OperationStatus::Error;
+      report.message = std::move (built.message);
+      report.result = nullptr;
+      return;
+    }
+  report.result = std::move (built.result);
 }
 
 } // namespace detail

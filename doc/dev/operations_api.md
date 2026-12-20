@@ -28,7 +28,7 @@ flowchart LR
 
     DISP["OperationDispatcher"]
     REG["OperationRegistry"]
-    ENV["OperationEnvironment<br/>undo stack, registries, session hooks, job tracker"]
+    ENV["OperationEnvironment<br/>undo stack, registries, session hooks, job tracker,<br/>transaction tracker"]
 
     GUI -->|"invoke with typed values"| DISP
     SCRIPT -->|"dispatch by id"| DISP
@@ -40,7 +40,8 @@ flowchart LR
 A session owns one registry, one environment and one dispatcher. The
 dispatcher is the entrance to both. It checks the expected revision,
 then runs the handler of the operation against the environment, and
-returns the report of the handler to the caller.
+returns the report of the handler to the caller. A dispatch can name
+its caller; [Transactions](#transactions) says what a caller owns.
 
 ## Kinds
 
@@ -74,7 +75,9 @@ specs and the signature does not compile. A value that a parameter
 type rejects refuses the operation before the handler runs, and the
 message names the parameter. A JSON call with non-object arguments or
 an argument name the operation does not declare is also refused before
-the handler runs.
+the handler runs. An Edit is refused with `invalid_state` before the
+handler runs when a group of the undo history is open and another
+caller began it.
 
 The parameter types live in `param_types.h`. Each one parses its value
 from JSON and describes its JSON schema. From the declaration the
@@ -104,7 +107,9 @@ does:
 - `job_started` builds the applied report of a handler that started
   asynchronous work. A handler whose work ends with an edit also passes
   a completion, a function that runs when the work ended and returns
-  the final report of the operation.
+  the final report of the operation. A handler whose work changes
+  nothing at its end passes a report builder, a function without a
+  context that returns the final report.
 - `applied` and `refused` build the report.
 
 The dispatcher merges what the context collected into the report: the
@@ -228,6 +233,24 @@ of a format that Zrythm scans itself instantiates in the call, so an
 operation that instantiates only such plugins returns a report without
 a job.
 
+Some work builds its result when it ends and changes nothing in the
+session. `app.run_script` reports the value the script returned when
+the run ended. Such a handler passes a report builder to `job_started`
+in place of the completion. The builder takes no context, so it cannot
+push a command. Its report is applied, with the result of the
+operation, or an error.
+
+The job tracker counts a job with a completion as work that ends with
+an edit. A job without a completion, or with a report builder, is work
+that does not. [One Group at a Time](#one-group-at-a-time) states what
+the difference means for a transaction.
+
+A group of the undo history that is reverted ends the jobs that started
+inside it and end with an edit: their completion does not run, and each
+of them fails with a message that says that the group was reverted. Its
+commands do not land after the revert. The jobs of a group that commits
+end as usual, and their commands form an undo step of their own.
+
 `JobTracker` holds the jobs of a session, and `jobs()` of the
 environment returns it. The tracker watches the future of each job.
 When the future ends, the job gets its end state and the tracker emits
@@ -264,7 +287,8 @@ script returned, as plain data in `result.value`, or fails with the
 message of a script that failed or was stopped. Everything the script
 edits between two waits for a job is one undo step, and a step that
 fails is reverted; the [scripting frontend](scripting_frontend.md)
-describes the rule. The session waits for the job of a run before it
+describes the rule and how a script groups edits across waits in a
+transaction. The session waits for the job of a run before it
 ends, so the job reports its end to every caller: a project load that
 is asked for while a run is in progress waits for the job.
 `app.check_script` checks the syntax of a script without running it and
@@ -299,12 +323,104 @@ that edit lands, so the revision of the call is stale by then. A client
 that waits for such a job reads `revision_after` from the report of the
 ended job and uses it for its next edit.
 
+## Transactions
+
+A caller that makes several edits in a row wants them to be one undo
+step, or none. Three Control operations group edits into a transaction:
+
+| Operation | Parameters | Result |
+|---|---|---|
+| `transaction.begin` | `label`, optional, at most 128 bytes | `id`, the UUID of the transaction |
+| `transaction.commit` | `id` | `id` |
+| `transaction.abort` | `id` | `id` |
+
+The edits between `transaction.begin` and `transaction.commit` become
+one undo step, named after `label` ("Transaction" when the caller gave
+none). `transaction.abort` reverts them and leaves no entry in the
+history. The three operations need no expected revision.
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant D as Dispatcher
+    participant T as TransactionTracker
+    participant S as UndoStack
+    C->>D: transaction.begin (label)
+    D->>T: begin_transaction (label, caller)
+    T->>S: begin_transaction (label)
+    D-->>C: applied, result.id
+    C->>D: track.set_name
+    D->>T: check_call (Edit, caller)
+    T-->>D: the caller owns the open group
+    D->>S: push
+    C->>D: transaction.commit (id)
+    D->>T: commit_transaction (id, caller)
+    T->>S: commit
+    D-->>C: applied
+```
+
+### One Group at a Time
+
+A session has one group of the undo history at a time. The group is
+the transaction, or the undo step of the script run in progress.
+`transactions()` of the environment returns the `TransactionTracker`,
+`open()` returns the open group and `open_id()` its id.
+
+`transaction.begin` refuses with `invalid_state`:
+
+- while a transaction is open;
+- while a plain macro of the undo stack is open, for example during a
+  drag or a recording, because the stack cannot open a group then;
+- while a script runs, because the run holds its own group or is about
+  to open one;
+- while asynchronous work that ends with an edit runs (see
+  [Jobs](#jobs)), because the completion of that work would push its
+  commands inside the transaction.
+
+`transaction.commit` and `transaction.abort` refuse with
+`invalid_state` while such work that started inside the transaction is
+still running.
+
+### The Caller
+
+A dispatch names its caller with `DispatchOptions::caller`, a
+`CallerId`: an id that tells callers apart and a name for messages. The
+GUI shells name no caller. An MCP request names its token, and a script
+run names the run.
+
+While a group is open, only the caller that began it may edit.
+`TransactionTracker::check_call()` runs before every handler and
+refuses the Edit of every other caller with `invalid_state`; the
+message names the owner and the group. Queries and Control operations
+pass. A dispatch that names no caller owns nothing:
+`transaction.begin` refuses it with `invalid_state`.
+`transaction.commit` and `transaction.abort` refuse with
+`invalid_state` when a caller sends them that did not begin the
+transaction, and with `not_found` when `id` names no open transaction.
+When the undo stack refuses to close a transaction, the report is
+`unavailable` and the transaction stays open, so the caller can try
+again.
+
+### The Idle Lease
+
+The tracker reverts the open group when the idle timeout passes without
+a call from its owner, and logs a warning, so that an abandoned
+transaction blocks no edit for good. Each call of the owner starts the
+time again. A session sets `TransactionTracker::kDefaultIdleTimeout`,
+five minutes. A tracker with a timeout of 0 keeps a group open until
+its owner ends it.
+
+The session commits an open group before it stops the engine. A commit
+needs no cooperation of the engine, and the project closes with the
+session. The tracker commits a group that is open when it is destroyed.
+
 ## The Environment and the Session
 
 `OperationEnvironment` holds what every session has: the undo stack,
 the object registries, the track collection, the track factory, the
-tempo map, the transport and the job tracker. It also holds the plugin
-services when the session has them (see Plugins). `SessionHooks` holds
+tempo map, the transport, the job tracker and the transaction tracker.
+It also holds the plugin services when the session has them (see
+Plugins). `SessionHooks` holds
 what a session may lack, as callables:
 
 - The queries that tell whether a send or a port connection is
@@ -468,5 +584,7 @@ it. A session without one refuses the `chordpad.*` operations with
 | `builtin_operations.h` | `register_builtin_operations()` |
 | `job.h` | The job tracker, and `call_when_job_ends()` for a caller that acts when a job ended |
 | `job_operations.h` | `job.get` and `job.list` |
+| `transaction_tracker.h` | The open group of the undo history, its owner and the idle lease |
+| `transaction_operations.h` | `transaction.begin`, `transaction.commit` and `transaction.abort` |
 | `plugin_operations.h` | The `plugin.*` and `modulator.list` operations, and the identity of a plugin descriptor |
 | `chord_pad_operations.h` | The `chordpad.*` operations |

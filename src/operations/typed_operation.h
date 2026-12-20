@@ -23,6 +23,7 @@
 #include "operations/operation.h"
 #include "operations/operation_context.h"
 #include "operations/param_types.h"
+#include "operations/transaction_tracker.h"
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
@@ -184,17 +185,27 @@ public:
   }
 
   /**
-   * Validates the arguments and runs the handler.
+   * Validates the arguments and runs the handler for @p caller.
    *
-   * Parameter validation failures, non-object arguments and undeclared
-   * argument names are refused before the handler runs.
+   * An Edit of a caller that does not own the open group of the undo
+   * history is refused with InvalidState first (see
+   * TransactionTracker::check_call()). Parameter validation failures,
+   * non-object arguments and undeclared argument names are refused
+   * before the handler runs.
    */
-  OperationReport
-  invoke (const nlohmann::json &args, OperationEnvironment &env) const
+  OperationReport invoke (
+    const nlohmann::json          &args,
+    OperationEnvironment          &env,
+    const std::optional<CallerId> &caller = std::nullopt) const
   {
     const auto       revision_before = env.undo_stack ().revision ();
-    OperationContext ctx (env, id_);
-    OperationReport  report =
+    OperationContext ctx (env, id_, caller);
+    if (auto refused = refuse_unowned_edit (ctx, caller); refused.has_value ())
+      {
+        return finish_invocation (
+          ctx, env, revision_before, std::move (*refused));
+      }
+    OperationReport report =
       invoke_with (args, ctx, std::make_index_sequence<NumParams>{});
     return finish_invocation (ctx, env, revision_before, std::move (report));
   }
@@ -204,8 +215,9 @@ public:
    *
    * Each argument must be a value its parameter type accepts (see
    * ParamValue), in declaration order; anything else is a compile
-   * error. A value a parameter type rejects is refused before the
-   * handler runs.
+   * error. The invocation names no caller, so an Edit is refused with
+   * InvalidState while a group of the undo history is open. A value a
+   * parameter type rejects is refused before the handler runs.
    */
   template <typename... Values>
   OperationReport
@@ -216,7 +228,14 @@ public:
       "the handler takes exactly one value per parameter spec");
     const auto       revision_before = env.undo_stack ().revision ();
     OperationContext ctx (env, id_);
-    OperationReport  report = invoke_typed_with (
+    if (
+      auto refused = refuse_unowned_edit (ctx, std::nullopt);
+      refused.has_value ())
+      {
+        return finish_invocation (
+          ctx, env, revision_before, std::move (*refused));
+      }
+    OperationReport report = invoke_typed_with (
       ctx, std::index_sequence_for<Values...>{},
       std::forward<Values> (values)...);
     return finish_invocation (ctx, env, revision_before, std::move (report));
@@ -272,6 +291,23 @@ public:
   }
 
 private:
+  /**
+   * The refused report of an Edit that @p caller may not make while a
+   * group of the undo history is open, or no value when the call may
+   * go on.
+   */
+  std::optional<OperationReport> refuse_unowned_edit (
+    OperationContext              &ctx,
+    const std::optional<CallerId> &caller) const
+  {
+    auto refusal = ctx.environment ().transactions ().check_call (kind_, caller);
+    if (!refusal.has_value ())
+      {
+        return std::nullopt;
+      }
+    return ctx.refused (std::move (*refusal));
+  }
+
   template <std::size_t... I>
   void add_param_schemas (
     std::index_sequence<I...>,

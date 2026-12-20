@@ -73,6 +73,7 @@
 #include <QPromise>
 #include <QString>
 #include <QTemporaryDir>
+#include <QTest>
 
 #include "helpers/arranger_object_parts.h"
 #include "helpers/job_helpers.h"
@@ -83,6 +84,7 @@
 #include "helpers/sidechain_test_plugin.h"
 #include "helpers/test_plugin_factory.h"
 
+#include "operations/app_operations.h"
 #include "operations/arranger_object_operations.h"
 #include "operations/arranger_object_queries.h"
 #include "operations/arranger_operations.h"
@@ -98,6 +100,8 @@
 #include "operations/port_connection_operations.h"
 #include "operations/project_operations.h"
 #include "operations/track_operations.h"
+#include "operations/transaction_operations.h"
+#include "operations/transaction_tracker.h"
 #include "operations_test_helpers.h"
 #include <gtest/gtest.h>
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -489,6 +493,39 @@ protected:
     return operation_registry_.dispatch (id, args, *environment_, options);
   }
 
+  /**
+   * Begins a transaction named @p label as @p caller and returns its
+   * id, or an empty id when the begin was refused.
+   */
+  std::string begin_transaction_as (
+    const CallerId  &caller,
+    std::string_view label = "Batch rename")
+  {
+    const auto report = dispatch (
+      kTransactionBeginId,
+      {
+        { "label", std::string (label) }
+    },
+      DispatchOptions{ .caller = caller });
+    EXPECT_TRUE (report.applied ()) << report.message;
+    return report.applied () ? report.result.at ("id").get<std::string> () : "";
+  }
+
+  /** Renames @p track to @p name as @p caller, with the current
+   * revision. */
+  OperationReport rename_as (
+    const structure::tracks::Track &track,
+    std::string_view                name,
+    const std::optional<CallerId>  &caller = std::nullopt)
+  {
+    return dispatch (
+      OperationId{
+        "track", "set_name"
+    },
+      { { "track", uuid_of (track) }, { "new_name", std::string (name) } },
+      DispatchOptions{ .caller = caller });
+  }
+
   dsp::TempoMap         tempo_map_{ units::sample_rate (44100.0) };
   dsp::TempoMapWrapper  tempo_map_wrapper_{ tempo_map_ };
   utils::ObjectRegistry registry_;
@@ -589,100 +626,103 @@ protected:
 TEST_F (OperationsTest, BuiltinOperationsAreRegistered)
 {
   const auto expected = std::vector<OperationId>{
-    { "track",      "set_name"                  },
-    { "track",      "set_color"                 },
-    { "track",      "unset_color"               },
-    { "track",      "set_comment"               },
-    { "track",      "set_timebase"              },
-    { "track",      "route"                     },
-    { "track",      "unroute"                   },
-    { "track",      "move"                      },
-    { "track",      "remove"                    },
-    { "track",      "remove_lane"               },
-    { "track",      "unsolo_all"                },
-    { "track",      "unmute_all"                },
-    { "track",      "unlisten_all"              },
-    { "track",      "copy"                      },
-    { "track",      "cut"                       },
-    { "track",      "paste"                     },
-    { "track",      "duplicate"                 },
-    { "track",      "add_send"                  },
-    { "track",      "remove_send"               },
-    { "track",      "set_send_prefader"         },
-    { "track",      "set_send_target_track"     },
-    { "track",      "set_send_target_port"      },
-    { "track",      "clear_send_target"         },
-    { "track",      "add"                       },
-    { "track",      "list"                      },
-    { "track",      "get"                       },
-    { "marker",     "add"                       },
-    { "marker",     "list"                      },
-    { "tempo",      "add"                       },
-    { "tempo",      "add_time_signature"        },
-    { "tempo",      "set_base_bpm"              },
-    { "tempo",      "set_base_time_signature"   },
-    { "tempo",      "set_tempo"                 },
-    { "tempo",      "set_curve"                 },
-    { "tempo",      "set_time_signature"        },
-    { "tempo",      "list"                      },
-    { "clip",       "add_midi"                  },
-    { "clip",       "add_audio"                 },
-    { "clip",       "add_chord"                 },
-    { "clip",       "add_automation"            },
-    { "clip",       "split_contents"            },
-    { "clip",       "paste_contents"            },
-    { "clip",       "set_fade_curve"            },
-    { "clip",       "get"                       },
-    { "scale",      "add"                       },
-    { "scale",      "list"                      },
-    { "scale",      "set"                       },
-    { "note",       "add"                       },
-    { "automation", "add_point"                 },
-    { "automation", "set_curve"                 },
-    { "chord",      "add"                       },
-    { "chord",      "set_descriptor"            },
-    { "midi",       "add_control_event"         },
-    { "arranger",   "remove"                    },
-    { "arranger",   "split"                     },
-    { "arranger",   "split_timeline"            },
-    { "arranger",   "duplicate"                 },
-    { "arranger",   "copy"                      },
-    { "arranger",   "cut"                       },
-    { "arranger",   "paste"                     },
-    { "clipboard",  "get"                       },
-    { "transport",  "play"                      },
-    { "transport",  "pause"                     },
-    { "transport",  "set_playhead_position"     },
-    { "port",       "connect"                   },
-    { "port",       "disconnect"                },
-    { "port",       "set_connection_multiplier" },
-    { "port",       "set_connection_enabled"    },
-    { "parameter",  "set_value"                 },
-    { "parameter",  "set_value_live"            },
-    { "plugin",     "list"                      },
-    { "plugin",     "get"                       },
-    { "plugin",     "add"                       },
-    { "plugin",     "remove"                    },
-    { "plugin",     "move"                      },
-    { "plugin",     "copy"                      },
-    { "plugin",     "cut"                       },
-    { "plugin",     "paste"                     },
-    { "plugin",     "duplicate"                 },
-    { "plugin",     "replace"                   },
-    { "modulator",  "list"                      },
-    { "history",    "undo"                      },
-    { "history",    "redo"                      },
-    { "app",        "log"                       },
-    { "app",        "notify"                    },
-    { "app",        "check_script"              },
-    { "app",        "run_script"                },
-    { "app",        "quit"                      },
-    { "selection",  "get"                       },
-    { "project",    "save"                      },
-    { "project",    "save_as"                   },
-    { "project",    "load"                      },
-    { "job",        "get"                       },
-    { "job",        "list"                      },
+    { "track",       "set_name"                  },
+    { "track",       "set_color"                 },
+    { "track",       "unset_color"               },
+    { "track",       "set_comment"               },
+    { "track",       "set_timebase"              },
+    { "track",       "route"                     },
+    { "track",       "unroute"                   },
+    { "track",       "move"                      },
+    { "track",       "remove"                    },
+    { "track",       "remove_lane"               },
+    { "track",       "unsolo_all"                },
+    { "track",       "unmute_all"                },
+    { "track",       "unlisten_all"              },
+    { "track",       "copy"                      },
+    { "track",       "cut"                       },
+    { "track",       "paste"                     },
+    { "track",       "duplicate"                 },
+    { "track",       "add_send"                  },
+    { "track",       "remove_send"               },
+    { "track",       "set_send_prefader"         },
+    { "track",       "set_send_target_track"     },
+    { "track",       "set_send_target_port"      },
+    { "track",       "clear_send_target"         },
+    { "track",       "add"                       },
+    { "track",       "list"                      },
+    { "track",       "get"                       },
+    { "marker",      "add"                       },
+    { "marker",      "list"                      },
+    { "tempo",       "add"                       },
+    { "tempo",       "add_time_signature"        },
+    { "tempo",       "set_base_bpm"              },
+    { "tempo",       "set_base_time_signature"   },
+    { "tempo",       "set_tempo"                 },
+    { "tempo",       "set_curve"                 },
+    { "tempo",       "set_time_signature"        },
+    { "tempo",       "list"                      },
+    { "clip",        "add_midi"                  },
+    { "clip",        "add_audio"                 },
+    { "clip",        "add_chord"                 },
+    { "clip",        "add_automation"            },
+    { "clip",        "split_contents"            },
+    { "clip",        "paste_contents"            },
+    { "clip",        "set_fade_curve"            },
+    { "clip",        "get"                       },
+    { "scale",       "add"                       },
+    { "scale",       "list"                      },
+    { "scale",       "set"                       },
+    { "note",        "add"                       },
+    { "automation",  "add_point"                 },
+    { "automation",  "set_curve"                 },
+    { "chord",       "add"                       },
+    { "chord",       "set_descriptor"            },
+    { "midi",        "add_control_event"         },
+    { "arranger",    "remove"                    },
+    { "arranger",    "split"                     },
+    { "arranger",    "split_timeline"            },
+    { "arranger",    "duplicate"                 },
+    { "arranger",    "copy"                      },
+    { "arranger",    "cut"                       },
+    { "arranger",    "paste"                     },
+    { "clipboard",   "get"                       },
+    { "transport",   "play"                      },
+    { "transport",   "pause"                     },
+    { "transport",   "set_playhead_position"     },
+    { "port",        "connect"                   },
+    { "port",        "disconnect"                },
+    { "port",        "set_connection_multiplier" },
+    { "port",        "set_connection_enabled"    },
+    { "parameter",   "set_value"                 },
+    { "parameter",   "set_value_live"            },
+    { "plugin",      "list"                      },
+    { "plugin",      "get"                       },
+    { "plugin",      "add"                       },
+    { "plugin",      "remove"                    },
+    { "plugin",      "move"                      },
+    { "plugin",      "copy"                      },
+    { "plugin",      "cut"                       },
+    { "plugin",      "paste"                     },
+    { "plugin",      "duplicate"                 },
+    { "plugin",      "replace"                   },
+    { "modulator",   "list"                      },
+    { "history",     "undo"                      },
+    { "history",     "redo"                      },
+    { "transaction", "begin"                     },
+    { "transaction", "commit"                    },
+    { "transaction", "abort"                     },
+    { "app",         "log"                       },
+    { "app",         "notify"                    },
+    { "app",         "check_script"              },
+    { "app",         "run_script"                },
+    { "app",         "quit"                      },
+    { "selection",   "get"                       },
+    { "project",     "save"                      },
+    { "project",     "save_as"                   },
+    { "project",     "load"                      },
+    { "job",         "get"                       },
+    { "job",         "list"                      },
   };
   for (const auto &id : expected)
     {
@@ -3987,6 +4027,562 @@ TEST_F (OperationsTest, InTransactionEditsThreadExpectedRevisionsFromReports)
 
   ASSERT_TRUE (tx->commit ());
   EXPECT_EQ (track->name (), QString ("Drums"));
+}
+
+// ============================================================================
+// Transactions of the transaction operations
+// ============================================================================
+
+namespace
+{
+
+/**
+ * Checks that @p report is a refusal with InvalidState whose message
+ * holds @p reason.
+ */
+void
+expect_invalid_state (const OperationReport &report, std::string_view reason)
+{
+  EXPECT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState)
+    << report.message;
+  EXPECT_NE (report.message.find (reason), std::string::npos) << report.message;
+}
+
+} // namespace
+
+// transaction.begin gives an id, and the tracker holds the open
+// transaction with its label and its owner. The edits that follow are
+// one undo step under the label once the owner commits. Without a
+// label the step is named "Transaction".
+TEST_F (OperationsTest, ATransactionOfACallerGroupsItsEditsIntoOneUndoStep)
+{
+  auto * first = add_audio_track_directly ();
+  auto * second = add_audio_track_directly ();
+  first->setName ("First");
+  second->setName ("Second");
+  const auto caller = make_caller ("the test caller");
+  auto      &groups = environment_->transactions ();
+
+  const auto id = begin_transaction_as (caller);
+  ASSERT_FALSE (id.empty ());
+  const auto &open = groups.open ();
+  ASSERT_TRUE (open.has_value ());
+  EXPECT_EQ (open->id, id);
+  EXPECT_EQ (open->label.view (), "Batch rename");
+  EXPECT_EQ (open->owner, caller);
+  EXPECT_EQ (open->purpose, TransactionTracker::Purpose::Transaction);
+  EXPECT_TRUE (undo_stack_->macroActive ());
+
+  ASSERT_TRUE (rename_as (*first, "Intro", caller).applied ());
+  ASSERT_TRUE (rename_as (*second, "Verse", caller).applied ());
+  // The edits are one entry of the history, and nothing can be undone
+  // until the transaction ends.
+  EXPECT_EQ (undo_stack_->count (), 1);
+  EXPECT_FALSE (undo_stack_->canUndo ());
+  const auto committed = dispatch (
+    kTransactionCommitId,
+    {
+      { "id", id }
+  },
+    DispatchOptions{ .caller = caller });
+  ASSERT_TRUE (committed.applied ()) << committed.message;
+  EXPECT_EQ (committed.result.at ("id"), id);
+  EXPECT_FALSE (groups.open ().has_value ());
+  ASSERT_EQ (undo_stack_->count (), 1);
+  EXPECT_EQ (undo_stack_->text (0), QString ("Batch rename"));
+  EXPECT_TRUE (undo_stack_->canUndo ());
+
+  // Without a label the undo step is named "Transaction".
+  const auto unnamed = dispatch (
+    kTransactionBeginId, nlohmann::json::object (),
+    DispatchOptions{ .caller = caller });
+  ASSERT_TRUE (unnamed.applied ()) << unnamed.message;
+  ASSERT_TRUE (rename_as (*first, "Second edit", caller).applied ());
+  ASSERT_TRUE (
+    dispatch (
+      kTransactionCommitId,
+      {
+        { "id", unnamed.result.at ("id") }
+  },
+      DispatchOptions{ .caller = caller })
+      .applied ());
+  ASSERT_EQ (undo_stack_->count (), 2);
+  EXPECT_EQ (undo_stack_->text (1), QString ("Transaction"));
+
+  // Each transaction is one undo step.
+  ASSERT_TRUE (undo_stack_->undo ());
+  EXPECT_EQ (first->name (), QString ("Intro"));
+  EXPECT_EQ (second->name (), QString ("Verse"));
+  ASSERT_TRUE (undo_stack_->undo ());
+  EXPECT_EQ (first->name (), QString ("First"));
+  EXPECT_EQ (second->name (), QString ("Second"));
+}
+
+// While a transaction is open, its owner cannot begin another and
+// another caller cannot begin one. Each refusal names the reason, and
+// the open transaction stays.
+TEST_F (OperationsTest, OnlyOneTransactionIsOpenAtATime)
+{
+  const auto owner = make_caller ("the owner");
+  const auto other = make_caller ("the other caller");
+  const auto id = begin_transaction_as (owner);
+  ASSERT_FALSE (id.empty ());
+
+  expect_invalid_state (
+    dispatch (
+      kTransactionBeginId, nlohmann::json::object (),
+      DispatchOptions{ .caller = owner }),
+    "commit or abort it");
+  expect_invalid_state (
+    dispatch (
+      kTransactionBeginId, nlohmann::json::object (),
+      DispatchOptions{ .caller = other }),
+    "a transaction of the owner is open");
+
+  EXPECT_EQ (environment_->transactions ().open_id (), id);
+}
+
+// While a transaction is open, the edits of a dispatch that names no
+// caller, of another caller and of a typed invocation are refused with
+// a message that names the owner, and the revision stays. The other
+// kinds pass for every caller, and the owner edits.
+TEST_F (OperationsTest, EditsOfOtherCallersAreRefusedWhileATransactionIsOpen)
+{
+  auto * track = add_audio_track_directly ();
+  track->setName ("Original");
+  const auto owner = make_caller ("the owner");
+  const auto other = make_caller ("the other caller");
+  const auto id = begin_transaction_as (owner);
+  ASSERT_FALSE (id.empty ());
+  const auto revision = undo_stack_->revision ();
+
+  const auto expects_refusal = [&] (const OperationReport &report) {
+    expect_invalid_state (report, "a transaction of the owner is open");
+    EXPECT_EQ (report.revision_after, revision);
+  };
+  expects_refusal (rename_as (*track, "No caller"));
+  expects_refusal (rename_as (*track, "Other caller", other));
+
+  // A typed invocation names no caller.
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  expects_refusal (dispatcher.invoke (
+    track_set_name_operation (), track, utils::Utf8String (u8"Typed")));
+  EXPECT_EQ (track->name (), QString ("Original"));
+
+  // A query and a control call of another caller pass.
+  const auto listed = dispatch (
+    OperationId{ "track", "list" }, nlohmann::json::object (),
+    DispatchOptions{ .caller = other });
+  EXPECT_TRUE (listed.applied ()) << listed.message;
+  const auto logged = dispatch (
+    OperationId{
+      "app", "log"
+  },
+    { { "message", "Hello from the other caller" } },
+    DispatchOptions{ .caller = other });
+  EXPECT_TRUE (logged.applied ()) << logged.message;
+  EXPECT_EQ (undo_stack_->revision (), revision);
+
+  // The owner edits.
+  ASSERT_TRUE (rename_as (*track, "Intro", owner).applied ());
+  EXPECT_EQ (track->name (), QString ("Intro"));
+}
+
+// A transaction ends only with the id of its begin and as the caller
+// that began it: another id is not found, and another caller or a
+// dispatch that names no caller is refused. The transaction stays
+// open until its owner ends it.
+TEST_F (OperationsTest, ATransactionEndsOnlyWithItsIdAndItsCaller)
+{
+  const auto owner = make_caller ("the owner");
+  const auto other = make_caller ("the other caller");
+  const auto id = begin_transaction_as (owner);
+  ASSERT_FALSE (id.empty ());
+  const auto revision = undo_stack_->revision ();
+
+  const auto unknown_id =
+    utils::Utf8String::from_qstring (
+      QUuid::createUuid ().toString (QUuid::WithoutBraces))
+      .str ();
+  const auto unknown = dispatch (
+    kTransactionCommitId,
+    {
+      { "id", unknown_id }
+  },
+    DispatchOptions{ .caller = owner });
+  EXPECT_TRUE (unknown.refused ()) << unknown.message;
+  EXPECT_EQ (unknown.refusal_kind, utils::RefusalKind::NotFound);
+  EXPECT_NE (
+    unknown.message.find ("no transaction with the id"), std::string::npos);
+
+  for (const auto &end_id : { kTransactionCommitId, kTransactionAbortId })
+    {
+      expect_invalid_state (
+        dispatch (
+          end_id,
+          {
+            { "id", id }
+      },
+          DispatchOptions{ .caller = other }),
+        "a transaction of the owner is open");
+      expect_invalid_state (
+        dispatch (
+          end_id,
+          {
+            { "id", id }
+      }),
+        "only the caller that began it may end it");
+    }
+  EXPECT_EQ (environment_->transactions ().open_id (), id);
+  EXPECT_EQ (undo_stack_->revision (), revision);
+
+  // The owner ends it.
+  const auto aborted = dispatch (
+    kTransactionAbortId,
+    {
+      { "id", id }
+  },
+    DispatchOptions{ .caller = owner });
+  ASSERT_TRUE (aborted.applied ()) << aborted.message;
+  EXPECT_EQ (aborted.result.at ("id"), id);
+  EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+}
+
+// An aborted transaction reverts its edits and leaves no entry in the
+// history and nothing to redo. The revision moves on.
+TEST_F (OperationsTest, AnAbortedTransactionLeavesNoEntry)
+{
+  auto * track = add_audio_track_directly ();
+  track->setName ("Original");
+  const auto caller = make_caller ("the test caller");
+  const auto revision_before = undo_stack_->revision ();
+  const auto id = begin_transaction_as (caller);
+  ASSERT_FALSE (id.empty ());
+  ASSERT_TRUE (rename_as (*track, "Intro", caller).applied ());
+
+  const auto aborted = dispatch (
+    kTransactionAbortId,
+    {
+      { "id", id }
+  },
+    DispatchOptions{ .caller = caller });
+  ASSERT_TRUE (aborted.applied ()) << aborted.message;
+  EXPECT_EQ (track->name (), QString ("Original"));
+  EXPECT_EQ (undo_stack_->count (), 0);
+  EXPECT_FALSE (undo_stack_->canRedo ());
+  EXPECT_GT (undo_stack_->revision (), revision_before);
+  EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+
+  // The history takes edits again.
+  ASSERT_TRUE (rename_as (*track, "After the abort", caller).applied ());
+  EXPECT_EQ (undo_stack_->count (), 1);
+}
+
+// The undo stack cannot open a transaction while a plain macro is
+// open: transaction.begin refuses with the state of the history as
+// the reason, and applies once the macro ended.
+TEST_F (OperationsTest, TransactionBeginRefusesWhileTheUndoHistoryIsBusy)
+{
+  const auto caller = make_caller ("the test caller");
+  undo_stack_->beginMacro (QStringLiteral ("A macro of the user interface"));
+  expect_invalid_state (
+    dispatch (
+      kTransactionBeginId, nlohmann::json::object (),
+      DispatchOptions{ .caller = caller }),
+    "undo history is busy");
+  EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+
+  undo_stack_->endMacro ();
+  EXPECT_FALSE (begin_transaction_as (caller).empty ());
+}
+
+// A dispatch that names no caller cannot begin a transaction: the
+// transaction belongs to the caller that begins it.
+TEST_F (OperationsTest, TransactionBeginNeedsACaller)
+{
+  expect_invalid_state (dispatch (kTransactionBeginId), "names no caller");
+  EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+}
+
+// The completion of asynchronous work that runs would push its
+// commands into a transaction that begins meanwhile: transaction.begin
+// refuses while such work runs, and applies once it ended.
+TEST_F (OperationsTest, TransactionBeginRefusesWhileWorkThatEndsWithAnEditRuns)
+{
+  const auto        caller = make_caller ("the test caller");
+  QPromise<QString> promise;
+  promise.start ();
+  const auto job = environment_->jobs ().start (
+    OperationId{ "plugin", "add" }, OperationReport{}, promise.future (),
+    [] (OperationReport &) { });
+  ASSERT_TRUE (environment_->jobs ().is_running_an_edit ());
+
+  expect_invalid_state (
+    dispatch (
+      kTransactionBeginId, nlohmann::json::object (),
+      DispatchOptions{ .caller = caller }),
+    "ends with an edit is running");
+  EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+
+  promise.addResult (QStringLiteral ("done"));
+  promise.finish ();
+  ASSERT_TRUE (test_helpers::wait_for_job_end (environment_->jobs (), job.id));
+  EXPECT_FALSE (environment_->jobs ().is_running_an_edit ());
+  EXPECT_FALSE (begin_transaction_as (caller).empty ());
+}
+
+// The completion of asynchronous work that started inside a
+// transaction would push its commands after the transaction ended:
+// the end of the transaction refuses while such work runs, and the
+// transaction stays open.
+TEST_F (OperationsTest, TransactionEndRefusesWhileWorkOfTheTransactionRuns)
+{
+  const auto caller = make_caller ("the test caller");
+  const auto id = begin_transaction_as (caller);
+  ASSERT_FALSE (id.empty ());
+  QPromise<QString> promise;
+  promise.start ();
+  const auto job = environment_->jobs ().start (
+    OperationId{ "plugin", "add" }, OperationReport{}, promise.future (),
+    [] (OperationReport &) { }, environment_->transactions ().open_id ());
+  ASSERT_TRUE (environment_->jobs ().is_running_an_edit_of (id));
+
+  for (const auto &end_id : { kTransactionCommitId, kTransactionAbortId })
+    {
+      expect_invalid_state (
+        dispatch (
+          end_id,
+          {
+            { "id", id }
+      },
+          DispatchOptions{ .caller = caller }),
+        "running inside the transaction");
+    }
+  EXPECT_EQ (environment_->transactions ().open_id (), id);
+
+  promise.addResult (QStringLiteral ("done"));
+  promise.finish ();
+  ASSERT_TRUE (test_helpers::wait_for_job_end (environment_->jobs (), job.id));
+  const auto committed = dispatch (
+    kTransactionCommitId,
+    {
+      { "id", id }
+  },
+    DispatchOptions{ .caller = caller });
+  ASSERT_TRUE (committed.applied ()) << committed.message;
+  EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+}
+
+// A script holds no group between two of its waits, and a transaction
+// begun then would take the edits of the next step of the script.
+// transaction.begin refuses while a script runs, and app.run_script
+// refuses while a group of the undo history is open.
+TEST_F (OperationsTest, TransactionsAndScriptsExcludeEachOther)
+{
+  QPromise<QString> promise;
+  promise.start ();
+  environment_ = make_environment (
+    transport_.get (),
+    SessionHooks{
+      .script_run_request =
+        [work = promise.future ()] (std::string_view, std::string_view)
+        -> std::expected<ScriptRunStart, utils::RefusalReason> {
+        return ScriptRunStart{ .end = work };
+      } });
+  const auto caller = make_caller ("the test caller");
+
+  const auto run = dispatch (
+    kAppRunScriptId,
+    {
+      { "source", "return 1;" }
+  });
+  ASSERT_TRUE (run.applied ()) << run.message;
+  ASSERT_TRUE (run.job.has_value ());
+  EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+  expect_invalid_state (
+    dispatch (
+      kTransactionBeginId, nlohmann::json::object (),
+      DispatchOptions{ .caller = caller }),
+    "a script is running");
+
+  promise.addResult (QStringLiteral ("1"));
+  promise.finish ();
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (environment_->jobs (), run.job->id));
+  EXPECT_FALSE (begin_transaction_as (caller).empty ());
+
+  expect_invalid_state (
+    dispatch (
+      kAppRunScriptId,
+      {
+        { "source", "return 1;" }
+  }),
+    "undo group is open");
+}
+
+// A transaction whose caller stops calling is reverted when its idle
+// time passed: the edits are undone and the history holds nothing.
+TEST_F (OperationsTest, AnIdleTransactionIsReverted)
+{
+  auto * track = add_audio_track_directly ();
+  track->setName ("Original");
+  const auto caller = make_caller ("the test caller");
+  auto      &groups = environment_->transactions ();
+  groups.set_idle_timeout (std::chrono::milliseconds{ 50 });
+  const auto id = begin_transaction_as (caller);
+  ASSERT_FALSE (id.empty ());
+  ASSERT_TRUE (rename_as (*track, "Intro", caller).applied ());
+  EXPECT_EQ (track->name (), QString ("Intro"));
+
+  EXPECT_TRUE (
+    QTest::qWaitFor ([&] { return !groups.open ().has_value (); }, 5000))
+    << "the idle transaction was not reverted";
+  EXPECT_EQ (track->name (), QString ("Original"));
+  EXPECT_EQ (undo_stack_->count (), 0);
+  EXPECT_FALSE (undo_stack_->canRedo ());
+  // The transaction is gone, so its id is no longer known.
+  const auto committed = dispatch (
+    kTransactionCommitId,
+    {
+      { "id", id }
+  },
+    DispatchOptions{ .caller = caller });
+  EXPECT_EQ (committed.refusal_kind, utils::RefusalKind::NotFound);
+}
+
+// A job without a completion changes nothing at its end: it is not
+// work that ends with an edit, so a transaction begins while it runs.
+TEST_F (OperationsTest, AJobWithoutACompletionDoesNotEndWithAnEdit)
+{
+  QPromise<int> promise;
+  promise.start ();
+  const OperationId kind{ "project", "save" };
+  OperationContext  ctx (*environment_, kind);
+  auto              report = ctx.job_started (promise.future ());
+  ctx.attach_started_job (environment_->jobs (), report);
+  ASSERT_TRUE (report.job.has_value ());
+  EXPECT_TRUE (environment_->jobs ().is_running (kind));
+  EXPECT_FALSE (environment_->jobs ().is_running_an_edit ());
+  const auto caller = make_caller ("the test caller");
+  const auto id = begin_transaction_as (caller);
+  ASSERT_FALSE (id.empty ());
+  EXPECT_TRUE (
+    environment_->transactions ().commit_transaction (id, caller).has_value ());
+
+  promise.addResult (0);
+  promise.finish ();
+  ASSERT_TRUE (
+    test_helpers::wait_for_job_end (environment_->jobs (), report.job->id));
+  EXPECT_FALSE (environment_->jobs ().is_running_an_edit ());
+}
+
+// A caller without an id cannot own a transaction: the tracker refuses
+// to begin one, so no group is left that nobody can end.
+TEST_F (OperationsTest, ATransactionNeedsACallerWithAnId)
+{
+  const auto begun = environment_->transactions ().begin_transaction (
+    utils::Utf8String::from_utf8_encoded_string ("Batch"),
+    CallerId{ .id = "", .name = "the test caller" });
+  ASSERT_FALSE (begun.has_value ());
+  EXPECT_EQ (begun.error ().kind, utils::RefusalKind::InvalidState);
+  EXPECT_NE (begun.error ().text.str ().find ("no id"), std::string::npos);
+  EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+}
+
+// The owner of a group is known by the id of its caller: a caller with
+// that id edits and ends the group, whatever its name.
+TEST_F (OperationsTest, TheOwnerOfAGroupIsKnownByTheIdOfItsCaller)
+{
+  const auto caller = make_caller ("the test caller");
+  const auto id = begin_transaction_as (caller);
+  ASSERT_FALSE (id.empty ());
+  const CallerId renamed{ .id = caller.id, .name = "the renamed caller" };
+  EXPECT_FALSE (
+    environment_->transactions ()
+      .check_call (OperationKind::Edit, renamed)
+      .has_value ());
+  EXPECT_TRUE (
+    environment_->transactions ().commit_transaction (id, renamed).has_value ());
+  EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+}
+
+// A job that ends with an edit and started inside a transaction drops
+// its completion when the transaction is reverted: its commands do not
+// land after the revert, and its report says why.
+TEST_F (OperationsTest, AJobOfARevertedTransactionDropsItsCompletion)
+{
+  auto &groups = environment_->transactions ();
+  auto &jobs = environment_->jobs ();
+  groups.set_idle_timeout (std::chrono::milliseconds{ 50 });
+  const auto caller = make_caller ("the test caller");
+  const auto id = begin_transaction_as (caller);
+  ASSERT_FALSE (id.empty ());
+
+  QPromise<QString> promise;
+  promise.start ();
+  bool       completed = false;
+  const auto job = jobs.start (
+    OperationId{ "plugin", "add" }, OperationReport{}, promise.future (),
+    [&completed] (OperationReport &) { completed = true; }, id);
+  ASSERT_TRUE (jobs.is_running_an_edit_of (id));
+
+  EXPECT_TRUE (
+    QTest::qWaitFor ([&] { return !groups.open ().has_value (); }, 5000))
+    << "the idle transaction was not reverted";
+  // The job no longer ends with an edit.
+  EXPECT_FALSE (jobs.is_running_an_edit ());
+  EXPECT_FALSE (jobs.is_running_an_edit_of (id));
+
+  promise.addResult (QStringLiteral ("done"));
+  promise.finish ();
+  ASSERT_TRUE (test_helpers::wait_for_job_end (jobs, job.id));
+  EXPECT_FALSE (completed);
+  const auto report = jobs.report_of (job.id);
+  ASSERT_TRUE (report.has_value ());
+  EXPECT_EQ (report->status, OperationStatus::Error);
+  EXPECT_NE (report->message.find ("reverted"), std::string::npos);
+  EXPECT_EQ (undo_stack_->count (), 0);
+}
+
+// A job of the undo step of a script run drops its completion when the
+// run fails and the step is reverted. A job of a step that commits
+// keeps its completion.
+TEST_F (OperationsTest, AJobOfARevertedScriptStepDropsItsCompletion)
+{
+  auto      &groups = environment_->transactions ();
+  auto      &jobs = environment_->jobs ();
+  const auto run = make_caller ("the script 'test.js'");
+  const auto label = QString{ "Run Script 'test.js'" };
+  bool       completed = false;
+  const auto start_edit_job = [&] (std::string_view group_id) {
+    auto promise = std::make_shared<QPromise<QString>> ();
+    promise->start ();
+    const auto job = jobs.start (
+      OperationId{ "plugin", "add" }, OperationReport{}, promise->future (),
+      [&completed] (OperationReport &) { completed = true; }, group_id);
+    return std::pair{ job, std::move (promise) };
+  };
+
+  ASSERT_TRUE (groups.ensure_script_step (label, run).has_value ());
+  const auto [reverted_job, reverted_promise] =
+    start_edit_job (groups.open_id ());
+  EXPECT_TRUE (groups.end_of_run (run, false));
+  EXPECT_FALSE (jobs.is_running_an_edit ());
+  reverted_promise->addResult (QStringLiteral ("done"));
+  reverted_promise->finish ();
+  ASSERT_TRUE (test_helpers::wait_for_job_end (jobs, reverted_job.id));
+  EXPECT_FALSE (completed);
+  EXPECT_EQ (jobs.report_of (reverted_job.id)->status, OperationStatus::Error);
+
+  ASSERT_TRUE (groups.ensure_script_step (label, run).has_value ());
+  const auto [kept_job, kept_promise] = start_edit_job (groups.open_id ());
+  EXPECT_TRUE (groups.end_of_run (run, true));
+  EXPECT_TRUE (jobs.is_running_an_edit ());
+  kept_promise->addResult (QStringLiteral ("done"));
+  kept_promise->finish ();
+  ASSERT_TRUE (test_helpers::wait_for_job_end (jobs, kept_job.id));
+  EXPECT_TRUE (completed);
 }
 
 // ============================================================================

@@ -20,16 +20,24 @@
 #include <QString>
 #include <QThread>
 
+#include "operations/operation.h"
 #include <mcpserver/mcp_server.h>
 #include <nlohmann/json.hpp>
 
 namespace zrythm::frontends::mcp
 {
 
-/** The identity of a connection: the grant of the token it authenticated with. */
+/**
+ * The identity of a request: what the token it authenticated with
+ * allows, and the caller that its dispatches name. Every request of
+ * one token has the same identity.
+ */
 struct TokenIdentity
 {
   McpGrant grant = McpGrant::Query;
+
+  /** The caller of the operations the request dispatches. */
+  operations::CallerId caller;
 };
 
 /** One call routed to the main thread, as the worker hands it over. */
@@ -43,6 +51,10 @@ struct McpDispatchRequest
 
   /** The expected-revision argument the client sent, if any. */
   std::optional<std::uint64_t> expected_revision;
+
+  /** The caller the call dispatches as: the caller of the token of the
+   * request. */
+  operations::CallerId caller;
 
   /** Fulfilled on the worker thread when the operation completes. */
   std::shared_ptr<QPromise<zrythm::mcp::CallToolResult>> completion;
@@ -72,10 +84,11 @@ enum class McpStartError
  *
  * The object is created on the main thread, moved to the worker thread,
  * and every slot runs there. Each request is identified by the grant of
- * its bearer token. A tool call whose required grant the token's grant
- * covers is handed to the dispatch function, which marshals it to the
- * main thread; the result is marshaled back and fulfills the call's
- * future on this thread. The worker also serves the two resources of
+ * its bearer token and by the token as the caller of its dispatches. A
+ * tool call whose required grant the token's grant covers is handed to
+ * the dispatch function, which marshals it to the main thread; the
+ * result is marshaled back and fulfills the call's future on this
+ * thread. The worker also serves the two resources of
  * the endpoint: the undo history journal and the jobs of the session.
  *
  * Calls still awaiting a result when the worker is destroyed are
@@ -91,15 +104,15 @@ public:
    * The listen address is always loopback; @c port is its TCP port,
    * and 0 makes the system choose a free port.
    *
-   * @c token_hashes maps the lowercase hex SHA-256 of each accepted
-   * bearer token to the grant it carries. The server refuses to start
+   * @c tokens maps the lowercase hex SHA-256 of each accepted bearer
+   * token to the identity of the token. The server refuses to start
    * without at least one token.
    */
   struct Config
   {
-    quint16                  port = 0;
-    QHash<QString, McpGrant> token_hashes;
-    McpToolCatalog           catalog;
+    quint16                       port = 0;
+    QHash<QString, TokenIdentity> tokens;
+    McpToolCatalog                catalog;
   };
 
   explicit McpWorkerController (McpDispatchFn dispatch_fn);

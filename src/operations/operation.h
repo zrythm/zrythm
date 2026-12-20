@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "utils/refusal.h"
+#include "utils/utf8_string.h"
 
 #include <QUuid>
 
@@ -73,6 +74,39 @@ struct OperationId
     return std::string (group) + "." + std::string (function);
   }
 };
+
+/**
+ * The identity of one caller of operations.
+ *
+ * A dispatch names its caller with DispatchOptions::caller. The caller
+ * that begins a transaction owns it: while the transaction is open its
+ * Edits pass, and the Edits of every other caller are refused with a
+ * message that names the owner. Two callers are told apart by id; the
+ * name only appears in messages. operator== compares the id and the
+ * name.
+ */
+struct CallerId
+{
+  /** A string that tells this caller apart from every other caller. */
+  std::string id;
+  /** The caller's name in messages, for example "the script 'a.js'". */
+  std::string name;
+
+  bool operator== (const CallerId &) const = default;
+};
+
+/** A caller with a new id that no caller had before, named @p name. */
+[[nodiscard]] inline CallerId
+make_caller (std::string name)
+{
+  return CallerId{
+    .id =
+      utils::Utf8String::from_qstring (
+        QUuid::createUuid ().toString (QUuid::WithoutBraces))
+        .str (),
+    .name = std::move (name)
+  };
+}
 
 namespace detail
 {

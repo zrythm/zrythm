@@ -27,6 +27,7 @@
 
 #include "operations/job.h"
 #include "operations/operation.h"
+#include "operations/transaction_tracker.h"
 
 namespace zrythm::dsp
 {
@@ -478,6 +479,13 @@ public:
   JobTracker &jobs () const;
 
   /**
+   * The open group of the undo history: the transaction a caller
+   * began, or the undo step of the script run in progress. The
+   * tracker also tells which caller may edit while a group is open.
+   */
+  TransactionTracker &transactions () const;
+
+  /**
    * Returns the objects the user selected in @p scope, in view order.
    *
    * Returns no value with the reason when this session has no selection
@@ -586,7 +594,13 @@ private:
   ClipboardSupport                               clipboard_;
   PluginSupport                                  plugins_;
   structure::project::ChordPadBank *             chord_pad_bank_{};
-  utils::QObjectUniquePtr<JobTracker>            jobs_;
+  /**
+   * Declared before the job tracker, so that it is destroyed after it:
+   * the end of the job tracker ends the script runs in progress, and
+   * they end their undo group through the tracker.
+   */
+  utils::QObjectUniquePtr<TransactionTracker> transactions_;
+  utils::QObjectUniquePtr<JobTracker>         jobs_;
 };
 
 } // namespace zrythm::operations

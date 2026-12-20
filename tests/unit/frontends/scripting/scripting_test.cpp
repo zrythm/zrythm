@@ -53,6 +53,8 @@
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
 #include "operations/operation_report_json.h"
+#include "operations/transaction_operations.h"
+#include "operations/transaction_tracker.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
@@ -81,6 +83,25 @@ fill_track_id (std::string script, const std::string &uuid)
 {
   return replace_marker (std::move (script), "@id@", uuid);
 }
+
+/**
+ * The functions the scripts of the transaction tests start with:
+ * edit() renames the track "@id@" and throws when the edit was
+ * refused; applied() throws when the report it takes is a refusal.
+ */
+constexpr std::string_view kTransactionHelpers = R"js(
+function edit (name, revision) {
+  const report = zrythm.track.set_name ({ track: "@id@", new_name: name }, revision);
+  if (report.status !== "applied")
+    throw new Error ("the edit was refused: " + report.message);
+  return report;
+}
+function applied (report) {
+  if (report.status !== "applied")
+    throw new Error ("the call was refused: " + report.message);
+  return report;
+}
+)js";
 
 class ScriptingTest
     : public ::testing::Test,
@@ -232,6 +253,34 @@ protected:
   ScriptRunResult run_for (std::string_view script, const std::string &uuid)
   {
     return run (fill_track_id (std::string (script), uuid));
+  }
+
+  /**
+   * Starts the helper functions of the transaction tests followed by
+   * @p script, with "@id@" replaced by @p uuid and "@job@" by @p
+   * job_id. Returns at once; the run goes on while the event loop
+   * runs.
+   */
+  void start_transaction_script (
+    std::string_view   script,
+    const std::string &uuid,
+    const std::string &job_id = {})
+  {
+    start (replace_marker (
+      fill_track_id (
+        std::string (kTransactionHelpers) + std::string (script), uuid),
+      "@job@", job_id));
+  }
+
+  /** Runs the script start_transaction_script() starts and returns how
+   * it ended. */
+  ScriptRunResult run_transaction_script (
+    std::string_view   script,
+    const std::string &uuid,
+    const std::string &job_id = {})
+  {
+    start_transaction_script (script, uuid, job_id);
+    return wait_for_end ();
   }
 
   /** The JSON that the script sent with zrythm.app.notify. */
@@ -560,6 +609,269 @@ TEST_F (ScriptingTest, TheStepsAroundAWaitAreSeparateUndoSteps)
   EXPECT_EQ (track->name (), original_name);
 }
 
+// ============================================================================
+// Transactions of a script
+// ============================================================================
+
+// A transaction of a script spans a wait. The step before the begin is
+// its own undo step, the edits on both sides of the wait are one undo
+// step under the label of the transaction, and the group of the undo
+// history stays open across the wait.
+TEST_F (ScriptingTest, ATransactionOfTheScriptSpansAWait)
+{
+  auto *     track = add_audio_track ();
+  const auto original_name = track->name ();
+  const auto job_id = start_job ();
+  start_transaction_script (
+    R"js(
+    const listed = zrythm.track.list ();
+    const a = edit ("Intro", listed.revision_after);
+    const begun = applied (zrythm.transaction.begin ({ label: "Batch" }));
+    const b = edit ("Verse", a.revision_after);
+    yield zrythm.job.get ({ id: "@job@" });
+    edit ("Bridge", b.revision_after);
+    applied (zrythm.transaction.commit ({ id: begun.result.id }));
+    )js",
+    uuid_of (*track), job_id);
+
+  // The step before the begin is its own undo step. The transaction is
+  // open while the run waits: its edits are one entry, and nothing can
+  // be undone until it ends.
+  EXPECT_EQ (undo_stack_->count (), 2);
+  EXPECT_EQ (undo_stack_->text (0), QString ("Run Script 'test.js'"));
+  EXPECT_EQ (undo_stack_->text (1), QString ("Batch"));
+  EXPECT_TRUE (undo_stack_->macroActive ());
+  EXPECT_FALSE (undo_stack_->canUndo ());
+  const auto &open = environment_->transactions ().open ();
+  ASSERT_TRUE (open.has_value ());
+  EXPECT_EQ (open->label.view (), "Batch");
+  EXPECT_EQ (open->owner.name, "the script 'test.js'");
+  EXPECT_EQ (
+    open->purpose, operations::TransactionTracker::Purpose::Transaction);
+
+  end_with_success ();
+  const auto result = wait_for_end ();
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+  EXPECT_EQ (track->name (), QString ("Bridge"));
+  ASSERT_EQ (undo_stack_->count (), 2);
+  EXPECT_EQ (undo_stack_->text (1), QString ("Batch"));
+  EXPECT_TRUE (undo_stack_->canUndo ());
+  // The transaction is one undo step.
+  EXPECT_TRUE (undo_stack_->undo ());
+  EXPECT_EQ (track->name (), QString ("Intro"));
+  EXPECT_TRUE (undo_stack_->undo ());
+  EXPECT_EQ (track->name (), original_name);
+}
+
+// The edits after a commit of the script form a new undo step under
+// the name of the script
+TEST_F (ScriptingTest, EditsAfterACommitOfTheScriptFormANewStep)
+{
+  auto *     track = add_audio_track ();
+  const auto result = run_transaction_script (
+    R"js(
+    const listed = zrythm.track.list ();
+    const begun = applied (zrythm.transaction.begin ({ label: "Batch" }));
+    const a = edit ("Intro", listed.revision_after);
+    applied (zrythm.transaction.commit ({ id: begun.result.id }));
+    edit ("Verse", a.revision_after);
+    )js",
+    uuid_of (*track));
+
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  EXPECT_EQ (track->name (), QString ("Verse"));
+  EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+  ASSERT_EQ (undo_stack_->count (), 2);
+  EXPECT_EQ (undo_stack_->text (0), QString ("Batch"));
+  EXPECT_EQ (undo_stack_->text (1), QString ("Run Script 'test.js'"));
+}
+
+// A script with a transaction open cannot begin another: the second
+// begin is refused, and the script goes on with its open transaction
+TEST_F (ScriptingTest, AScriptWithATransactionOpenCannotBeginAnother)
+{
+  auto *     track = add_audio_track ();
+  const auto result = run_transaction_script (
+    R"js(
+    const first = applied (zrythm.transaction.begin ({ label: "First" }));
+    const second = zrythm.transaction.begin ({ label: "Second" });
+    const listed = zrythm.track.list ();
+    edit ("Intro", listed.revision_after);
+    applied (zrythm.transaction.commit ({ id: first.result.id }));
+    zrythm.app.notify ({
+      message: JSON.stringify ([ second.status, second.refusal_kind ]) });
+    )js",
+    uuid_of (*track));
+
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  const auto second = notified_json ();
+  EXPECT_EQ (second.at (0), "refused");
+  EXPECT_EQ (second.at (1), "invalid_state");
+  ASSERT_EQ (undo_stack_->count (), 1);
+  EXPECT_EQ (undo_stack_->text (0), QString ("First"));
+}
+
+// A run that fails reverts the transaction the script began: the
+// history and the project hold what they held before the run, and the
+// journal records the abort
+TEST_F (ScriptingTest, AFailingRunRevertsTheTransactionOfTheScript)
+{
+  auto *     track = add_audio_track ();
+  const auto original_name = track->name ();
+  const auto result = run_transaction_script (
+    R"js(
+    const listed = zrythm.track.list ();
+    applied (zrythm.transaction.begin ({ label: "Batch" }));
+    edit ("Intro", listed.revision_after);
+    throw new Error ("after the edit");
+    )js",
+    uuid_of (*track));
+
+  ASSERT_EQ (result.outcome, ScriptOutcome::Failed);
+  EXPECT_NE (result.message.find ("after the edit"), std::string::npos);
+  EXPECT_EQ (track->name (), original_name);
+  EXPECT_EQ (undo_stack_->count (), 0);
+  EXPECT_FALSE (undo_stack_->canRedo ());
+  EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+  EXPECT_EQ (
+    journal_kinds (),
+    (std::vector<undo::JournalEntryKind>{
+      undo::JournalEntryKind::Push, undo::JournalEntryKind::Abort }));
+}
+
+// A run that ends commits a transaction the script left open
+TEST_F (ScriptingTest, ARunThatEndsCommitsTheTransactionTheScriptLeftOpen)
+{
+  auto *     track = add_audio_track ();
+  const auto original_name = track->name ();
+  const auto result = run_transaction_script (
+    R"js(
+    const listed = zrythm.track.list ();
+    applied (zrythm.transaction.begin ({ label: "Batch" }));
+    edit ("Intro", listed.revision_after);
+    )js",
+    uuid_of (*track));
+
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  EXPECT_EQ (track->name (), QString ("Intro"));
+  EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+  ASSERT_EQ (undo_stack_->count (), 1);
+  EXPECT_EQ (undo_stack_->text (0), QString ("Batch"));
+  EXPECT_TRUE (undo_stack_->undo ());
+  EXPECT_EQ (track->name (), original_name);
+}
+
+// A run that is stopped at its wait timeout reverts the transaction
+// the script began
+TEST_F (ScriptingTest, ARunStoppedAtTheWaitTimeoutRevertsTheTransaction)
+{
+  service_->set_wait_timeout (std::chrono::milliseconds{ 200 });
+  auto *     track = add_audio_track ();
+  const auto original_name = track->name ();
+  const auto job_id = start_job ();
+  const auto result = run_transaction_script (
+    R"js(
+    const listed = zrythm.track.list ();
+    applied (zrythm.transaction.begin ({ label: "Batch" }));
+    edit ("Intro", listed.revision_after);
+    yield zrythm.job.get ({ id: "@job@" });
+    )js",
+    uuid_of (*track), job_id);
+
+  ASSERT_EQ (result.outcome, ScriptOutcome::Interrupted) << result.message;
+  EXPECT_EQ (track->name (), original_name);
+  EXPECT_EQ (undo_stack_->count (), 0);
+  EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+}
+
+// While a run waits with a transaction open, an edit of a dispatch
+// that names no caller is refused with a message that names the
+// script. The run goes on and commits the transaction.
+TEST_F (ScriptingTest, EditsOfOtherCallersAreRefusedWhileARunHoldsATransaction)
+{
+  auto *     track = add_audio_track ();
+  const auto job_id = start_job ();
+  start_transaction_script (
+    R"js(
+    const listed = zrythm.track.list ();
+    const begun = applied (zrythm.transaction.begin ({ label: "Batch" }));
+    edit ("Intro", listed.revision_after);
+    yield zrythm.job.get ({ id: "@job@" });
+    applied (zrythm.transaction.commit ({ id: begun.result.id }));
+    )js",
+    uuid_of (*track), job_id);
+  EXPECT_EQ (track->name (), QString ("Intro"));
+
+  // An edit of the user interface while the run waits.
+  const auto outside = dispatcher_->dispatch (
+    operations::OperationId{
+      "track", "set_name"
+  },
+    { { "track", uuid_of (*track) }, { "new_name", "From the interface" } },
+    operations::DispatchOptions{ .expected_revision = undo_stack_->revision () });
+  EXPECT_TRUE (outside.refused ());
+  EXPECT_EQ (outside.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_NE (outside.message.find ("the script 'test.js'"), std::string::npos)
+    << outside.message;
+  EXPECT_EQ (track->name (), QString ("Intro"));
+
+  end_with_success ();
+  const auto result = wait_for_end ();
+  ASSERT_EQ (result.outcome, ScriptOutcome::Completed) << result.message;
+  EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+  ASSERT_EQ (undo_stack_->count (), 1);
+  EXPECT_EQ (undo_stack_->text (0), QString ("Batch"));
+}
+
+// The end of the session while a run waits with a transaction open
+// stops the run and commits the transaction
+TEST_F (ScriptingTest, TheEndOfTheSessionDuringAWaitCommitsTheTransaction)
+{
+  auto *     track = add_audio_track ();
+  const auto original_name = track->name ();
+  const auto job_id = start_job ();
+  start_transaction_script (
+    R"js(
+    const listed = zrythm.track.list ();
+    applied (zrythm.transaction.begin ({ label: "Batch" }));
+    edit ("Intro", listed.revision_after);
+    yield zrythm.job.get ({ id: "@job@" });
+    )js",
+    uuid_of (*track), job_id);
+
+  dispatcher_.reset ();
+  const auto result = wait_for_end ();
+  ASSERT_EQ (result.outcome, ScriptOutcome::Interrupted) << result.message;
+  EXPECT_NE (result.message.find ("session ended"), std::string::npos);
+  EXPECT_EQ (track->name (), QString ("Intro"));
+  EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+  ASSERT_EQ (undo_stack_->count (), 1);
+  EXPECT_EQ (undo_stack_->text (0), QString ("Batch"));
+  EXPECT_TRUE (undo_stack_->undo ());
+  EXPECT_EQ (track->name (), original_name);
+}
+
+// A script does not run while a plain macro of the undo stack is open:
+// the run fails with the reason of the undo history and edits nothing
+TEST_F (ScriptingTest, AScriptDoesNotRunWhileAPlainMacroIsOpen)
+{
+  auto *     track = add_audio_track ();
+  const auto original_name = track->name ();
+  undo_stack_->beginMacro (QStringLiteral ("A macro of the user interface"));
+  const auto result = run_transaction_script (
+    R"js(
+    const listed = zrythm.track.list ();
+    edit ("Intro", listed.revision_after);
+    )js",
+    uuid_of (*track));
+  undo_stack_->endMacro ();
+
+  ASSERT_EQ (result.outcome, ScriptOutcome::Failed);
+  EXPECT_NE (result.message.find ("undo history is busy"), std::string::npos);
+  EXPECT_EQ (track->name (), original_name);
+}
+
 // A script cannot undo or redo: its step is an open transaction
 TEST_F (ScriptingTest, AStepCannotUndoOrRedo)
 {
@@ -665,6 +977,45 @@ TEST_F (ScriptingTest, RunScriptOperationGivesTheValueOfTheScriptInTheJob)
   const auto ended = wait_for_job (report.job->id);
   EXPECT_FALSE (ended.failed ()) << ended.message;
   EXPECT_EQ (ended.result.at ("value").at ("count"), 2);
+}
+
+// The report of the job of app.run_script states the revision after
+// the last edit of the script, also when the script waited in between
+TEST_F (ScriptingTest, TheJobReportOfAScriptStatesTheFinalRevision)
+{
+  auto *     track = add_audio_track ();
+  const auto job_id = start_job ();
+  const auto source = replace_marker (
+    fill_track_id (
+      R"js(
+      const listed = zrythm.track.list ();
+      const a = zrythm.track.set_name (
+        { track: "@id@", new_name: "Intro" }, listed.revision_after);
+      yield zrythm.job.get ({ id: "@job@" });
+      const b = zrythm.track.set_name (
+        { track: "@id@", new_name: "Verse" }, a.revision_after);
+      return { done: b.status };
+    )js",
+      uuid_of (*track)),
+    "@job@", job_id);
+  const auto revision_before = undo_stack_->revision ();
+  const auto report = dispatcher_->dispatch (
+    operations::kAppRunScriptId,
+    {
+      { "source", source    },
+      { "name",   "test.js" }
+  });
+  ASSERT_TRUE (report.job.has_value ()) << report.message;
+
+  // The run waits after its first edit
+  EXPECT_EQ (undo_stack_->count (), 1);
+  end_with_success ();
+  const auto ended = wait_for_job (report.job->id);
+  EXPECT_FALSE (ended.failed ()) << ended.message;
+  EXPECT_EQ (track->name (), QString ("Verse"));
+  EXPECT_EQ (ended.revision_before, revision_before);
+  EXPECT_EQ (ended.revision_after, undo_stack_->revision ());
+  EXPECT_GT (ended.revision_after, revision_before);
 }
 
 // app.run_script fails the job when the script fails, with a message
@@ -962,6 +1313,57 @@ TEST_F (ScriptingTest, ReportsAreThePlainOperationReports)
     nlohmann::json::parse (
       utils::Utf8String::from_qstring (script_report.toString ()).str ()),
     operations::report_to_json (report));
+}
+
+// A bridge dispatches as the caller it was given: while a transaction
+// of that caller is open, its calls edit. The calls of a bridge
+// without a caller are refused then.
+TEST_F (ScriptingTest, TheBridgeDispatchesAsItsCaller)
+{
+  auto * track = add_audio_track ();
+  track->setName ("Original");
+  const auto owner = operations::make_caller ("the owner");
+  const auto begun = dispatcher_->dispatch (
+    operations::kTransactionBeginId, nlohmann::json::object (),
+    operations::DispatchOptions{ .caller = owner });
+  ASSERT_TRUE (begun.applied ()) << begun.message;
+
+  /** The report of a rename of the track through @p engine. */
+  const auto rename_through = [&] (QJSEngine &engine) {
+    const auto script = replace_marker (
+      fill_track_id (
+        R"js(
+      JSON.stringify (zrythm.track.set_name (
+        { track: "@id@", new_name: "Bridged" }, @revision@))
+      )js",
+        uuid_of (*track)),
+      "@revision@", std::to_string (undo_stack_->revision ()));
+    const auto report = engine.evaluate (
+      utils::Utf8String::from_utf8_encoded_string (script).to_qstring ());
+    return nlohmann::json::parse (
+      utils::Utf8String::from_qstring (report.toString ()).str ());
+  };
+  QJSEngine owner_engine;
+  install_registry_bridge (
+    owner_engine, operation_registry_, *dispatcher_, owner);
+  EXPECT_EQ (rename_through (owner_engine).at ("status"), "applied");
+  EXPECT_EQ (track->name (), QString ("Bridged"));
+
+  QJSEngine anonymous_engine;
+  install_registry_bridge (anonymous_engine, operation_registry_, *dispatcher_);
+  const auto refused = rename_through (anonymous_engine);
+  EXPECT_EQ (refused.at ("status"), "refused");
+  EXPECT_EQ (refused.at ("refusal_kind"), "invalid_state");
+
+  const auto aborted = dispatcher_->dispatch (
+    operations::kTransactionAbortId,
+    {
+      { "id", begun.result.at ("id") }
+  },
+    operations::DispatchOptions{ .caller = owner });
+  ASSERT_TRUE (aborted.applied ()) << aborted.message;
+  EXPECT_EQ (track->name (), QString ("Original"));
+  EXPECT_EQ (undo_stack_->count (), 0);
 }
 
 TEST_F (ScriptingTest, MisusedArgumentsThrowAndAnUnknownOperationFails)

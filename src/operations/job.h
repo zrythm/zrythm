@@ -75,6 +75,16 @@ public:
    * function to leave the report as it is. It runs on the thread of
    * the tracker before the job gets its end state. An error report it
    * leaves behind makes the job fail with the message of that report.
+   * It does not run when the group of @p transaction_id is reverted
+   * before the work ends; the job then fails with a message that says
+   * so (see drop_completions_of()).
+   * @param transaction_id The id of the group of the undo history that
+   * was open when the job started, or empty when none was open; see
+   * is_running_an_edit_of().
+   * @param ends_with_edit Whether @p complete pushes commands onto the
+   * undo stack. No value means true when @p complete is set. Pass
+   * false for a completion that changes nothing; see
+   * is_running_an_edit().
    * @return The job, with its new id and the state Running.
    *
    * jobChanged is emitted with the id of the job in the call and once
@@ -87,14 +97,20 @@ public:
     OperationId                             kind,
     OperationReport                         started,
     QFuture<T>                              work,
-    std::function<void (OperationReport &)> complete = {})
+    std::function<void (OperationReport &)> complete = {},
+    std::string_view                        transaction_id = {},
+    std::optional<bool>                     ends_with_edit = std::nullopt)
   {
     Job job;
     job.id = new_job_id ();
     job.kind = kind.to_string ();
     entries_.push_back (
       Entry{
-        .ordinal = next_ordinal_++, .job = job, .started = std::move (started) });
+        .ordinal = next_ordinal_++,
+        .job = job,
+        .started = std::move (started),
+        .ends_with_edit = ends_with_edit.value_or (static_cast<bool> (complete)),
+        .transaction_id = std::string (transaction_id) });
     watch (job.id, std::move (work), std::move (complete));
     ++revision_;
     Q_EMIT jobChanged (
@@ -139,6 +155,41 @@ public:
   }
 
   /**
+   * Whether asynchronous work that ends with an edit runs: a job
+   * whose completion pushes commands.
+   */
+  [[nodiscard]] bool is_running_an_edit () const
+  {
+    return std::ranges::any_of (entries_, [] (const Entry &entry) {
+      return entry.ends_with_edit && !entry.job.ended ();
+    });
+  }
+
+  /**
+   * Whether asynchronous work that ends with an edit runs and started
+   * while the group of the undo history with the id @p
+   * transaction_id was open.
+   */
+  [[nodiscard]] bool
+  is_running_an_edit_of (std::string_view transaction_id) const
+  {
+    return std::ranges::any_of (entries_, [&transaction_id] (const Entry &entry) {
+      return entry.ends_with_edit && !entry.job.ended ()
+             && entry.transaction_id == transaction_id;
+    });
+  }
+
+  /**
+   * Drops the completions of the running jobs that end with an edit
+   * and started while the group of the undo history with the id @p
+   * transaction_id was open: the group was reverted, and their
+   * commands must not land after the revert. Each of these jobs fails
+   * with a message that says so when its work ends, and it no longer
+   * counts as work that ends with an edit.
+   */
+  void drop_completions_of (std::string_view transaction_id);
+
+  /**
    * The revision of the jobs: the number of changes to them. Each
    * start and each end of a job advances it.
    */
@@ -155,6 +206,15 @@ private:
     std::uint64_t   ordinal{};
     Job             job;
     OperationReport started;
+    /** Whether the job ends with an edit: its completion pushes
+     * commands. */
+    bool ends_with_edit{};
+    /** The id of the group of the undo history that was open when the
+     * job started; empty when none was open. */
+    std::string transaction_id;
+    /** The group the job started in was reverted: the completion of
+     * the job does not run. */
+    bool completion_dropped{};
   };
 
   /**

@@ -22,6 +22,7 @@
 #include "utils/utf8_string.h"
 
 #include "operations/operation_environment.h"
+#include "operations/transaction_tracker.h"
 #include <fmt/format.h>
 
 namespace zrythm::operations
@@ -108,8 +109,16 @@ OperationEnvironment::OperationEnvironment (
       scenes_ (scenes), transport_ (transport), hooks_ (std::move (hooks)),
       clipboard_ (std::move (clipboard)), plugins_ (std::move (plugins)),
       chord_pad_bank_ (chord_pad_bank),
+      transactions_ (utils::make_qobject_unique<TransactionTracker> (undo_stack)),
       jobs_ (utils::make_qobject_unique<JobTracker> ())
 {
+  // A job that started in a reverted group drops its completion, so
+  // its commands do not land after the revert
+  QObject::connect (
+    transactions_.get (), &TransactionTracker::reverted, jobs_.get (),
+    [jobs = jobs_.get ()] (const QString &id) {
+      jobs->drop_completions_of (utils::Utf8String::from_qstring (id).view ());
+    });
 }
 
 utils::CompositeObjectRegistry &
@@ -194,6 +203,12 @@ JobTracker &
 OperationEnvironment::jobs () const
 {
   return *jobs_;
+}
+
+TransactionTracker &
+OperationEnvironment::transactions () const
+{
+  return *transactions_;
 }
 
 dsp::Transport *

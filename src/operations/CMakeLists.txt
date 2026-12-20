@@ -27,6 +27,8 @@ target_sources(zrythm_operations_lib
     selection_operations.cpp
     track_operations.cpp
     transport_operations.cpp
+    transaction_operations.cpp
+    transaction_tracker.cpp
   PUBLIC
     FILE_SET HEADERS
     BASE_DIRS ".."
@@ -59,6 +61,8 @@ target_sources(zrythm_operations_lib
       selection_operations.h
       track_operations.h
       transport_operations.h
+      transaction_operations.h
+      transaction_tracker.h
       typed_operation.h
 )
 

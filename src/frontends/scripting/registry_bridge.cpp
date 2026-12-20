@@ -95,8 +95,11 @@ script_value_to_json (QJSEngine &engine, const QJSValue &value)
 
 DispatchBridge::DispatchBridge (
   QJSEngine                             &engine,
-  const operations::OperationDispatcher &dispatcher)
-    : engine_ (engine), dispatcher_ (dispatcher)
+  const operations::OperationDispatcher &dispatcher,
+  std::optional<operations::CallerId>    caller,
+  scripting_detail::BeforeCall           before_call)
+    : engine_ (engine), dispatcher_ (dispatcher), caller_ (std::move (caller)),
+      before_call_ (std::move (before_call))
 {
 }
 
@@ -106,6 +109,23 @@ DispatchBridge::call (
   const QJSValue &args,
   const QJSValue &expected_revision)
 {
+  if (before_call_)
+    {
+      auto failure = before_call_ ();
+      if (failure.has_value ())
+        {
+          operations::OperationReport report;
+          report.status = operations::OperationStatus::Error;
+          report.message = std::move (*failure);
+          const auto revision =
+            dispatcher_.environment ().undo_stack ().revision ();
+          report.revision_before = revision;
+          report.revision_after = revision;
+          return json_to_script_value (
+            engine_, operations::report_to_json (report));
+        }
+    }
+
   // the two views point into written_id, which outlives the dispatch
   const auto written_id = utils::Utf8String::from_qstring (id);
   const auto view = written_id.view ();
@@ -140,6 +160,7 @@ DispatchBridge::call (
     }
 
   operations::DispatchOptions options;
+  options.caller = caller_;
   if (!expected_revision.isUndefined () && !expected_revision.isNull ())
     {
       const double number =
@@ -166,10 +187,12 @@ void
 install_registry_bridge (
   QJSEngine                             &engine,
   const operations::OperationRegistry   &registry,
-  const operations::OperationDispatcher &dispatcher)
+  const operations::OperationDispatcher &dispatcher,
+  std::optional<operations::CallerId>    caller,
+  scripting_detail::BeforeCall           before_call)
 {
-  auto bridge =
-    std::make_unique<scripting_detail::DispatchBridge> (engine, dispatcher);
+  auto bridge = std::make_unique<scripting_detail::DispatchBridge> (
+    engine, dispatcher, std::move (caller), std::move (before_call));
   // the engine owns the bridge, so it outlives every function that reaches it
   bridge->setParent (&engine);
   const QJSValue bridge_value = engine.newQObject (bridge.get ());

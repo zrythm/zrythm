@@ -388,6 +388,63 @@ TEST_F (JobTrackerTest, JobFollowsWorkWithNoResult)
   EXPECT_EQ (tracker_.find (job.id)->state, JobState::Succeeded);
 }
 
+// A job whose completion pushes commands is work that ends with an
+// edit: while it runs, the tracker reports the edit for the group of
+// the undo history that was open when the job started. A job without
+// a completion and a job whose completion changes nothing are no such
+// work, and an ended job is none.
+TEST_F (JobTrackerTest, JobThatEndsWithAnEditCountsForItsGroupWhileItRuns)
+{
+  QPromise<QString> plain_promise;
+  const auto        plain = start (running_work (plain_promise));
+  QPromise<QString> result_promise;
+  const auto        result_only = tracker_.start (
+    OperationId{ "app", "run_script" }, started_report (),
+    running_work (result_promise),
+    [] (OperationReport &report) {
+      report.result = {
+        { "value", 1 }
+      };
+    },
+    "group-1", false);
+  EXPECT_FALSE (tracker_.is_running_an_edit ());
+  EXPECT_FALSE (tracker_.is_running_an_edit_of ("group-1"));
+
+  // A job with a completion is work that ends with an edit.
+  QPromise<QString> edit_promise;
+  const auto        edit = tracker_.start (
+    OperationId{ "plugin", "add" }, started_report (),
+    running_work (edit_promise),
+    [] (OperationReport &report) {
+      report.command_texts.push_back ("Add Plugin");
+    },
+    "group-1");
+  EXPECT_TRUE (tracker_.is_running_an_edit ());
+  EXPECT_TRUE (tracker_.is_running_an_edit_of ("group-1"));
+  EXPECT_FALSE (tracker_.is_running_an_edit_of ("group-2"));
+  EXPECT_FALSE (tracker_.is_running_an_edit_of (""));
+
+  succeed (edit_promise);
+  ASSERT_TRUE (test_helpers::wait_for_job_end (tracker_, edit.id));
+  EXPECT_FALSE (tracker_.is_running_an_edit ());
+  EXPECT_FALSE (tracker_.is_running_an_edit_of ("group-1"));
+
+  // A job that started while no group was open counts for no group.
+  QPromise<QString> outside_promise;
+  const auto        outside = tracker_.start (
+    OperationId{ "plugin", "add" }, started_report (),
+    running_work (outside_promise), [] (OperationReport &) { });
+  EXPECT_TRUE (tracker_.is_running_an_edit ());
+  EXPECT_TRUE (tracker_.is_running_an_edit_of (""));
+  EXPECT_FALSE (tracker_.is_running_an_edit_of ("group-1"));
+
+  succeed (outside_promise);
+  succeed (plain_promise);
+  succeed (result_promise);
+  ASSERT_TRUE (test_helpers::wait_for_job_end (tracker_, outside.id));
+  EXPECT_FALSE (tracker_.is_running_an_edit ());
+}
+
 // For an id the tracker does not hold, find and report_of give no
 // value
 TEST_F (JobTrackerTest, FindAndReportOfGiveNoJobForAnUnknownId)

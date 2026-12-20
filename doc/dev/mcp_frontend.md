@@ -100,6 +100,23 @@ running it: a Query that reports the first syntax error in
 [scripting frontend](scripting_frontend.md) describes the script
 surface.
 
+`transaction_begin`, `transaction_commit` and `transaction_abort` group
+edits into one undo step. `transaction_begin` takes the optional
+`label` of the undo step ("Transaction" when absent) and returns the id
+of the transaction in `result.id`; the other two take that `id`. The
+edits between `transaction_begin` and `transaction_commit` become one
+undo step, and `transaction_abort` reverts them. Every request of one
+token comes from the same caller, so a client begins and ends a
+transaction over several requests. While the transaction is open, the
+edits of every other token, and of the GUI, are refused with
+`invalid_state`. The three tools are Control operations and need the
+`full` grant, because an open transaction refuses the edits of every
+other caller. A transaction that a client leaves open is reverted after
+five minutes without a call from its token. `transaction_begin` is
+refused with `invalid_state` while a transaction is open, while a
+script runs and while work that ends with an edit runs; see
+[Transactions](operations_api.md#transactions).
+
 `project_save` starts a save of the project to its directory. It is a
 Control operation with no parameters, and it needs the `control`
 grant. The call is applied when the save started and reports the
@@ -212,8 +229,9 @@ no token, or with a secret the endpoint does not know, gets 401 before
 the protocol sees it.
 
 A tool needs the grant of its operation's kind, except `app_quit`,
-`project_load`, `project_save_as` and `app_run_script`, and the catalog
-names the grant each tool needs. The worker refuses a call when the
+`project_load`, `project_save_as`, `app_run_script` and the three
+`transaction_*` tools, and the catalog names the grant each tool needs.
+The worker refuses a call when the
 grant of the token does not cover the grant of the tool. The refusal is
 an error result that names the grant and the tool, and the operation
 does not run.

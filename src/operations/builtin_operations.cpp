@@ -17,6 +17,7 @@
 #include "operations/project_operations.h"
 #include "operations/selection_operations.h"
 #include "operations/track_operations.h"
+#include "operations/transaction_operations.h"
 #include "operations/transport_operations.h"
 
 namespace zrythm::operations
@@ -36,6 +37,7 @@ register_builtin_operations (OperationRegistry &registry)
   registry.register_operations (make_plugin_operations ());
   registry.register_operations (make_chord_pad_operations ());
   registry.register_operations (make_history_operations ());
+  registry.register_operations (make_transaction_operations ());
   registry.register_operations (make_app_operations ());
   registry.register_operations (make_selection_operations ());
   registry.register_operations (make_project_operations ());

@@ -4,6 +4,8 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <ranges>
+#include <vector>
 
 #include "bootstrap/session.h"
 #include "frontends/mcp/mcp_endpoint.h"
@@ -13,6 +15,7 @@
 #include "services/project_file.h"
 #include "structure/project/project_directory.h"
 #include "structure/project/project_path_provider.h"
+#include "undo/journal.h"
 #include "utils/object_registry.h"
 #include "utils/qfuture_outcome.h"
 #include "utils/qt.h"
@@ -31,6 +34,8 @@
 #include "operations/job.h"
 #include "operations/operation.h"
 #include "operations/operation_registry.h"
+#include "operations/transaction_operations.h"
+#include "operations/transaction_tracker.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
@@ -1056,6 +1061,68 @@ TEST_F (SessionTest, SessionEndStopsAScriptThatWaitsForAJob)
   EXPECT_NE (result.message.find ("session ended"), std::string::npos);
   EXPECT_TRUE (status_messages_.empty ());
   EXPECT_FALSE (script_service_->running ());
+}
+
+// A session gives the transactions of its undo history the default
+// idle time
+TEST_F (SessionTest, SessionSetsTheIdleTimeOfTransactions)
+{
+  auto session = make_session ();
+  EXPECT_EQ (
+    session->operation_environment ()->transactions ().idle_timeout (),
+    operations::TransactionTracker::kDefaultIdleTimeout);
+}
+
+// A transaction that is open when its session ends is committed: the
+// journal records no abort for it
+TEST_F (SessionTest, SessionEndCommitsAnOpenTransaction)
+{
+  std::vector<undo::JournalEntryKind> journal_kinds;
+  const auto caller = operations::make_caller ("the test");
+  {
+    auto session = make_session ();
+    session->project ()->add_default_tracks ();
+    session->undo_stack ()->set_journal_callback (
+      [&journal_kinds] (const undo::JournalEntry &entry) {
+        journal_kinds.push_back (entry.kind);
+      });
+
+    /** Dispatches @p id as the caller of the transaction. */
+    const auto dispatch_as =
+      [&] (operations::OperationId id, nlohmann::json args, bool with_revision) {
+        operations::DispatchOptions options = { .caller = caller };
+        if (with_revision)
+          {
+            options.expected_revision = session->undo_stack ()->revision ();
+          }
+        return session->operation_registry ()->dispatch (
+          id, std::move (args), *session->operation_environment (), options);
+      };
+    const auto begun = dispatch_as (
+      operations::kTransactionBeginId, nlohmann::json::object (), false);
+    ASSERT_TRUE (begun.applied ()) << begun.message;
+    const auto tracks = dispatch_as (
+      operations::OperationId{ "track", "list" }, nlohmann::json::object (),
+      false);
+    ASSERT_TRUE (tracks.applied ()) << tracks.message;
+    const auto uuid =
+      tracks.result.at ("items").at (0).at ("uuid").get<std::string> ();
+    const auto renamed = dispatch_as (
+      operations::OperationId{
+        "track", "set_name"
+    },
+      { { "track", uuid }, { "new_name", "Kept" } }, true);
+    ASSERT_TRUE (renamed.applied ()) << renamed.message;
+    ASSERT_TRUE (
+      session->operation_environment ()->transactions ().open ().has_value ());
+
+    // The session ends with the transaction open.
+  }
+
+  ASSERT_FALSE (journal_kinds.empty ());
+  EXPECT_EQ (
+    std::ranges::find (journal_kinds, undo::JournalEntryKind::Abort),
+    journal_kinds.end ());
 }
 
 // Clipboard operations are wired through the session's shared clipboard and

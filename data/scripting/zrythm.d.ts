@@ -1044,6 +1044,24 @@ interface ZrythmChordpadSetChordsArgs {
   chords: ({ bass_note?: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B"; chord_accent: "None" | "Seventh" | "MajorSeventh" | "FlatNinth" | "Ninth" | "SharpNinth" | "Eleventh" | "FlatFifthSharpEleventh" | "SharpFifthFlatThirteenth" | "SixthThirteenth"; chord_type: "None" | "Major" | "Minor" | "Diminished" | "SuspendedFourth" | "SuspendedSecond" | "Augmented" | "Custom"; inversion: number; root_note: "C" | "CSharp" | "C#" | "Db" | "D" | "DSharp" | "D#" | "Eb" | "E" | "F" | "FSharp" | "F#" | "Gb" | "G" | "GSharp" | "G#" | "Ab" | "A" | "ASharp" | "A#" | "Bb" | "B" })[];
 }
 
+/** The arguments of `transaction.begin`. */
+interface ZrythmTransactionBeginArgs {
+  /** Name of the undo step of the transaction; "Transaction" when absent */
+  label?: string;
+}
+
+/** The arguments of `transaction.commit`. */
+interface ZrythmTransactionCommitArgs {
+  /** The id transaction.begin returned */
+  id: string;
+}
+
+/** The arguments of `transaction.abort`. */
+interface ZrythmTransactionAbortArgs {
+  /** The id transaction.begin returned */
+  id: string;
+}
+
 /** The arguments of `app.log`. */
 interface ZrythmAppLogArgs {
   /** Message to write */
@@ -1443,6 +1461,15 @@ declare const zrythm: {
     list (args?: ZrythmTrackListArgs): ZrythmOperationReport;
     /** Describe a track: its lanes, its clip slots, its automation tracks, its plugins, its fader parameters and the objects it owns. Kind: query. */
     get (args: ZrythmTrackGetArgs): ZrythmOperationReport;
+  };
+
+  transaction: {
+    /** Begin a transaction: the edits that follow, up to transaction.commit or transaction.abort, become one undo step. Kind: control. */
+    begin (args?: ZrythmTransactionBeginArgs): ZrythmOperationReport;
+    /** Commit the transaction as one undo step. Kind: control. */
+    commit (args: ZrythmTransactionCommitArgs): ZrythmOperationReport;
+    /** Abort the transaction: its edits are reverted and leave no undo entry. Kind: control. */
+    abort (args: ZrythmTransactionAbortArgs): ZrythmOperationReport;
   };
 
   transport: {

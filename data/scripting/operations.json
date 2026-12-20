@@ -4819,6 +4819,58 @@
       "summary": "Redo the edit that was undone last"
     },
     {
+      "id": "transaction.begin",
+      "kind": "control",
+      "parameters": [
+        {
+          "name": "label",
+          "required": false,
+          "schema": {
+            "description": "Name of the undo step of the transaction; \"Transaction\" when absent",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Begin a transaction: the edits that follow, up to transaction.commit or transaction.abort, become one undo step"
+    },
+    {
+      "id": "transaction.commit",
+      "kind": "control",
+      "parameters": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "description": "The id transaction.begin returned",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Commit the transaction as one undo step"
+    },
+    {
+      "id": "transaction.abort",
+      "kind": "control",
+      "parameters": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "description": "The id transaction.begin returned",
+            "format": "uuid",
+            "type": "string"
+          }
+        }
+      ],
+      "requires_expected_revision": false,
+      "summary": "Abort the transaction: its edits are reverted and leave no undo entry"
+    },
+    {
       "id": "app.log",
       "kind": "control",
       "parameters": [

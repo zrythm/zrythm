@@ -4,6 +4,8 @@
 #pragma once
 
 #include <expected>
+#include <functional>
+#include <optional>
 #include <string>
 
 #include <QJSEngine>
@@ -20,6 +22,13 @@ namespace zrythm::frontends::scripting
 
 namespace scripting_detail
 {
+
+/**
+ * What the host of a run does before each call of the script. The
+ * text it returns, when it returns one, is the message of the error
+ * report the call ends with.
+ */
+using BeforeCall = std::function<std::optional<std::string> ()>;
 
 /**
  * Returns the plain data that @p value holds, as JSON, or a
@@ -40,14 +49,23 @@ class DispatchBridge final : public QObject
   Q_OBJECT
 
 public:
+  /**
+   * @param caller The caller every call dispatches as, or no value for
+   * calls that name no caller.
+   * @param before_call Runs before each call.
+   */
   DispatchBridge (
     QJSEngine                             &engine,
-    const operations::OperationDispatcher &dispatcher);
+    const operations::OperationDispatcher &dispatcher,
+    std::optional<operations::CallerId>    caller,
+    BeforeCall                             before_call);
 
   /**
    * Runs the operation whose written id is @p id ("group.function") and
    * returns its report as plain data. An id that names no operation
-   * gives the error report of the registry.
+   * gives the error report of the registry. The hook of the host runs
+   * first; a text it returns ends the call with an error report that
+   * carries the text. The call dispatches as the caller of the bridge.
    *
    * @p args holds the operation's parameters, or nothing. @p
    * expected_revision is the project revision the script last saw. A
@@ -61,6 +79,10 @@ public:
 private:
   QJSEngine                             &engine_;
   const operations::OperationDispatcher &dispatcher_;
+  /** The caller every call dispatches as, when the calls name one. */
+  const std::optional<operations::CallerId> caller_;
+  /** Runs before each call. */
+  BeforeCall before_call_;
 };
 
 } // namespace scripting_detail
@@ -76,6 +98,15 @@ private:
  * refuse a call without it. zrythm.call(id, args, expectedRevision)
  * takes an id that the script builds at run time.
  *
+ * Every call dispatches as @p caller: a call of the script that begins
+ * a transaction owns it. While a group of the undo history is open,
+ * the Edits of every other caller are refused. Calls name no caller
+ * when @p caller is not set.
+ *
+ * @p before_call runs before each call. When it returns a text, the
+ * call ends in an error report with that message, and no operation
+ * runs.
+ *
  * Every call returns the operation report as plain data. Only a misuse
  * of the bridge throws: an id not written as "group.function",
  * arguments that are not an object or hold something other than plain
@@ -85,6 +116,8 @@ void
 install_registry_bridge (
   QJSEngine                             &engine,
   const operations::OperationRegistry   &registry,
-  const operations::OperationDispatcher &dispatcher);
+  const operations::OperationDispatcher &dispatcher,
+  std::optional<operations::CallerId>    caller = std::nullopt,
+  scripting_detail::BeforeCall           before_call = nullptr);
 
 } // namespace zrythm::frontends::scripting

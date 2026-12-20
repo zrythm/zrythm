@@ -22,6 +22,7 @@
 #include <QSet>
 
 #include "operations/job.h"
+#include "operations/operation.h"
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_registry.h"
 #include "operations/operation_report_json.h"
@@ -406,7 +407,16 @@ McpService::start ()
   worker_config.port = static_cast<quint16> (config_.port);
   for (const auto &token : config_.tokens)
     {
-      worker_config.token_hashes.insert (token.sha256_hex, token.grant);
+      // Every request of the token dispatches as this caller
+      worker_config.tokens.insert (
+        token.sha256_hex,
+        TokenIdentity{
+          .grant = token.grant,
+          .caller = operations::CallerId{
+                                         .id = utils::Utf8String::from_qstring (token.sha256_hex).str (),
+                                         .name = fmt::format (
+              "the MCP client '{}'", utils::Utf8String::from_qstring (token.name).view ()) }
+      });
     }
   worker_config.catalog = std::move (*catalog);
 
@@ -569,6 +579,7 @@ McpService::run_dispatch (const McpDispatchRequest &request)
     }
   operations::DispatchOptions options;
   options.expected_revision = request.expected_revision;
+  options.caller = request.caller;
   const auto report =
     dispatcher_.dispatch (request.operation, request.arguments, options);
   const auto result = render_report (report);

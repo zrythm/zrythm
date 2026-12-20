@@ -11,6 +11,7 @@
 #include "operations/operation_context.h"
 #include "operations/operation_registry.h"
 #include "operations/param_types.h"
+#include "operations/transaction_tracker.h"
 #include <nlohmann/json.hpp>
 
 namespace zrythm::operations
@@ -141,11 +142,15 @@ app_check_script_operation ()
  * plain data in result.value, or is an error whose message names the
  * script and, for a script that failed, its line. Everything the
  * script does between two waits for a job is one undo step, and a step
- * that fails changes nothing.
+ * that fails changes nothing. The script groups edits across waits
+ * with transaction.begin, transaction.commit and transaction.abort: a
+ * run that ends commits a transaction the script left open, and a run
+ * that fails or is stopped reverts it.
  * An empty source is a script that does nothing.
  *
- * Refuses with Unavailable in a session that cannot run scripts, and
- * with the reason of the session when no run started.
+ * Refuses with Unavailable in a session that cannot run scripts, with
+ * InvalidState while a group of the undo history is open, and with the
+ * reason of the session when no run started.
  */
 inline const auto &
 app_run_script_operation ()
@@ -174,6 +179,14 @@ app_run_script_operation ()
           return ctx.refused (
             utils::RefusalKind::Unavailable, "this session cannot run scripts");
         }
+      // A run gathers its edits in its own group of the undo history
+      if (ctx.environment ().transactions ().open ().has_value ())
+        {
+          return ctx.refused (
+            utils::RefusalKind::InvalidState,
+            "an undo group is open (a transaction, or the undo step of a "
+            "script); end it before running a script");
+        }
       const auto name_param = name.value ();
       const auto script_name =
         name_param.has_value ()
@@ -184,27 +197,28 @@ app_run_script_operation ()
         {
           return ctx.refused (started.error ());
         }
-      return ctx.job_started (
-        started->end, nullptr, [run_end = started->end] (OperationContext &) {
-          const auto text =
-            utils::Utf8String::from_qstring (run_end.result ()).str ();
-          // The hook reports the value of the script as JSON text, and
-          // empty text when the script returned nothing
-          nlohmann::json value = nlohmann::json (nullptr);
-          if (!text.empty ())
-            {
-              value = nlohmann::json::parse (text, nullptr, false);
-              if (value.is_discarded ())
-                {
-                  return OperationContext::error (
-                    "the script service reported a value that is not JSON text");
-                }
-            }
-          return OperationContext::applied (
-            nlohmann::json{
-              { "value", std::move (value) }
-          });
+      // The end of the run pushes no command: the edits of the script
+      // went through its own calls
+      return ctx.job_started (started->end, nullptr, [run_end = started->end] () {
+        const auto text =
+          utils::Utf8String::from_qstring (run_end.result ()).str ();
+        // The hook reports the value of the script as JSON text, and
+        // empty text when the script returned nothing
+        nlohmann::json value = nlohmann::json (nullptr);
+        if (!text.empty ())
+          {
+            value = nlohmann::json::parse (text, nullptr, false);
+            if (value.is_discarded ())
+              {
+                return OperationContext::error (
+                  "the script service reported a value that is not JSON text");
+              }
+          }
+        return OperationContext::applied (
+          nlohmann::json{
+            { "value", std::move (value) }
         });
+      });
     });
   return operation;
 }

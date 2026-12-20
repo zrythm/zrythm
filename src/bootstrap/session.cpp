@@ -40,6 +40,7 @@
 #include "operations/builtin_operations.h"
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_registry.h"
+#include "operations/transaction_tracker.h"
 #include <fmt/format.h>
 
 namespace zrythm::bootstrap
@@ -354,6 +355,10 @@ public:
       [this] { update_has_unsaved_changes (); });
 
     operations::register_builtin_operations (*operation_registry_);
+    // A transaction that its caller forgets to end refuses the edits of
+    // every other caller: the idle lease ends it
+    operation_environment_->transactions ().set_idle_timeout (
+      operations::TransactionTracker::kDefaultIdleTimeout);
 
     mcp_service_ = utils::make_qobject_unique<frontends::mcp::McpService> (
       *operation_registry_, *operation_dispatcher_, *undo_stack_, &session);
@@ -903,6 +908,10 @@ Session::~Session ()
   // A save task reads the project until its future ends, so the host
   // keeps the session alive while is_saving() is true
   assert (!is_saving ());
+
+  // A commit needs no cooperation of the engine, and the project closes
+  // with the session
+  impl_->operation_environment_->transactions ().commit_all ();
 
   // The engine stops before any object of the session is destroyed, so
   // no audio callback reaches an object that is gone

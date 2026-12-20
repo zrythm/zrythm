@@ -250,7 +250,7 @@ McpWorkerController::start_server (Config config)
 {
   config_ = std::move (config);
 
-  if (config_.token_hashes.isEmpty ())
+  if (config_.tokens.isEmpty ())
     {
       const auto message = QStringLiteral (
         "refusing to start without a token: the endpoint would accept "
@@ -275,7 +275,12 @@ McpWorkerController::start_server (Config config)
     "updates of the {} resource. A report whose job member "
     "is set started asynchronous work: the {} resource holds "
     "the jobs with their state and changes when a job starts or ends, "
-    "and job_get returns the report of a job as it is now.",
+    "and job_get returns the report of a job as it is now. To make "
+    "several edits one undo step, call transaction_begin, send the "
+    "edits, then transaction_commit with the id that transaction_begin "
+    "returned; transaction_abort reverts them. While a transaction is "
+    "open only its caller may edit, and a transaction that stays open "
+    "for five minutes without a call from its caller is reverted.",
     kJournalResourceUri, kJobsResourceUri);
   auto server = std::make_unique<Server> (std::move (options));
 
@@ -294,13 +299,13 @@ McpWorkerController::start_server (Config config)
       const auto token = header.mid (prefix.size ()).trimmed ();
       const auto digest = QString::fromLatin1 (
         QCryptographicHash::hash (token, QCryptographicHash::Sha256).toHex ());
-      const auto grant = config_.token_hashes.constFind (digest);
-      if (grant == config_.token_hashes.constEnd ())
+      const auto identity = config_.tokens.constFind (digest);
+      if (identity == config_.tokens.constEnd ())
         {
           return std::unexpected (
             std::string ("the bearer token is not accepted"));
         }
-      return TokenIdentity{ grant.value () };
+      return identity.value ();
     });
 
   server->set_call_tool_handler (
@@ -328,6 +333,7 @@ McpWorkerController::start_server (Config config)
       auto arguments = call.arguments.value_or (nlohmann::json::object ());
       McpDispatchRequest dispatch;
       dispatch.operation = tool->second.id;
+      dispatch.caller = context.identity.caller;
       if (tool->second.requires_expected_revision)
         {
           if (

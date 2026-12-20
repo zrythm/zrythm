@@ -110,10 +110,54 @@ step that pushes nothing adds nothing to the history. A step that
 fails, because the script threw, returned a value that is not plain
 data, or was stopped, is reverted: the history and the project hold
 what they held before the step, and the journal records the abort. A
-step that went before a wait stays.
+step that went before a wait stays. The jobs the script started inside
+a reverted step drop their completion, so their commands do not land
+after the revert.
 
 A step is an open transaction of the undo stack, so `history.undo` and
 `history.redo` refuse with `invalid_state` inside a script.
+
+A run owns the group of the undo history while it holds one. While it
+does, the edits of every other caller, also of the GUI, are refused
+with `invalid_state`, and the message names the script. A run holds
+its group during its steps, and across a wait while one of its
+transactions is open.
+
+### Transactions
+
+A script groups edits across waits for jobs with three operations:
+
+    const listed = zrythm.track.list ();
+    const begun = zrythm.transaction.begin ({ label: "Clean up tracks" });
+    if (begun.status !== "applied")
+      throw new Error (begun.message);
+    const renamed = zrythm.track.set_name (
+      { track: listed.result.items[0].uuid, new_name: "Intro" },
+      listed.revision_after);
+    const saved = yield zrythm.project.save ();
+    const ended = zrythm.transaction.commit ({ id: begun.result.id });
+
+`zrythm.transaction.begin` ends the step in progress, so the edits
+before the call are their own undo step, and opens a transaction under
+`label`. The transaction stays open across waits for jobs. The edits
+of the script up to `zrythm.transaction.commit` or
+`zrythm.transaction.abort`, each with the `id` that `begin` returned in
+`result.id`, form one undo step. After a commit or an abort the further
+edits of the script form a new step.
+
+The run ends a transaction the script leaves open. A run that ends
+commits it. A run that fails or is stopped reverts it. When the session
+ends during a wait, the run is stopped and the transaction is
+committed, because the project closes. A transaction that stays open
+for five minutes without a call from the run is reverted; the
+[operations API document](operations_api.md#the-idle-lease) describes
+the idle lease.
+
+`zrythm.transaction.begin` is refused with `invalid_state` while the
+script has a transaction open and while asynchronous work that ends
+with an edit runs.
+`zrythm.app.run_script` is refused with `invalid_state` while a group
+of the undo history is open, so a script cannot start a script.
 
 ## The Script Surface
 

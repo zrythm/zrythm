@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cassert>
 #include <memory>
+#include <ranges>
 #include <utility>
 
 #include "utils/format_qt.h"
@@ -76,6 +77,17 @@ JobTracker::end_job (
   switch (outcome.end)
     {
     case utils::FutureEnd::Succeeded:
+      if (entry->completion_dropped)
+        {
+          // The group the job started in was reverted: its completion
+          // would push commands after the revert
+          entry->job.state = JobState::Failed;
+          entry->job.error = fmt::format (
+            "the undo group '{}' the job started in was reverted, so its "
+            "changes were dropped",
+            entry->transaction_id);
+          break;
+        }
       if (complete)
         {
           complete (entry->started);
@@ -103,6 +115,20 @@ JobTracker::end_job (
   ++revision_;
   Q_EMIT jobChanged (
     utils::Utf8String::from_utf8_encoded_string (id).to_qstring ());
+}
+
+void
+JobTracker::drop_completions_of (std::string_view transaction_id)
+{
+  std::ranges::for_each (
+    entries_ | std::views::filter ([&transaction_id] (const Entry &entry) {
+      return entry.ends_with_edit && !entry.job.ended ()
+             && entry.transaction_id == transaction_id;
+    }),
+    [] (Entry &entry) {
+      entry.completion_dropped = true;
+      entry.ends_with_edit = false;
+    });
 }
 
 void

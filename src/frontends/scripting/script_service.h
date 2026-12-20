@@ -94,6 +94,17 @@ using ScriptRunCallback = std::function<void (ScriptRunResult)>;
  * stopped, is reverted: the history then holds what it held before the
  * step. A step that went before a wait stays.
  *
+ * A script groups edits across waits with transaction.begin,
+ * transaction.commit and transaction.abort. The call to begin ends the
+ * step in progress, and the transaction stays open across waits until
+ * the script ends it. A run that ends commits a transaction the script
+ * left open, and a run that fails or is stopped reverts it.
+ *
+ * A run owns the group of the undo history while it holds one: during
+ * its steps, and across a wait while one of its transactions is open.
+ * While it does, the edits of every other caller are refused with
+ * InvalidState, and the message names the script.
+ *
  * The source is the body of a generator function: a return at the top
  * level ends the script, and what the script declares at its top level
  * is local to the run.

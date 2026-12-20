@@ -14,7 +14,6 @@
 #include "frontends/scripting/script_watchdog.h"
 #include "utils/exceptions.h"
 #include "utils/io_utils.h"
-#include "utils/logger.h"
 #include "utils/utf8_string.h"
 
 #include <QByteArray>
@@ -30,6 +29,8 @@
 #include "operations/operation_dispatcher.h"
 #include "operations/operation_report_json.h"
 #include "operations/param_types.h"
+#include "operations/transaction_tracker.h"
+#include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
 namespace zrythm::frontends::scripting
@@ -130,6 +131,17 @@ failed (const QJSValue &error)
 }
 
 /**
+ * The name of the caller of a run of the script file @p file_name, as
+ * the messages of the operations write it.
+ */
+std::string
+caller_name (const QString &file_name)
+{
+  return fmt::format (
+    "the script '{}'", utils::Utf8String::from_qstring (file_name).view ());
+}
+
+/**
  * The JSON text of the plain data @p value holds, or the reason when
  * @p value is not plain data. An undefined value, what a script
  * returns when it returns nothing, gives empty text.
@@ -214,17 +226,32 @@ public:
     QString                                file_name,
     ScriptRunCallback                      on_ended)
       : service_ (service), dispatcher_ (dispatcher),
-        file_name_ (std::move (file_name)), on_ended_ (std::move (on_ended))
+        jobs_ (dispatcher_.environment ().jobs ()),
+        groups_ (dispatcher_.environment ().transactions ()),
+        file_name_ (std::move (file_name)), on_ended_ (std::move (on_ended)),
+        caller_ (operations::make_caller (caller_name (file_name_)))
   {
     engine_ = std::make_unique<QJSEngine> ();
-    install_registry_bridge (*engine_, dispatcher_.registry (), dispatcher_);
+    install_registry_bridge (
+      *engine_, dispatcher_.registry (), dispatcher_, caller_,
+      [this] () -> std::optional<std::string> {
+        // The run ends after the step returned: its engine is in use here
+        step_failure_ = ensure_step ();
+        return step_failure_;
+      });
     step_function_ = engine_->evaluate (QString::fromUtf8 (kStepFunction));
     // The session ends while the run waits for a job, between two steps
     const auto ended = [this] () { session_ended (); };
     QObject::connect (&dispatcher_, &QObject::destroyed, this, ended);
-    QObject::connect (&jobs (), &QObject::destroyed, this, ended);
+    QObject::connect (&jobs_, &QObject::destroyed, this, ended);
     QObject::connect (&wait_timer (), &QTimer::timeout, this, &Run::wait_ended);
   }
+
+  /**
+   * A run that ends without a report, because the service was
+   * destroyed, reverts the group it has.
+   */
+  ~Run () override { end_run_groups (false); }
 
   Run (const Run &) = delete;
   Run &operator= (const Run &) = delete;
@@ -268,16 +295,39 @@ public:
   }
 
 private:
-  /** The jobs of the session of the run. */
-  [[nodiscard]] operations::JobTracker &jobs () const
-  {
-    return dispatcher_.environment ().jobs ();
-  }
-
   /** The label of the undo step of the run. */
   [[nodiscard]] QString undo_label () const
   {
     return QObject::tr ("Run Script '%1'").arg (file_name_);
+  }
+
+  /**
+   * Makes sure the run has a group on the tracker: the transaction it
+   * began, or an undo step under the name of the script.
+   *
+   * @return The message of the tracker's refusal, or no value when the
+   * run has a group.
+   */
+  [[nodiscard]] std::optional<std::string> ensure_step ()
+  {
+    auto ensured = groups_.ensure_script_step (undo_label (), caller_);
+    if (ensured.has_value ())
+      {
+        return std::nullopt;
+      }
+    return ensured.error ().text.str ();
+  }
+
+  /**
+   * Ends the group of the run on the tracker: committed when @p
+   * succeeded is true, reverted otherwise.
+   *
+   * @return False when a group of the run was open and the stack
+   * refused to end it that way. The tracker logs the refusal.
+   */
+  bool end_run_groups (bool succeeded)
+  {
+    return groups_.end_of_run (caller_, succeeded);
   }
 
   /** The failed run whose undo step could not be committed. */
@@ -294,15 +344,6 @@ private:
     };
   }
 
-  /** Why a run ended before its first step: the undo history is
-   * composing another group. */
-  [[nodiscard]] static std::string busy_history_message ()
-  {
-    return utils::Utf8String::from_qstring (
-             QObject::tr ("the undo history is busy, so the script did not run"))
-      .str ();
-  }
-
   /** The timer that bounds the wait of the run. */
   [[nodiscard]] QTimer &wait_timer () const { return service_.wait_timer; }
 
@@ -313,7 +354,7 @@ private:
   [[nodiscard]] std::optional<operations::OperationReport>
   report_of (const QString &id) const
   {
-    return jobs ().report_of (utils::Utf8String::from_qstring (id).view ());
+    return jobs_.report_of (utils::Utf8String::from_qstring (id).view ());
   }
 
   /**
@@ -362,43 +403,28 @@ private:
    * JSON text @p json, and each step that follows at once, until the
    * script ends or waits for a job.
    *
-   * The steps of the call form one undo step. It is committed when the
-   * script ends or waits, and reverted when the script fails or is
-   * stopped in the call.
+   * The edits of the run sit in its group on the tracker. A step is
+   * committed when the script ends or waits, and reverted when the
+   * script fails or is stopped in the call. A transaction of the script
+   * is committed when the run ends, and reverted when the run fails or
+   * is stopped.
+   *
+   * The run ends as failed, with the reason of the tracker, when the
+   * tracker gives it no group at its start or for a call of the
+   * script.
    *
    * A yield of the report of a job the session knows evaluates to the
    * report of the job after the job ended. Any other yielded value
    * evaluates to itself.
-   *
-   * A step that could not be committed ends the run as failed. Its
-   * transaction is still open when the run ends, and reverts the step
-   * when the call returns.
    */
   void resume_with (QJSValue value, QString json)
   {
-    auto &stack = dispatcher_.environment ().undo_stack ();
-    auto  transaction = stack.begin_transaction (undo_label ());
-    if (!transaction.has_value ())
+    if (const auto failure = ensure_step (); failure.has_value ())
       {
         finish (
-          { .outcome = ScriptOutcome::Failed,
-            .message = busy_history_message (),
-            .line = 0 });
+          { .outcome = ScriptOutcome::Failed, .message = *failure, .line = 0 });
         return;
       }
-    // Ends the undo step. A step that did not end stays open until
-    // this call returns.
-    const auto end_undo_step = [&] (bool succeeded) {
-      const bool ended =
-        succeeded ? transaction->commit () : transaction->abort ();
-      if (!ended)
-        {
-          z_critical (
-            "The undo step of the script '{}' could not be {}", file_name_,
-            succeeded ? "committed" : "reverted");
-        }
-      return ended;
-    };
     while (true)
       {
         auto stepped = under_watch ([&] {
@@ -408,24 +434,33 @@ private:
         });
         if (!stepped.has_value ())
           {
-            end_undo_step (false);
+            end_run_groups (false);
             finish (stepped.error ());
             return;
           }
         assert (stepped->isObject ());
         if (stepped->hasProperty (QStringLiteral ("thrown")))
           {
-            end_undo_step (false);
+            end_run_groups (false);
             finish (failed (stepped->property (QStringLiteral ("thrown"))));
+            return;
+          }
+        // The tracker refused a group to a call of the script
+        if (step_failure_.has_value ())
+          {
+            end_run_groups (false);
+            finish (
+              { .outcome = ScriptOutcome::Failed,
+                .message = step_failure_.value (),
+                .line = 0 });
             return;
           }
         if (stepped->property (QStringLiteral ("done")).toBool ())
           {
-            finish_with_returned (
-              stepped->property (QStringLiteral ("value")), end_undo_step);
+            finish_with_returned (stepped->property (QStringLiteral ("value")));
             return;
           }
-        if (wait_when_a_job_runs (*stepped, value, json, end_undo_step))
+        if (wait_when_a_job_runs (*stepped, value, json))
           {
             return;
           }
@@ -435,18 +470,14 @@ private:
   /**
    * Ends the undo step with the value the script returned at its top
    * level, and the run with it. A value that is not plain data reverts
-   * the step and fails the run. A step that could not be committed
-   * fails the run too.
-   *
-   * @p end_undo_step ends the undo step of the call.
+   * the group of the run and fails the run. A group that could not be
+   * committed fails the run too.
    */
-  template <typename EndUndoStep>
-  void
-  finish_with_returned (const QJSValue &returned_value, EndUndoStep end_undo_step)
+  void finish_with_returned (const QJSValue &returned_value)
   {
     auto       returned = returned_json_text (*engine_, returned_value);
     const bool plain_data = returned.has_value ();
-    const bool step_ended = end_undo_step (plain_data);
+    const bool group_ended = end_run_groups (plain_data);
     if (!plain_data)
       {
         finish (
@@ -457,7 +488,7 @@ private:
             .line = 0 });
         return;
       }
-    if (!step_ended)
+    if (!group_ended)
       {
         finish (step_not_committed ());
         return;
@@ -472,14 +503,11 @@ private:
    * makes the run wait when that value is the report of a job that
    * still runs. Returns whether the run waits.
    *
-   * @p end_undo_step ends the undo step of the call before the wait.
+   * A wait commits the undo step of the run. A transaction of the
+   * script stays open across the wait.
    */
-  template <typename EndUndoStep>
-  bool wait_when_a_job_runs (
-    const QJSValue &stepped,
-    QJSValue       &value,
-    QString        &json,
-    EndUndoStep     end_undo_step)
+  bool
+  wait_when_a_job_runs (const QJSValue &stepped, QJSValue &value, QString &json)
   {
     const QJSValue yielded = stepped.property (QStringLiteral ("value"));
     const auto     job_id = job_id_of (yielded);
@@ -491,12 +519,13 @@ private:
             // report_of() carries the job in its current state
             if (!report->job->ended ())
               {
-                if (end_undo_step (true))
+                if (groups_.commit_script_step ())
                   {
                     wait_for (*job_id);
                   }
                 else
                   {
+                    end_run_groups (false);
                     finish (step_not_committed ());
                   }
                 return true;
@@ -520,7 +549,7 @@ private:
     // The job started in the step that yielded its report: the run
     // hears its end
     job_connection_ = QObject::connect (
-      &jobs (), &operations::JobTracker::jobChanged, this, &Run::job_changed);
+      &jobs_, &operations::JobTracker::jobChanged, this, &Run::job_changed);
     wait_timer ().start (service_.wait_timeout);
   }
 
@@ -545,6 +574,7 @@ private:
   /** Ends the run: the wait of the run exceeded the wait timeout. */
   void wait_ended ()
   {
+    end_run_groups (false);
     finish (
       { .outcome = ScriptOutcome::Interrupted,
         .message =
@@ -561,6 +591,8 @@ private:
    */
   void session_ended ()
   {
+    // A commit needs no cooperation of the engine, which is stopping
+    end_run_groups (true);
     finish (
       { .outcome = ScriptOutcome::Interrupted,
         .message =
@@ -578,8 +610,17 @@ private:
 
   Impl                                  &service_;
   const operations::OperationDispatcher &dispatcher_;
-  const QString                          file_name_;
-  ScriptRunCallback                      on_ended_;
+  /** The jobs of the session of the run. */
+  operations::JobTracker &jobs_;
+  /** The groups of the undo history of the session of the run. */
+  operations::TransactionTracker &groups_;
+  const QString                   file_name_;
+  ScriptRunCallback               on_ended_;
+  /** The caller the run dispatches its calls as. */
+  const operations::CallerId caller_;
+  /** Why the tracker refused a group to the last call of the script;
+   * empty when it refused none. */
+  std::optional<std::string> step_failure_;
 
   /** The time the steps of the run took so far. */
   std::chrono::steady_clock::duration running_time_{};

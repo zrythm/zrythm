@@ -47,6 +47,7 @@
 #include "operations/operation_environment.h"
 #include "operations/operation_registry.h"
 #include "operations/project_operations.h"
+#include "operations/transaction_operations.h"
 #include "operations/typed_operation.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -782,7 +783,8 @@ TEST_F (McpFrontendTest, ToolCatalogRefusesAToolNameOverTheLimit)
 }
 
 // A tool needs the grant of its operation's kind; app.quit,
-// project.load and project.save_as need the full grant
+// project.load, project.save_as, app.run_script and the transaction
+// operations need the full grant
 TEST_F (McpFrontendTest, ToolCatalogNamesTheGrantEachToolNeeds)
 {
   const auto catalog = make_tool_catalog (operation_registry_);
@@ -793,7 +795,10 @@ TEST_F (McpFrontendTest, ToolCatalogNamesTheGrantEachToolNeeds)
         operation.id () == operations::kAppQuitId
         || operation.id () == operations::kProjectLoadId
         || operation.id () == operations::kProjectSaveAsId
-        || operation.id () == operations::kAppRunScriptId;
+        || operation.id () == operations::kAppRunScriptId
+        || operation.id () == operations::kTransactionBeginId
+        || operation.id () == operations::kTransactionCommitId
+        || operation.id () == operations::kTransactionAbortId;
       const auto expected =
         needs_the_full_grant
           ? McpGrant::Full
@@ -817,6 +822,15 @@ TEST_F (McpFrontendTest, ToolCatalogNamesTheGrantEachToolNeeds)
   EXPECT_EQ (catalog->by_name.at ("job_list").required_grant, McpGrant::Query);
   EXPECT_EQ (
     catalog->by_name.at ("project_save").required_grant, McpGrant::Control);
+  for (
+    const auto &tool_name :
+    std::array{ "transaction_begin", "transaction_commit", "transaction_abort" })
+    {
+      ASSERT_NE (catalog->by_name.find (tool_name), catalog->by_name.end ())
+        << tool_name;
+      EXPECT_EQ (catalog->by_name.at (tool_name).required_grant, McpGrant::Full)
+        << tool_name;
+    }
 }
 
 TEST_F (McpFrontendTest, GrantsCoverTheGrantsBelowThem)
@@ -865,11 +879,13 @@ TEST_F (McpFrontendTest, WorkerRefusesTokenlessStartAndKeepsJournalEntries)
 
   const auto port = http_test::McpHttpClient::pick_free_port ();
   config.port = port;
-  config.token_hashes.insert (
+  config.tokens.insert (
     McpToken::from_secret (
       QStringLiteral ("full"), McpGrant::Full, QStringLiteral ("full-secret"))
       .sha256_hex,
-    McpGrant::Full);
+    TokenIdentity{
+      .grant = McpGrant::Full,
+      .caller = operations::make_caller ("the test client") });
   config.catalog = std::move (*make_tool_catalog (operation_registry_));
   worker.start_server (std::move (config));
   EXPECT_EQ (started.size (), 1);
@@ -915,11 +931,13 @@ TEST_F (McpFrontendTest, WorkerKeepsTheJobsItGetsBeforeTheServerExists)
 
   McpWorkerController::Config config;
   config.port = http_test::McpHttpClient::pick_free_port ();
-  config.token_hashes.insert (
+  config.tokens.insert (
     McpToken::from_secret (
       QStringLiteral ("full"), McpGrant::Full, QStringLiteral ("full-secret"))
       .sha256_hex,
-    McpGrant::Full);
+    TokenIdentity{
+      .grant = McpGrant::Full,
+      .caller = operations::make_caller ("the test client") });
   config.catalog = std::move (*make_tool_catalog (operation_registry_));
   worker.start_server (std::move (config));
   ASSERT_EQ (started.size (), 1);
@@ -946,11 +964,13 @@ TEST_F (McpFrontendTest, WorkerReportsAPortThatIsInUse)
   QSignalSpy          started (&worker, &McpWorkerController::server_started);
   McpWorkerController::Config config;
   config.port = holder.serverPort ();
-  config.token_hashes.insert (
+  config.tokens.insert (
     McpToken::from_secret (
       QStringLiteral ("full"), McpGrant::Full, QStringLiteral ("full-secret"))
       .sha256_hex,
-    McpGrant::Full);
+    TokenIdentity{
+      .grant = McpGrant::Full,
+      .caller = operations::make_caller ("the test client") });
   worker.start_server (std::move (config));
   EXPECT_EQ (errors.size (), 1);
   EXPECT_EQ (
@@ -966,11 +986,13 @@ TEST_F (McpFrontendTest, WorkerReportsThePortTheSystemChooses)
   QSignalSpy          started (&worker, &McpWorkerController::server_started);
   McpWorkerController::Config config;
   config.port = 0;
-  config.token_hashes.insert (
+  config.tokens.insert (
     McpToken::from_secret (
       QStringLiteral ("full"), McpGrant::Full, QStringLiteral ("full-secret"))
       .sha256_hex,
-    McpGrant::Full);
+    TokenIdentity{
+      .grant = McpGrant::Full,
+      .caller = operations::make_caller ("the test client") });
   config.catalog = std::move (*make_tool_catalog (operation_registry_));
   worker.start_server (std::move (config));
   ASSERT_EQ (started.size (), 1);
@@ -1562,9 +1584,10 @@ TEST_F (McpFrontendTest, StatelessRevisionChecksTheGrantOfControlTools)
     std::string::npos);
 }
 
-// app.quit, project.load and project.save_as need the full grant: the
-// query and control grants are refused before the operation runs, and
-// the full grant leaves the decision to the operation
+// app.quit, project.load, project.save_as and app.run_script need the
+// full grant: the query and control grants are refused before the
+// operation runs, and the full grant leaves the decision to the
+// operation
 TEST_F (McpFrontendTest, ToolsThatNeedTheFullGrantRefuseTheOtherGrants)
 {
   const auto port = http_test::McpHttpClient::pick_free_port ();
@@ -1637,6 +1660,242 @@ TEST_F (McpFrontendTest, ToolsThatNeedTheFullGrantRefuseTheOtherGrants)
         tool.refusal_of_the_operation)
         << tool.name;
     }
+}
+
+// The transaction tools need the full grant: an open transaction
+// refuses the edits of every other caller. The query and control
+// grants are refused before the operation runs, and the full grant
+// begins a transaction and commits it with the id of the begin
+TEST_F (McpFrontendTest, TransactionToolsNeedTheFullGrant)
+{
+  const auto port = http_test::McpHttpClient::pick_free_port ();
+  start_service (
+    { McpToken::from_secret (
+        QStringLiteral ("query"), McpGrant::Query,
+        QStringLiteral ("query-secret")),
+      McpToken::from_secret (
+        QStringLiteral ("control"), McpGrant::Control,
+        QStringLiteral ("control-secret")),
+      McpToken::from_secret (
+        QStringLiteral ("full"), McpGrant::Full, QStringLiteral ("full-secret")) },
+    port);
+
+  http_test::McpHttpClient client (port);
+  const std::string commit_arguments_id = "6f1c0b7a-3d8e-4f2a-9b1c-0d5e7a9c2b41";
+  for (
+    const auto &secret :
+    { QByteArray ("query-secret"), QByteArray ("control-secret") })
+    {
+      for (
+        const auto tool_name : std::array<std::string_view, 3>{
+          "transaction_begin", "transaction_commit", "transaction_abort" })
+        {
+          const auto arguments =
+            tool_name == "transaction_begin"
+              ? nlohmann::json::object ()
+              : nlohmann::json{
+                  { "id", commit_arguments_id }
+          };
+          const auto refused =
+            stateless_call (client, secret, 1, tool_name, arguments);
+          EXPECT_TRUE (refused.at ("isError").get<bool> ())
+            << secret.toStdString () << ' ' << tool_name;
+          EXPECT_NE (
+            refused.at ("content").at (0).at ("text").get<std::string> ().find (
+              "grant"),
+            std::string::npos)
+            << secret.toStdString () << ' ' << tool_name;
+        }
+    }
+
+  // The full grant begins a transaction, and commits it with the id
+  // the begin returned.
+  const auto begun = stateless_call (
+    client, QByteArray ("full-secret"), 2, "transaction_begin",
+    {
+      { "label", "Batch" }
+  });
+  ASSERT_FALSE (begun.value ("isError", false));
+  const auto id = report_of (begun).at ("result").at ("id").get<std::string> ();
+  const auto committed = stateless_call (
+    client, QByteArray ("full-secret"), 3, "transaction_commit",
+    {
+      { "id", id }
+  });
+  EXPECT_FALSE (committed.value ("isError", false));
+  EXPECT_EQ (report_of (committed).at ("status"), "applied");
+}
+
+// ============================================================================
+// Endpoint: transactions
+// ============================================================================
+
+// The edits between transaction_begin and transaction_commit are one
+// undo step under the label of the transaction. An aborted transaction
+// leaves the project and the history as they were.
+TEST_F (McpFrontendTest, ABatchOfToolCallsCommitsAsOneUndoStep)
+{
+  const auto port = http_test::McpHttpClient::pick_free_port ();
+  start_service (
+    { McpToken::from_secret (
+      QStringLiteral ("full"), McpGrant::Full, QStringLiteral ("full-secret")) },
+    port);
+
+  http_test::McpHttpClient client (port);
+  const QByteArray         token ("full-secret");
+  auto *                   first = add_audio_track ();
+  auto *                   second = add_audio_track ();
+  const auto               first_name = first->name ();
+  const auto               second_name = second->name ();
+
+  /** Renames @p track to @p name in the call @p call_id. */
+  const auto rename =
+    [&] (
+      int call_id, const structure::tracks::Track &track,
+      const std::string &name) {
+      return stateless_call (
+        client, token, call_id, "track_set_name",
+        {
+          { "track",             uuid_of (track)          },
+          { "new_name",          name                     },
+          { "expected_revision", undo_stack_->revision () }
+      });
+    };
+
+  const auto begun = stateless_call (
+    client, token, 1, "transaction_begin",
+    {
+      { "label", "Batch" }
+  });
+  ASSERT_FALSE (begun.value ("isError", false));
+  const auto id = report_of (begun).at ("result").at ("id").get<std::string> ();
+  ASSERT_FALSE (rename (2, *first, "Batch first").value ("isError", false));
+  ASSERT_FALSE (rename (3, *second, "Batch second").value ("isError", false));
+  // The edits of the batch are one entry while the transaction is open,
+  // and nothing can be undone until it is committed.
+  EXPECT_EQ (undo_stack_->count (), 1);
+  EXPECT_FALSE (undo_stack_->canUndo ());
+  EXPECT_TRUE (undo_stack_->macroActive ());
+  const auto committed = stateless_call (
+    client, token, 4, "transaction_commit",
+    {
+      { "id", id }
+  });
+  EXPECT_FALSE (committed.value ("isError", false));
+  EXPECT_FALSE (undo_stack_->macroActive ());
+  ASSERT_EQ (undo_stack_->count (), 1);
+  EXPECT_EQ (undo_stack_->text (0), QString ("Batch"));
+  EXPECT_TRUE (undo_stack_->canUndo ());
+
+  // One undo step reverts both edits.
+  ASSERT_TRUE (undo_stack_->undo ());
+  EXPECT_EQ (first->name (), first_name);
+  EXPECT_EQ (second->name (), second_name);
+  ASSERT_TRUE (undo_stack_->redo ());
+
+  // An aborted transaction leaves the names as they were and adds no
+  // entry to the history.
+  const auto second_begun =
+    stateless_call (client, token, 5, "transaction_begin");
+  ASSERT_FALSE (second_begun.value ("isError", false));
+  const auto second_id =
+    report_of (second_begun).at ("result").at ("id").get<std::string> ();
+  ASSERT_FALSE (rename (6, *first, "Discarded").value ("isError", false));
+  EXPECT_EQ (first->name (), QString ("Discarded"));
+  const auto aborted = stateless_call (
+    client, token, 7, "transaction_abort",
+    {
+      { "id", second_id }
+  });
+  EXPECT_FALSE (aborted.value ("isError", false));
+  EXPECT_EQ (undo_stack_->count (), 1);
+  EXPECT_EQ (first->name (), QString ("Batch first"));
+  EXPECT_FALSE (undo_stack_->canRedo ());
+}
+
+// While a transaction of one client is open, an edit of a dispatch
+// that names no caller and an edit of another client are refused with
+// a message that names the owner. The owner edits, and the other
+// client edits again after the commit.
+TEST_F (McpFrontendTest, EditsOfOtherCallersAreRefusedDuringATransaction)
+{
+  const auto port = http_test::McpHttpClient::pick_free_port ();
+  start_service (
+    { McpToken::from_secret (
+        QStringLiteral ("full"), McpGrant::Full, QStringLiteral ("full-secret")),
+      McpToken::from_secret (
+        QStringLiteral ("other"), McpGrant::Full,
+        QStringLiteral ("other-secret")) },
+    port);
+
+  http_test::McpHttpClient client (port);
+  const QByteArray         token ("full-secret");
+  const QByteArray         other_token ("other-secret");
+  auto *                   track = add_audio_track ();
+  track->setName ("Original");
+  const auto           revision = undo_stack_->revision ();
+  const nlohmann::json rename_arguments{
+    { "track",             uuid_of (*track) },
+    { "new_name",          "Outside"        },
+    { "expected_revision", revision         },
+  };
+
+  const auto begun = stateless_call (client, token, 1, "transaction_begin");
+  ASSERT_FALSE (begun.value ("isError", false));
+  const auto id = report_of (begun).at ("result").at ("id").get<std::string> ();
+
+  // A dispatch that names no caller, like the ones of the user
+  // interface.
+  const auto anonymous = dispatcher_->dispatch (
+    operations::OperationId{ "track", "set_name" }, rename_arguments,
+    operations::DispatchOptions{ .expected_revision = revision });
+  EXPECT_TRUE (anonymous.refused ());
+  EXPECT_EQ (anonymous.refusal_kind, utils::RefusalKind::InvalidState);
+  EXPECT_NE (anonymous.message.find ("the MCP client 'full'"), std::string::npos)
+    << anonymous.message;
+
+  // A second client with the full grant.
+  const auto other =
+    stateless_call (client, other_token, 2, "track_set_name", rename_arguments);
+  EXPECT_TRUE (other.at ("isError").get<bool> ());
+  const auto other_report = report_of (other);
+  EXPECT_EQ (other_report.at ("status"), "refused");
+  EXPECT_EQ (other_report.at ("refusal_kind"), "invalid_state");
+  EXPECT_NE (
+    other_report.at ("message").get<std::string> ().find (
+      "the MCP client 'full'"),
+    std::string::npos);
+  EXPECT_EQ (track->name (), QString ("Original"));
+
+  // The client that began the transaction edits.
+  const auto own = stateless_call (
+    client, token, 3, "track_set_name",
+    {
+      { "track",             uuid_of (*track) },
+      { "new_name",          "Inside"         },
+      { "expected_revision", revision         }
+  });
+  EXPECT_FALSE (own.value ("isError", false));
+  EXPECT_EQ (track->name (), QString ("Inside"));
+
+  // The other client edits after the commit.
+  const auto committed = stateless_call (
+    client, token, 4, "transaction_commit",
+    {
+      { "id", id }
+  });
+  EXPECT_FALSE (committed.value ("isError", false));
+  const auto after = stateless_call (
+    client, other_token, 5, "track_set_name",
+    {
+      { "track",             uuid_of (*track)         },
+      { "new_name",          "Outside"                },
+      { "expected_revision", undo_stack_->revision () }
+  });
+  EXPECT_FALSE (after.value ("isError", false));
+  EXPECT_EQ (track->name (), QString ("Outside"));
+  EXPECT_EQ (undo_stack_->count (), 2);
+  EXPECT_EQ (undo_stack_->text (0), QString ("Transaction"));
 }
 
 // ============================================================================
