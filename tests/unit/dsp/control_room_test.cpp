@@ -84,9 +84,7 @@ protected:
   dsp::Fader &add_channel_fader (float input_level, bool listened)
   {
     auto fader = utils::make_qobject_unique<dsp::Fader> (
-      registry_, dsp::PortType::Audio, false, false,
-      [] () -> utils::Utf8String { return u8"Test Channel"; },
-      [] (bool) { return false; });
+      registry_, dsp::PortType::Audio, u8"Test Channel", dsp::Fader::Options{});
     fader->prepare_for_processing (sample_rate_, max_block_length_);
     fader->listen ()->setBaseValue (listened ? 1.0f : 0.0f);
     auto &fader_ref = *fader;

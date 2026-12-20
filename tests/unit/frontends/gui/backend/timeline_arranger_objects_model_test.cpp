@@ -58,7 +58,6 @@ protected:
     structure::tracks::FinalTrackDependencies deps{
       *tempo_map_wrapper_,
       *registry_,
-      [] { return false; },
       {},
     };
     return utils::create_object<structure::tracks::MidiTrack> (
@@ -70,7 +69,6 @@ protected:
     structure::tracks::FinalTrackDependencies deps{
       *tempo_map_wrapper_,
       *registry_,
-      [] { return false; },
       {},
     };
     return utils::create_object<structure::tracks::MarkerTrack> (

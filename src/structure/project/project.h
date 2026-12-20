@@ -350,22 +350,22 @@ public:
   utils::QObjectUniquePtr<structure::tracks::Tracklist> tracklist_;
 
   /**
-   * @brief Realtime cache of tracks
-   *
-   * Thread-safe because tracks are only added/removed while the graph is
-   * paused (engine not running).
-   */
-  std::vector<structure::tracks::Track *> tracks_rt_;
-
-  /**
    * @brief Realtime cache of the channel faders of the tracks with an
    * audio output
    *
-   * Follows the same additions and removals as @ref tracks_rt_.
+   * It follows the additions and removals of the tracks.
    */
   std::vector<dsp::Fader *> channel_faders_rt_;
 
 private:
+  /**
+   * @brief Pushes the solo state into every channel fader.
+   *
+   * While any fader is soloed, every other fader is muted, except the fader
+   * of the master track.
+   */
+  void update_fader_solo_state ();
+
   /**
    * @brief Global modulator rack: project-owned modulator plugins whose CV
    * outputs can modulate any target in the graph.

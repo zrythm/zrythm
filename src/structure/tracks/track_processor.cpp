@@ -1,11 +1,19 @@
 // SPDX-FileCopyrightText: © 2019-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
+#include <array>
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
+#include <span>
 #include <utility>
 
+#include "dsp/chord_audition_state.h"
+#include "dsp/chord_pad_table.h"
 #include "dsp/midi_event.h"
 #include "dsp/port.h"
+#include "structure/arrangement/midi_note.h"
 #include "structure/arrangement/timeline_data_provider.h"
 #include "structure/tracks/clip_playback_data_provider.h"
 #include "structure/tracks/track_processor.h"
@@ -31,10 +39,25 @@ static constexpr auto piano_roll_symbol = "track_processor_piano_roll"sv;
 
 struct TrackProcessor::Impl
 {
-  std::optional<FillEventsCallback>      fill_events_cb_;
-  RecordingCallbackRT                    handle_recording_cb_;
-  AppendMidiInputsToOutputsFunc          append_midi_inputs_to_outputs_func_;
-  std::optional<TransformMidiInputsFunc> transform_midi_inputs_func_;
+  RecordingCallbackRT handle_recording_cb_;
+
+  /** MIDI channel (1-16) that the events at the MIDI input are changed to. */
+  std::atomic<std::uint8_t> midi_input_channel_{ 1 };
+
+  /** Whether the events at the MIDI input keep their channel. */
+  std::atomic<bool> midi_input_passthrough_{ false };
+
+  /** Scratch buffer for the channel change of the events at the MIDI input. */
+  dsp::MidiEventBuffer midi_input_scratch_;
+
+  /** The chord pads that the note events at the MIDI input trigger. */
+  farbot::RealtimeObject<
+    dsp::ChordPadTable,
+    farbot::RealtimeObjectOptions::nonRealtimeMutatable>
+    chord_pads_;
+
+  /** The chords that are added to the MIDI output. */
+  dsp::ChordAuditionState chord_audition_state_;
 
   /** Mono toggle, if audio. */
   std::optional<dsp::ProcessorParameter::Uuid> mono_id_;
@@ -122,6 +145,27 @@ struct TrackProcessor::Impl
   dsp::MidiEventBuffer recording_events_buf_;
 
   static_assert (decltype (active_midi_event_providers_)::is_always_lock_free);
+  static_assert (decltype (midi_input_channel_)::is_always_lock_free);
+  static_assert (decltype (midi_input_passthrough_)::is_always_lock_free);
+
+  /**
+   * @brief Changes the channel of the channel-voice events in @p events to
+   * the MIDI input channel, unless the input passes through unchanged.
+   *
+   * Each event keeps its time and its length.
+   */
+  void rewrite_midi_input_channel (dsp::MidiEventBuffer &events) noexcept
+    [[clang::nonblocking]];
+
+  /**
+   * @brief Adds the auditioned chords to @p out_events, then the notes of
+   * the chord pads that the note events of @p in_events trigger.
+   */
+  void process_chord_pads (
+    dsp::MidiEventBuffer               &out_events,
+    const dsp::MidiEventBuffer         &in_events,
+    const dsp::graph::ProcessBlockInfo &time_nfo) noexcept
+    [[clang::nonblocking]];
 
   /**
    * @brief Splits the cycle and handles recording for each slot.
@@ -140,44 +184,23 @@ struct TrackProcessor::Impl
 TrackProcessor::~TrackProcessor () = default;
 
 TrackProcessor::TrackProcessor (
-  const dsp::TempoMap                   &tempo_map,
-  dsp::PortType                          signal_type,
-  TrackNameProvider                      track_name_provider,
-  EnabledProvider                        enabled_provider,
-  Capabilities                           capabilities,
-  utils::IObjectRegistry                &object_registry,
-  std::optional<FillEventsCallback>      fill_events_cb,
-  std::optional<TransformMidiInputsFunc> transform_midi_inputs_func,
-  std::optional<AppendMidiInputsToOutputsFunc> append_midi_inputs_to_outputs_func,
-  RecordingCallbackRT recording_cb,
-  QObject *           parent)
-    : dsp::ProcessorBase (
-        object_registry,
-        utils::Utf8String::from_utf8_encoded_string (
-          fmt::format ("{} Processor", track_name_provider ())),
-        parent),
+  const dsp::TempoMap    &tempo_map,
+  dsp::PortType           signal_type,
+  Capabilities            capabilities,
+  utils::IObjectRegistry &object_registry,
+  RecordingCallbackRT     recording_cb,
+  QObject *               parent)
+    : dsp::ProcessorBase (object_registry, u8"Track Processor", parent),
       is_midi_ (signal_type == dsp::PortType::Midi),
       is_audio_ (signal_type == dsp::PortType::Audio),
-      capabilities_ (capabilities),
-      enabled_provider_ (std::move (enabled_provider)),
-      track_name_provider_ (track_name_provider),
-      impl_ (std::make_unique<Impl> ())
+      capabilities_ (capabilities), impl_ (std::make_unique<Impl> ())
 {
-  impl_->fill_events_cb_ = std::move (fill_events_cb);
   impl_->handle_recording_cb_ = std::move (recording_cb);
-  impl_->append_midi_inputs_to_outputs_func_ =
-    append_midi_inputs_to_outputs_func.has_value ()
-      ? append_midi_inputs_to_outputs_func.value ()
-      : [] (
-          dsp::MidiEventBuffer &out_events, const dsp::MidiEventBuffer &in_events,
-          const dsp::graph::ProcessBlockInfo &time_nfo) {
-          dsp::midi_event::append_in_range (
-            out_events, in_events,
-            std::pair{
-              time_nfo.buffer_offset_,
-              time_nfo.buffer_offset_ + time_nfo.nframes_ });
-        };
-  impl_->transform_midi_inputs_func_ = std::move (transform_midi_inputs_func);
+  if (ENUM_BITSET_TEST (capabilities_, Capabilities::MidiInputChannel))
+    {
+      impl_->midi_input_scratch_.reserve (
+        dsp::MidiEventBuffer::kMaxReserveBytes);
+    }
 
   impl_->clip_playback_data_provider_ =
     std::make_unique<ClipPlaybackDataProvider> (tempo_map);
@@ -220,11 +243,12 @@ TrackProcessor::TrackProcessor (
        * in the DSP graph. Channel filtering is applied during processing
        * based on the hw_midi_channel_ setting. */
       {
-        auto hw_in = utils::create_object<dsp::MidiPort> (
+        const auto hw_in = utils::create_object<dsp::MidiPort> (
           registry (), u8"TP HW MIDI in", dsp::PortFlow::Input);
         add_input_port (hw_in);
-        hw_in.get ()->set_full_designation_provider (this);
-        hw_in.get ()->set_symbol (
+        auto * hw_in_port = hw_in.get ();
+        hw_in_port->set_full_designation_provider (this);
+        hw_in_port->set_symbol (
           utils::Utf8String::from_utf8_encoded_string (hw_midi_in_symbol));
       }
     }
@@ -321,7 +345,7 @@ utils::Utf8String
 TrackProcessor::get_full_designation_for_port (const dsp::Port &port) const
 {
   return utils::Utf8String::from_utf8_encoded_string (
-    fmt::format ("{}/{}", track_name_provider_ (), port.get_label ()));
+    fmt::format ("{}/{}", track_name_, port.get_label ()));
 }
 
 bool
@@ -421,6 +445,50 @@ TrackProcessor::set_hw_midi_channel (int channel)
     farbot::ThreadType::nonRealtime>
     access{ impl_->hw_midi_channel_ };
   *access = channel;
+}
+
+void
+TrackProcessor::set_track_name (const utils::Utf8String &name)
+{
+  track_name_ = name;
+  set_name (
+    utils::Utf8String::from_utf8_encoded_string (
+      fmt::format ("{} Processor", name)));
+}
+
+void
+TrackProcessor::set_enabled (bool enabled)
+{
+  enabled_.store (enabled, std::memory_order_relaxed);
+}
+
+void
+TrackProcessor::set_midi_input_channel (std::uint8_t channel)
+{
+  assert (channel >= 1 && channel <= 16);
+  impl_->midi_input_channel_.store (channel, std::memory_order_relaxed);
+}
+
+void
+TrackProcessor::set_midi_input_passthrough (bool passthrough)
+{
+  impl_->midi_input_passthrough_.store (passthrough, std::memory_order_relaxed);
+}
+
+void
+TrackProcessor::set_chord_pads (const dsp::ChordPadTable &table)
+{
+  assert (ENUM_BITSET_TEST (capabilities_, Capabilities::ChordPads));
+  decltype (impl_->chord_pads_)::ScopedAccess<farbot::ThreadType::nonRealtime>
+    access{ impl_->chord_pads_ };
+  *access = table;
+}
+
+dsp::ChordAuditionState &
+TrackProcessor::chord_audition_state ()
+{
+  assert (ENUM_BITSET_TEST (capabilities_, Capabilities::ChordPads));
+  return impl_->chord_audition_state_;
 }
 
 // ============================================================================
@@ -706,13 +774,60 @@ TrackProcessor::fill_audio_events (
       impl_->clip_playback_data_provider_->process_audio_events (
         time_nfo, stereo_ports.first, stereo_ports.second);
     }
+}
 
-  // TODO: remove this and implement other audio providers (Recording, Custom)
-  if (impl_->fill_events_cb_.has_value ())
+// ============================================================================
+// Impl
+// ============================================================================
+
+void
+TrackProcessor::Impl::rewrite_midi_input_channel (
+  dsp::MidiEventBuffer &events) noexcept
+{
+  if (midi_input_passthrough_.load (std::memory_order_relaxed))
     {
-      std::invoke (
-        *impl_->fill_events_cb_, transport, time_nfo, nullptr, stereo_ports);
+      return;
     }
+
+  // A channel-voice message has a status byte and up to 2 data bytes
+  constexpr auto max_channel_voice_message_size = 3uz;
+  const auto     channel = static_cast<midi_byte_t> (
+    midi_input_channel_.load (std::memory_order_relaxed) - 1);
+  midi_input_scratch_.clear ();
+  for (const auto &ev : events)
+    {
+      auto                                                    d = ev.data ();
+      std::array<midi_byte_t, max_channel_voice_message_size> raw{};
+      if (
+        !d.empty () && d[0] < utils::midi::MIDI_SYSTEM_MESSAGE
+        && d.size () <= raw.size ())
+        {
+          // The channel is the low nibble of the status byte
+          std::ranges::copy (d, raw.begin ());
+          raw[0] = static_cast<midi_byte_t> (
+            (raw[0] & utils::midi::MIDI_STATUS_MASK) | channel);
+          d = std::span (raw).first (d.size ());
+        }
+      midi_input_scratch_.push_back (ev.time (), d);
+    }
+  events.swap (midi_input_scratch_);
+}
+
+void
+TrackProcessor::Impl::process_chord_pads (
+  dsp::MidiEventBuffer               &out_events,
+  const dsp::MidiEventBuffer         &in_events,
+  const dsp::graph::ProcessBlockInfo &time_nfo) noexcept
+{
+  chord_audition_state_.process (out_events, time_nfo);
+
+  const decltype (chord_pads_)::ScopedAccess<farbot::ThreadType::realtime> pads{
+    chord_pads_
+  };
+  dsp::expand_chord_pad_notes (
+    out_events, in_events, *pads, arrangement::MidiNote::DEFAULT_VELOCITY,
+    std::pair{
+      time_nfo.buffer_offset_, time_nfo.buffer_offset_ + time_nfo.nframes_ });
 }
 
 // ============================================================================
@@ -728,7 +843,7 @@ TrackProcessor::custom_process_block (
 {
   // Output ports are already cleared by ProcessorBase::process_block.
 
-  if (!enabled_provider_ ())
+  if (!enabled_.load (std::memory_order_relaxed))
     {
       return;
     }
@@ -824,18 +939,27 @@ TrackProcessor::custom_process_block (
     }
   else if (is_midi ())
     {
-      // apply any transformations
-      if (impl_->transform_midi_inputs_func_.has_value ())
+      auto &midi_in = impl_->processing_caches_->midi_in_rt_->buffer_;
+      auto &midi_out = impl_->processing_caches_->midi_out_rt_->buffer_;
+
+      if (ENUM_BITSET_TEST (capabilities_, Capabilities::MidiInputChannel))
         {
-          std::invoke (
-            *impl_->transform_midi_inputs_func_,
-            impl_->processing_caches_->midi_in_rt_->buffer_);
+          impl_->rewrite_midi_input_channel (midi_in);
         }
 
-      // append data from MIDI input -> MIDI output
-      impl_->append_midi_inputs_to_outputs_func_ (
-        impl_->processing_caches_->midi_out_rt_->buffer_,
-        impl_->processing_caches_->midi_in_rt_->buffer_, time_nfo);
+      if (ENUM_BITSET_TEST (capabilities_, Capabilities::ChordPads))
+        {
+          impl_->process_chord_pads (midi_out, midi_in, time_nfo);
+        }
+      else
+        {
+          // append data from MIDI input -> MIDI output
+          dsp::midi_event::append_in_range (
+            midi_out, midi_in,
+            std::pair{
+              time_nfo.buffer_offset_,
+              time_nfo.buffer_offset_ + time_nfo.nframes_ });
+        }
 
       /* filter hw_midi_in by channel, then append to midi_out for
        * playback and leave filtered events in hw_midi_in for recording */

@@ -29,13 +29,39 @@ protected:
     FinalTrackDependencies deps{
       *tempo_map_wrapper,
       *registry_,
-      [] { return false; },
       {},
     };
 
     // Create factory
     factory = std::make_unique<TrackFactory> (
       [deps] () -> FinalTrackDependencies { return deps; });
+  }
+
+  /**
+   * @brief Clones a track with piano roll settings that differ from the
+   * defaults and checks that the clone has them.
+   */
+  template <typename TrackT>
+  void expect_clone_to_have_the_piano_roll_settings ()
+  {
+    auto   track_ref = factory->create_empty_track<TrackT> ();
+    auto * track = track_ref.template get_object_as<TrackT> ();
+    ASSERT_NE (track, nullptr);
+    auto * mixin = track->pianoRollTrackMixin ();
+    ASSERT_NE (mixin, nullptr);
+    mixin->setDrumMode (true);
+    mixin->setMidiChannel (7);
+    mixin->setPassthroughMidiInput (true);
+
+    auto   clone_ref = factory->clone_new_object_identity (*track);
+    auto * clone = clone_ref.template get_object_as<TrackT> ();
+    ASSERT_NE (clone, nullptr);
+    EXPECT_NE (clone->get_uuid (), track->get_uuid ());
+    const auto * clone_mixin = clone->pianoRollTrackMixin ();
+    ASSERT_NE (clone_mixin, nullptr);
+    EXPECT_TRUE (clone_mixin->drumMode ());
+    EXPECT_EQ (clone_mixin->midiChannel (), 7);
+    EXPECT_TRUE (clone_mixin->passthroughMidiInput ());
   }
 
   std::unique_ptr<dsp::TempoMap>                  tempo_map;
@@ -411,6 +437,13 @@ TEST_F (TrackFactoryTest, ChannelSignalTypesMatchTrackTypes)
   ASSERT_NE (audio_channel, nullptr);
   EXPECT_FALSE (audio_channel->has_midi_input ());
   EXPECT_EQ (audio_channel->postMidiFxPort (), nullptr);
+}
+
+// Test that a cloned track has the piano roll settings of its source
+TEST_F (TrackFactoryTest, CloneNewIdentityCopiesThePianoRollSettings)
+{
+  expect_clone_to_have_the_piano_roll_settings<MidiTrack> ();
+  expect_clone_to_have_the_piano_roll_settings<InstrumentTrack> ();
 }
 
 } // namespace zrythm::structure::tracks

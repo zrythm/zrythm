@@ -75,7 +75,7 @@ protected:
   {
     app_ = std::make_unique<test_helpers::ScopedQCoreApplication> ();
     structure::tracks::FinalTrackDependencies factory_deps{
-      tempo_map_wrapper_, object_registry_, soloed_tracks_exist_getter_, {}
+      tempo_map_wrapper_, object_registry_, {}
     };
     track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
       [factory_deps] { return factory_deps; });
@@ -137,9 +137,6 @@ protected:
   utils::CompositeObjectRegistry composite_registry_{
     object_registry_, app_registry_
   };
-  structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter_{ [] {
-    return false;
-  } };
   structure::tracks::SingletonTracks singleton_tracks_;
 
   std::unique_ptr<structure::tracks::TrackFactory>       track_factory_;

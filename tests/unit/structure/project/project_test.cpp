@@ -51,11 +51,8 @@ protected:
     // Create registry and monitor fader
     registry_ = std::make_unique<utils::ObjectRegistry> ();
     monitor_fader = utils::make_qobject_unique<dsp::Fader> (
-      *registry_, dsp::PortType::Audio,
-      true,  // hard_limit_output
-      false, // make_params_automatable
-      [] () -> utils::Utf8String { return u8"Test Control Room"; },
-      [] (bool fader_solo_status) { return false; });
+      *registry_, dsp::PortType::Audio, u8"Test Control Room",
+      dsp::Fader::Options{ .hard_limit_output = true });
 
     // Create metronome with test samples
     juce::AudioSampleBuffer emphasis_sample (2, 512);
@@ -217,7 +214,6 @@ TEST_F (ProjectTest, ChannelFadersFollowTheTracksWithAudioOutput)
 
   // The chord and marker tracks have no channel
   ASSERT_THAT (project->channel_faders_rt_, ElementsAre (master_fader));
-  ASSERT_EQ (project->tracks_rt_.size (), 3u);
 
   auto audio_track = project->track_factory_->create_empty_track<
     structure::tracks::AudioTrack> ();
@@ -244,7 +240,6 @@ TEST_F (ProjectTest, ChannelFadersFollowTheTracksWithAudioOutput)
   EXPECT_THAT (
     project->channel_faders_rt_,
     ElementsAre (master_fader, audio_fader, instrument_fader));
-  EXPECT_EQ (project->tracks_rt_.size (), 7u);
 
   collection->remove_track (
     instrument_track.get_object_as<structure::tracks::InstrumentTrack> ()
@@ -252,7 +247,50 @@ TEST_F (ProjectTest, ChannelFadersFollowTheTracksWithAudioOutput)
 
   EXPECT_THAT (
     project->channel_faders_rt_, ElementsAre (master_fader, audio_fader));
-  EXPECT_EQ (project->tracks_rt_.size (), 6u);
+}
+
+TEST_F (ProjectTest, SoloStateIsPushedIntoTheChannelFaders)
+{
+  auto project = create_minimal_project ();
+  project->add_default_tracks ();
+  auto * collection = project->tracklist ()->collection ();
+  auto * master_track =
+    project->tracklist ()->singletonTracks ()->masterTrack ();
+  ASSERT_NE (master_track, nullptr);
+  auto audio_track = project->track_factory_->create_empty_track<
+    structure::tracks::AudioTrack> ();
+  auto instrument_track = project->track_factory_->create_empty_track<
+    structure::tracks::InstrumentTrack> ();
+  collection->add_track (audio_track);
+  collection->add_track (instrument_track);
+  auto * audio_fader =
+    audio_track.get_object_as<structure::tracks::AudioTrack> ()
+      ->channel ()
+      ->fader ();
+  auto * instrument_fader =
+    instrument_track.get_object_as<structure::tracks::InstrumentTrack> ()
+      ->channel ()
+      ->fader ();
+  auto * master_fader = master_track->channel ()->fader ();
+  EXPECT_FALSE (audio_fader->muted_by_others_solo ());
+
+  // A soloed track mutes the other tracks and leaves the master alone
+  instrument_fader->solo ()->setBaseValue (1.0f);
+  EXPECT_TRUE (audio_fader->muted_by_others_solo ());
+  EXPECT_FALSE (instrument_fader->muted_by_others_solo ());
+  EXPECT_FALSE (master_fader->muted_by_others_solo ());
+
+  // Un-soloing it ends the muting
+  instrument_fader->solo ()->setBaseValue (0.0f);
+  EXPECT_FALSE (audio_fader->muted_by_others_solo ());
+
+  // Removing a soloed track ends the muting too
+  instrument_fader->solo ()->setBaseValue (1.0f);
+  EXPECT_TRUE (audio_fader->muted_by_others_solo ());
+  collection->remove_track (
+    instrument_track.get_object_as<structure::tracks::InstrumentTrack> ()
+      ->get_uuid ());
+  EXPECT_FALSE (audio_fader->muted_by_others_solo ());
 }
 
 // ============================================================================

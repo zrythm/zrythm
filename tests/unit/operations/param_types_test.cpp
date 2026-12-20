@@ -55,21 +55,14 @@ protected:
   utils::ObjectRegistry registry_;
   utils::ObjectRegistry app_registry_;
   utils::CompositeObjectRegistry composite_registry_{ registry_, app_registry_ };
-  structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter_{ [] {
-    return false;
-  } };
   structure::tracks::SingletonTracks    singleton_tracks_;
   structure::tracks::TrackCollection    track_collection_{ registry_ };
   structure::tracks::TrackRouting       track_routing_{ registry_ };
   structure::tracks::ChannelSendRouting channel_send_routing_{
     track_collection_
   };
-  structure::tracks::FinalTrackDependencies factory_deps_{
-    tempo_map_wrapper_,
-    registry_,
-    soloed_tracks_exist_getter_,
-    {}
-  };
+  structure::tracks::FinalTrackDependencies
+    factory_deps_{ tempo_map_wrapper_, registry_, {} };
   structure::tracks::TrackFactory track_factory_{
     [this] () -> structure::tracks::FinalTrackDependencies {
       return factory_deps_;

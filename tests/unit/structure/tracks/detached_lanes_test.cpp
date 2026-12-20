@@ -19,10 +19,8 @@ protected:
   {
     tempo_map_ = std::make_unique<dsp::TempoMap> (units::sample_rate (44100.0));
     tempo_map_wrapper_ = std::make_unique<dsp::TempoMapWrapper> (*tempo_map_);
-    SoloedTracksExistGetter soloed_tracks_exist_getter{ [] { return false; } };
-    FinalTrackDependencies  dependencies{
-      *tempo_map_wrapper_, registry_, soloed_tracks_exist_getter, {}
-    };
+    auto dependencies =
+      FinalTrackDependencies{ *tempo_map_wrapper_, registry_, {} };
     TrackFactory track_factory{ [dependencies] () -> FinalTrackDependencies {
       return dependencies;
     } };

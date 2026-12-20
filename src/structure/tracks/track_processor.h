@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <atomic>
+#include <cstdint>
 #include <memory>
 
 #include "dsp/port.h"
@@ -16,6 +18,12 @@ namespace zrythm::structure::arrangement
 {
 class MidiTimelineDataProvider;
 class AudioTimelineDataProvider;
+}
+
+namespace zrythm::dsp
+{
+class ChordAuditionState;
+struct ChordPadTable;
 }
 
 namespace zrythm::structure::tracks
@@ -43,19 +51,6 @@ public:
     std::string_view ("track_processor_midi_in");
 
   /**
-   * @brief Function called during processing to fill events.
-   *
-   * For clips, a helper method is provided for filling events from a single
-   * clip. Implementations of this are supposed to call that for all their
-   * clips (including muted/disabled/etc.).
-   */
-  using FillEventsCallback = std::function<void (
-    const dsp::ITransport              &transport,
-    const dsp::graph::ProcessBlockInfo &time_nfo,
-    dsp::MidiEventBuffer *              midi_events,
-    std::optional<StereoPortPair>       stereo_ports)>;
-
-  /**
    * @brief Callback to record the given audio or MIDI data.
    *
    * @param timeline_position The absolute timeline position of this data.
@@ -70,41 +65,24 @@ public:
     std::optional<ConstStereoPortPair> stereo_ports,
     units::sample_u32_t                nframes)>;
 
-  /**
-   * @brief Custom logic to use when appending the MIDI input events to the
-   * output events.
-   *
-   * If not explicitly set, this will simply copy the events over.
-   *
-   * Mainly used by ChordTrack to transform input MIDI notes into multiple
-   * output notes that match the chord.
-   */
-  using AppendMidiInputsToOutputsFunc = std::function<void (
-    dsp::MidiEventBuffer               &out_events,
-    const dsp::MidiEventBuffer         &in_events,
-    const dsp::graph::ProcessBlockInfo &time_nfo)>;
-
-  /**
-   * @brief Function to transform the given MIDI inputs.
-   *
-   * This is used to, for example, change the channel of all events.
-   */
-  using TransformMidiInputsFunc = std::function<void (dsp::MidiEventBuffer &)>;
-
-  /**
-   * @brief Function that returns if the track for this processor is enabled.
-   *
-   * Used to conditionally skip processing if disabled.
-   */
-  using EnabledProvider = std::function<bool ()>;
-
-  using TrackNameProvider = std::function<utils::Utf8String ()>;
-
   enum class Capabilities : uint8_t
   {
     PianoRoll = 1 << 0,
     AudioTrack = 1 << 1,
     Recording = 1 << 2,
+
+    /**
+     * @brief The channel of the events at the MIDI input is changed to the
+     * track's MIDI channel, unless the input passes through unchanged.
+     */
+    MidiInputChannel = 1 << 3,
+
+    /**
+     * @brief The notes of the auditioned chords are added to the MIDI output,
+     * and each note event at the MIDI input is replaced by the notes of the
+     * chord pad it triggers. Other events at the MIDI input are dropped.
+     */
+    ChordPads = 1 << 4,
   };
   MAGIC_ENUM_DEFINE_FRIEND_BITWISE_OPERATORS (Capabilities);
 
@@ -139,23 +117,18 @@ public:
   MAGIC_ENUM_DEFINE_FRIEND_BITWISE_OPERATORS (ActiveAudioProviders);
 
   /**
-   * Creates a new track processor for the given track.
+   * Creates a new track processor.
    *
    * @param capabilities Flags describing what features this processor supports.
+   * @param recording_cb Receives the audio or MIDI data to record while the
+   * transport rolls and recording is armed.
    */
   TrackProcessor (
-    const dsp::TempoMap                   &tempo_map,
-    dsp::PortType                          signal_type,
-    TrackNameProvider                      track_name_provider,
-    EnabledProvider                        enabled_provider,
-    Capabilities                           capabilities,
-    utils::IObjectRegistry                &registry,
-    std::optional<FillEventsCallback>      fill_events_cb = std::nullopt,
-    std::optional<TransformMidiInputsFunc> transform_midi_inputs_func =
-      std::nullopt,
-    std::optional<AppendMidiInputsToOutputsFunc>
-                        append_midi_inputs_to_outputs_func = std::nullopt,
-    RecordingCallbackRT recording_cb =
+    const dsp::TempoMap    &tempo_map,
+    dsp::PortType           signal_type,
+    Capabilities            capabilities,
+    utils::IObjectRegistry &registry,
+    RecordingCallbackRT     recording_cb =
       [] (
         units::sample_t,
         const dsp::ITransport &,
@@ -250,7 +223,8 @@ public:
    * MIDI input for receiving MIDI signals from the piano roll (i.e.,
    * MIDI notes inside clips) or other sources.
    *
-   * This bypasses any MIDI transformations by @ref transform_midi_inputs_func_.
+   * Events at this port reach the MIDI output as they are. The MIDI input
+   * channel and the chord pads apply to the events of the other MIDI input.
    */
   dsp::MidiPort &get_piano_roll_port () const;
 
@@ -280,6 +254,62 @@ public:
    * @see MidiInputSelection::midiChannel()
    */
   void set_hw_midi_channel (int channel);
+
+  /**
+   * @brief Sets the name of the track this processor belongs to.
+   *
+   * The node name follows as "<name> Processor", and so does the full
+   * designation of each port. Main thread only.
+   */
+  void set_track_name (const utils::Utf8String &name);
+
+  /**
+   * @brief Enables or disables processing.
+   *
+   * A disabled processor leaves its output ports empty. The change takes
+   * effect in the next processing cycle.
+   */
+  void set_enabled (bool enabled);
+
+  /** Whether the processor processes its ports. */
+  bool enabled () const noexcept [[clang::nonblocking]]
+  {
+    return enabled_.load (std::memory_order_relaxed);
+  }
+
+  /**
+   * @brief Sets the MIDI channel (1-16) that the events at the MIDI input are
+   * changed to.
+   *
+   * It applies when the MidiInputChannel capability is set and the input does
+   * not pass through unchanged.
+   *
+   * @see set_midi_input_passthrough()
+   */
+  void set_midi_input_channel (std::uint8_t channel);
+
+  /**
+   * @brief Sets whether the events at the MIDI input keep their channel.
+   *
+   * While it is set, the MIDI input channel has no effect.
+   */
+  void set_midi_input_passthrough (bool passthrough);
+
+  /**
+   * @brief Sets the chord pads that the note events at the MIDI input trigger.
+   *
+   * Requires the ChordPads capability. The change takes effect in the next
+   * processing cycle.
+   */
+  void set_chord_pads (const dsp::ChordPadTable &table);
+
+  /**
+   * @brief The chords that are added to the MIDI output.
+   *
+   * Requires the ChordPads capability. start() and stop() run on the main
+   * thread.
+   */
+  dsp::ChordAuditionState &chord_audition_state ();
 
   /**
    * @brief Used to enable or disable MIDI event providers.
@@ -357,8 +387,14 @@ private:
   const bool         is_audio_;
   const Capabilities capabilities_;
 
-  const EnabledProvider   enabled_provider_;
-  const TrackNameProvider track_name_provider_;
+  /**
+   * Name of the track, for the node name and the port designations.
+   * Main thread only.
+   */
+  utils::Utf8String track_name_;
+
+  /** Written by set_enabled(), read at the start of each processing cycle. */
+  std::atomic<bool> enabled_{ true };
 
   struct Impl;
   std::unique_ptr<Impl> impl_;

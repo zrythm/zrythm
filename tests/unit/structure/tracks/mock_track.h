@@ -24,7 +24,7 @@ public:
     BaseTrackDependencies dependencies)
       : Track (type, in_signal_type, out_signal_type, features, std::move (dependencies))
   {
-    processor_ = make_track_processor (std::nullopt, std::nullopt, std::nullopt);
+    processor_ = make_track_processor ();
   }
 
   MOCK_METHOD (
@@ -44,8 +44,7 @@ public:
     tempo_map_wrapper_ = std::make_unique<dsp::TempoMapWrapper> (*tempo_map_);
 
     base_dependencies_ = std::make_unique<BaseTrackDependencies> (
-      *tempo_map_wrapper_, *registry_, [] { return false; },
-      TrackRecordingCallback{});
+      *tempo_map_wrapper_, *registry_, TrackRecordingCallback{});
   }
 
   std::unique_ptr<MockTrack> createMockTrack (

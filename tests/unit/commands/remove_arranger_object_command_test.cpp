@@ -284,11 +284,8 @@ TEST_F (
   RemoveArrangerObjectCommandTest,
   UndoRestoresObjectWhenLaterUndoTrimmedItsLane)
 {
-  structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter{ [] {
-    return false;
-  } };
   structure::tracks::FinalTrackDependencies dependencies{
-    *tempo_map_wrapper, object_registry, soloed_tracks_exist_getter, {}
+    *tempo_map_wrapper, object_registry, {}
   };
   structure::tracks::TrackFactory track_factory{
     [dependencies] () -> structure::tracks::FinalTrackDependencies {
@@ -343,11 +340,8 @@ TEST_F (
 // trailing empty lane; undoing restores the spare lane for the clip
 TEST_F (RemoveArrangerObjectCommandTest, RedoTrimsTrailingEmptyLane)
 {
-  structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter{ [] {
-    return false;
-  } };
   structure::tracks::FinalTrackDependencies dependencies{
-    *tempo_map_wrapper, object_registry, soloed_tracks_exist_getter, {}
+    *tempo_map_wrapper, object_registry, {}
   };
   structure::tracks::TrackFactory track_factory{
     [dependencies] () -> structure::tracks::FinalTrackDependencies {
@@ -397,11 +391,8 @@ TEST_F (RemoveArrangerObjectCommandTest, RedoTrimsTrailingEmptyLane)
 // removals of the clips of several lanes
 TEST_F (RemoveArrangerObjectCommandTest, UndoPutsEachLaneBackAtItsPosition)
 {
-  structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter{ [] {
-    return false;
-  } };
   structure::tracks::FinalTrackDependencies dependencies{
-    *tempo_map_wrapper, object_registry, soloed_tracks_exist_getter, {}
+    *tempo_map_wrapper, object_registry, {}
   };
   structure::tracks::TrackFactory track_factory{
     [dependencies] () -> structure::tracks::FinalTrackDependencies {
@@ -477,11 +468,8 @@ TEST_F (RemoveArrangerObjectCommandTest, UndoPutsEachLaneBackAtItsPosition)
 // every round
 TEST_F (RemoveArrangerObjectCommandTest, RedoOfTwoUndoneRemovalsKeepsTheLanes)
 {
-  structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter{ [] {
-    return false;
-  } };
   structure::tracks::FinalTrackDependencies dependencies{
-    *tempo_map_wrapper, object_registry, soloed_tracks_exist_getter, {}
+    *tempo_map_wrapper, object_registry, {}
   };
   structure::tracks::TrackFactory track_factory{
     [dependencies] () -> structure::tracks::FinalTrackDependencies {

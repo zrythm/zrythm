@@ -91,7 +91,6 @@ protected:
       structure::tracks::FinalTrackDependencies track_deps{
         *tempo_map_wrapper_,
         reg,
-        structure::tracks::SoloedTracksExistGetter{ [] () { return false; } },
         {},
       };
       return std::make_unique<structure::tracks::TrackFactory> ([track_deps] () {

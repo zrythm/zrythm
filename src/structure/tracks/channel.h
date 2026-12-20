@@ -76,24 +76,36 @@ public:
   using PluginPtrVariant = plugins::PluginPtrVariant;
   using PluginUuid = Plugin::Uuid;
 
-  using NameProvider = std::function<utils::Utf8String ()>;
-
 public:
+  /**
+   * @param name Name of the channel's track. The node name of the channel's
+   * fader is this name followed by " Fader", or "Fader" when the name is
+   * empty.
+   * @param hard_limit_fader_output Whether the fader hard-limits its output.
+   */
   explicit Channel (
-    utils::IObjectRegistry           &registry,
-    dsp::PortType                     input_signal_type,
-    dsp::PortType                     output_signal_type,
-    NameProvider                      name_provider,
-    bool                              hard_limit_fader_output,
-    dsp::Fader::ShouldBeMutedCallback should_be_muted_cb,
-    QObject *                         parent = nullptr);
+    utils::IObjectRegistry &registry,
+    dsp::PortType           input_signal_type,
+    dsp::PortType           output_signal_type,
+    utils::Utf8String       name,
+    bool                    hard_limit_fader_output,
+    QObject *               parent = nullptr);
 
   // ============================================================================
   // QML Interface
   // ============================================================================
 
   dsp::Fader * fader () const { return fader_.get (); }
-  QVariant     preFader () const
+
+  /**
+   * @brief Sets the name of the channel's track.
+   *
+   * The node name of the channel's fader becomes the new name followed by
+   * " Fader", or "Fader" when the name is empty. Main thread only.
+   */
+  void set_name (const utils::Utf8String &name);
+
+  QVariant preFader () const
   {
     return is_midi () ? QVariant::fromValue (midi_prefader_.get ())
                       : QVariant::fromValue (audio_prefader_.get ());
@@ -213,7 +225,8 @@ private:
 
   utils::QObjectUniquePtr<utils::ObjectRegistry> local_registry_;
 
-  NameProvider name_provider_;
+  /** Name of the channel's track. Main thread only. */
+  utils::Utf8String name_;
 
   /** Input signal type (MIDI on MIDI and instrument tracks). */
   dsp::PortType input_signal_type_;

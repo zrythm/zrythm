@@ -133,10 +133,7 @@ struct ClipboardProjectHost
         arranger_parts_ (tempo_map_wrapper_, registry_, track_collection_)
   {
     const structure::tracks::FinalTrackDependencies track_deps{
-      tempo_map_wrapper_,
-      registry_,
-      structure::tracks::SoloedTracksExistGetter{ [] { return false; } },
-      {}
+      tempo_map_wrapper_, registry_, {}
     };
     track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
       [track_deps] { return track_deps; });
@@ -1044,10 +1041,7 @@ TEST_F (
   // importing anything.
   structure::tracks::MidiTrack unregistered_track (
     structure::tracks::FinalTrackDependencies{
-      host_->tempo_map_wrapper_,
-      host_->registry_,
-      structure::tracks::SoloedTracksExistGetter{ [] { return false; } },
-      {} });
+      host_->tempo_map_wrapper_, host_->registry_, {} });
   report = host_->dispatcher_->invoke (
     arranger_paste_operation (), dsp::TimelineTick{ units::ticks (kBarTicks) },
     std::optional<structure::tracks::Track *>{ &unregistered_track },

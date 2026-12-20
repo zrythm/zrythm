@@ -32,7 +32,6 @@ protected:
     return structure::tracks::FinalTrackDependencies{
       *tempo_map_wrapper_,
       registry_,
-      [] { return false; },
       {},
     };
   }

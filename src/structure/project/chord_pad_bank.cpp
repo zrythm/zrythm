@@ -8,6 +8,7 @@
 #include "structure/project/chord_pad_bank.h"
 #include "utils/logger.h"
 #include "utils/utf8_string.h"
+#include "utils/views.h"
 
 #include <nlohmann/json.hpp>
 
@@ -59,7 +60,7 @@ ChordPadBank::addChord (
       root, type, accent, inversion, bass, this));
   endInsertRows ();
   connect_chord_signal (row);
-  rebuild_playback_data ();
+  publish_pad_table ();
 }
 
 void
@@ -81,7 +82,7 @@ ChordPadBank::insertChord (
       root, type, accent, inversion, bass, this));
   endInsertRows ();
   connect_chord_signal (index);
-  rebuild_playback_data ();
+  publish_pad_table ();
 }
 
 void
@@ -93,7 +94,7 @@ ChordPadBank::removeChord (int index)
   beginRemoveRows ({}, index, index);
   chords_.erase (chords_.begin () + index);
   endRemoveRows ();
-  rebuild_playback_data ();
+  publish_pad_table ();
 }
 
 void
@@ -111,7 +112,7 @@ ChordPadBank::moveChord (int from, int to)
   chords_.erase (chords_.begin () + from);
   chords_.insert (chords_.begin () + to, std::move (ptr));
   endMoveRows ();
-  rebuild_playback_data ();
+  publish_pad_table ();
 }
 
 void
@@ -129,7 +130,7 @@ ChordPadBank::transposeChords (bool up)
   const auto last = static_cast<int> (chords_.size ()) - 1;
   if (last >= 0)
     Q_EMIT dataChanged (index (0), index (last), { ChordDescriptorRole });
-  rebuild_playback_data ();
+  publish_pad_table ();
 }
 
 dsp::ChordDescriptor *
@@ -183,7 +184,7 @@ ChordPadBank::applyPresetFromScale (
 
   endResetModel ();
   connect_chord_signals ();
-  rebuild_playback_data ();
+  publish_pad_table ();
 }
 
 void
@@ -216,22 +217,22 @@ ChordPadBank::apply_preset (const ChordPreset &preset)
 
   endResetModel ();
   connect_chord_signals ();
-  rebuild_playback_data ();
+  publish_pad_table ();
 }
 
 void
-ChordPadBank::rebuild_playback_data ()
+ChordPadBank::publish_pad_table ()
 {
-  ChordPadPlaybackData data;
-  for (size_t i = 0; i < chords_.size () && i < kTriggerablePadCount; ++i)
+  pad_table_ = dsp::ChordPadTable{};
+  const auto triggerable_chords =
+    chords_ | std::views::take (kTriggerablePadCount);
+  for (const auto &[i, chord] : triggerable_chords | utils::views::enumerate)
     {
-      data.slots[i].has_chord = true;
-      data.slots[i].pitches = chords_[i]->getMidiPitches ();
+      pad_table_.slots[i].has_chord = true;
+      pad_table_.slots[i].pitches = chord->getMidiPitches ();
     }
 
-  decltype (playback_data_)::ScopedAccess<farbot::ThreadType::nonRealtime>
-    access{ playback_data_ };
-  *access = std::move (data);
+  Q_EMIT padTableChanged (pad_table_);
 }
 
 void
@@ -246,7 +247,7 @@ ChordPadBank::connect_chord_signals ()
         descr.get (), &dsp::ChordDescriptor::changed, this, nullptr);
       QObject::connect (
         descr.get (), &dsp::ChordDescriptor::changed, this,
-        [this] () { rebuild_playback_data (); });
+        [this] () { publish_pad_table (); });
     }
 }
 
@@ -256,26 +257,7 @@ ChordPadBank::connect_chord_signal (int index)
   const auto &descr = chords_[index];
   QObject::connect (
     descr.get (), &dsp::ChordDescriptor::changed, this,
-    [this] () { rebuild_playback_data (); });
-}
-
-std::optional<dsp::ChordDescriptor::ChordPitches>
-ChordPadBank::get_pitches_for_note (midi_byte_t note_number) noexcept
-{
-  if (
-    note_number < kBasePadNote
-    || note_number >= kBasePadNote + kTriggerablePadCount)
-    return std::nullopt;
-
-  decltype (playback_data_)::ScopedAccess<farbot::ThreadType::realtime> access{
-    playback_data_
-  };
-
-  const auto &slot = (*access).slots[note_number - kBasePadNote];
-  if (!slot.has_chord)
-    return std::nullopt;
-
-  return slot.pitches;
+    [this] () { publish_pad_table (); });
 }
 
 void
@@ -307,7 +289,7 @@ from_json (const nlohmann::json &j, ChordPadBank &bank)
         }
       bank.endResetModel ();
       bank.connect_chord_signals ();
-      bank.rebuild_playback_data ();
+      bank.publish_pad_table ();
     }
 }
 

@@ -28,17 +28,16 @@ ChannelAudioPassthroughProcessor::ChannelAudioPassthroughProcessor (
 }
 
 Channel::Channel (
-  utils::IObjectRegistry           &registry,
-  dsp::PortType                     input_signal_type,
-  dsp::PortType                     output_signal_type,
-  NameProvider                      name_provider,
-  bool                              hard_limit_fader_output,
-  dsp::Fader::ShouldBeMutedCallback should_be_muted_cb,
-  QObject *                         parent)
+  utils::IObjectRegistry &registry,
+  dsp::PortType           input_signal_type,
+  dsp::PortType           output_signal_type,
+  utils::Utf8String       name,
+  bool                    hard_limit_fader_output,
+  QObject *               parent)
     : QObject (parent), registry_ (registry),
       local_registry_ (utils::make_qobject_unique<utils::ObjectRegistry> (this)),
-      name_provider_ (std::move (name_provider)),
-      input_signal_type_ (input_signal_type), signal_type_ (output_signal_type),
+      name_ (std::move (name)), input_signal_type_ (input_signal_type),
+      signal_type_ (output_signal_type),
       hard_limit_fader_output_ (hard_limit_fader_output),
       midi_fx_ (
         utils::make_qobject_unique<plugins::PluginGroup> (
@@ -65,10 +64,10 @@ Channel::Channel (
         utils::make_qobject_unique<dsp::Fader> (
           registry,
           signal_type_,
-          hard_limit_fader_output_,
-          true,
-          name_provider_,
-          should_be_muted_cb,
+          name_,
+          dsp::Fader::Options{
+            .hard_limit_output = hard_limit_fader_output_,
+            .make_params_automatable = true },
           this))
 {
 
@@ -145,6 +144,13 @@ init_from (Channel &obj, const Channel &other, utils::ObjectCloneType clone_type
     }
 }
 
+void
+Channel::set_name (const utils::Utf8String &name)
+{
+  name_ = name;
+  fader_->set_owner_name (name);
+}
+
 plugins::PluginUuidReference
 Channel::remove_plugin (plugins::Plugin::Uuid id)
 {
@@ -163,8 +169,7 @@ Channel::remove_plugin (plugins::Plugin::Uuid id)
   check_plugin_list (inserts_);
   assert (ret.has_value ());
 
-  z_debug (
-    "Removing {} from {}", ret.value ().get ()->get_name (), name_provider_ ());
+  z_debug ("Removing {} from {}", ret.value ().get ()->get_name (), name_);
 
   return ret.value ();
 }

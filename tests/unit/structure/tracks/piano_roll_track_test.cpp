@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "dsp/midi_event.h"
@@ -171,91 +171,5 @@ TEST_F (PianoRollTrackTest, JsonSerializationDefaultState)
   EXPECT_EQ (deserialized_track->midiChannel (), 1);
   EXPECT_FALSE (deserialized_track->drumMode ());
   EXPECT_FALSE (deserialized_track->passthroughMidiInput ());
-}
-
-TEST_F (PianoRollTrackTest, TransformMidiInputsFunc)
-{
-  auto events = dsp::MidiEventBuffer::make_reserved ();
-
-  // Add some MIDI events with different channels
-  {
-    const auto _ev =
-      dsp::midi_event::make_note_on (0, 60, 100, units::samples (0u));
-    events.push_back (_ev.time_, _ev.data ());
-  }
-  {
-    const auto _ev =
-      dsp::midi_event::make_note_on (1, 61, 100, units::samples (1u));
-    events.push_back (_ev.time_, _ev.data ());
-  }
-  {
-    const auto _ev =
-      dsp::midi_event::make_note_on (2, 62, 100, units::samples (2u));
-    events.push_back (_ev.time_, _ev.data ());
-  }
-
-  // Test with passthrough disabled (default) - should change all channels to
-  // track's MIDI channel
-  track_->setMidiChannel (5);
-  track_->setPassthroughMidiInput (false);
-  track_->transform_midi_inputs_func (events);
-
-  // All events should now have channel 4 (0-based)
-  EXPECT_EQ (events.size (), 3);
-  {
-    auto it = events.begin ();
-    EXPECT_EQ ((*it).data ()[0], 0x94);
-    ++it;
-    EXPECT_EQ ((*it).data ()[0], 0x94);
-    ++it;
-    EXPECT_EQ ((*it).data ()[0], 0x94);
-  }
-
-  // Test with passthrough enabled - should leave channels unchanged
-  events.clear ();
-  {
-    const auto _ev =
-      dsp::midi_event::make_note_on (0, 60, 100, units::samples (0u));
-    events.push_back (_ev.time_, _ev.data ());
-  }
-  {
-    const auto _ev =
-      dsp::midi_event::make_note_on (1, 61, 100, units::samples (1u));
-    events.push_back (_ev.time_, _ev.data ());
-  }
-  {
-    const auto _ev =
-      dsp::midi_event::make_note_on (2, 62, 100, units::samples (2u));
-    events.push_back (_ev.time_, _ev.data ());
-  }
-
-  track_->setPassthroughMidiInput (true);
-  track_->transform_midi_inputs_func (events);
-
-  // Channels should remain unchanged
-  EXPECT_EQ (events.size (), 3);
-  {
-    auto it = events.begin ();
-    EXPECT_EQ ((*it).data ()[0], 0x90);
-    ++it;
-    EXPECT_EQ ((*it).data ()[0], 0x91);
-    ++it;
-    EXPECT_EQ ((*it).data ()[0], 0x92);
-  }
-
-  // Test with different track MIDI channel
-  events.clear ();
-  {
-    const auto _ev =
-      dsp::midi_event::make_note_on (0, 60, 100, units::samples (0u));
-    events.push_back (_ev.time_, _ev.data ());
-  }
-
-  track_->setMidiChannel (12);
-  track_->setPassthroughMidiInput (false);
-  track_->transform_midi_inputs_func (events);
-
-  // Event should now have channel 11 (0-based)
-  EXPECT_EQ (events.front ().data ()[0], 0x9B);
 }
 } // namespace zrythm::structure::tracks

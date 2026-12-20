@@ -57,10 +57,8 @@ ControlRoom::ControlRoom (
         utils::make_qobject_unique<dsp::Fader> (
           registry_,
           dsp::PortType::Audio,
-          true,
-          false,
-          [] () -> utils::Utf8String { return u8"Control Room"; },
-          [] (bool fader_solo_status) { return false; })),
+          u8"Control Room",
+          dsp::Fader::Options{ .hard_limit_output = true })),
       rt_faders_provider_ (std::move (rt_faders_provider))
 {
   mute_volume_ = mute_volume_id_.get ();

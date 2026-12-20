@@ -17,6 +17,7 @@ target_sources(zrythm_dsp_lib
     audio_sample_processor.cpp
     chord_audition_state.cpp
     chord_descriptor.cpp
+    chord_pad_table.cpp
     chord_preset.cpp
     chord_suggestion.cpp
     content_time_warp.cpp
@@ -96,6 +97,7 @@ target_sources(zrythm_dsp_lib
       audio_port.h
       chord_audition_state.h
       chord_descriptor.h
+      chord_pad_table.h
       chord_preset.h
       chord_suggestion.h
       content_time_warp.h

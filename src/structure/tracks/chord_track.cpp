@@ -3,67 +3,10 @@
 
 #include <algorithm>
 
-#include "structure/arrangement/clip.h"
 #include "structure/tracks/chord_track.h"
 
 namespace zrythm::structure::tracks
 {
-
-void
-ChordTrack::transform_chord_and_append (
-  dsp::MidiEventBuffer                               &dest,
-  const dsp::MidiEventBuffer                         &src,
-  const NotePitchToPitchesFunc                       &note_to_pitches,
-  midi_byte_t                                         velocity,
-  std::pair<units::sample_u32_t, units::sample_u32_t> range)
-{
-  const auto [start, end] = range;
-  for (const auto &src_ev : src)
-    {
-      if (src_ev.time () < start || src_ev.time () >= end)
-        continue;
-
-      const auto data = src_ev.data ();
-      if (
-        !utils::midi::midi_is_note_on (data)
-        && !utils::midi::midi_is_note_off (data))
-        continue;
-
-      const midi_byte_t note_number = utils::midi::midi_get_note_number (data);
-      const auto        pitches_opt = note_to_pitches (note_number);
-      if (!pitches_opt.has_value ())
-        continue;
-
-      if (utils::midi::midi_is_note_on (data))
-        {
-          for (auto pitch : *pitches_opt)
-            {
-              const auto ev = dsp::midi_event::make_note_on (
-                0, pitch, velocity, src_ev.time ());
-              if (
-                dest.size_in_bytes () + dsp::MidiEventBuffer::kHeaderSize
-                  + ev.data ().size ()
-                > dest.capacity ())
-                return;
-              dest.push_back (ev.time_, ev.data ());
-            }
-        }
-      else
-        {
-          for (auto pitch : *pitches_opt)
-            {
-              const auto ev = dsp::midi_event::
-                make_note_off_with_default_velocity (0, pitch, src_ev.time ());
-              if (
-                dest.size_in_bytes () + dsp::MidiEventBuffer::kHeaderSize
-                  + ev.data ().size ()
-                > dest.capacity ())
-                return;
-              dest.push_back (ev.time_, ev.data ());
-            }
-        }
-    }
-}
 
 ChordTrack::ChordTrack (FinalTrackDependencies dependencies)
     : Track (
@@ -78,21 +21,7 @@ ChordTrack::ChordTrack (FinalTrackDependencies dependencies)
 {
   icon_name_ = u8"gnome-icon-library-library-music-symbolic";
 
-  processor_ = make_track_processor (
-    std::nullopt, std::nullopt,
-    [this] (
-      auto &out_events, const auto &in_events,
-      const dsp::graph::ProcessBlockInfo &time_nfo) {
-      audition_state_.process (out_events, time_nfo);
-      transform_chord_and_append (
-        out_events, in_events,
-        [this] (midi_byte_t note_number) {
-          return note_pitch_to_pitches (note_number);
-        },
-        arrangement::MidiNote::DEFAULT_VELOCITY,
-        std::pair{
-          time_nfo.buffer_offset_, time_nfo.buffer_offset_ + time_nfo.nframes_ });
-    });
+  processor_ = make_track_processor ();
 
   preview_timer_ = utils::make_qobject_unique<QTimer> (this);
   preview_timer_->setSingleShot (true);
@@ -209,12 +138,13 @@ ChordTrack::auditionChord (
   bool                                 on,
   midi_byte_t                          velocity)
 {
+  auto &audition_state = processor_->chord_audition_state ();
   if (on && descriptor != nullptr)
-    audition_state_.start (*descriptor, velocity);
+    audition_state.start (*descriptor, velocity);
   else if (!on && descriptor != nullptr)
-    audition_state_.stop (*descriptor);
+    audition_state.stop (*descriptor);
   else
-    audition_state_.stopAll ();
+    audition_state.stopAll ();
 }
 
 void
@@ -225,18 +155,19 @@ ChordTrack::previewChord (
   if (descriptor == nullptr)
     return;
 
+  auto &audition_state = processor_->chord_audition_state ();
   if (preview_timer_->isActive ())
-    audition_state_.stop (previewing_pitches_);
+    audition_state.stop (previewing_pitches_);
 
   previewing_pitches_ = descriptor->getMidiPitches ();
-  audition_state_.start (*descriptor);
+  audition_state.start (*descriptor);
   preview_timer_->start (duration_ms);
 }
 
 void
 ChordTrack::stopPreview ()
 {
-  audition_state_.stop (previewing_pitches_);
+  processor_->chord_audition_state ().stop (previewing_pitches_);
 }
 
 }

@@ -108,9 +108,6 @@ protected:
   {
     registry_ = std::make_unique<utils::ObjectRegistry> ();
 
-    name_provider_ = [] { return u8"Test Channel"; };
-    should_be_muted_cb_ = [] (bool solo_status) { return false; };
-
     mock_transport_ = std::make_unique<dsp::graph_test::MockTransport> ();
     tempo_map_ = std::make_unique<dsp::TempoMap> (sample_rate_);
   }
@@ -134,22 +131,19 @@ protected:
   std::unique_ptr<Channel> createAudioChannel ()
   {
     return std::make_unique<Channel> (
-      *registry_, dsp::PortType::Audio, dsp::PortType::Audio, name_provider_,
-      false, should_be_muted_cb_);
+      *registry_, dsp::PortType::Audio, dsp::PortType::Audio, name_, false);
   }
 
   std::unique_ptr<Channel> createMidiChannel ()
   {
     return std::make_unique<Channel> (
-      *registry_, dsp::PortType::Midi, dsp::PortType::Midi, name_provider_,
-      false, should_be_muted_cb_);
+      *registry_, dsp::PortType::Midi, dsp::PortType::Midi, name_, false);
   }
 
   std::unique_ptr<Channel> createInstrumentChannel ()
   {
     return std::make_unique<Channel> (
-      *registry_, dsp::PortType::Midi, dsp::PortType::Audio, name_provider_,
-      false, should_be_muted_cb_);
+      *registry_, dsp::PortType::Midi, dsp::PortType::Audio, name_, false);
   }
 
   plugins::PluginUuidReference createMockPlugin (
@@ -230,8 +224,7 @@ protected:
   }
 
   std::unique_ptr<utils::ObjectRegistry>          registry_;
-  Channel::NameProvider                           name_provider_;
-  dsp::Fader::ShouldBeMutedCallback               should_be_muted_cb_;
+  utils::Utf8String                               name_ = u8"Test Channel";
   dsp::graph::Graph                               graph_;
   std::unique_ptr<dsp::graph_test::MockTransport> mock_transport_;
   std::unique_ptr<dsp::TempoMap>                  tempo_map_;
@@ -1408,9 +1401,9 @@ TEST_F (ChannelSubgraphBuilderTest, MutedChannelKeepsEventsOnPostMidiFxPort)
 {
   // channel-muted fader: the event tap sits before the fader/mute stage
   instrument_channel_ = std::make_unique<Channel> (
-    *registry_, dsp::PortType::Midi, dsp::PortType::Audio, name_provider_,
-    false, [] (bool) { return true; });
+    *registry_, dsp::PortType::Midi, dsp::PortType::Audio, name_, false);
   ASSERT_NE (instrument_channel_, nullptr);
+  instrument_channel_->fader ()->set_muted_by_others_solo (true);
 
   auto generator_ref = utils::create_object<NoteGeneratorPlugin> (
     *registry_, *registry_, midi_byte_t{ 96 });

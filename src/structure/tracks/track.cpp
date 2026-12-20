@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: © 2018-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <utility>
+
 #include "utils/format_qt.h"
 
 #include "dsp/tempo_map_qml_adapter.h"
 #include "structure/tracks/track.h"
+#include "structure/tracks/track_processor.h"
 #include "utils/logger.h"
 #include "utils/serialization.h"
 #include "utils/tracy.h"
@@ -81,12 +84,18 @@ init_from (Track &obj, const Track &other, utils::ObjectCloneType clone_type)
     static_cast<Track::UuidIdentifiableObject &> (obj),
     static_cast<const Track::UuidIdentifiableObject &> (other), clone_type);
   obj.type_ = other.type_;
-  obj.name_ = other.name_;
+  obj.set_name (other.name_);
   obj.icon_name_ = other.icon_name_;
   obj.visible_ = other.visible_;
   obj.main_height_ = other.main_height_;
-  obj.enabled_ = other.enabled_;
+  obj.set_enabled (other.enabled_);
   obj.color_ = other.color_;
+  if (obj.piano_roll_track_mixin_ != nullptr)
+    {
+      init_from (
+        *obj.piano_roll_track_mixin_, *other.piano_roll_track_mixin_,
+        clone_type);
+    }
   obj.in_signal_type_ = other.in_signal_type_;
   obj.out_signal_type_ = other.out_signal_type_;
   obj.comment_ = other.comment_;
@@ -141,12 +150,7 @@ Track::get_midi_ch (const arrangement::MidiClip &midi_clip) const
 }
 
 utils::QObjectUniquePtr<TrackProcessor>
-Track::make_track_processor (
-  std::optional<TrackProcessor::FillEventsCallback> fill_events_cb,
-  std::optional<TrackProcessor::TransformMidiInputsFunc>
-    transform_midi_inputs_func,
-  std::optional<TrackProcessor::AppendMidiInputsToOutputsFunc>
-    append_midi_inputs_to_outputs_func)
+Track::make_track_processor ()
 {
   auto caps = TrackProcessor::Capabilities{};
   if (has_piano_roll () || is_chord ())
@@ -155,33 +159,75 @@ Track::make_track_processor (
     caps |= TrackProcessor::Capabilities::AudioTrack;
   if (ENUM_BITSET_TEST (features_, TrackFeatures::Recording))
     caps |= TrackProcessor::Capabilities::Recording;
+  if (piano_roll_track_mixin_ != nullptr)
+    caps |= TrackProcessor::Capabilities::MidiInputChannel;
+  if (is_chord ())
+    caps |= TrackProcessor::Capabilities::ChordPads;
 
   TrackProcessor::RecordingCallbackRT internal_recording_cb;
   if (base_dependencies_.track_recording_callback)
     {
-      auto cb = base_dependencies_.track_recording_callback;
+      const auto cb = base_dependencies_.track_recording_callback;
+      const auto track_uuid = get_uuid ();
       internal_recording_cb =
-        [this, cb] (
+        [cb, track_uuid] (
           units::sample_t timeline_position, const dsp::ITransport &transport_ref,
           const dsp::MidiEventBuffer *                       midi_events,
           std::optional<TrackProcessor::ConstStereoPortPair> stereo_ports,
           units::sample_u32_t                                nframes) {
           cb (
-            get_uuid (), timeline_position, transport_ref, midi_events,
+            track_uuid, timeline_position, transport_ref, midi_events,
             std::move (stereo_ports), nframes);
         };
     }
 
   auto tp = utils::make_qobject_unique<TrackProcessor> (
     base_dependencies_.tempo_map_.get_tempo_map (), in_signal_type_.value (),
-    [this] () { return get_name (); }, [this] () { return enabled (); }, caps,
-    base_dependencies_.registry_, fill_events_cb, transform_midi_inputs_func,
-    append_midi_inputs_to_outputs_func, internal_recording_cb, this);
+    caps, base_dependencies_.registry_, internal_recording_cb, this);
+
+  tp->set_track_name (name_);
+  tp->set_enabled (enabled_);
+  if (piano_roll_track_mixin_ != nullptr)
+    {
+      const auto * mixin = piano_roll_track_mixin_.get ();
+      tp->set_midi_input_channel (mixin->midiChannel ());
+      tp->set_midi_input_passthrough (mixin->passthroughMidiInput ());
+      QObject::connect (
+        mixin, &PianoRollTrackMixin::midiChannelChanged, tp.get (),
+        &TrackProcessor::set_midi_input_channel);
+      QObject::connect (
+        mixin, &PianoRollTrackMixin::passthroughMidiInputChanged, tp.get (),
+        &TrackProcessor::set_midi_input_passthrough);
+    }
 
   init_cache_scheduler ();
   init_playback_cache_activity_tracker (*tp);
 
   return tp;
+}
+
+void
+Track::set_name (const utils::Utf8String &name)
+{
+  name_ = name;
+  if (channel_ != nullptr)
+    {
+      channel_->set_name (name);
+    }
+  if (processor_ != nullptr)
+    {
+      processor_->set_track_name (name);
+    }
+}
+
+void
+Track::set_enabled (bool enabled)
+{
+  enabled_ = enabled;
+  if (processor_ != nullptr)
+    {
+      processor_->set_enabled (enabled);
+    }
 }
 
 dsp::ProcessorParameter *
@@ -237,13 +283,7 @@ Track::make_channel ()
 {
   return utils::make_qobject_unique<Channel> (
     base_dependencies_.registry_, in_signal_type_.value (),
-    out_signal_type_.value (), [&] () { return get_name (); }, is_master (),
-    [this] (bool fader_solo_status) {
-      // Effectively muted if other track(s) is soloed and this isn't
-      return base_dependencies_.soloed_tracks_exist_getter_ ()
-             && !fader_solo_status && !is_master ();
-    },
-    this);
+    out_signal_type_.value (), name_, is_master (), this);
 }
 
 utils::QObjectUniquePtr<plugins::PluginGroup>
@@ -750,11 +790,15 @@ from_json (const nlohmann::json &j, Track &track)
 {
   from_json (j, static_cast<Track::UuidIdentifiableObject &> (track));
   // Note: type_ is not deserialized here - the variant deserializer handles it
-  j.at (Track::kNameKey).get_to (track.name_);
+  utils::Utf8String name;
+  j.at (Track::kNameKey).get_to (name);
+  track.set_name (name);
   // j.at (Track::kIconNameKey).get_to (track.icon_name_);
   j.at (Track::kVisibleKey).get_to (track.visible_);
   j.at (Track::kMainHeightKey).get_to (track.main_height_);
-  j.at (Track::kEnabledKey).get_to (track.enabled_);
+  bool enabled = false;
+  j.at (Track::kEnabledKey).get_to (enabled);
+  track.set_enabled (enabled);
   if (j.contains (Track::kColorKey))
     {
       j.at (Track::kColorKey).get_to (track.color_);

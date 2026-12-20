@@ -75,7 +75,6 @@ protected:
     structure::tracks::FinalTrackDependencies factory_deps{
       tempo_map_wrapper_,
       registry_,
-      soloed_tracks_exist_getter_,
       {},
     };
     track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
@@ -207,9 +206,6 @@ protected:
   utils::ObjectRegistry          registry_;
   utils::ObjectRegistry          app_registry_;
   dsp::graph_test::MockTransport transport_;
-  structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter_{ [] {
-    return false;
-  } };
 
   std::unique_ptr<structure::tracks::SingletonTracks>    singleton_tracks_;
   std::unique_ptr<structure::tracks::TrackCollection>    track_collection_;

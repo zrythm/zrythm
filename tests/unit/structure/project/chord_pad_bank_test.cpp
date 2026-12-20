@@ -323,36 +323,58 @@ TEST_F (ChordPadBankTest, InsertChordIndexBeyondSizeThrows)
     bank_->insertChord (2, MusicalNote::D, ChordType::Minor), std::out_of_range);
 }
 
-TEST_F (ChordPadBankTest, GetPitchesForNoteInRange)
+TEST_F (ChordPadBankTest, PadTableHasTheChordOfEachTriggeredPad)
 {
   bank_->addChord (MusicalNote::C, ChordType::Major);
   bank_->addChord (MusicalNote::D, ChordType::Minor);
 
-  auto pitches0 = bank_->get_pitches_for_note (60);
-  ASSERT_TRUE (pitches0.has_value ());
-  EXPECT_FALSE (pitches0->empty ());
+  const auto &table = bank_->pad_table ();
+  ASSERT_TRUE (table.pitches_for_note (60).has_value ());
+  EXPECT_FALSE (table.pitches_for_note (60)->empty ());
 
-  auto pitches1 = bank_->get_pitches_for_note (61);
-  ASSERT_TRUE (pitches1.has_value ());
-  EXPECT_FALSE (pitches1->empty ());
+  ASSERT_TRUE (table.pitches_for_note (61).has_value ());
+  EXPECT_FALSE (table.pitches_for_note (61)->empty ());
 }
 
-TEST_F (ChordPadBankTest, GetPitchesForNoteOutOfRange)
+TEST_F (ChordPadBankTest, PadTableHasNoChordForNotesOutsideThePadRange)
 {
   bank_->addChord (MusicalNote::C, ChordType::Major);
 
-  EXPECT_FALSE (bank_->get_pitches_for_note (59).has_value ());
-  EXPECT_FALSE (bank_->get_pitches_for_note (72).has_value ());
-  EXPECT_FALSE (bank_->get_pitches_for_note (0).has_value ());
-  EXPECT_FALSE (bank_->get_pitches_for_note (127).has_value ());
+  const auto &table = bank_->pad_table ();
+  EXPECT_FALSE (table.pitches_for_note (59).has_value ());
+  EXPECT_FALSE (table.pitches_for_note (72).has_value ());
+  EXPECT_FALSE (table.pitches_for_note (0).has_value ());
+  EXPECT_FALSE (table.pitches_for_note (127).has_value ());
 }
 
-TEST_F (ChordPadBankTest, GetPitchesForNoteBeyondChordCount)
+TEST_F (ChordPadBankTest, PadTableHasNoChordForAPadWithoutAChord)
 {
   bank_->addChord (MusicalNote::C, ChordType::Major);
 
-  EXPECT_TRUE (bank_->get_pitches_for_note (60).has_value ());
-  EXPECT_FALSE (bank_->get_pitches_for_note (61).has_value ());
+  const auto &table = bank_->pad_table ();
+  EXPECT_TRUE (table.pitches_for_note (60).has_value ());
+  EXPECT_FALSE (table.pitches_for_note (61).has_value ());
+}
+
+TEST_F (ChordPadBankTest, PadTableChangedIsEmittedWhenTheChordsChange)
+{
+  int                emissions = 0;
+  dsp::ChordPadTable last_table;
+  QObject::connect (
+    bank_.get (), &ChordPadBank::padTableChanged, bank_.get (),
+    [&emissions, &last_table] (const dsp::ChordPadTable &table) {
+      ++emissions;
+      last_table = table;
+    });
+
+  bank_->addChord (MusicalNote::C, ChordType::Major);
+  EXPECT_EQ (emissions, 1);
+  ASSERT_TRUE (last_table.pitches_for_note (60).has_value ());
+  EXPECT_FALSE (last_table.pitches_for_note (60)->empty ());
+
+  bank_->removeChord (0);
+  EXPECT_EQ (emissions, 2);
+  EXPECT_FALSE (last_table.pitches_for_note (60).has_value ());
 }
 
 TEST_F (ChordPadBankTest, ApplyPresetFromScaleCMajor)

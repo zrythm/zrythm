@@ -27,16 +27,13 @@ static constexpr auto mono_compat_enabled_id_str = "mono_compat_enabled"sv;
 static constexpr auto swap_phase_id_str = "swap_phase"sv;
 
 Fader::Fader (
-  utils::IObjectRegistry                            &registry,
-  dsp::PortType                                      signal_type,
-  bool                                               hard_limit_output,
-  bool                                               make_params_automatable,
-  std::optional<std::function<utils::Utf8String ()>> owner_name_provider,
-  ShouldBeMutedCallback                              should_be_muted_cb,
-  QObject *                                          parent)
+  utils::IObjectRegistry  &registry,
+  dsp::PortType            signal_type,
+  const utils::Utf8String &owner_name,
+  Options                  options,
+  QObject *                parent)
     : dsp::ProcessorBase (registry, u8"Fader", parent),
-      signal_type_ (signal_type), hard_limit_output_ (hard_limit_output),
-      should_be_muted_cb_ (std::move (should_be_muted_cb))
+      signal_type_ (signal_type), hard_limit_output_ (options.hard_limit_output)
 {
   {
     /* set volume */
@@ -49,7 +46,7 @@ Fader::Fader (
       utils::Utf8String::from_qstring (QObject::tr ("Fader Gain")));
     add_parameter (amp_id);
     amp_id_ = amp_id.id ();
-    get_amp_param ().set_automatable (make_params_automatable);
+    get_amp_param ().set_automatable (options.make_params_automatable);
 
     /* set pan */
     auto balance_id = utils::create_object<dsp::ProcessorParameter> (
@@ -61,7 +58,7 @@ Fader::Fader (
       utils::Utf8String::from_qstring (QObject::tr ("Fader Balance")));
     add_parameter (balance_id);
     balance_id_ = balance_id.id ();
-    get_balance_param ().set_automatable (make_params_automatable);
+    get_balance_param ().set_automatable (options.make_params_automatable);
   }
 
   {
@@ -74,7 +71,7 @@ Fader::Fader (
       utils::Utf8String::from_qstring (QObject::tr ("Fader Mute")));
     add_parameter (mute_id);
     mute_id_ = mute_id.id ();
-    get_mute_param ().set_automatable (make_params_automatable);
+    get_mute_param ().set_automatable (options.make_params_automatable);
   }
 
   {
@@ -199,16 +196,15 @@ Fader::Fader (
       }
     }
 
-  set_name ([&] () -> utils::Utf8String {
-    if (owner_name_provider.has_value ())
-      {
-        return std::invoke (owner_name_provider.value ()) + u8" Fader";
-      }
-
-    return u8"Fader";
-  }());
+  set_owner_name (owner_name);
 
   init_param_caches ();
+}
+
+void
+Fader::set_owner_name (const utils::Utf8String &owner_name)
+{
+  set_name (owner_name.empty () ? u8"Fader" : owner_name + u8" Fader");
 }
 
 void
@@ -262,9 +258,9 @@ Fader::db_string_getter () const
 }
 
 float
-Fader::calculate_target_gain_rt () const
+Fader::calculate_target_gain_rt (bool effectively_muted) const
 {
-  if (effectively_muted_rt ())
+  if (effectively_muted)
     return mute_gain_cb_ ();
 
   const auto gain_from_param =
@@ -292,8 +288,6 @@ Fader::custom_prepare_for_processing (
     balance_id_.has_value () ? &get_balance_param () : nullptr;
   processing_caches_->mute_param_ =
     mute_id_.has_value () ? &get_mute_param () : nullptr;
-  processing_caches_->solo_param_ =
-    solo_id_.has_value () ? &get_solo_param () : nullptr;
   processing_caches_->listen_param_ =
     listen_id_.has_value () ? &get_listen_param () : nullptr;
   processing_caches_->mono_compat_enabled_param_ =
@@ -336,7 +330,9 @@ Fader::custom_process_block (
   const dsp::ITransport       &transport,
   const dsp::TempoMap         &tempo_map) noexcept
 {
-  current_gain_.setTargetValue (calculate_target_gain_rt ());
+  // The mute state is read once, so the whole cycle sees the same value
+  const bool effectively_muted = effectively_muted_rt ();
+  current_gain_.setTargetValue (calculate_target_gain_rt (effectively_muted));
 
   if (is_audio ())
     {
@@ -446,7 +442,7 @@ Fader::custom_process_block (
     } // endif is_audio()
   else if (is_midi ())
     {
-      if (!effectively_muted_rt ())
+      if (!effectively_muted)
         {
           auto &target_events = processing_caches_->midi_out_rt_->buffer_;
           auto &source_events = processing_caches_->midi_in_rt_->buffer_;

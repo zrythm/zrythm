@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2018-2020, 2024-2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2018-2020, 2024-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
@@ -40,8 +40,6 @@ public:
   using ChordClip = arrangement::ChordClip;
   using ChordObject = arrangement::ChordObject;
   using ScaleObjectPtr = ScaleObject *;
-  using NotePitchToPitchesFunc = std::function<
-    std::optional<dsp::ChordDescriptor::ChordPitches> (midi_byte_t)>;
 
   ChordTrack (FinalTrackDependencies dependencies);
 
@@ -80,41 +78,7 @@ public:
 
   // ========================================================================
 
-  std::optional<dsp::ChordDescriptor::ChordPitches>
-  note_pitch_to_pitches (midi_byte_t note_pitch) const
-  {
-    assert (note_pitch_to_pitches_.has_value ());
-    return std::invoke (*note_pitch_to_pitches_, note_pitch);
-  }
-
-  // FIXME: eventually this dependency should be injected via a constructor
-  // argument
-  void set_note_pitch_to_pitches_func (NotePitchToPitchesFunc func)
-  {
-    note_pitch_to_pitches_ = func;
-  }
-
   ScaleObject * get_scale_at (size_t index) const;
-
-  /**
-   * @brief Transforms note-on/off events into chord events.
-   *
-   * For each note-on/off in @p src within the given @p range, looks up the
-   * corresponding chord descriptor via @p note_to_chord. If found, expands
-   * the single note into all notes of the chord.
-   *
-   * @param dest Destination buffer.
-   * @param src Source events.
-   * @param note_to_chord Maps a MIDI note number to a ChordDescriptor.
-   * @param velocity Velocity to use for generated note-ons.
-   * @param range Time range [start, end) to filter events.
-   */
-  static void transform_chord_and_append (
-    dsp::MidiEventBuffer                               &dest,
-    const dsp::MidiEventBuffer                         &src,
-    const NotePitchToPitchesFunc                       &note_to_pitches,
-    midi_byte_t                                         velocity,
-    std::pair<units::sample_u32_t, units::sample_u32_t> range);
 
   /**
    * Returns the ChordObject active at the given timeline position.
@@ -171,15 +135,11 @@ private:
 
   bool initialize ();
 
-  dsp::ChordAuditionState audition_state_;
-
   /** Pitches currently being previewed (for stopPreview). */
   dsp::ChordDescriptor::ChordPitches previewing_pitches_;
   utils::QObjectUniquePtr<QTimer>    preview_timer_;
 
   void stopPreview ();
-
-  std::optional<NotePitchToPitchesFunc> note_pitch_to_pitches_;
 };
 
 } // namespace zrythm::structure::tracks

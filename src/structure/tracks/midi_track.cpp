@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
-// SPDX-FileCopyrightText: © 2018-2021, 2024-2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2018-2021, 2024-2026 Alexandros Theodotou <alex@zrythm.org>
 
 #include "structure/tracks/midi_track.h"
 
@@ -16,9 +16,7 @@ MidiTrack::MidiTrack (FinalTrackDependencies dependencies)
 {
   icon_name_ = u8"signal-midi";
 
-  processor_ = make_track_processor (std::nullopt, [this] (auto &events) {
-    pianoRollTrackMixin ()->transform_midi_inputs_func (events);
-  });
+  processor_ = make_track_processor ();
 }
 
 void

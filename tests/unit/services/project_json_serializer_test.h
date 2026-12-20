@@ -184,11 +184,8 @@ protected:
 
     // Create registry, monitor fader and metronome
     monitor_fader = utils::make_qobject_unique<dsp::Fader> (
-      registry_, dsp::PortType::Audio,
-      true,  // hard_limit_output
-      false, // make_params_automatable
-      [] () -> utils::Utf8String { return u8"Test Control Room"; },
-      [] (bool fader_solo_status) { return false; });
+      registry_, dsp::PortType::Audio, u8"Test Control Room",
+      dsp::Fader::Options{ .hard_limit_output = true });
 
     // Create metronome with test samples
     juce::AudioSampleBuffer emphasis_sample (2, 512);

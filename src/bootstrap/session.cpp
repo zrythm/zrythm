@@ -866,7 +866,7 @@ private:
       });
   }
 
-  /** Wires the chord track's MIDI expansion to the chord pad bank. */
+  /** Sends the notes of the chord pads to the chord track's processor. */
   void wire_chord_track_to_pad_bank ()
   {
     auto * chord_track =
@@ -875,10 +875,11 @@ private:
       return;
 
     auto * pad_bank = ui_state_->chordPadBank ();
-    chord_track->set_note_pitch_to_pitches_func (
-      [pad_bank] (midi_byte_t note_pitch) {
-        return pad_bank->get_pitches_for_note (note_pitch);
-      });
+    auto * processor = chord_track->get_track_processor ();
+    processor->set_chord_pads (pad_bank->pad_table ());
+    QObject::connect (
+      pad_bank, &structure::project::ChordPadBank::padTableChanged, processor,
+      &structure::tracks::TrackProcessor::set_chord_pads);
   }
 };
 

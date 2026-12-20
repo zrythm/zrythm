@@ -31,8 +31,7 @@ PluginGroup::PluginGroup (
   fader_ = utils::make_qobject_unique<dsp::Fader> (
     registry,
     type == DeviceGroupType::MIDI ? dsp::PortType::Midi : dsp::PortType::Audio,
-    false, false, [] () { return u8"Device Group"; },
-    [] (bool fader_solo_status) { return false; }, this);
+    u8"Device Group", dsp::Fader::Options{}, this);
 }
 
 // ============================================================================

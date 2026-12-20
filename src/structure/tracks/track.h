@@ -28,8 +28,6 @@ class TempoMapWrapper;
 
 namespace zrythm::structure::tracks
 {
-using SoloedTracksExistGetter = std::function<bool ()>;
-
 using TrackRecordingCallback = std::function<void (
   const TrackUuid &,
   units::sample_t,
@@ -42,7 +40,6 @@ struct BaseTrackDependencies
 {
   const dsp::TempoMapWrapper &tempo_map_;
   utils::IObjectRegistry     &registry_;
-  SoloedTracksExistGetter     soloed_tracks_exist_getter_;
   TrackRecordingCallback      track_recording_callback;
 };
 
@@ -373,7 +370,7 @@ public:
     if (name_ == name_str)
       return;
 
-    name_ = name_str;
+    set_name (name_str);
     Q_EMIT nameChanged (name);
   }
   Q_SIGNAL void nameChanged (const QString &name);
@@ -428,7 +425,7 @@ public:
   {
     if (enabled_ == enabled)
       return;
-    enabled_ = enabled;
+    set_enabled (enabled);
     Q_EMIT enabledChanged (enabled);
   }
   Q_SIGNAL void enabledChanged (bool enabled);
@@ -633,14 +630,11 @@ protected:
 
   /**
    * @brief Implementations with a processor must call this in their constructor.
+   *
+   * The processor gets the capabilities that match the track, and the current
+   * name, enabled state and MIDI input settings of the track.
    */
-  [[nodiscard]] utils::QObjectUniquePtr<TrackProcessor> make_track_processor (
-    std::optional<TrackProcessor::FillEventsCallback> fill_events_cb =
-      std::nullopt,
-    std::optional<TrackProcessor::TransformMidiInputsFunc>
-      transform_midi_inputs_func = std::nullopt,
-    std::optional<TrackProcessor::AppendMidiInputsToOutputsFunc>
-      append_midi_inputs_to_outputs_func = std::nullopt);
+  [[nodiscard]] utils::QObjectUniquePtr<TrackProcessor> make_track_processor ();
 
   /**
    * @brief Called by @ref collect_timeline_objects to collect any additional
@@ -671,6 +665,12 @@ private:
   static constexpr auto kTimebaseKey = "timebase"sv;
   friend void           to_json (nlohmann::json &j, const Track &track);
   friend void           from_json (const nlohmann::json &j, Track &track);
+
+  /** Assigns the name of the track and of its channel and processor. */
+  void set_name (const utils::Utf8String &name);
+
+  /** Assigns the enabled state of the track and of its processor. */
+  void set_enabled (bool enabled);
 
   [[nodiscard]] utils::QObjectUniquePtr<AutomationTracklist>
                                                  make_automation_tracklist ();
@@ -821,13 +821,8 @@ struct FinalTrackDependencies : public BaseTrackDependencies
   FinalTrackDependencies (
     const dsp::TempoMapWrapper &tempo_map,
     utils::IObjectRegistry     &registry,
-    SoloedTracksExistGetter     soloed_tracks_exist_getter,
     TrackRecordingCallback      recording_callback)
-      : BaseTrackDependencies (
-          tempo_map,
-          registry,
-          std::move (soloed_tracks_exist_getter),
-          std::move (recording_callback))
+      : BaseTrackDependencies (tempo_map, registry, std::move (recording_callback))
   {
   }
 

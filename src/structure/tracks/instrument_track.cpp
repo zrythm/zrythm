@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2018-2019, 2024-2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2018-2019, 2024-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "structure/tracks/instrument_track.h"
@@ -16,9 +16,7 @@ InstrumentTrack::InstrumentTrack (FinalTrackDependencies dependencies)
 {
   icon_name_ = u8"instrument";
 
-  processor_ = make_track_processor (std::nullopt, [this] (auto &events) {
-    pianoRollTrackMixin ()->transform_midi_inputs_func (events);
-  });
+  processor_ = make_track_processor ();
 }
 
 void

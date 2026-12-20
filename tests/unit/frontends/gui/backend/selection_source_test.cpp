@@ -83,7 +83,6 @@ protected:
     structure::tracks::FinalTrackDependencies deps{
       *tempo_map_wrapper_,
       *registry_,
-      [] { return false; },
       {},
     };
     auto track_ref = utils::create_object<structure::tracks::MidiTrack> (

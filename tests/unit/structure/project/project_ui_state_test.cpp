@@ -52,9 +52,8 @@ protected:
 
     registry_ = std::make_unique<utils::ObjectRegistry> ();
     monitor_fader = utils::make_qobject_unique<dsp::Fader> (
-      *registry_, dsp::PortType::Audio, true, false,
-      [] () -> utils::Utf8String { return u8"Test Control Room"; },
-      [] (bool) { return false; });
+      *registry_, dsp::PortType::Audio, u8"Test Control Room",
+      dsp::Fader::Options{ .hard_limit_output = true });
 
     juce::AudioSampleBuffer emphasis_sample (2, 512);
     juce::AudioSampleBuffer normal_sample (2, 512);

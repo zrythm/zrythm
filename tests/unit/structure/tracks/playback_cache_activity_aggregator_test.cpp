@@ -41,7 +41,6 @@ protected:
     FinalTrackDependencies deps{
       *tempo_map_wrapper,
       *registry_,
-      [] { return false; },
       {},
     };
     return utils::create_object<MidiTrack> (*registry_, std::move (deps));

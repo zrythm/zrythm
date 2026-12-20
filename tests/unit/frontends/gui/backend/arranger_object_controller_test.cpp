@@ -92,10 +92,7 @@ protected:
 
     // Factory needed for OperationParts and audio track helpers
     const structure::tracks::FinalTrackDependencies track_deps{
-      *tempo_map_wrapper,
-      registry_,
-      structure::tracks::SoloedTracksExistGetter{ [] () { return false; } },
-      {}
+      *tempo_map_wrapper, registry_, {}
     };
     track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
       [track_deps] () { return track_deps; });

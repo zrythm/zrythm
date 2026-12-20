@@ -1,12 +1,15 @@
-// SPDX-FileCopyrightText: © 2024-2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2024-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
 
+#include <array>
+#include <cstdint>
+#include <optional>
 #include <string_view>
 
-#include "dsp/midi_event_buffer.h"
 #include "utils/icloneable.h"
+#include "utils/midi.h"
 
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -84,11 +87,6 @@ public:
   }
   auto &midi_channels_to_allow () const { return midi_channels_.value (); }
 
-  /**
-   * @brief Callback to be used as TrackProcessor's transform function.
-   */
-  void transform_midi_inputs_func (dsp::MidiEventBuffer &events) const;
-
 private:
   static constexpr auto kDrumModeKey = "drumMode"sv;
   static constexpr auto kMidiChKey = "midiChannel"sv;
@@ -118,7 +116,7 @@ private:
    * If false, all input received will have its channel changed to the
    * selected MIDI channel.
    */
-  std::atomic_bool passthrough_midi_input_ = false;
+  bool passthrough_midi_input_ = false;
 
   /**
    * 1 or 0 flags for each channel to enable it or disable it.
@@ -126,8 +124,5 @@ private:
    * If nullopt, the channel will accept MIDI messages from all MIDI channels.
    */
   std::optional<std::array<bool, 16>> midi_channels_;
-
-  /** Pre-allocated scratch buffer for transform_midi_inputs_func (RT path). */
-  mutable dsp::MidiEventBuffer transform_scratch_;
 };
 }

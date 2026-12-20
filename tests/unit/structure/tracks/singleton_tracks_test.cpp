@@ -36,7 +36,6 @@ protected:
     FinalTrackDependencies deps{
       *tempo_map_wrapper,
       *registry_,
-      [] { return false; },
       {},
     };
 
@@ -46,9 +45,7 @@ protected:
   // Helper to create a master track
   TrackUuidReference create_master_track ()
   {
-    FinalTrackDependencies deps{
-      *tempo_map_wrapper, *registry_, [] { return false; }, {}
-    };
+    auto deps = FinalTrackDependencies{ *tempo_map_wrapper, *registry_, {} };
 
     return utils::create_object<MasterTrack> (*registry_, std::move (deps));
   }
@@ -56,9 +53,7 @@ protected:
   // Helper to create a marker track
   TrackUuidReference create_marker_track ()
   {
-    FinalTrackDependencies deps{
-      *tempo_map_wrapper, *registry_, [] { return false; }, {}
-    };
+    auto deps = FinalTrackDependencies{ *tempo_map_wrapper, *registry_, {} };
 
     return utils::create_object<MarkerTrack> (*registry_, std::move (deps));
   }

@@ -36,14 +36,12 @@ protected:
   dsp::TempoMap                  tempo_map_{ units::sample_rate (44100.0) };
   dsp::TempoMapWrapper           tempo_map_wrapper_{ tempo_map_ };
   dsp::graph_test::MockTransport transport_;
-  SoloedTracksExistGetter soloed_tracks_exist_getter_{ [] { return false; } };
 
   utils::ObjectRegistry registry_;
 
   FinalTrackDependencies dependencies_{
     tempo_map_wrapper_,
     registry_,
-    soloed_tracks_exist_getter_,
     {},
   };
 

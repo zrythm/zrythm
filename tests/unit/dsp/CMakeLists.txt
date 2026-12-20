@@ -13,6 +13,7 @@ add_executable(zrythm_dsp_unit_tests
   audio_sample_processor_test.cpp
   chord_audition_state_test.cpp
   chord_descriptor_test.cpp
+  chord_pad_table_test.cpp
   chord_preset_test.cpp
   chord_suggestion_test.cpp
   content_time_warp_test.cpp

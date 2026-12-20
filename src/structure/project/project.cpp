@@ -260,17 +260,15 @@ Project::Project (
       graph_dispatcher_.rebuild_graph ();
     });
 
-  // Keep up-to-date realtime caches of the tracks and of the channel
-  // faders of the tracks with an audio output
-  // Note: this is thread-safe since tracks are only added/removed while the
-  // graph is paused
+  // Keep an up-to-date realtime cache of the channel faders of the tracks
+  // with an audio output. Tracks are only added/removed while the graph is
+  // paused.
   QObject::connect (
     tracklist_->collection (), &structure::tracks::TrackCollection::rowsInserted,
     this, [this] (const QModelIndex &, int first, int last) {
       for (int i = first; i <= last; ++i)
         {
           const auto &track = tracklist_->collection ()->tracks ().at (i);
-          tracks_rt_.push_back (track.get ());
           if (auto * fader = audio_channel_fader (*track.get ()))
             {
               channel_faders_rt_.push_back (fader);
@@ -285,13 +283,19 @@ Project::Project (
         {
           const auto &track = tracklist_->collection ()->tracks ().at (i);
           auto *      ptr = track.get ();
-          std::erase (tracks_rt_, ptr);
           if (auto * fader = audio_channel_fader (*ptr))
             {
               std::erase (channel_faders_rt_, fader);
             }
         }
     });
+
+  // The audio thread reads the solo state from the channel faders, so each
+  // change of a solo state or of the track list is pushed into them
+  QObject::connect (
+    tracklist_->collection (),
+    &structure::tracks::TrackCollection::numSoloedTracksChanged, this,
+    &Project::update_fader_solo_state);
 
   // Sync changes from tempo-related arranger objects to the tempo map. The
   // sync logic lives on TempoObjectManager (the tempo authority); Project only
@@ -385,19 +389,30 @@ Project::get_final_track_dependencies ()
         "Recording callback not installed — call install_recording_callback() first");
     }
   return structure::tracks::FinalTrackDependencies{
-    *tempo_map_wrapper_, project_registry_,
-    [this] () {
-      return std::ranges::any_of (tracks_rt_, [] (const auto * track) {
-        const auto * ch = track->channel ();
-        if (ch == nullptr)
-          {
-            return false;
-          }
-        return ch->fader ()->currently_soloed_rt ();
-      });
-    },
-    track_recording_callback_
+    *tempo_map_wrapper_, project_registry_, track_recording_callback_
   };
+}
+
+void
+Project::update_fader_solo_state ()
+{
+  const auto is_soloed = [] (const structure::tracks::Track &track) {
+    const auto * solo_param = &track.channel ()->fader ()->get_solo_param ();
+    return solo_param->range ().isToggled (solo_param->baseValue ());
+  };
+
+  const bool any_soloed = tracklist_->collection ()->numSoloedTracks () > 0;
+  for (const auto &track_ref : tracklist_->collection ()->tracks ())
+    {
+      auto * track = track_ref.get ();
+      auto * channel = track->channel ();
+      if (channel == nullptr)
+        {
+          continue;
+        }
+      channel->fader ()->set_muted_by_others_solo (
+        any_soloed && !track->is_master () && !is_soloed (*track));
+    }
 }
 
 void

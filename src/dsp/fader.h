@@ -37,7 +37,6 @@ class Fader : public dsp::ProcessorBase
     dsp::ProcessorParameter *     amp_param_{};
     dsp::ProcessorParameter *     balance_param_{};
     dsp::ProcessorParameter *     mute_param_{};
-    dsp::ProcessorParameter *     solo_param_{};
     dsp::ProcessorParameter *     listen_param_{};
     dsp::ProcessorParameter *     mono_compat_enabled_param_{};
     dsp::ProcessorParameter *     swap_phase_param_{};
@@ -61,17 +60,6 @@ public:
 
 public:
   /**
-   * @brief A callback to check if the fader should be muted based on various
-   * external factors (such as solo status of other tracks).
-   *
-   * @note If the fader itself is muted this will not be called - fader is
-   * assumed to be muted.
-   *
-   * @param current_solo_status The fader's own solo status.
-   */
-  using ShouldBeMutedCallback = std::function<bool (bool fader_solo_status)>;
-
-  /**
    * @brief Callback to get the gain that should be used if the fader is
    * effectively muted.
    */
@@ -87,23 +75,28 @@ public:
     std::pair<std::span<float>, std::span<float>> stereo_bufs,
     const dsp::graph::ProcessBlockInfo           &time_nfo)>;
 
+  /** Settings of a fader that do not change after its creation. */
+  struct Options
+  {
+    /** Whether the output is hard-limited (only applies to audio faders). */
+    bool hard_limit_output{};
+
+    /** Whether (a subset of) the parameters are automatable. */
+    bool make_params_automatable{};
+  };
+
   /**
    * Creates a new fader.
    *
-   * @param hard_limit_output Whether the output should be hard-limited (only
-   * applies to audio faders). This should be true for the master track fader,
-   * the monitor fader and the sample processor (deprecated?) fader.
-   * @param make_params_automatable Whether to make (a subset of) the parameters
-   * automatable. If false, no parameter will be automatable.
+   * @param owner_name Name of the owner of the fader. The node name is the
+   * owner name followed by " Fader", or "Fader" when the owner name is empty.
    */
   Fader (
-    utils::IObjectRegistry                            &registry,
-    dsp::PortType                                      signal_type,
-    bool                                               hard_limit_output,
-    bool                                               make_params_automatable,
-    std::optional<std::function<utils::Utf8String ()>> owner_name_provider,
-    ShouldBeMutedCallback                              should_be_muted_cb,
-    QObject *                                          parent = nullptr);
+    utils::IObjectRegistry  &registry,
+    dsp::PortType            signal_type,
+    const utils::Utf8String &owner_name,
+    Options                  options,
+    QObject *                parent = nullptr);
 
   // ============================================================================
   // QML Interface
@@ -217,6 +210,31 @@ public:
 
   std::string db_string_getter () const;
 
+  /**
+   * @brief Sets the name of the owner of the fader.
+   *
+   * The node name becomes the owner name followed by " Fader", or "Fader"
+   * when the owner name is empty. Main thread only.
+   */
+  void set_owner_name (const utils::Utf8String &owner_name);
+
+  /**
+   * @brief Sets whether the solo state of other faders mutes this fader.
+   *
+   * While it is set, the fader applies its mute gain. The change takes effect
+   * in the next processing cycle.
+   */
+  void set_muted_by_others_solo (bool muted)
+  {
+    muted_by_others_solo_.store (muted, std::memory_order_relaxed);
+  }
+
+  /** Whether the solo state of other faders mutes this fader. */
+  bool muted_by_others_solo () const noexcept
+  {
+    return muted_by_others_solo_.load (std::memory_order_relaxed);
+  }
+
   void set_mute_gain_callback (MuteGainCallback cb)
   {
     mute_gain_cb_ = std::move (cb);
@@ -290,12 +308,6 @@ public:
     return *get_all_output_ports ().front ().get_object_as<dsp::MidiPort> ();
   }
 
-  auto currently_soloed_rt () const noexcept [[clang::nonblocking]]
-  {
-    return processing_caches_->solo_param_->range ().isToggled (
-      processing_caches_->solo_param_->currentValue ());
-  };
-
   bool currently_listened_rt () const noexcept [[clang::nonblocking]]
   {
     const auto &listened_param = processing_caches_->listen_param_;
@@ -317,23 +329,24 @@ private:
 
   /**
    * @brief Calculates the gain based on the current gain parameter value and
-   * the fader's mute/solo/etc. status.
+   * on whether the fader is muted.
+   *
+   * @param effectively_muted The value of effectively_muted_rt() at the start
+   * of the processing cycle.
    */
-  float calculate_target_gain_rt () const;
+  float calculate_target_gain_rt (bool effectively_muted) const;
 
-  bool effectively_muted () const
+  /**
+   * @brief Whether the fader applies its mute gain: its own mute is on, or
+   * the solo state of other faders mutes it.
+   *
+   * Audio thread only.
+   */
+  bool effectively_muted_rt () const noexcept [[clang::nonblocking]]
   {
-    return currently_muted () || should_be_muted_cb_ (currently_soloed ());
-  }
-
-  bool effectively_muted_rt () const
-  {
-    const auto currently_muted_rt = [this] () {
-      return processing_caches_->mute_param_->range ().isToggled (
-        processing_caches_->mute_param_->currentValue ());
-    };
-
-    return currently_muted_rt () || should_be_muted_cb_ (currently_soloed_rt ());
+    const auto * mute_param = processing_caches_->mute_param_;
+    return mute_param->range ().isToggled (mute_param->currentValue ())
+           || muted_by_others_solo_.load (std::memory_order_relaxed);
   }
 
 private:
@@ -388,7 +401,8 @@ private:
    */
   juce::SmoothedValue<float> current_gain_{ 0.f };
 
-  ShouldBeMutedCallback should_be_muted_cb_;
+  /** Written by set_muted_by_others_solo(), read once per processing cycle. */
+  std::atomic<bool> muted_by_others_solo_{ false };
 
   std::optional<PreProcessAudioCallback> preprocess_audio_cb_;
 

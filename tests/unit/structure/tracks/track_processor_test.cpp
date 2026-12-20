@@ -3,7 +3,13 @@
 
 #include <algorithm>
 #include <array>
+#include <ranges>
+#include <utility>
+#include <vector>
 
+#include "dsp/chord_audition_state.h"
+#include "dsp/chord_descriptor.h"
+#include "dsp/chord_pad_table.h"
 #include "dsp/midi_event.h"
 #include "dsp/tempo_map.h"
 #include "structure/arrangement/arranger_object_all.h"
@@ -91,6 +97,44 @@ protected:
       note_ref);
   }
 
+  /**
+   * @brief Processes channel 1 note events followed by a realtime message at
+   * the MIDI input and returns the status bytes of the events at the MIDI
+   * output.
+   */
+  std::vector<midi_byte_t> output_status_bytes (TrackProcessor &processor)
+  {
+    auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
+      units::samples (0), units::samples (256));
+
+    processor.prepare_for_processing (sample_rate_, block_length_);
+
+    const auto graph = test_helpers::make_processor_graph (processor);
+
+    auto      &midi_in = processor.get_midi_in_port ();
+    const auto _e1 =
+      dsp::midi_event::make_note_on (0, 60, 100, units::samples (0u));
+    midi_in.buffer_.push_back (_e1.time_, _e1.data ());
+    const auto _e2 =
+      dsp::midi_event::make_note_on (0, 64, 90, units::samples (10u));
+    midi_in.buffer_.push_back (_e2.time_, _e2.data ());
+    const auto _e3 = dsp::midi_event::make_note_off_with_default_velocity (
+      0, 60, units::samples (20u));
+    midi_in.buffer_.push_back (_e3.time_, _e3.data ());
+    const std::array<midi_byte_t, 1> clock{ utils::midi::MIDI_CLOCK_BEAT };
+    midi_in.buffer_.push_back (units::samples (30u), clock);
+
+    processor.process_block (
+      test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+      *tempo_map_);
+
+    return processor.get_midi_out_port ().buffer_
+           | std::views::transform ([] (const dsp::MidiEventView &event) {
+               return event.data ()[0];
+             })
+           | std::ranges::to<std::vector> ();
+  }
+
   // Helper function to create a MIDI event provider from a MIDI sequence
   TrackProcessor::MidiEventProviderProcessFunc
   create_midi_event_provider_from_sequence (const juce::MidiMessageSequence &seq)
@@ -139,8 +183,9 @@ protected:
 TEST_F (TrackProcessorTest, AudioTrackInitialState)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Test Audio Track"; },
-    [] { return true; }, TrackProcessor::Capabilities::AudioTrack, *registry_);
+    *tempo_map_, dsp::PortType::Audio, TrackProcessor::Capabilities::AudioTrack,
+    *registry_);
+  processor.set_track_name (u8"Test Audio Track");
 
   EXPECT_TRUE (processor.is_audio ());
   EXPECT_FALSE (processor.is_midi ());
@@ -157,8 +202,9 @@ TEST_F (TrackProcessorTest, AudioTrackInitialState)
 TEST_F (TrackProcessorTest, AudioPortDesignationsUseTrackName)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Test Audio Track"; },
-    [] { return true; }, TrackProcessor::Capabilities::AudioTrack, *registry_);
+    *tempo_map_, dsp::PortType::Audio, TrackProcessor::Capabilities::AudioTrack,
+    *registry_);
+  processor.set_track_name (u8"Test Audio Track");
 
   EXPECT_EQ (
     processor.get_stereo_in_port ().get_full_designation (),
@@ -171,8 +217,9 @@ TEST_F (TrackProcessorTest, AudioPortDesignationsUseTrackName)
 TEST_F (TrackProcessorTest, MidiTrackInitialState)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"Test MIDI Track"; },
-    [] { return true; }, TrackProcessor::Capabilities::PianoRoll, *registry_);
+    *tempo_map_, dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll,
+    *registry_);
+  processor.set_track_name (u8"Test MIDI Track");
 
   EXPECT_FALSE (processor.is_audio ());
   EXPECT_TRUE (processor.is_midi ());
@@ -190,8 +237,9 @@ TEST_F (TrackProcessorTest, MidiTrackInitialState)
 TEST_F (TrackProcessorTest, DisabledTrackProcessing)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Disabled Track"; },
-    [] { return false; }, TrackProcessor::Capabilities::AudioTrack, *registry_);
+    *tempo_map_, dsp::PortType::Audio, TrackProcessor::Capabilities::AudioTrack,
+    *registry_);
+  processor.set_enabled (false);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -226,8 +274,8 @@ TEST_F (TrackProcessorTest, DisabledTrackProcessing)
 TEST_F (TrackProcessorTest, AudioTrackProcessingWithMonitoringOff)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Audio Track"; },
-    [] { return true; }, TrackProcessor::Capabilities::AudioTrack, *registry_);
+    *tempo_map_, dsp::PortType::Audio, TrackProcessor::Capabilities::AudioTrack,
+    *registry_);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -271,8 +319,8 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithMonitoringOff)
 TEST_F (TrackProcessorTest, AudioTrackProcessingWithInputGain)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Audio Track"; },
-    [] { return true; }, TrackProcessor::Capabilities::AudioTrack, *registry_);
+    *tempo_map_, dsp::PortType::Audio, TrackProcessor::Capabilities::AudioTrack,
+    *registry_);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -323,8 +371,8 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithInputGain)
 TEST_F (TrackProcessorTest, AudioTrackProcessingWithMono)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Audio Track Mono"; },
-    [] { return true; }, TrackProcessor::Capabilities::AudioTrack, *registry_);
+    *tempo_map_, dsp::PortType::Audio, TrackProcessor::Capabilities::AudioTrack,
+    *registry_);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -371,22 +419,9 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithMono)
 
 TEST_F (TrackProcessorTest, AudioTrackProcessingWithOutputGain)
 {
-  TrackProcessor::FillEventsCallback fill_events_cb =
-    [&] (
-      const dsp::ITransport                        &itransport,
-      const dsp::graph::ProcessBlockInfo           &time_nfo,
-      dsp::MidiEventBuffer *                        midi_events,
-      std::optional<TrackProcessor::StereoPortPair> stereo_ports) {
-      for (size_t i = 0; i < 256; ++i)
-        {
-          stereo_ports->first[i] = 0.8f;
-          stereo_ports->second[i] = 0.8f;
-        }
-    };
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Audio Track Output"; },
-    [] { return true; }, TrackProcessor::Capabilities::AudioTrack, *registry_,
-    fill_events_cb);
+    *tempo_map_, dsp::PortType::Audio, TrackProcessor::Capabilities::AudioTrack,
+    *registry_);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -395,10 +430,22 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithOutputGain)
 
   const auto graph = test_helpers::make_processor_graph (processor);
 
-  // Set output gain to 0.5
+  // Pass the input to the output and scale it by 0.5
+  processor.get_monitor_audio_param ().setBaseValue (
+    processor.get_monitor_audio_param ().range ().normalized_from_enum (
+      TrackProcessor::MonitorMode::On));
   auto &output_gain_param = processor.get_output_gain_param ();
   output_gain_param.setBaseValue (
     output_gain_param.range ().convertTo0To1 (0.5f));
+
+  auto      &stereo_in = processor.get_stereo_in_port ();
+  const auto num_frames =
+    static_cast<int> (time_nfo.nframes_.in (units::samples));
+  for (const auto i : std::views::iota (0, num_frames))
+    {
+      stereo_in.buffers ()->setSample (0, i, 0.8f);
+      stereo_in.buffers ()->setSample (1, i, 0.8f);
+    }
 
   // Enable rolling so that events are taken into account
   ON_CALL (*transport_, play_state ())
@@ -433,8 +480,7 @@ TEST_P (MonitorModeAutoTest, DependsOnRecordingArmed)
   const bool recording_armed = GetParam ();
 
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Auto Monitor Test"; },
-    [] { return true; },
+    *tempo_map_, dsp::PortType::Audio,
     TrackProcessor::Capabilities::AudioTrack
       | TrackProcessor::Capabilities::Recording,
     *registry_);
@@ -480,120 +526,114 @@ INSTANTIATE_TEST_SUITE_P (
   MonitorModeAutoTest,
   ::testing::Values (true, false));
 
-TEST_F (TrackProcessorTest, MidiTrackProcessingWithTransform)
+TEST_F (TrackProcessorTest, MidiInputChannelChangesChannelOfChannelVoiceEvents)
 {
-  auto transform_temp = dsp::MidiEventBuffer::make_reserved ();
-  TrackProcessor::TransformMidiInputsFunc transform_func =
-    [&transform_temp] (dsp::MidiEventBuffer &events) {
-      // Transform all note events to channel 2 and transpose up by 2 semitones
-      transform_temp.clear ();
-      for (const auto &event : events)
-        {
-          auto d = event.data ();
-          if (
-            utils::midi::midi_is_note_on (d)
-            || utils::midi::midi_is_note_off (d))
-            {
-              // Change channel to 2 (0x91 for note on, 0x81 for note off)
-              // Transpose note up by 2 semitones
-              std::array<midi_byte_t, 3> arr{};
-              std::ranges::copy (d, arr.begin ());
-              arr[0] = (arr[0] & 0xF0) | 0x01;
-              arr[1] = std::min (127, arr[1] + 2);
-              transform_temp.push_back (
-                event.time (),
-                std::span<const midi_byte_t>{ arr.data (), d.size () });
-            }
-          else
-            {
-              transform_temp.push_back (event.time (), d);
-            }
-        }
-      events.swap (transform_temp);
-    };
-
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"MIDI Transform"; },
-    [] { return true; }, TrackProcessor::Capabilities::PianoRoll, *registry_,
-    std::nullopt, transform_func);
+    *tempo_map_, dsp::PortType::Midi,
+    TrackProcessor::Capabilities::PianoRoll
+      | TrackProcessor::Capabilities::MidiInputChannel,
+    *registry_);
+  processor.set_midi_input_channel (3);
+
+  // The note events are on channel 3 and the realtime message is as it was
+  const auto statuses = output_status_bytes (processor);
+  // Channel 3 is the low nibble 2 of the status byte
+  const auto note_on_channel_3 =
+    static_cast<midi_byte_t> (utils::midi::MIDI_CH1_NOTE_ON | 2);
+  const auto note_off_channel_3 =
+    static_cast<midi_byte_t> (utils::midi::MIDI_CH1_NOTE_OFF | 2);
+  const std::array<midi_byte_t, 4> expected{
+    note_on_channel_3, note_on_channel_3, note_off_channel_3,
+    utils::midi::MIDI_CLOCK_BEAT
+  };
+  EXPECT_TRUE (std::ranges::equal (statuses, expected));
+}
+
+TEST_F (TrackProcessorTest, MidiInputPassthroughKeepsTheChannelOfEvents)
+{
+  TrackProcessor processor (
+    *tempo_map_, dsp::PortType::Midi,
+    TrackProcessor::Capabilities::PianoRoll
+      | TrackProcessor::Capabilities::MidiInputChannel,
+    *registry_);
+  processor.set_midi_input_channel (3);
+  processor.set_midi_input_passthrough (true);
+
+  const auto                       statuses = output_status_bytes (processor);
+  const std::array<midi_byte_t, 4> expected{
+    utils::midi::MIDI_CH1_NOTE_ON, utils::midi::MIDI_CH1_NOTE_ON,
+    utils::midi::MIDI_CH1_NOTE_OFF, utils::midi::MIDI_CLOCK_BEAT
+  };
+  EXPECT_TRUE (std::ranges::equal (statuses, expected));
+}
+
+TEST_F (TrackProcessorTest, MidiInputChannelHasNoEffectWithoutTheCapability)
+{
+  TrackProcessor processor (
+    *tempo_map_, dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll,
+    *registry_);
+  processor.set_midi_input_channel (3);
+
+  const auto                       statuses = output_status_bytes (processor);
+  const std::array<midi_byte_t, 4> expected{
+    utils::midi::MIDI_CH1_NOTE_ON, utils::midi::MIDI_CH1_NOTE_ON,
+    utils::midi::MIDI_CH1_NOTE_OFF, utils::midi::MIDI_CLOCK_BEAT
+  };
+  EXPECT_TRUE (std::ranges::equal (statuses, expected));
+}
+
+TEST_F (TrackProcessorTest, MidiInputChannelKeepsTheLengthOfTwoByteMessages)
+{
+  TrackProcessor processor (
+    *tempo_map_, dsp::PortType::Midi,
+    TrackProcessor::Capabilities::PianoRoll
+      | TrackProcessor::Capabilities::MidiInputChannel,
+    *registry_);
+  processor.set_midi_input_channel (3);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
-
   processor.prepare_for_processing (sample_rate_, block_length_);
-
   const auto graph = test_helpers::make_processor_graph (processor);
 
-  // Add some MIDI events to input
-  auto      &midi_in = processor.get_midi_in_port ();
-  const auto _e1 =
-    dsp::midi_event::make_note_on (0, 60, 100, units::samples (0u));
-  midi_in.buffer_.push_back (_e1.time_, _e1.data ());
-  const auto _e2 =
-    dsp::midi_event::make_note_on (0, 64, 90, units::samples (10u));
-  midi_in.buffer_.push_back (_e2.time_, _e2.data ());
-  const auto _e3 = dsp::midi_event::make_note_off_with_default_velocity (
-    0, 60, units::samples (20u));
-  midi_in.buffer_.push_back (_e3.time_, _e3.data ());
+  // A program change and a channel pressure message have 2 bytes each.
+  // They come in on channel 6 and go out on channel 3.
+  auto                            &midi_in = processor.get_midi_in_port ();
+  const std::array<midi_byte_t, 2> program_change{
+    static_cast<midi_byte_t> (utils::midi::MIDI_CH1_PROG_CHANGE | 5), 10
+  };
+  midi_in.buffer_.push_back (units::samples (0u), program_change);
+  const auto channel_pressure =
+    dsp::midi_event::make_channel_pressure (5, 64, units::samples (10u));
+  midi_in.buffer_.push_back (channel_pressure.time_, channel_pressure.data ());
 
   processor.process_block (
     test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
     *tempo_map_);
 
-  // Verify events were transformed
-  auto &midi_out = processor.get_midi_out_port ();
-  EXPECT_EQ (midi_out.buffer_.size (), 3);
-
-  // Check that events were properly transformed
-  const auto &events = midi_out.buffer_;
-  bool        found_transformed_note_on_1 = false;
-  bool        found_transformed_note_on_2 = false;
-  bool        found_transformed_note_off = false;
-
-  for (const auto &event : events)
-    {
-      auto ed = event.data ();
-      if (
-        utils::midi::midi_is_note_on (ed)
-        && utils::midi::midi_get_channel_0_to_15 (ed) == 0x01)
-        {
-          // Note on, channel 2
-          if (
-            utils::midi::midi_get_note_number (ed) == 62
-            && utils::midi::midi_get_velocity (ed) == 100)
-            {
-              found_transformed_note_on_1 = true;
-            }
-          else if (
-            utils::midi::midi_get_note_number (ed) == 66
-            && utils::midi::midi_get_velocity (ed) == 90)
-            {
-              found_transformed_note_on_2 = true;
-            }
-        }
-      else if (
-        utils::midi::midi_is_note_off (ed)
-        && utils::midi::midi_get_channel_0_to_15 (ed) == 0x01)
-        {
-          // Note off, channel 2
-          if (utils::midi::midi_get_note_number (ed) == 62)
-            {
-              found_transformed_note_off = true;
-            }
-        }
-    }
-
-  EXPECT_TRUE (found_transformed_note_on_1);
-  EXPECT_TRUE (found_transformed_note_on_2);
-  EXPECT_TRUE (found_transformed_note_off);
+  // Channel 3 is the low nibble 2 of the status byte
+  const auto status_on_channel_3 = [] (midi_byte_t status) {
+    return static_cast<midi_byte_t> (status | 2);
+  };
+  const auto messages =
+    processor.get_midi_out_port ().buffer_
+    | std::views::transform ([] (const dsp::MidiEventView &event) {
+        return event.data () | std::ranges::to<std::vector> ();
+      })
+    | std::ranges::to<std::vector> ();
+  const std::vector<std::vector<midi_byte_t>> expected{
+    { status_on_channel_3 (utils::midi::MIDI_CH1_PROG_CHANGE),     10 },
+    { status_on_channel_3 (utils::midi::MIDI_CH1_CHAN_AFTERTOUCH), 64 }
+  };
+  EXPECT_EQ (messages, expected);
 }
 
 TEST_F (TrackProcessorTest, JsonSerialization)
 {
   // Create an audio track processor
   TrackProcessor audio_processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Test Audio Track"; },
-    [] { return true; }, TrackProcessor::Capabilities::AudioTrack, *registry_);
+    *tempo_map_, dsp::PortType::Audio, TrackProcessor::Capabilities::AudioTrack,
+    *registry_);
 
   // Set some parameter values
   audio_processor.get_input_gain_param ().setBaseValue (
@@ -611,9 +651,8 @@ TEST_F (TrackProcessorTest, JsonSerialization)
 
   // Deserialize back to a new processor
   TrackProcessor deserialized_processor (
-    *tempo_map_, dsp::PortType::Audio,
-    [] { return u8"Deserialized Audio Track"; }, [] { return true; },
-    TrackProcessor::Capabilities::AudioTrack, *registry_);
+    *tempo_map_, dsp::PortType::Audio, TrackProcessor::Capabilities::AudioTrack,
+    *registry_);
   from_json (j, deserialized_processor);
 
   // Verify deserialized processor has same state
@@ -642,54 +681,26 @@ TEST_F (TrackProcessorTest, JsonSerialization)
 TEST_F (TrackProcessorTest, JsonSerializationMidiTrack)
 {
   TrackProcessor midi_processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"Test MIDI Track"; },
-    [] { return true; }, TrackProcessor::Capabilities::PianoRoll, *registry_);
+    *tempo_map_, dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll,
+    *registry_);
 
   nlohmann::json j;
   to_json (j, midi_processor);
 
   TrackProcessor deserialized_processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"Deserialized MIDI Track"; },
-    [] { return true; }, TrackProcessor::Capabilities::PianoRoll, *registry_);
+    *tempo_map_, dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll,
+    *registry_);
   from_json (j, deserialized_processor);
 
   EXPECT_EQ (deserialized_processor.is_audio (), midi_processor.is_audio ());
   EXPECT_EQ (deserialized_processor.is_midi (), midi_processor.is_midi ());
 }
 
-TEST_F (TrackProcessorTest, MidiTrackProcessingWithAppendFunc)
+TEST_F (TrackProcessorTest, MidiInputEventsWithinTheCycleReachTheOutput)
 {
-  TrackProcessor::AppendMidiInputsToOutputsFunc append_func =
-    [] (
-      dsp::MidiEventBuffer &out_events, const dsp::MidiEventBuffer &in_events,
-      const dsp::graph::ProcessBlockInfo &time_nfo) {
-      // Append all input events to output, but transpose them up by 5 semitones
-      for (const auto &event : in_events)
-        {
-          auto d = event.data ();
-          if (
-            utils::midi::midi_is_note_on (d)
-            || utils::midi::midi_is_note_off (d))
-            {
-              // Transpose note up by 5 semitones
-              std::array<midi_byte_t, 3> arr{};
-              std::ranges::copy (d, arr.begin ());
-              arr[1] = std::min (127, arr[1] + 5);
-              out_events.push_back (
-                event.time (),
-                std::span<const midi_byte_t>{ arr.data (), d.size () });
-            }
-          else
-            {
-              out_events.push_back (event.time (), d);
-            }
-        }
-    };
-
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"MIDI Append"; },
-    [] { return true; }, TrackProcessor::Capabilities::PianoRoll, *registry_,
-    std::nullopt, std::nullopt, append_func);
+    *tempo_map_, dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll,
+    *registry_);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -709,57 +720,23 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithAppendFunc)
   const auto _e3 = dsp::midi_event::make_note_off_with_default_velocity (
     0, 60, units::samples (20u));
   midi_in.buffer_.push_back (_e3.time_, _e3.data ());
+  // This event lies beyond the end of the cycle
+  const auto _e4 =
+    dsp::midi_event::make_note_on (0, 67, 80, units::samples (300u));
+  midi_in.buffer_.push_back (_e4.time_, _e4.data ());
 
   processor.process_block (
     test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
     *tempo_map_);
 
-  // Verify events were appended and transformed
-  auto &midi_out = processor.get_midi_out_port ();
-  EXPECT_EQ (midi_out.buffer_.size (), 3);
-
-  // Check that events were properly appended and transposed
-  const auto &events = midi_out.buffer_;
-  bool        found_transposed_note_on_1 = false;
-  bool        found_transposed_note_on_2 = false;
-  bool        found_transposed_note_off = false;
-
-  for (const auto &event : events)
-    {
-      auto ed = event.data ();
-      if (
-        utils::midi::midi_is_note_on (ed)
-        && utils::midi::midi_get_channel_0_to_15 (ed) == 0x00)
-        {
-          // Note on, channel 1
-          if (
-            utils::midi::midi_get_note_number (ed) == 65
-            && utils::midi::midi_get_velocity (ed) == 100)
-            {
-              found_transposed_note_on_1 = true;
-            }
-          else if (
-            utils::midi::midi_get_note_number (ed) == 69
-            && utils::midi::midi_get_velocity (ed) == 90)
-            {
-              found_transposed_note_on_2 = true;
-            }
-        }
-      else if (
-        utils::midi::midi_is_note_off (ed)
-        && utils::midi::midi_get_channel_0_to_15 (ed) == 0x00)
-        {
-          // Note off, channel 1
-          if (utils::midi::midi_get_note_number (ed) == 65)
-            {
-              found_transposed_note_off = true;
-            }
-        }
-    }
-
-  EXPECT_TRUE (found_transposed_note_on_1);
-  EXPECT_TRUE (found_transposed_note_on_2);
-  EXPECT_TRUE (found_transposed_note_off);
+  const auto note_numbers =
+    processor.get_midi_out_port ().buffer_
+    | std::views::transform ([] (const dsp::MidiEventView &event) {
+        return utils::midi::midi_get_note_number (event.data ());
+      })
+    | std::ranges::to<std::vector> ();
+  const std::array<midi_byte_t, 3> expected{ 60, 64, 60 };
+  EXPECT_TRUE (std::ranges::equal (note_numbers, expected));
 }
 
 TEST_F (TrackProcessorTest, RecordingCallback)
@@ -786,11 +763,10 @@ TEST_F (TrackProcessorTest, RecordingCallback)
     };
 
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Recording Track"; },
-    [] { return true; },
+    *tempo_map_, dsp::PortType::Audio,
     TrackProcessor::Capabilities::AudioTrack
       | TrackProcessor::Capabilities::Recording,
-    *registry_, std::nullopt, std::nullopt, std::nullopt, recording_cb);
+    *registry_, recording_cb);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (44100), units::samples (256));
@@ -815,8 +791,8 @@ TEST_F (TrackProcessorTest, RecordingCallback)
 TEST_F (TrackProcessorTest, GetFullDesignationForPort)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Test Track"; },
-    [] { return true; }, TrackProcessor::Capabilities::AudioTrack, *registry_);
+    *tempo_map_, dsp::PortType::Audio, TrackProcessor::Capabilities::AudioTrack,
+    *registry_);
 
   const auto &ports = processor.get_all_input_ports ();
   ASSERT_FALSE (ports.empty ());
@@ -828,8 +804,8 @@ TEST_F (TrackProcessorTest, GetFullDesignationForPort)
 TEST_F (TrackProcessorTest, MidiTrackProcessingWithPianoRoll)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"MIDI Piano Roll"; },
-    [] { return true; }, TrackProcessor::Capabilities::PianoRoll, *registry_);
+    *tempo_map_, dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll,
+    *registry_);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -877,11 +853,10 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithRecording)
     };
 
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Audio Recording"; },
-    [] { return true; },
+    *tempo_map_, dsp::PortType::Audio,
     TrackProcessor::Capabilities::AudioTrack
       | TrackProcessor::Capabilities::Recording,
-    *registry_, std::nullopt, std::nullopt, std::nullopt, recording_cb);
+    *registry_, recording_cb);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (88200), units::samples (512));
@@ -921,8 +896,8 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithRecording)
 TEST_F (TrackProcessorTest, AudioTrackProcessingHasZeroLatency)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Zero Latency Track"; },
-    [] { return true; }, TrackProcessor::Capabilities{}, *registry_);
+    *tempo_map_, dsp::PortType::Audio, TrackProcessor::Capabilities{},
+    *registry_);
 
   EXPECT_EQ (processor.get_single_playback_latency (), units::samples (0));
 }
@@ -930,8 +905,8 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingHasZeroLatency)
 TEST_F (TrackProcessorTest, MidiTrackProcessingWithEmptyInput)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"Empty MIDI Track"; },
-    [] { return true; }, TrackProcessor::Capabilities::PianoRoll, *registry_);
+    *tempo_map_, dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll,
+    *registry_);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -953,8 +928,8 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithEmptyInput)
 TEST_F (TrackProcessorTest, AudioBusTrackProcessingWithLargeBuffer)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Large Buffer Track"; },
-    [] { return true; }, TrackProcessor::Capabilities{}, *registry_);
+    *tempo_map_, dsp::PortType::Audio, TrackProcessor::Capabilities{},
+    *registry_);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (1024));
@@ -986,8 +961,8 @@ TEST_F (TrackProcessorTest, AudioBusTrackProcessingWithLargeBuffer)
 TEST_F (TrackProcessorTest, MidiTrackProcessingWithMultipleEvents)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"Multi MIDI Track"; },
-    [] { return true; }, TrackProcessor::Capabilities::PianoRoll, *registry_);
+    *tempo_map_, dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll,
+    *registry_);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -1032,9 +1007,8 @@ TEST_P (TrackProcessorHwMidiChannelFilterTest, FiltersHwMidiInputOnly)
   const int selected_channel = GetParam ();
 
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"HW MIDI Filter"; },
-    [] { return true; }, TrackProcessor::Capabilities::PianoRoll, *registry_,
-    std::nullopt, std::nullopt, std::nullopt,
+    *tempo_map_, dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll,
+    *registry_,
     [] (
       units::sample_t, const dsp::ITransport &, const dsp::MidiEventBuffer *,
       std::optional<TrackProcessor::ConstStereoPortPair>, units::sample_u32_t) {
@@ -1115,9 +1089,8 @@ INSTANTIATE_TEST_SUITE_P (
 TEST_F (TrackProcessorTest, HwMidiChannelFilterPassesSystemMessages)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"SysMsg Filter"; },
-    [] { return true; }, TrackProcessor::Capabilities::PianoRoll, *registry_,
-    std::nullopt, std::nullopt, std::nullopt,
+    *tempo_map_, dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll,
+    *registry_,
     [] (
       units::sample_t, const dsp::ITransport &, const dsp::MidiEventBuffer *,
       std::optional<TrackProcessor::ConstStereoPortPair>, units::sample_u32_t) {
@@ -1191,11 +1164,10 @@ TEST_F (TrackProcessorTest, HwMidiInputFilteredEventsReachRecordingCallback)
     };
 
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"HW MIDI Rec"; },
-    [] { return true; },
+    *tempo_map_, dsp::PortType::Midi,
     TrackProcessor::Capabilities::PianoRoll
       | TrackProcessor::Capabilities::Recording,
-    *registry_, std::nullopt, std::nullopt, std::nullopt, recording_cb);
+    *registry_, recording_cb);
 
   processor.set_hw_midi_channel (channel);
 
@@ -1242,8 +1214,8 @@ TEST_F (TrackProcessorTest, HwMidiInputFilteredEventsReachRecordingCallback)
 TEST_F (TrackProcessorTest, AudioTrackParameterRangeValidation)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Param Range Track"; },
-    [] { return true; }, TrackProcessor::Capabilities::AudioTrack, *registry_);
+    *tempo_map_, dsp::PortType::Audio, TrackProcessor::Capabilities::AudioTrack,
+    *registry_);
 
   // Test input gain parameter range
   auto &input_gain_param = processor.get_input_gain_param ();
@@ -1261,60 +1233,18 @@ TEST_F (TrackProcessorTest, AudioTrackParameterRangeValidation)
   EXPECT_EQ (mono_param.range ().maxf_, 1.0f);
 }
 
-TEST_F (TrackProcessorTest, MidiTrackProcessingWithTransformAndAppend)
+TEST_F (TrackProcessorTest, ChordPadsReplaceNoteEventsWithTheChordNotes)
 {
-  auto transform_temp = dsp::MidiEventBuffer::make_reserved ();
-  TrackProcessor::TransformMidiInputsFunc transform_func =
-    [&transform_temp] (dsp::MidiEventBuffer &events) {
-      // Transform: change all notes to channel 3 and reduce velocity by 20
-      transform_temp.clear ();
-      for (const auto &event : events)
-        {
-          auto d = event.data ();
-          if (utils::midi::midi_is_note_on (d))
-            {
-              // Note on, change channel to 3 and reduce velocity
-              std::array<midi_byte_t, 3> arr{};
-              std::ranges::copy (d, arr.begin ());
-              arr[0] = (arr[0] & 0xF0) | 0x02;
-              arr[2] = std::max (0, arr[2] - 20);
-              transform_temp.push_back (
-                event.time (),
-                std::span<const midi_byte_t>{ arr.data (), d.size () });
-            }
-          else if (utils::midi::midi_is_note_off (d))
-            {
-              // Note off, change channel to 3
-              std::array<midi_byte_t, 3> arr{};
-              std::ranges::copy (d, arr.begin ());
-              arr[0] = (arr[0] & 0xF0) | 0x02;
-              transform_temp.push_back (
-                event.time (),
-                std::span<const midi_byte_t>{ arr.data (), d.size () });
-            }
-          else
-            {
-              transform_temp.push_back (event.time (), d);
-            }
-        }
-      events.swap (transform_temp);
-    };
-
-  TrackProcessor::AppendMidiInputsToOutputsFunc append_func =
-    [] (
-      dsp::MidiEventBuffer &out_events, const dsp::MidiEventBuffer &in_events,
-      const dsp::graph::ProcessBlockInfo &time_nfo) {
-      // Append all transformed events to output
-      for (const auto &event : in_events)
-        {
-          out_events.push_back (event.time (), event.data ());
-        }
-    };
-
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"MIDI Transform Append"; },
-    [] { return true; }, TrackProcessor::Capabilities::PianoRoll, *registry_,
-    std::nullopt, transform_func, append_func);
+    *tempo_map_, dsp::PortType::Midi,
+    TrackProcessor::Capabilities::PianoRoll
+      | TrackProcessor::Capabilities::ChordPads,
+    *registry_);
+  dsp::ChordPadTable pads;
+  pads.slots[0].has_chord = true;
+  pads.slots[0].pitches.count = 3;
+  pads.slots[0].pitches.data = { 60, 64, 67 };
+  processor.set_chord_pads (pads);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -1323,80 +1253,108 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithTransformAndAppend)
 
   const auto graph = test_helpers::make_processor_graph (processor);
 
-  auto &midi_in = processor.get_midi_in_port ();
-  {
-    const auto _ev =
-      dsp::midi_event::make_note_on (0, 60, 100, units::samples (0u));
-    midi_in.buffer_.push_back (_ev.time_, _ev.data ());
-  }
-  {
-    const auto _ev =
-      dsp::midi_event::make_note_on (0, 64, 80, units::samples (10u));
-    midi_in.buffer_.push_back (_ev.time_, _ev.data ());
-  }
-  {
-    const auto _ev = dsp::midi_event::make_note_off_with_default_velocity (
-      0, 60, units::samples (20u));
-    midi_in.buffer_.push_back (_ev.time_, _ev.data ());
-  }
+  // Note 60 triggers the chord pad, notes 61 and 72 trigger none
+  auto      &midi_in = processor.get_midi_in_port ();
+  const auto _e1 =
+    dsp::midi_event::make_note_on (0, 60, 100, units::samples (0u));
+  midi_in.buffer_.push_back (_e1.time_, _e1.data ());
+  const auto _e2 =
+    dsp::midi_event::make_note_on (0, 61, 100, units::samples (10u));
+  midi_in.buffer_.push_back (_e2.time_, _e2.data ());
+  const auto _e3 =
+    dsp::midi_event::make_note_on (0, 72, 100, units::samples (15u));
+  midi_in.buffer_.push_back (_e3.time_, _e3.data ());
+  const auto _e4 = dsp::midi_event::make_note_off_with_default_velocity (
+    0, 60, units::samples (20u));
+  midi_in.buffer_.push_back (_e4.time_, _e4.data ());
 
   processor.process_block (
     test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
     *tempo_map_);
 
-  // Verify events were both transformed and appended
-  auto &midi_out = processor.get_midi_out_port ();
-  EXPECT_EQ (midi_out.buffer_.size (), 3);
+  const auto note_off = dsp::midi_event::make_note_off_with_default_velocity (
+    0, 60, units::samples (0u));
+  const auto note_off_velocity =
+    utils::midi::midi_get_velocity (note_off.data ());
+  const auto events =
+    processor.get_midi_out_port ().buffer_
+    | std::views::transform ([] (const dsp::MidiEventView &event) {
+        return std::tuple{
+          utils::midi::midi_is_note_on (event.data ()),
+          utils::midi::midi_get_note_number (event.data ()),
+          utils::midi::midi_get_velocity (event.data ())
+        };
+      })
+    | std::ranges::to<std::vector> ();
+  const std::vector<std::tuple<bool, midi_byte_t, midi_byte_t>> expected{
+    { true,  60, 90                },
+    { true,  64, 90                },
+    { true,  67, 90                },
+    { false, 60, note_off_velocity },
+    { false, 64, note_off_velocity },
+    { false, 67, note_off_velocity }
+  };
+  EXPECT_EQ (events, expected);
+}
 
-  // Check that events were properly transformed and appended
-  const auto &events = midi_out.buffer_;
-  bool        found_transformed_note_on_1 = false;
-  bool        found_transformed_note_on_2 = false;
-  bool        found_transformed_note_off = false;
+TEST_F (TrackProcessorTest, AuditionedChordsAreAddedToTheOutput)
+{
+  TrackProcessor processor (
+    *tempo_map_, dsp::PortType::Midi,
+    TrackProcessor::Capabilities::PianoRoll
+      | TrackProcessor::Capabilities::ChordPads,
+    *registry_);
 
-  for (const auto &event : events)
-    {
-      auto ed = event.data ();
-      if (
-        utils::midi::midi_is_note_on (ed)
-        && utils::midi::midi_get_channel_0_to_15 (ed) == 0x02)
-        {
-          // Note on, channel 3
-          if (
-            utils::midi::midi_get_note_number (ed) == 60
-            && utils::midi::midi_get_velocity (ed) == 80)
-            {
-              found_transformed_note_on_1 = true;
-            }
-          else if (
-            utils::midi::midi_get_note_number (ed) == 64
-            && utils::midi::midi_get_velocity (ed) == 60)
-            {
-              found_transformed_note_on_2 = true;
-            }
-        }
-      else if (
-        utils::midi::midi_is_note_off (ed)
-        && utils::midi::midi_get_channel_0_to_15 (ed) == 0x02)
-        {
-          // Note off, channel 3
-          if (utils::midi::midi_get_note_number (ed) == 60)
-            {
-              found_transformed_note_off = true;
-            }
-        }
-    }
+  auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
+    units::samples (0), units::samples (256));
 
-  EXPECT_TRUE (found_transformed_note_on_1);
-  EXPECT_TRUE (found_transformed_note_on_2);
-  EXPECT_TRUE (found_transformed_note_off);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+
+  const auto graph = test_helpers::make_processor_graph (processor);
+
+  const auto note_numbers = [] (const TrackProcessor &track_processor) {
+    return track_processor.get_midi_out_port ().buffer_
+           | std::views::transform ([] (const dsp::MidiEventView &event) {
+               return utils::midi::midi_get_note_number (event.data ());
+             })
+           | std::ranges::to<std::vector> ();
+  };
+  const auto is_note_off = [] (const dsp::MidiEventView &event) {
+    return utils::midi::midi_is_note_off (event.data ());
+  };
+
+  const dsp::ChordDescriptor chord (dsp::MusicalNote::C, dsp::ChordType::Major);
+  const auto                 pitches = chord.getMidiPitches ();
+  processor.chord_audition_state ().start (chord);
+
+  // The first cycle brings the note-ons of the chord
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
+  EXPECT_TRUE (std::ranges::equal (note_numbers (processor), pitches));
+
+  processor.chord_audition_state ().stopAll ();
+
+  // The next cycle brings the note-offs of the chord
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
+  EXPECT_TRUE (std::ranges::equal (note_numbers (processor), pitches));
+  EXPECT_TRUE (
+    std::ranges::all_of (processor.get_midi_out_port ().buffer_, is_note_off));
+
+  // A cycle without a change brings nothing
+  processor.process_block (
+    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
+    *tempo_map_);
+  EXPECT_TRUE (processor.get_midi_out_port ().buffer_.empty ());
 }
 
 TEST_F (TrackProcessorTest, MidiTrackProcessingWithCustomMidiEventProvider)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"MIDI Custom Provider"; },
-    [] { return true; }, TrackProcessor::Capabilities::PianoRoll, *registry_);
+    *tempo_map_, dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll,
+    *registry_);
 
   // Create a MIDI sequence with note events
   juce::MidiMessageSequence midi_sequence;
@@ -1482,8 +1440,8 @@ TEST_F (TrackProcessorTest, MidiTrackProcessingWithCustomMidiEventProvider)
 TEST_F (TrackProcessorTest, MidiTrackProcessingWithEmptyCustomMidiEventProvider)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"MIDI Empty Provider"; },
-    [] { return true; }, TrackProcessor::Capabilities::PianoRoll, *registry_);
+    *tempo_map_, dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll,
+    *registry_);
 
   // Set empty MIDI sequence
   juce::MidiMessageSequence empty_sequence;
@@ -1519,8 +1477,8 @@ TEST_F (
   MidiTrackProcessingWithMultipleCustomMidiEventProviders)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"MIDI Multiple Provider"; },
-    [] { return true; }, TrackProcessor::Capabilities::PianoRoll, *registry_);
+    *tempo_map_, dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll,
+    *registry_);
 
   // Create a MIDI sequence with multiple events
   juce::MidiMessageSequence midi_sequence;
@@ -1567,9 +1525,8 @@ TEST_F (
   MidiTrackProcessingWithOverlappingCustomMidiEventProviders)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Midi,
-    [] { return u8"MIDI Overlapping Provider"; }, [] { return true; },
-    TrackProcessor::Capabilities::PianoRoll, *registry_);
+    *tempo_map_, dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll,
+    *registry_);
 
   // Create MIDI sequence with overlapping events - note on before previous note
   // off
@@ -1640,13 +1597,12 @@ TEST_F (
 TEST_F (TrackProcessorTest, RecordingCapability)
 {
   TrackProcessor no_rec (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"No Rec"; },
-    [] { return true; }, TrackProcessor::Capabilities::AudioTrack, *registry_);
+    *tempo_map_, dsp::PortType::Audio, TrackProcessor::Capabilities::AudioTrack,
+    *registry_);
   EXPECT_FALSE (no_rec.is_recording_armed ());
 
   TrackProcessor with_rec (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"With Rec"; },
-    [] { return true; },
+    *tempo_map_, dsp::PortType::Audio,
     TrackProcessor::Capabilities::AudioTrack
       | TrackProcessor::Capabilities::Recording,
     *registry_);
@@ -1683,11 +1639,10 @@ TEST_F (TrackProcessorTest, RecordingCallbackSimpleRange)
         });
     };
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Recording Simple"; },
-    [] { return true; },
+    *tempo_map_, dsp::PortType::Audio,
     TrackProcessor::Capabilities::AudioTrack
       | TrackProcessor::Capabilities::Recording,
-    *registry_, std::nullopt, std::nullopt, std::nullopt, recording_cb);
+    *registry_, recording_cb);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (44100), units::samples (256));
@@ -1727,11 +1682,10 @@ TEST_F (TrackProcessorTest, RecordingCallbackSkippedDuringPreroll)
       units::sample_u32_t nframes) { recording_called = true; };
 
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Recording Preroll"; },
-    [] { return true; },
+    *tempo_map_, dsp::PortType::Audio,
     TrackProcessor::Capabilities::AudioTrack
       | TrackProcessor::Capabilities::Recording,
-    *registry_, std::nullopt, std::nullopt, std::nullopt, recording_cb);
+    *registry_, recording_cb);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
@@ -1792,11 +1746,10 @@ TEST_F (TrackProcessorTest, PunchRecordingPassesCorrectAudioSpanToCallback)
     };
 
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Test Audio Track"; },
-    [] { return true; },
+    *tempo_map_, dsp::PortType::Audio,
     TrackProcessor::Capabilities::AudioTrack
       | TrackProcessor::Capabilities::Recording,
-    *registry_, std::nullopt, std::nullopt, std::nullopt, capture_cb);
+    *registry_, capture_cb);
 
   processor.prepare_for_processing (sample_rate_, max_block_length);
   processor.set_recording_armed (true);
@@ -1908,11 +1861,10 @@ TEST_F (TrackProcessorTest, RecordingCallbackNotFiredWhenTransportPaused)
       units::sample_u32_t nframes) { ++callback_count; };
 
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Test Audio Track"; },
-    [] { return true; },
+    *tempo_map_, dsp::PortType::Audio,
     TrackProcessor::Capabilities::AudioTrack
       | TrackProcessor::Capabilities::Recording,
-    *registry_, std::nullopt, std::nullopt, std::nullopt, capture_cb);
+    *registry_, capture_cb);
 
   processor.prepare_for_processing (sample_rate_, max_block_length);
   processor.set_recording_armed (true);
@@ -1974,11 +1926,10 @@ TEST_F (TrackProcessorTest, RecordingAcrossLoopBoundaryViaGraphNode)
     };
 
   auto processor = std::make_unique<TrackProcessor> (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Recording Loop"; },
-    [] { return true; },
+    *tempo_map_, dsp::PortType::Audio,
     TrackProcessor::Capabilities::AudioTrack
       | TrackProcessor::Capabilities::Recording,
-    *registry_, std::nullopt, std::nullopt, std::nullopt, recording_cb);
+    *registry_, recording_cb);
 
   processor->prepare_for_processing (sample_rate_, max_block_length);
   processor->set_recording_armed (true);
@@ -2054,79 +2005,6 @@ TEST_F (TrackProcessorTest, RecordingAcrossLoopBoundaryViaGraphNode)
     }
 }
 
-TEST_F (TrackProcessorTest, MonitoringPreservesExistingClipMaterialDuringPlayback)
-{
-  constexpr float clip_value = 0.5f;
-  constexpr float input_value = 0.3f;
-  constexpr auto  num_frames = 256u;
-
-  TrackProcessor::FillEventsCallback fill_clip =
-    [&] (
-      const dsp::ITransport &, const dsp::graph::ProcessBlockInfo &time_nfo,
-      dsp::MidiEventBuffer *,
-      std::optional<TrackProcessor::StereoPortPair> stereo_ports) {
-      if (!stereo_ports.has_value ())
-        return;
-      for (
-        const auto i :
-        std::views::iota (0u, time_nfo.nframes_.in (units::samples)))
-        {
-          stereo_ports
-            ->first[time_nfo.buffer_offset_.in<size_t> (units::samples) + i] +=
-            clip_value;
-          stereo_ports
-            ->second[time_nfo.buffer_offset_.in<size_t> (units::samples) + i] +=
-            clip_value;
-        }
-    };
-
-  TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Monitor+Clip Track"; },
-    [] { return true; }, TrackProcessor::Capabilities::AudioTrack, *registry_,
-    fill_clip);
-
-  auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
-    units::samples (0), units::samples (num_frames));
-
-  processor.prepare_for_processing (sample_rate_, block_length_);
-
-  const auto graph = test_helpers::make_processor_graph (processor);
-
-  processor.get_monitor_audio_param ().setBaseValue (
-    processor.get_monitor_audio_param ().range ().normalized_from_enum (
-      TrackProcessor::MonitorMode::On));
-
-  processor.get_mono_param ().setBaseValue (0.f);
-
-  auto &stereo_in = processor.get_stereo_in_port ();
-  for (const auto i : std::views::iota (0u, num_frames))
-    {
-      stereo_in.buffers ()->setSample (0, i, input_value);
-      stereo_in.buffers ()->setSample (1, i, input_value);
-    }
-
-  processor.process_block (
-    test_helpers::wiring_of (graph, processor), time_nfo, *transport_,
-    *tempo_map_);
-
-  auto &stereo_out = processor.get_stereo_out_port ();
-  for (const auto i : std::views::iota (0u, num_frames))
-    {
-      EXPECT_NEAR (
-        stereo_out.buffers ()->getSample (0, i), clip_value + input_value,
-        AUDIO_BUFFER_DIFF_TOLERANCE)
-        << "L channel: expected clip (" << clip_value << ") + input ("
-        << input_value << ") = " << (clip_value + input_value) << " but got "
-        << stereo_out.buffers ()->getSample (0, i) << " at sample " << i;
-      EXPECT_NEAR (
-        stereo_out.buffers ()->getSample (1, i), clip_value + input_value,
-        AUDIO_BUFFER_DIFF_TOLERANCE)
-        << "R channel: expected clip (" << clip_value << ") + input ("
-        << input_value << ") = " << (clip_value + input_value) << " but got "
-        << stereo_out.buffers ()->getSample (1, i) << " at sample " << i;
-    }
-}
-
 TEST_F (TrackProcessorTest, DisarmedTrackSkipsRecording)
 {
   bool recording_called = false;
@@ -2138,11 +2016,10 @@ TEST_F (TrackProcessorTest, DisarmedTrackSkipsRecording)
       units::sample_u32_t nframes) { recording_called = true; };
 
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Audio, [] { return u8"Disarmed Track"; },
-    [] { return true; },
+    *tempo_map_, dsp::PortType::Audio,
     TrackProcessor::Capabilities::AudioTrack
       | TrackProcessor::Capabilities::Recording,
-    *registry_, std::nullopt, std::nullopt, std::nullopt, recording_cb);
+    *registry_, recording_cb);
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (44100), units::samples (256));
@@ -2198,11 +2075,10 @@ TEST_F (TrackProcessorTest, PunchRecordingPassesCorrectMidiEventsToCallback)
     };
 
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"MIDI Punch Rec"; },
-    [] { return true; },
+    *tempo_map_, dsp::PortType::Midi,
     TrackProcessor::Capabilities::PianoRoll
       | TrackProcessor::Capabilities::Recording,
-    *registry_, std::nullopt, std::nullopt, std::nullopt, capture_cb);
+    *registry_, capture_cb);
 
   processor.prepare_for_processing (sample_rate_, max_block_length);
   processor.set_recording_armed (true);
@@ -2267,22 +2143,8 @@ TEST_F (TrackProcessorTest, PunchRecordingPassesCorrectMidiEventsToCallback)
 TEST_F (TrackProcessorTest, MidiOutputSortedNoteOffBeforeNoteOnAtSameTimestamp)
 {
   TrackProcessor processor (
-    *tempo_map_, dsp::PortType::Midi, [] { return u8"Sort Test MIDI Track"; },
-    [] { return true; }, TrackProcessor::Capabilities::PianoRoll, *registry_,
-    std::nullopt, std::nullopt,
-    [] (
-      dsp::MidiEventBuffer &out_events, const dsp::MidiEventBuffer &in_events,
-      const dsp::graph::ProcessBlockInfo &time_nfo) {
-      for (const auto &ev : in_events)
-        {
-          if (
-            ev.time () >= time_nfo.buffer_offset_
-            && ev.time () < time_nfo.buffer_offset_ + time_nfo.nframes_)
-            {
-              out_events.push_back (ev.time (), ev.data ());
-            }
-        }
-    });
+    *tempo_map_, dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll,
+    *registry_);
 
   const auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));

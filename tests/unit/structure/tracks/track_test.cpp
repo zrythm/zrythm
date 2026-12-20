@@ -1,12 +1,17 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include "dsp/midi_event.h"
 #include "dsp/timebase.h"
 #include "plugins/plugin_descriptor.h"
 #include "structure/tracks/track.h"
+#include "utils/midi.h"
 
 #include <QSignalSpy>
 
+#include "helpers/graph_wiring.h"
+
+#include "unit/dsp/graph_helpers.h"
 #include "unit/structure/tracks/mock_track.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -211,6 +216,78 @@ TEST_F (TrackTest, QmlProperties)
   EXPECT_EQ (track->height (), Track::DEF_HEIGHT);
   track->setHeight (100.0);
   EXPECT_EQ (track->height (), 100.0);
+}
+
+TEST_F (TrackTest, NameAndEnabledStateReachTheProcessorAndTheChannel)
+{
+  auto       track = createMockTrack (Track::Type::Audio);
+  auto *     processor = track->get_track_processor ();
+  const auto fader = track->channel ()->fader ();
+
+  // The name reaches the processor, its ports and the fader
+  track->setName ("Test Track");
+  EXPECT_EQ (processor->get_node_name (), u8"Test Track Processor");
+  EXPECT_EQ (
+    processor->get_stereo_in_port ().get_full_designation (),
+    u8"Test Track/TP Stereo in");
+  EXPECT_EQ (fader->get_node_name (), u8"Test Track Fader");
+
+  // The enabled state reaches the processor
+  EXPECT_TRUE (processor->enabled ());
+  track->setEnabled (false);
+  EXPECT_FALSE (processor->enabled ());
+}
+
+// The MIDI input settings of the piano roll reach the track processor
+TEST_F (TrackTest, MidiInputSettingsReachTheProcessor)
+{
+  auto track = createMockTrack (
+    Track::Type::Midi, dsp::PortType::Midi, dsp::PortType::Midi,
+    MockTrack::TrackFeatures::PianoRoll | MockTrack::TrackFeatures::Lanes);
+  auto * mixin = track->pianoRollTrackMixin ();
+  ASSERT_NE (mixin, nullptr);
+  auto * processor = track->get_track_processor ();
+
+  dsp::graph_test::MockTransport transport;
+  const auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
+    units::samples (0), units::samples (256));
+  processor->prepare_for_processing (
+    mock_track_factory_.sample_rate_, units::samples (256));
+  const auto graph = test_helpers::make_processor_graph (*processor);
+
+  // Sends a note-on on channel 1 through the MIDI input and returns the
+  // status byte of the first event at the MIDI output
+  const auto status_byte_of_the_first_output_event = [&] () -> midi_byte_t {
+    auto &midi_in = processor->get_midi_in_port ();
+    midi_in.buffer_.clear ();
+    const auto note_on =
+      dsp::midi_event::make_note_on (0, 60, 100, units::samples (0u));
+    midi_in.buffer_.push_back (note_on.time_, note_on.data ());
+    processor->process_block (
+      test_helpers::wiring_of (graph, *processor), time_nfo, transport,
+      *mock_track_factory_.tempo_map_);
+    const auto &midi_out = processor->get_midi_out_port ().buffer_;
+    if (midi_out.size () != 1)
+      {
+        ADD_FAILURE ()
+          << "Expected one event at the MIDI output, got " << midi_out.size ();
+        return midi_byte_t{};
+      }
+    return midi_out.front ().data ()[0];
+  };
+
+  // The events at the MIDI input get the MIDI channel of the piano roll.
+  // Channel 3 is the low nibble 2 of the status byte.
+  const auto note_on_on_channel_3 =
+    static_cast<midi_byte_t> (utils::midi::MIDI_CH1_NOTE_ON | 2);
+  mixin->setMidiChannel (3);
+  EXPECT_EQ (status_byte_of_the_first_output_event (), note_on_on_channel_3);
+
+  // While the input passes through, the events keep their channel
+  mixin->setPassthroughMidiInput (true);
+  EXPECT_EQ (
+    status_byte_of_the_first_output_event (),
+    static_cast<midi_byte_t> (utils::midi::MIDI_CH1_NOTE_ON));
 }
 
 TEST_F (TrackTest, TrackComponents)

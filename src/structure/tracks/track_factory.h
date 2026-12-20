@@ -4,6 +4,7 @@
 #pragma once
 
 #include "structure/tracks/track_all.h"
+#include "utils/icloneable.h"
 #include "utils/registry_utils.h"
 
 namespace zrythm::structure::tracks
@@ -99,7 +100,9 @@ public:
   auto clone_new_object_identity (const TrackT &other) const
   {
     auto track_dependencies = dependencies_provider_ ();
-    return utils::clone_object (other, track_dependencies.registry_);
+    return utils::clone_object (
+      other, track_dependencies.registry_, utils::ObjectCloneType::NewIdentity,
+      track_dependencies);
   }
 
   template <typename TrackT>

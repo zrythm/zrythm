@@ -53,11 +53,8 @@ protected:
   /** A MIDI track with a single lane. */
   structure::tracks::TrackUuidReference make_midi_track ()
   {
-    structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter{ [] {
-      return false;
-    } };
     structure::tracks::FinalTrackDependencies dependencies{
-      tempo_map_wrapper_, registry_, soloed_tracks_exist_getter, {}
+      tempo_map_wrapper_, registry_, {}
     };
     structure::tracks::TrackFactory track_factory{
       [dependencies] () -> structure::tracks::FinalTrackDependencies {

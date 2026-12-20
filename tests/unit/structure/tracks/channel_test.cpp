@@ -32,9 +32,6 @@ protected:
   {
     registry_ = std::make_unique<utils::ObjectRegistry> ();
 
-    name_provider_ = [] { return u8"Test Channel"; };
-    should_be_muted_cb_ = [] (bool solo_status) { return false; };
-
     // Set up mock transport
     mock_transport_ = std::make_unique<dsp::graph_test::MockTransport> ();
     tempo_map_ = std::make_unique<dsp::TempoMap> (sample_rate_);
@@ -55,22 +52,19 @@ protected:
   std::unique_ptr<Channel> createAudioChannel ()
   {
     return std::make_unique<Channel> (
-      *registry_, dsp::PortType::Audio, dsp::PortType::Audio, name_provider_,
-      false, should_be_muted_cb_);
+      *registry_, dsp::PortType::Audio, dsp::PortType::Audio, name_, false);
   }
 
   std::unique_ptr<Channel> createMidiChannel ()
   {
     return std::make_unique<Channel> (
-      *registry_, dsp::PortType::Midi, dsp::PortType::Midi, name_provider_,
-      false, should_be_muted_cb_);
+      *registry_, dsp::PortType::Midi, dsp::PortType::Midi, name_, false);
   }
 
   std::unique_ptr<Channel> createInstrumentChannel ()
   {
     return std::make_unique<Channel> (
-      *registry_, dsp::PortType::Midi, dsp::PortType::Audio, name_provider_,
-      false, should_be_muted_cb_);
+      *registry_, dsp::PortType::Midi, dsp::PortType::Audio, name_, false);
   }
 
   plugins::PluginUuidReference createMockPlugin ()
@@ -93,8 +87,7 @@ protected:
   }
 
   std::unique_ptr<utils::ObjectRegistry> registry_;
-  Channel::NameProvider                  name_provider_;
-  dsp::Fader::ShouldBeMutedCallback      should_be_muted_cb_;
+  utils::Utf8String                      name_ = u8"Test Channel";
   units::sample_rate_t sample_rate_{ units::sample_rate (48000) };
   units::sample_u32_t  max_block_length_{ units::samples (1024) };
   std::unique_ptr<dsp::graph_test::MockTransport> mock_transport_;
@@ -308,51 +301,37 @@ TEST_F (ChannelTest, HardLimitFaderOutput)
 {
   // Test channel with hard limiting enabled
   auto hard_limit_channel = std::make_unique<Channel> (
-    *registry_, dsp::PortType::Audio, dsp::PortType::Audio, name_provider_,
-    true, should_be_muted_cb_);
+    *registry_, dsp::PortType::Audio, dsp::PortType::Audio, name_, true);
 
   EXPECT_NE (hard_limit_channel->fader (), nullptr);
   EXPECT_TRUE (hard_limit_channel->fader ()->hard_limiting_enabled ());
 }
 
-TEST_F (ChannelTest, NameProviderFunctionality)
+TEST_F (ChannelTest, FaderNameFollowsTheTrackName)
 {
-  bool name_provider_called = false;
-  auto custom_name_provider = [&name_provider_called] {
-    name_provider_called = true;
-    return u8"Custom Channel Name";
-  };
-
   auto channel = std::make_unique<Channel> (
     *registry_, dsp::PortType::Audio, dsp::PortType::Audio,
-    custom_name_provider, false, should_be_muted_cb_);
+    u8"Custom Channel Name", false);
 
-  EXPECT_TRUE (name_provider_called);
   EXPECT_EQ (channel->fader ()->get_node_name (), u8"Custom Channel Name Fader");
+
+  channel->set_name (u8"Renamed Channel");
+  EXPECT_EQ (channel->fader ()->get_node_name (), u8"Renamed Channel Fader");
 }
 
-TEST_F (ChannelTest, ShouldBeMutedCallback)
+TEST_F (ChannelTest, FaderMutedByTheSoloStateOfOtherFaders)
 {
-  bool callback_called = false;
-  auto custom_should_be_muted = [&callback_called] (bool solo_status) {
-    callback_called = true;
-    return solo_status;
-  };
-
   auto channel = std::make_unique<Channel> (
-    *registry_, dsp::PortType::Audio, dsp::PortType::Audio, name_provider_,
-    false, custom_should_be_muted);
+    *registry_, dsp::PortType::Audio, dsp::PortType::Audio, name_, false);
+  auto * fader = channel->fader ();
 
-  EXPECT_FALSE (callback_called); // Not called during construction
-  channel->fader ()->prepare_for_processing (sample_rate_, max_block_length_);
-  const auto graph = test_helpers::make_processor_graph (*channel->fader ());
-  channel->fader ()->process_block (
-    test_helpers::wiring_of (graph, *channel->fader ()),
-    { .transport_position_ = units::samples (0),
-      .buffer_offset_ = units::samples (0),
-      .nframes_ = max_block_length_ },
-    *mock_transport_, *tempo_map_);
-  EXPECT_TRUE (callback_called);
+  EXPECT_FALSE (fader->muted_by_others_solo ());
+
+  fader->set_muted_by_others_solo (true);
+  EXPECT_TRUE (fader->muted_by_others_solo ());
+
+  fader->set_muted_by_others_solo (false);
+  EXPECT_FALSE (fader->muted_by_others_solo ());
 }
 
 TEST_F (ChannelTest, InstrumentManagement)

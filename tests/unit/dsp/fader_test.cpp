@@ -28,14 +28,12 @@ protected:
 
     // Create audio fader without hard limiting for most tests
     audio_fader_ = std::make_unique<Fader> (
-      *registry_, dsp::PortType::Audio, false, true,
-      [] { return u8"Test Track"; }, [] (bool solo_status) { return false; });
+      *registry_, dsp::PortType::Audio, u8"Test Track",
+      Fader::Options{ .make_params_automatable = true });
 
     // Create MIDI fader without hard limiting and non-automatable parameters
     midi_fader_ = std::make_unique<Fader> (
-      *registry_, dsp::PortType::Midi, false, false,
-      [] { return u8"Test MIDI Track"; },
-      [] (bool solo_status) { return false; });
+      *registry_, dsp::PortType::Midi, u8"Test MIDI Track", Fader::Options{});
 
     // Set up mock transport
     mock_transport_ = std::make_unique<graph_test::MockTransport> ();
@@ -667,8 +665,8 @@ TEST_F (FaderTest, JsonSerializationRoundtrip)
 
   // Create new fader from JSON
   Fader deserialized (
-    *registry_, dsp::PortType::Audio, true, true, [] { return u8"Test Track"; },
-    [] (bool solo_status) { return false; });
+    *registry_, dsp::PortType::Audio, u8"Test Track",
+    Fader::Options{ .hard_limit_output = true, .make_params_automatable = true });
 
   from_json (j, deserialized);
 
@@ -705,9 +703,7 @@ TEST_F (FaderTest, JsonSerializationMidiRoundtrip)
   nlohmann::json j = *midi_fader_;
 
   // Create new fader from JSON
-  Fader deserialized (
-    *registry_, dsp::PortType::Midi, false, false,
-    [] { return u8"Test MIDI Track"; }, [] (bool solo_status) { return false; });
+  Fader deserialized (*registry_, dsp::PortType::Midi, u8"Test MIDI Track", {});
 
   from_json (j, deserialized);
 
@@ -725,19 +721,18 @@ TEST_F (FaderTest, JsonSerializationMidiRoundtrip)
   EXPECT_EQ (
     deserialized.midiMode (), Fader::MidiFaderMode::MIDI_FADER_MODE_CC_VOLUME);
 }
-TEST_F (FaderTest, ShouldBeMutedCallback)
+TEST_F (FaderTest, MutedByOthersSolo)
 {
-  bool should_mute = false;
-  auto fader_with_callback = std::make_unique<Fader> (
-    *registry_, dsp::PortType::Audio, true, true, [] { return u8"Test Track"; },
-    [&should_mute] (bool solo_status) { return should_mute; });
+  auto fader = std::make_unique<Fader> (
+    *registry_, dsp::PortType::Audio, u8"Test Track",
+    Fader::Options{ .hard_limit_output = true, .make_params_automatable = true });
 
-  fader_with_callback->prepare_for_processing (sample_rate_, max_block_length_);
-  const auto  graph = test_helpers::make_processor_graph (*fader_with_callback);
-  const auto &wiring = test_helpers::wiring_of (graph, *fader_with_callback);
+  fader->prepare_for_processing (sample_rate_, max_block_length_);
+  const auto  graph = test_helpers::make_processor_graph (*fader);
+  const auto &wiring = test_helpers::wiring_of (graph, *fader);
 
-  auto &stereo_in = fader_with_callback->get_stereo_in_port ();
-  auto &stereo_out = fader_with_callback->get_stereo_out_port ();
+  auto &stereo_in = fader->get_stereo_in_port ();
+  auto &stereo_out = fader->get_stereo_out_port ();
 
   // Fill input buffers
   const auto fill_inputs = [&] (float left_val, float right_val) {
@@ -748,19 +743,17 @@ TEST_F (FaderTest, ShouldBeMutedCallback)
       }
   };
 
-  fader_with_callback->gain ()->setBaseValue (
-    fader_with_callback->gain ()->range ().convertTo0To1 (1.0f));
+  fader->gain ()->setBaseValue (fader->gain ()->range ().convertTo0To1 (1.0f));
 
   auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (512));
 
-  // Test no mute callback - wait for smoothing
-  should_mute = false;
+  // No other fader is soloed - wait for smoothing
+  fader->set_muted_by_others_solo (false);
   for (int block = 0; block < 10; block++)
     {
       fill_inputs (1.f, 1.f);
-      fader_with_callback->process_block (
-        wiring, time_nfo, *mock_transport_, *tempo_map_);
+      fader->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
     }
   for (int i = 0; i < 512; i++)
     {
@@ -768,13 +761,12 @@ TEST_F (FaderTest, ShouldBeMutedCallback)
       EXPECT_NEAR (stereo_out.buffers ()->getSample (1, i), 1.0f, 0.05f);
     }
 
-  // Test mute callback - wait for smoothing
-  should_mute = true;
+  // Another fader is soloed - wait for smoothing
+  fader->set_muted_by_others_solo (true);
   for (int block = 0; block < 10; block++)
     {
       fill_inputs (1.f, 1.f);
-      fader_with_callback->process_block (
-        wiring, time_nfo, *mock_transport_, *tempo_map_);
+      fader->process_block (wiring, time_nfo, *mock_transport_, *tempo_map_);
     }
 
   for (int i = 0; i < 512; i++)
@@ -981,9 +973,8 @@ TEST_F (FaderTest, HardLimitingFunctionality)
 {
   // Create fader with hard limiting enabled
   auto hard_limit_fader = std::make_unique<Fader> (
-    *registry_, dsp::PortType::Audio, true, true,
-    [] { return u8"Test Track Hard Limit"; },
-    [] (bool solo_status) { return false; });
+    *registry_, dsp::PortType::Audio, u8"Test Track Hard Limit",
+    Fader::Options{ .hard_limit_output = true, .make_params_automatable = true });
   EXPECT_TRUE (hard_limit_fader->hard_limiting_enabled ());
 
   hard_limit_fader->prepare_for_processing (sample_rate_, max_block_length_);

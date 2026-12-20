@@ -251,11 +251,8 @@ TEST_F (AddArrangerObjectCommandTest, MultipleObjectsSameOwner)
 // object lands in a lane the track still shows
 TEST_F (AddArrangerObjectCommandTest, RedoReattachesTrimmedLane)
 {
-  structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter{ [] {
-    return false;
-  } };
   structure::tracks::FinalTrackDependencies dependencies{
-    *tempo_map_wrapper, object_registry, soloed_tracks_exist_getter, {}
+    *tempo_map_wrapper, object_registry, {}
   };
   structure::tracks::TrackFactory track_factory{
     [dependencies] () -> structure::tracks::FinalTrackDependencies {
@@ -305,11 +302,8 @@ TEST_F (AddArrangerObjectCommandTest, RedoReattachesTrimmedLane)
 // that owns the object
 TEST_F (AddArrangerObjectCommandTest, RedoPutsBackTheLanesTheUndoTrimmed)
 {
-  structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter{ [] {
-    return false;
-  } };
   structure::tracks::FinalTrackDependencies dependencies{
-    *tempo_map_wrapper, object_registry, soloed_tracks_exist_getter, {}
+    *tempo_map_wrapper, object_registry, {}
   };
   structure::tracks::TrackFactory track_factory{
     [dependencies] () -> structure::tracks::FinalTrackDependencies {
@@ -357,11 +351,8 @@ TEST_F (AddArrangerObjectCommandTest, RedoPutsBackTheLanesTheUndoTrimmed)
 // puts every lane back at its position, in every round
 TEST_F (AddArrangerObjectCommandTest, RedoOfTwoUndoneAddsKeepsTheLanes)
 {
-  structure::tracks::SoloedTracksExistGetter soloed_tracks_exist_getter{ [] {
-    return false;
-  } };
   structure::tracks::FinalTrackDependencies dependencies{
-    *tempo_map_wrapper, object_registry, soloed_tracks_exist_getter, {}
+    *tempo_map_wrapper, object_registry, {}
   };
   structure::tracks::TrackFactory track_factory{
     [dependencies] () -> structure::tracks::FinalTrackDependencies {

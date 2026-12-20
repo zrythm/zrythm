@@ -57,7 +57,7 @@ protected:
     for (int i = 0; i < 3; ++i)
       {
         tracks::FinalTrackDependencies deps{
-          *tempo_map_wrapper_, *registry_, [] { return false; }, {}
+          *tempo_map_wrapper_, *registry_, {}
         };
 
         auto track_ref = utils::create_object<tracks::MidiTrack> (
