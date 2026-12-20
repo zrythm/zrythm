@@ -106,7 +106,7 @@ void
 DspGraphDispatcher::start_cycle (
   const ITransport            &current_transport_state,
   dsp::graph::ProcessBlockInfo time_nfo,
-  units::sample_u64_t          remaining_latency_preroll,
+  units::sample_u64_t          latency_preroll_frames_at_buffer_start,
   bool                         realtime_context,
   const dsp::TempoMap         &tempo_map) noexcept
 {
@@ -123,12 +123,14 @@ DspGraphDispatcher::start_cycle (
   if (realtime_context)
     process_kickoff_thread_ = current_thread_id.get ();
 
-  global_offset_ = max_route_playback_latency_ - remaining_latency_preroll;
+  global_offset_ =
+    max_route_playback_latency_ - latency_preroll_frames_at_buffer_start;
 
   preprocess_at_start_of_cycle (time_nfo);
 
   scheduler_->run_cycle (
-    time_nfo, remaining_latency_preroll, current_transport_state, tempo_map);
+    time_nfo, latency_preroll_frames_at_buffer_start, current_transport_state,
+    tempo_map);
 }
 
 void

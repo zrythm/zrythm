@@ -601,6 +601,11 @@ AudioEngine::process (
 
   auto total_frames_remaining = total_frames_to_process;
 
+  /* Every chunk of the cycle gets the latency preroll frames left when
+   * the cycle started. GraphNode::process() tells the chunks apart from
+   * their buffer offsets. */
+  const auto latency_preroll_frames_at_buffer_start = remaining_latency_preroll_;
+
   /* --- handle preroll --- */
   dsp::graph::ProcessBlockInfo split_time_nfo = {
     .transport_position_ =
@@ -649,8 +654,8 @@ AudioEngine::process (
       split_time_nfo.buffer_offset_ = preroll_offset;
       split_time_nfo.nframes_ = num_preroll_frames;
       graph_dispatcher_.start_cycle (
-        current_transport_state, split_time_nfo, remaining_latency_preroll_,
-        true, tempo_map_);
+        current_transport_state, split_time_nfo,
+        latency_preroll_frames_at_buffer_start, true, tempo_map_);
 
       remaining_latency_preroll_ -= num_preroll_frames;
       total_frames_remaining -= num_preroll_frames;
@@ -682,7 +687,7 @@ AudioEngine::process (
             split_time_nfo.nframes_ = countin_frames;
             graph_dispatcher_.start_cycle (
               current_transport_state, split_time_nfo,
-              remaining_latency_preroll_, true, tempo_map_);
+              latency_preroll_frames_at_buffer_start, true, tempo_map_);
             consume_metronome_countin_samples (countin_frames);
 
             /* adjust total frames remaining to process and current offset */
@@ -708,7 +713,7 @@ AudioEngine::process (
             split_time_nfo.nframes_ = preroll_frames;
             graph_dispatcher_.start_cycle (
               current_transport_state, split_time_nfo,
-              remaining_latency_preroll_, true, tempo_map_);
+              latency_preroll_frames_at_buffer_start, true, tempo_map_);
             consume_recording_preroll_samples (preroll_frames);
 
             /* process for remaining frames */
@@ -721,7 +726,7 @@ AudioEngine::process (
                 split_time_nfo.nframes_ = remaining_frames;
                 graph_dispatcher_.start_cycle (
                   current_transport_state, split_time_nfo,
-                  remaining_latency_preroll_, true, tempo_map_);
+                  latency_preroll_frames_at_buffer_start, true, tempo_map_);
               }
           }
         else
@@ -732,7 +737,7 @@ AudioEngine::process (
             split_time_nfo.nframes_ = total_frames_remaining;
             graph_dispatcher_.start_cycle (
               current_transport_state, split_time_nfo,
-              remaining_latency_preroll_, true, tempo_map_);
+              latency_preroll_frames_at_buffer_start, true, tempo_map_);
           }
       }();
     }

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 add_executable(zrythm_integration_tests
+  engine_latency_test.cpp
   test_plugins_scan_test.cpp
   plugin_integration_test.cpp
   port_observer_graph_test.cpp

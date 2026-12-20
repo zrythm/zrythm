@@ -893,7 +893,7 @@ GraphScheduler::contains_thread (RTThreadId::IdType thread_id)
 void
 GraphScheduler::run_cycle (
   const dsp::graph::ProcessBlockInfo time_nfo,
-  units::sample_u64_t                remaining_preroll_frames,
+  units::sample_u64_t                latency_preroll_frames_at_buffer_start,
   const dsp::ITransport             &transport,
   const dsp::TempoMap               &tempo_map) noexcept
 {
@@ -901,7 +901,8 @@ GraphScheduler::run_cycle (
   assert (!was_in_progress);
   time_nfo_ = time_nfo;
   time_nfo_.fork_join_executor_ = &fork_join_executor_;
-  remaining_preroll_frames_ = remaining_preroll_frames;
+  latency_preroll_frames_at_buffer_start_ =
+    latency_preroll_frames_at_buffer_start;
   current_transport_ = transport;
   current_tempo_map_ = tempo_map;
 

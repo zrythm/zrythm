@@ -356,20 +356,56 @@ TEST_F (GraphNodeTest, LatencyCompensationWithBufferOffset)
     .nframes_ = units::samples (128u),
   };
 
-  // remaining_preroll=0, so latency adjustment = route_latency - 0 = 256
+  // No latency preroll is left
   node.process (time_nfo, units::samples (0), *transport_, *tempo_map_);
 
-  // compensate_latency adjusts transport_position by adding the route latency.
-  // With playhead=1000, latency=256, buffer_offset=128:
-  // adjusted_position = 1000 + 256 = 1256.
-  // The doc comment says transport_position_ is "already taking into account
-  // the offset", so the expected value should be 1256 + 128 = 1384.
-  EXPECT_EQ (captured.transport_position_, units::samples (1384u))
-    << "transport_position should include both latency adjustment (256) and "
-       "buffer_offset (128): playhead(1000) + latency(256) + offset(128) = "
-       "1384";
+  // The chunk plays 256 + 128 = 384 frames ahead of the playhead
+  EXPECT_EQ (captured.transport_position_, units::samples (1384u));
   EXPECT_EQ (captured.buffer_offset_, units::samples (128u));
   EXPECT_EQ (captured.nframes_, units::samples (128u));
+}
+
+// The loop wrap applies to the position at the start of the chunk, which
+// includes the buffer offset: a route that crossed the loop end in an
+// earlier chunk of the buffer starts this chunk past the loop start
+TEST_F (GraphNodeTest, LoopWrapIncludesBufferOffset)
+{
+  EXPECT_CALL (*transport_, loop_enabled ()).WillRepeatedly (Return (true));
+  EXPECT_CALL (*transport_, loop_range_positions ())
+    .WillRepeatedly (
+      Return (std::make_pair (units::samples (0), units::samples (512))));
+  EXPECT_CALL (*transport_, play_state ())
+    .WillRepeatedly (Return (ITransport::PlayState::Rolling));
+  EXPECT_CALL (*transport_, playhead_position_in_audio_thread ())
+    .WillRepeatedly (Return (units::samples (0)));
+
+  auto node = create_test_node ();
+  node.set_route_playback_latency (units::samples (300));
+
+  std::vector<ProcessBlockInfo> captured;
+  EXPECT_CALL (*processable_, process_block (_, _, _, _))
+    .WillRepeatedly (
+      [&captured] (
+        const auto &, ProcessBlockInfo info, const auto &, const auto &) {
+        captured.push_back (info);
+      });
+
+  // Second chunk of a block of 512 frames: playhead=0, route latency=300,
+  // buffer_offset=256, nframes=256, no latency preroll left. The route
+  // crossed the loop end after 212 frames of the block, in the first
+  // chunk, and is 44 frames past the loop start when this chunk begins
+  ProcessBlockInfo time_nfo = {
+    .transport_position_ = units::samples (0u),
+    .buffer_offset_ = units::samples (256u),
+    .nframes_ = units::samples (256u),
+  };
+
+  node.process (time_nfo, units::samples (0), *transport_, *tempo_map_);
+
+  ASSERT_EQ (captured.size (), 1u);
+  EXPECT_EQ (captured[0].transport_position_, units::samples (44u));
+  EXPECT_EQ (captured[0].buffer_offset_, units::samples (256u));
+  EXPECT_EQ (captured[0].nframes_, units::samples (256u));
 }
 
 TEST_F (GraphNodeTest, NonRollingTransportPositionIncludesBufferOffset)

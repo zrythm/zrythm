@@ -1,0 +1,391 @@
+// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-License-Identifier: LicenseRef-ZrythmLicense
+
+/**
+ * @file
+ * Integration tests for the latency handling of the audio engine.
+ *
+ * The engine runs a real dispatcher and scheduler over a graph of routes
+ * whose latency the test sets. The test thread drives the cycles through
+ * AudioEngine::process(), one block each.
+ */
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <ranges>
+#include <span>
+#include <string_view>
+#include <vector>
+
+#include "dsp/engine.h"
+#include "dsp/graph.h"
+#include "dsp/graph_builder.h"
+#include "dsp/graph_dispatcher.h"
+#include "dsp/graph_node.h"
+#include "dsp/tempo_map.h"
+#include "dsp/tempo_map_qml_adapter.h"
+#include "dsp/transport.h"
+#include "utils/units.h"
+#include "utils/utf8_string.h"
+
+#include "helpers/mock_hardware_audio_interface.h"
+#include "helpers/mock_hardware_midi_interface.h"
+#include "helpers/scoped_juce_qapplication.h"
+
+#include <gtest/gtest.h>
+
+namespace zrythm::dsp
+{
+
+namespace
+{
+
+/** One call of IProcessable::process_block(). */
+struct ProcessedChunk
+{
+  /** Where the chunk starts in the buffers of the block. */
+  units::sample_u32_t buffer_offset;
+  units::sample_u32_t nframes;
+  /** The latency of the route of the node at the time of the call. */
+  units::sample_u32_t route_latency;
+  /** The transport position of the first frame of the chunk. */
+  units::sample_t transport_position;
+};
+
+/** The part of a block and the transport position a route is expected to
+ * process. */
+struct ExpectedChunk
+{
+  units::sample_u32_t buffer_offset;
+  units::sample_u32_t nframes;
+  units::sample_t     transport_position;
+};
+
+constexpr ExpectedChunk
+chunk (std::uint32_t offset, std::uint32_t nframes, std::int64_t position)
+{
+  return {
+    .buffer_offset = units::samples (offset),
+    .nframes = units::samples (nframes),
+    .transport_position = units::samples (position)
+  };
+}
+
+/**
+ * @brief The last processable of a route of the test graph.
+ *
+ * It reports the latency the test gives it and notes each call, with the
+ * part of the block and the transport position it received.
+ */
+class RouteEnd final : public graph::IProcessable
+{
+public:
+  void set_latency (units::sample_u32_t latency) { latency_ = latency; }
+
+  utils::Utf8String get_node_name () const override { return u8"Route end"; }
+
+  units::sample_u32_t get_single_playback_latency () const override
+  {
+    return latency_;
+  }
+
+  void prepare_for_processing_impl (
+    units::sample_rate_t sample_rate,
+    units::sample_u32_t  max_block_length) override
+  {
+    ++prepare_count_;
+  }
+
+  void release_resources () override { ++release_count_; }
+
+  void process_block (
+    const graph::NodeWiring &wiring,
+    graph::ProcessBlockInfo  time_nfo,
+    const ITransport        &transport,
+    const TempoMap          &tempo_map) noexcept override
+  {
+    const auto count = chunk_count_.load (std::memory_order_relaxed);
+    if (count == chunks_.size ())
+      {
+        ++dropped_chunk_count_;
+        return;
+      }
+    chunks_[count] = {
+      .buffer_offset = time_nfo.buffer_offset_,
+      .nframes = time_nfo.nframes_,
+      .route_latency = wiring.route_playback_latency_,
+      .transport_position = time_nfo.transport_position_
+    };
+    chunk_count_.store (count + 1, std::memory_order_release);
+  }
+
+  /** The calls so far. To be called when no cycle runs. */
+  [[nodiscard]] std::vector<ProcessedChunk> chunks () const
+  {
+    const auto count = chunk_count_.load (std::memory_order_acquire);
+    return { chunks_.begin (), chunks_.begin () + count };
+  }
+
+  [[nodiscard]] unsigned int prepare_count () const { return prepare_count_; }
+  [[nodiscard]] unsigned int release_count () const { return release_count_; }
+  [[nodiscard]] unsigned int dropped_chunk_count () const
+  {
+    return dropped_chunk_count_.load (std::memory_order_relaxed);
+  }
+
+private:
+  static constexpr std::size_t kMaxChunks = 64;
+
+  units::sample_u32_t                    latency_{ units::samples (0u) };
+  std::atomic<std::size_t>               chunk_count_{ 0 };
+  std::array<ProcessedChunk, kMaxChunks> chunks_{};
+  std::atomic<unsigned int>              dropped_chunk_count_{ 0 };
+  unsigned int                           prepare_count_{};
+  unsigned int                           release_count_{};
+};
+
+/** A graph with one node for each route end and no edges. */
+class RoutesGraphBuilder final : public graph::IGraphBuilder
+{
+public:
+  explicit RoutesGraphBuilder (std::span<graph::IProcessable * const> routes)
+      : routes_ (routes.begin (), routes.end ())
+  {
+  }
+
+  void build_graph_impl (graph::Graph &graph) override
+  {
+    for (auto * route : routes_)
+      {
+        graph.add_node_for_processable (*route);
+      }
+  }
+
+private:
+  std::vector<graph::IProcessable *> routes_;
+};
+
+void
+expect_chunks (
+  std::string_view                route,
+  std::span<const ProcessedChunk> actual,
+  std::span<const ExpectedChunk>  expected)
+{
+  ASSERT_EQ (actual.size (), expected.size ()) << route;
+  for (const auto i : std::views::iota (0uz, expected.size ()))
+    {
+      SCOPED_TRACE (testing::Message () << route << ", chunk " << i);
+      EXPECT_EQ (actual[i].buffer_offset, expected[i].buffer_offset);
+      EXPECT_EQ (actual[i].nframes, expected[i].nframes);
+      EXPECT_EQ (actual[i].transport_position, expected[i].transport_position);
+    }
+}
+
+class EngineLatencyTest
+    : public ::testing::Test,
+      protected test_helpers::ScopedJuceQApplication
+{
+protected:
+  void SetUp () override
+  {
+    tempo_map_ = std::make_unique<TempoMap> (units::sample_rate (48000));
+    tempo_map_wrapper_ = std::make_unique<TempoMapWrapper> (*tempo_map_);
+    transport_ =
+      std::make_unique<Transport> (*tempo_map_wrapper_, config_provider_);
+    for (auto &route : routes_)
+      {
+        route_ptrs_.push_back (&route);
+      }
+
+    // The dispatcher pauses the engine for a rebuild. The engine is
+    // constructed after it.
+    graph_dispatcher_ = std::make_unique<DspGraphDispatcher> (
+      std::make_unique<RoutesGraphBuilder> (route_ptrs_),
+      [this] () { return std::span<graph::IProcessable *> (route_ptrs_); },
+      hw_interface_,
+      [this] (const std::function<void ()> &func) {
+        ++engine_lock_calls_;
+        engine_->run_with_processing_suspended (func);
+      },
+      [] (std::function<void ()> func) { func (); });
+    engine_ = std::make_unique<AudioEngine> (
+      *transport_, hw_interface_, midi_interface_, *graph_dispatcher_,
+      *tempo_map_);
+  }
+
+  /** Processes one block and returns the status of the cycle. */
+  AudioEngine::ProcessReturnStatus process_block ()
+  {
+    auto lock = engine_->get_processing_lock ();
+    return engine_->process (lock, block_length_);
+  }
+
+  Transport::ConfigProvider config_provider_{
+    .return_to_cue_on_pause_ = [] () { return false; },
+    .metronome_countin_bars_ = [] () { return 0; },
+    .recording_preroll_bars_ = [] () { return 0; }
+  };
+
+  units::sample_u32_t block_length_{ units::samples (256u) };
+  test_helpers::MockHardwareAudioInterface hw_interface_;
+  test_helpers::MockHardwareMidiInterface  midi_interface_;
+  std::unique_ptr<TempoMap>                tempo_map_;
+  std::unique_ptr<TempoMapWrapper>         tempo_map_wrapper_;
+  std::unique_ptr<Transport>               transport_;
+
+  /** Three routes. The test sets the latency of each. */
+  std::array<RouteEnd, 3>             routes_;
+  std::vector<graph::IProcessable *>  route_ptrs_;
+  std::unique_ptr<DspGraphDispatcher> graph_dispatcher_;
+  /** Constructed last: it is destroyed before everything it uses. */
+  std::unique_ptr<AudioEngine> engine_;
+
+  /** How many times the dispatcher asked for the engine lock. */
+  unsigned int engine_lock_calls_{};
+};
+
+// A latency that a route reports while the engine runs reaches the next
+// cycle. The engine keeps processing: every cycle completes, the update
+// prepares and releases nothing, and the engine lock is not taken.
+TEST_F (EngineLatencyTest, LatencyUpdateReachesTheNextCycleWithoutAPause)
+{
+  const auto kOldLatency = units::sample_u32_t{ units::samples (0u) };
+  const auto kNewLatency = units::sample_u32_t{ units::samples (300u) };
+
+  engine_->activate ();
+  engine_->set_running (true);
+
+  // The activation built the graph: each route is prepared
+  std::array<unsigned int, routes_.size ()> prepare_counts{};
+  std::array<unsigned int, routes_.size ()> release_counts{};
+  for (const auto i : std::views::iota (0uz, routes_.size ()))
+    {
+      prepare_counts[i] = routes_[i].prepare_count ();
+      release_counts[i] = routes_[i].release_count ();
+      EXPECT_GT (prepare_counts[i], 0u);
+    }
+  const auto lock_calls_of_activation = engine_lock_calls_;
+
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+
+  // The route reports a latency of 300 samples
+  routes_[1].set_latency (kNewLatency);
+  engine_->graph_dispatcher ().update_latencies ();
+
+  for (const auto _ : std::views::iota (0, 3))
+    {
+      ASSERT_EQ (
+        process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+    }
+
+  for (const auto &route : routes_)
+    {
+      EXPECT_EQ (route.dropped_chunk_count (), 0u);
+    }
+
+  const auto chunks = routes_[1].chunks ();
+  ASSERT_EQ (chunks.size (), 5u);
+  // The two cycles before the update ran with the latency the route had
+  // then, and every cycle after it with the latency it reports now
+  for (const auto i : std::views::iota (0uz, chunks.size ()))
+    {
+      SCOPED_TRACE (testing::Message () << "chunk " << i);
+      EXPECT_EQ (chunks[i].route_latency, i < 2uz ? kOldLatency : kNewLatency);
+    }
+  for (const auto &route : { &routes_[0], &routes_[2] })
+    {
+      for (const auto &processed : route->chunks ())
+        {
+          ASSERT_EQ (processed.route_latency, kOldLatency);
+        }
+    }
+
+  // The update prepared and released nothing and took no engine lock
+  for (const auto i : std::views::iota (0uz, routes_.size ()))
+    {
+      SCOPED_TRACE (testing::Message () << "route " << i);
+      EXPECT_EQ (routes_[i].prepare_count (), prepare_counts[i]);
+      EXPECT_EQ (routes_[i].release_count (), release_counts[i]);
+    }
+  EXPECT_EQ (engine_lock_calls_, lock_calls_of_activation);
+}
+
+// When playback starts, the engine prerolls: a route plays as soon as the
+// routes with more latency prerolled the difference. Each route plays the
+// timeline without a gap from the position playback starts at, also where
+// the engine splits a block because a route starts or the preroll ends
+// inside it.
+TEST_F (EngineLatencyTest, PrerollKeepsTheTimelineOfEachRouteContinuous)
+{
+  routes_[0].set_latency (units::samples (300u));
+  routes_[1].set_latency (units::samples (200u));
+  routes_[2].set_latency (units::samples (100u));
+
+  engine_->activate ();
+  engine_->set_running (true);
+  transport_->request_roll ();
+
+  // First block: 300 frames of preroll. The cycle is split where the
+  // route with 200 samples and the route with 100 samples start
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (0));
+
+  // Second block: the last 44 frames of the preroll, then 212 frames of
+  // playback
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (212));
+
+  // Third block: playback without a preroll
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (468));
+
+  for (const auto &route : routes_)
+    {
+      EXPECT_EQ (route.dropped_chunk_count (), 0u);
+    }
+
+  // A route plays as far ahead of the playhead as its latency is long
+  constexpr ExpectedChunk kRouteOf300[] = {
+    chunk (0, 100, 0),  chunk (100, 100, 100), chunk (200, 56, 200),
+    chunk (0, 44, 256), chunk (44, 212, 300),  chunk (0, 256, 512),
+  };
+  constexpr ExpectedChunk kRouteOf200[] = {
+    chunk (100, 100, 0),  chunk (200, 56, 100), chunk (0, 44, 156),
+    chunk (44, 212, 200), chunk (0, 256, 412),
+  };
+  constexpr ExpectedChunk kRouteOf100[] = {
+    chunk (200, 56, 0),
+    chunk (0, 44, 56),
+    chunk (44, 212, 100),
+    chunk (0, 256, 312),
+  };
+  expect_chunks ("route of 300 samples", routes_[0].chunks (), kRouteOf300);
+  expect_chunks ("route of 200 samples", routes_[1].chunks (), kRouteOf200);
+  expect_chunks ("route of 100 samples", routes_[2].chunks (), kRouteOf100);
+
+  for (const auto &route : routes_)
+    {
+      for (const auto &processed : route.chunks ())
+        {
+          EXPECT_EQ (
+            processed.route_latency, route.get_single_playback_latency ());
+        }
+    }
+}
+
+} // namespace
+
+} // namespace zrythm::dsp

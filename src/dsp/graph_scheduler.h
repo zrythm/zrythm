@@ -256,14 +256,17 @@ public:
    * The cycle runs on the generation installed when it starts, which is
    * the latest published one. Returns when the cycle is complete.
    *
-   * @param time_nfo
-   * @param remaining_preroll_frames
+   * @param time_nfo The chunk to process. Its buffer offset places it in
+   * a buffer that can hold several cycles, one per chunk
+   * @param latency_preroll_frames_at_buffer_start The latency preroll
+   * frames left before the first chunk of that buffer. All the cycles
+   * of one buffer get this number.
    * @param transport Transport state for this cycle
    * @param tempo_map Tempo map for this cycle
    */
   void run_cycle (
     dsp::graph::ProcessBlockInfo time_nfo,
-    units::sample_u64_t          remaining_preroll_frames,
+    units::sample_u64_t          latency_preroll_frames_at_buffer_start,
     const dsp::ITransport       &transport,
     const dsp::TempoMap         &tempo_map) noexcept [[clang::nonblocking]];
 
@@ -273,9 +276,9 @@ public:
   bool contains_thread (RTThreadId::IdType thread_id);
 
   auto get_time_nfo () const { return time_nfo_; }
-  auto get_remaining_preroll_frames () const
+  auto get_latency_preroll_frames_at_buffer_start () const
   {
-    return remaining_preroll_frames_;
+    return latency_preroll_frames_at_buffer_start_;
   }
 
   /**
@@ -506,9 +509,10 @@ private:
   std::optional<std::reference_wrapper<const dsp::TempoMap>> current_tempo_map_;
 
   /**
-   * @brief Number of preroll frames remaining in the current process cycle.
+   * @brief The latency preroll frames left before the first chunk of the
+   * buffer of the current cycle (see @ref run_cycle()).
    */
-  units::sample_u64_t remaining_preroll_frames_;
+  units::sample_u64_t latency_preroll_frames_at_buffer_start_;
 
   /** Whether a cycle is running. Assertions in @ref run_cycle() and @ref
    * replace_generation_while_suspended() check it. */

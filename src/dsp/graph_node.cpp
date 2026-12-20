@@ -84,7 +84,7 @@ GraphNode::print_node_to_str () const
 void
 GraphNode::compensate_latency (
   dsp::graph::ProcessBlockInfo &time_nfo,
-  const units::sample_u32_t     remaining_preroll_frames,
+  const units::sample_t         frames_ahead,
   const dsp::ITransport        &transport,
   const dsp::TempoMap          &tempo_map) const
 {
@@ -92,16 +92,12 @@ GraphNode::compensate_latency (
    * latency-compensated position is after the loop-end point it means
    * that the loop was crossed, so compensate for that.
    *
-   * if the position is before loop-end and position + frames is after
-   * loop end (there is a loop inside the range), that should be handled
-   * by the ports/processors instead */
-  assert (wiring_.route_playback_latency_ >= remaining_preroll_frames);
-  const auto playhead_pos = transport.playhead_position_in_audio_thread ();
-  auto       adjusted_playhead_position =
-    transport.playhead_position_after_adding_frames_in_audio_thread (
-      playhead_pos, wiring_.route_playback_latency_ - remaining_preroll_frames);
+   * a loop end inside the range of the chunk is handled by
+   * process_chunks_after_splitting_at_loop_points() */
+  assert (frames_ahead >= units::samples (0));
   time_nfo.transport_position_ =
-    adjusted_playhead_position + time_nfo.buffer_offset_;
+    transport.playhead_position_after_adding_frames_in_audio_thread (
+      transport.playhead_position_in_audio_thread (), frames_ahead);
 }
 
 void
@@ -140,7 +136,7 @@ GraphNode::process_chunks_after_splitting_at_loop_points (
 void
 GraphNode::process (
   dsp::graph::ProcessBlockInfo time_nfo,
-  const units::sample_u64_t    remaining_preroll_frames,
+  const units::sample_u64_t    latency_preroll_frames_at_buffer_start,
   const dsp::ITransport       &transport,
   const dsp::TempoMap         &tempo_map) const
 {
@@ -152,8 +148,12 @@ GraphNode::process (
 
   // z_info ("processing {}", get_name ());
 
-  /* skip if we are doing a no-roll */
-  if (wiring_.route_playback_latency_ < remaining_preroll_frames)
+  /* skip while the route waits for the routes with more latency to
+   * preroll the difference */
+  const auto frames_ahead = frames_ahead_of_playhead (
+    wiring_.route_playback_latency_, latency_preroll_frames_at_buffer_start,
+    time_nfo.buffer_offset_);
+  if (frames_ahead < units::samples (0))
     {
       return;
     }
@@ -167,8 +167,7 @@ GraphNode::process (
   /* compensate latency when rolling */
   if (transport.play_state () == dsp::ITransport::PlayState::Rolling)
     {
-      compensate_latency (
-        time_nfo, remaining_preroll_frames, transport, tempo_map);
+      compensate_latency (time_nfo, frames_ahead, transport, tempo_map);
     }
 
   process_chunks_after_splitting_at_loop_points (time_nfo, transport, tempo_map);

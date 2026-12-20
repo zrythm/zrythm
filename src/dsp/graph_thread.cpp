@@ -202,7 +202,8 @@ GraphThread::run_worker () noexcept
         }
 
       to_run->process (
-        scheduler_.get_time_nfo (), scheduler_.get_remaining_preroll_frames (),
+        scheduler_.get_time_nfo (),
+        scheduler_.get_latency_preroll_frames_at_buffer_start (),
         scheduler_.get_transport_for_this_cycle (),
         scheduler_.get_tempo_map_for_this_cycle ());
 

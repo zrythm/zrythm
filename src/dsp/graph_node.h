@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -495,6 +496,34 @@ public:
 };
 
 /**
+ * @brief How far ahead of the playhead the chunk that starts at
+ * @p buffer_offset of the buffer plays on a route of latency
+ * @p route_latency.
+ *
+ * A route plays as many frames ahead of the playhead as its latency and
+ * the offset of its chunk exceed the latency preroll frames left at the
+ * start of the buffer. The value is negative while the route waits for
+ * the routes with more latency to preroll the difference.
+ *
+ * @param latency_preroll_frames_at_buffer_start The latency preroll
+ * frames left before the first chunk of the buffer. The first frames of
+ * the buffer are latency preroll, up to that number.
+ */
+[[nodiscard]] inline units::sample_t
+frames_ahead_of_playhead (
+  units::sample_u32_t route_latency,
+  units::sample_u64_t latency_preroll_frames_at_buffer_start,
+  units::sample_u32_t buffer_offset) noexcept
+{
+  const auto frames =
+    static_cast<std::int64_t> (route_latency.in (units::samples))
+    + static_cast<std::int64_t> (buffer_offset.in (units::samples))
+    - static_cast<std::int64_t> (
+      latency_preroll_frames_at_buffer_start.in (units::samples));
+  return units::samples (frames);
+}
+
+/**
  * @brief Represents a node in a DSP graph.
  *
  * GraphNode is a fundamental building block of the DSP graph, responsible for
@@ -544,16 +573,17 @@ public:
   /**
    * Processes the GraphNode.
    *
-   * @param remaining_preroll_frames The number of frames remaining for preroll
-   * (as part of playback latency adjustment).
-   * @param processing_cycle_in_progress Whether the processing cycle is
-   * currently in progress (and this function is called as part of it), as
-   * opposed to being called before/after a processing cycle (e.g., for some
-   * special nodes that are processed before/after the actual processing).
+   * A node does not process while its chunk plays behind the playhead
+   * (see @ref frames_ahead_of_playhead()): its route plays once the
+   * routes with more latency prerolled the difference.
+   *
+   * @param latency_preroll_frames_at_buffer_start The latency preroll
+   * frames left before the first chunk of the buffer of @p time_nfo (see
+   * @ref frames_ahead_of_playhead()).
    */
   [[gnu::hot]] void process (
     dsp::graph::ProcessBlockInfo time_nfo,
-    units::sample_u64_t          remaining_preroll_frames,
+    units::sample_u64_t          latency_preroll_frames_at_buffer_start,
     const dsp::ITransport       &transport,
     const dsp::TempoMap         &tempo_map) const;
 
@@ -644,18 +674,20 @@ private:
   void build_wiring (const Graph &graph);
 
   /**
-   * Handles latency compensation when transport is rolling.
+   * @brief Sets the transport position of a chunk while the transport
+   * rolls.
    *
-   * Adjusts the time info based on the difference between route playback
-   * latency and remaining preroll frames. This ensures proper timing when
-   * processing nodes with different latencies in the signal chain.
+   * The chunk starts @p frames_ahead of the playhead (see @ref
+   * frames_ahead_of_playhead()). A loop end inside that distance moves
+   * the position back by the length of the loop.
    *
-   * @param time_nfo Time info to be adjusted
-   * @param remaining_preroll_frames Frames remaining in preroll period
+   * @param time_nfo Time info to adjust: its transport position is set.
+   * @param frames_ahead How far ahead of the playhead the chunk plays.
+   * Not negative.
    */
   [[gnu::hot]] void compensate_latency (
     dsp::graph::ProcessBlockInfo &time_nfo,
-    units::sample_u32_t           remaining_preroll_frames,
+    units::sample_t               frames_ahead,
     const dsp::ITransport        &transport,
     const dsp::TempoMap          &tempo_map) const;
 

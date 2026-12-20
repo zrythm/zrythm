@@ -90,14 +90,15 @@ public:
    * Starts a new cycle.
    *
    * @param realtime_context Whether this is called in a realtime context.
-   * @param remaining_latency_preroll Remaining number of playback latency
-   * preroll samples for this cycle.
+   * @param latency_preroll_frames_at_buffer_start The latency preroll
+   * frames left before the first chunk of the buffer. A buffer can hold
+   * several cycles, one per chunk, and each of them gets this number.
    * @param tempo_map Tempo map for this cycle.
    */
   void start_cycle (
     const dsp::ITransport       &current_transport_state,
     dsp::graph::ProcessBlockInfo time_nfo,
-    units::sample_u64_t          remaining_latency_preroll,
+    units::sample_u64_t          latency_preroll_frames_at_buffer_start,
     bool                         realtime_context,
     const dsp::TempoMap         &tempo_map) noexcept [[clang::nonblocking]];
 
