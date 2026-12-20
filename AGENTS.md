@@ -262,14 +262,14 @@ Zrythm has comprehensive architecture documentation in the [`doc/dev/`](doc/dev/
 
 ### Undo/Redo System
 - **Location**: [`doc/dev/undo_system.md`](doc/dev/undo_system.md)
-- **Purpose**: Provides robust undo/redo functionality with separation of concerns
-- **Key Components**: Models, Factories, Commands, Actions, UndoStack
-- **Pattern**: Model layer (pure data) → Commands (reversible mutations) → Actions (semantic operations) → UI
+- **Purpose**: The undo history of a project: commands, macros and transactions, revisions, journal and the cooperation with the audio engine
+- **Key Components**: `commands::Command`, `UndoStack`, `TransactionTracker`, `OperationContext`
+- **Pattern**: An Edit operation pushes commands through `OperationContext` → `UndoStack` runs them with the cooperation of the engine → the model changes
 
 ### Object Selection System
 - **Location**: [`doc/dev/object_selection_system.md`](doc/dev/object_selection_system.md)
-- **Purpose**: Unified selection system for arranger objects (regions, markers, notes, automation points)
-- **Key Components**: UnifiedProxyModel, SelectionTracker, ArrangerObjectSelectionOperator
+- **Purpose**: Unified selection system for arranger objects (clips, markers, notes, automation points)
+- **Key Components**: UnifiedProxyModel, SelectionTracker, SelectionSource, ArrangerObjectController
 - **Integration**: Bridges C++ models with QML views through Qt's ItemSelectionModel
 
 ### Playback Cache Architecture

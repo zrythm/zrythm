@@ -5,359 +5,498 @@ SPDX-License-Identifier: FSFAP
 
 # Zrythm Undo/Redo Architecture
 
-## 1. Guiding Principles
-- **Separation of Concerns**:
-  - Model layer: pure data & properties, no undo awareness.
-  - Commands: immutable, reversible single-concern mutations.
-  - Undo-Stack: owns commands, persistence, global hooks.
-  - Actions (Operators): thin, stateless façade that only produces commands.
-  - Controllers: QML-facing orchestrators for non-undoable operations (e.g., transport navigation, project save/load).
-  - UI (QML): declarative views that use operators to edit values, zero direct model mutation.
-  - Factories: handle creation and initialization of model objects.
+This document describes the undo history of a project: the commands, the
+undo stack, the groups of commands, the revisions and the journal, and
+the cooperation with the audio engine. The operations that push the
+commands are described in [operations_api.md](operations_api.md).
 
-- **No global state**: one undo-stack per project, exposed via standard QML type registration.
+## 1. Overview
 
-- **Tooling-friendly**: no root-context properties, no singletons.
+- An edit of the project is an Edit operation. Its handler pushes
+  commands through the `OperationContext` it receives, and the undo
+  stack runs them.
+- The model classes hold the data of the project. They know nothing
+  about the history.
+- A command is one reversible change. `redo()` applies it and `undo()`
+  reverts it.
+- The undo stack owns the commands that were pushed, the position for
+  undo and redo, the groups of commands, the revision counter and the
+  journal.
+- There is one undo stack per project. `Session` in `src/bootstrap/`
+  creates it with the project, and the GUI reaches it as
+  `session.undoStack`.
+- The stack runs on the thread of the session and synchronizes nothing.
+  A caller on another thread hands its request to that thread first, as
+  the MCP endpoint does.
 
----
+## 2. Modules
 
-## 2. Module Map & Dependencies
 ```mermaid
 graph TD
-    dsp[zrythm::dsp] --> model[zrythm::model]
-    model --> factories[zrythm::model Factories]
-    model --> commands[zrythm::commands]
-    commands --> undo[zrythm::undo]
-    undo --> actions[zrythm::actions]
-    undo --> controllers[zrythm::controllers]
-    controllers --> actions
-    actions --> gui[zrythm::gui]
-    controllers --> gui
+    model["Model<br/>src/structure, src/dsp"] --> commands["zrythm::commands<br/>src/commands"]
+    commands --> undo["zrythm::undo<br/>src/undo"]
+    undo --> operations["zrythm::operations<br/>src/operations"]
+    operations --> bootstrap["zrythm::bootstrap<br/>src/bootstrap"]
+    operations --> gui["GUI backend<br/>src/frontends/gui/backend"]
+    operations --> scripting["Scripting<br/>src/frontends/scripting"]
+    operations --> mcp["MCP<br/>src/frontends/mcp"]
+    bootstrap --> gui
 ```
 
-Note: `actions` depends on `controllers` for the application-wide object
-clipboard (`controllers/clipboard.h`), which the selection operators use for
-copy/paste operations.
+An arrow points from a module to a module it uses.
 
-| Module        | Responsibility                                | Public API Examples |
-|---------------|-----------------------------------------------|---------------------|
-| `zrythm::dsp`    | Low-level DSP types & processor graphs        | `ProcessorParameter` |
-| `zrythm::model`  | Data objects (`Track`, `Clip`, `Plugin`)      | `Track::setName()`  |
-| `zrythm::model::Factories` | Object creation & initialization        | `TrackFactory::create()` |
-| `zrythm::commands` | Concrete `commands::Command` subclasses     | `RenameTrackCmd`, `AddTrackCmd` |
-| `zrythm::undo`   | Undo-stack container, save/load, hooks        | `UndoStack` QML type|
-| `zrythm::actions` | Controllers that produce commands for undoable operations | `TrackOperator::rename()`, `ProjectActions.addMidiTrack()` |
-| `zrythm::controllers` | Controllers for non-undoable operations (navigation, save/load) | `TransportController::moveForward()` |
-| `zrythm::gui`    | Qt-Quick UI, makes changes via operators      | `TrackView.qml`     |
+| Module | Holds |
+|---|---|
+| The model | The objects of the project, their factories and the registry |
+| `zrythm::commands` | `Command`, `MacroCommand` and the concrete commands |
+| `zrythm::undo` | `UndoStack` and the journal, in `undo_stack.{h,cpp}` and `journal.h` |
+| `zrythm::operations` | `OperationContext`, which pushes the commands, and `TransactionTracker`, which holds the open group of a session |
+| `zrythm::bootstrap` | `Session`, which creates the stack and connects it to the engine |
 
----
+## 3. How an Edit Reaches the Model
 
-## 3. Architecture Overview
-
-The architecture supports two primary operations:
-1. **Editing existing objects** via Operator classes (stateful, per-object)
-2. **Adding new objects** via Action functions (stateless, global)
-
-### Object Editing Flow
 ```mermaid
 sequenceDiagram
-    participant Q as QML UI
-    participant O as Operator
+    participant C as Caller
+    participant D as OperationDispatcher
+    participant H as Handler
     participant S as UndoStack
-    participant C as Command
+    participant E as AudioEngine
     participant M as Model
 
-    Q->>O: rename("Intro")
-    O->>C: new RenameTrackCmd(...)
-    O->>S: push(C)
-    S->>C: redo()
-    C->>M: setName("Intro")
-    M-->>Q: nameChanged()
+    C->>D: track.set_name
+    D->>D: check the expected revision and the open group
+    D->>H: run the handler
+    H->>S: push_command(RenameTrackCommand)
+    S->>E: run with processing paused when the command asks for it
+    S->>M: redo()
+    S->>S: append the command, raise the revision, add a journal entry
+    S-->>H: true
+    H-->>D: applied report
+    D-->>C: report
+    M-->>C: the views update through their bindings
 ```
 
-### Object Creation Flow
+The caller is a shell of the GUI backend, a script run or an MCP
+client. All three go through the dispatcher, so the same checks and the
+same history stand behind every edit.
+
+An operation that adds an object makes the object through the factory of
+the project, then pushes the command that adds it. For example,
+`track.add` makes the track through the track factory and pushes an
+`AddEmptyTrackCommand`.
+
+## 4. Commands
+
+`commands::Command` in
+[`command.h`](../../src/commands/command.h) is the base class of every
+command.
+
+- `redo()` applies the change. It runs on the push and on each redo.
+- `undo()` reverts the change.
+- `text()` names the undo step. The history menu shows it and the
+  journal records it.
+- `engine_requirement()` states what the audio engine does while the
+  command runs (see [Engine Cooperation](#8-engine-cooperation)).
+
+The stack owns a command once it is pushed. Nobody copies or moves it.
+The stack destroys a command that it refuses.
+
+The handlers of the Edit operations create the commands. For example,
+`track_operations.h` creates a `RenameTrackCommand`. The concrete
+commands are in `src/commands/`, one file per change.
+
+`MacroCommand` groups commands into one step. Its children run in order
+on `redo()` and in reverse order on `undo()`. Only the stack creates
+macros.
+
+### Merging
+
+A drag pushes one command per pointer event. The commands of such a
+stream form one undo step, because a command can absorb the command
+that follows it.
+
+The stack offers each new command to the command that ran last: the
+last child of the macro that is open, or, outside a macro, the entry
+just below the history position. That command decides in `merge_with()`.
+The default never merges.
+
+| Command | Absorbs a command of the same class when |
+|---|---|
+| `MoveArrangerObjectsCommand` | it moves the same objects and changes the same property, within one second of its last `redo()` |
+| `ResizeArrangerObjectsCommand` | it resizes the same objects at the same edge, within one second |
+| `ChangeParameterValueCommand` | it changes the same parameter, within one second |
+| `ChangeQObjectPropertyCommand` | it changes the same property of the same object with the same engine requirement, within one second |
+| `UpdatePortConnectionCommand` | both allow merging, they change the same connection, and the new one comes within one second |
+| `EditChordObjectCommand` | it edits the same chord object |
+
+The absorbing command then stands for both changes: its `undo()` reverts
+both and its `redo()` applies both. The stack destroys the absorbed
+command.
+
+The merge goes by time. Two calls of an MCP client that follow within
+the second form one step in the same way.
+
+## 5. The Stack
+
+`UndoStack` in
+[`undo_stack.h`](../../src/undo/undo_stack.h) holds the history as a
+list of entries. An entry is one command or one macro. `index` is the
+number of applied entries: the entries below it are done, and the
+entries from it on can be redone.
+
+### A Push
+
+1. A push that arrives while the stack runs another command is refused
+   with an error in the log. The stack returns `false`.
+2. The stack asks the engine for the cooperation that the command
+   declares. When the engine cannot pause, the stack destroys the
+   command and returns `false`.
+3. The stack runs `redo()`.
+4. The stack offers the command to the command that ran last (see
+   [Merging](#merging)). A merge destroys the new command.
+5. Otherwise the stack appends the command. Outside a macro it first
+   drops the entries above `index`, so a new edit ends the redo
+   history.
+6. The stack raises the revision and adds a journal entry.
+
+Through an operation, a refused push makes the report of the handler an
+error report.
+
+### Undo, Redo and the Position
+
+- `undo()` reverts the top applied entry and lowers `index`. `redo()`
+  applies the next entry and raises `index`.
+- Both return `false` and change nothing when there is no such entry,
+  when a macro or a transaction is open, and when the engine refused
+  the pause.
+- Setting `index` moves the position one entry at a time, with undo and
+  redo steps. It stops at the first step the engine refuses.
+- `undoActions` lists the texts of the done entries, the most recent
+  first. `redoActions` lists the texts of the entries to redo, the next
+  one first.
+- The stack emits `indexChanged`, `canUndoChanged`, `canRedoChanged`,
+  `undoActionsChanged` and `redoActionsChanged` after each change of the
+  history. A push into an open macro emits nothing. The signals come
+  when the root macro closes.
+
+### Undo Limit
+
+`undoStackLength` in the settings sets the maximum number of entries. 0
+means no limit. When a push or a closed macro brings the history over
+the limit, the stack drops the oldest entries. A lower limit keeps the
+existing entries until the next push.
+
+## 6. Groups: Macros and Transactions
+
+A group collects the commands that are pushed while it is open. Undo and
+redo step over a closed group as one entry.
+
+While any group is open, `undo()` and `redo()` return `false`, and
+`canUndo` and `canRedo` are `false`.
+
+### Macros
+
+`beginMacro(text)` and `endMacro()` are for C++ code. QML cannot call
+them. `ScopedMacro` ends the macro when it goes out of scope.
+
+- `beginMacro()` only records the text. The stack creates the macro when
+  the first command is pushed into it.
+- A macro that received no command leaves no entry.
+- A macro at the top level ends the redo history when it receives its
+  first command.
+- Macros nest. A macro begun inside a transaction becomes a child of the
+  macro of that transaction.
+- `endMacro()` is refused while the innermost open group is a
+  transaction.
+
+The macro of a recording take is the one plain macro of the application
+([recording_architecture.md](recording_architecture.md#undo-integration)).
+
+### Transactions
+
+`begin_transaction(label)` returns a `Transaction` handle. The stack
+refuses while a plain macro is open or a command is running.
+
+- `commit()` closes the macro of the transaction. Its commands become
+  one entry named `label`. A transaction that received no command
+  becomes no entry.
+- `abort()` reverts every command of the transaction in reverse order
+  and removes them from the history. The revision keeps counting. The
+  journal gets an entry of the kind `abort`. A transaction that received
+  no command is dropped without a journal entry.
+- Both refuse while an inner transaction is open, and while a macro
+  begun inside the transaction is open. The transaction then stays
+  open.
+- `abort()` also refuses when the engine declines the pause that the
+  revert needs. The commands stay applied, and `abort()` can be called
+  again.
+- The destructor aborts a transaction that is still open. A macro that
+  was left open inside the transaction is closed first.
+
+Transactions can nest. The commit or the abort of an inner transaction
+leaves the outer one open.
+
+### One Group per Session
+
+The stack accepts several groups at once. A session allows one.
+`TransactionTracker` in
+[`transaction_tracker.h`](../../src/operations/transaction_tracker.h)
+holds the open group of the session with its owner.
+
+| Who opens the group | The group |
+|---|---|
+| A gesture of the user in an arranger | A transaction that `GestureController` begins and ends |
+| A script run | One step from a wait to the next, or a transaction of the script that spans waits |
+| An MCP client | The transaction that it began with `transaction.begin` |
+| A recording take | The plain macro `Record` |
+
+While the group is open, only its owner may edit. An Edit of any other
+caller is refused with `invalid_state`, and so is an Edit of a dispatch
+that names no caller. Queries and Control operations pass.
+`transaction.begin` is refused while a plain macro is open, while a
+script runs, and while asynchronous work that ends with an edit runs. A
+recording take commits the open group before its macro opens. A group
+that stays open for five minutes without a call from its owner is
+reverted, with a warning in the log. A group that is still open when
+the session ends is committed.
+
+[operations_api.md](operations_api.md#transactions) lists the refusals,
+[the gestures of the GUI](operations_api.md#gestures-of-the-gui) and
+[the idle lease](operations_api.md#the-idle-lease).
+
 ```mermaid
 sequenceDiagram
-    participant Q as QML UI
-    participant A as ProjectActions
-    participant F as Factory
+    participant Q as Arranger in QML
+    participant G as GestureController
+    participant T as TransactionTracker
     participant S as UndoStack
-    participant C as Command
-    participant M as Model
-    participant R as Registry
 
-    Q->>A: addMidiTrack()
-    A->>F: create(registry)
-    F->>R: createObject()
-    R-->>F: newObjectId
-    F-->>A: newObjectId
-    A->>C: new AddTrackCmd(project, newObjectId)
-    A->>S: push(C)
-    S->>C: redo()
-    C->>M: tracks.add(newObjectId)
-    M-->>Q: tracksChanged()
+    Q->>G: beginGesture(label)
+    G->>T: transaction.begin
+    T->>S: begin_transaction(label)
+    Note over Q,S: each pointer move pushes a command<br/>into the open macro
+    Q->>G: commitGesture()
+    G->>T: transaction.commit
+    T->>S: commit()
+    Note over S: the history gains one entry<br/>named after the label
 ```
 
----
+## 7. Revisions, State Ids and the Journal
 
-## 4. Component Responsibilities
+### Revisions
 
-### Models (`zrythm::model`)
-- Represent the persistent state of the application
-- Contain business logic and data (Track, Clip, Project, etc.)
-- All instances owned by a central Registry with unique, reference-counted IDs
-- No knowledge of undo/redo systems or UI
+The revision counts the mutations of the history. Every push, undo, redo
+and abort raises it by one, and it starts at 0. A revision number is
+never used twice, also not after an abort.
 
-### Factories (`zrythm::model`)
-- Handle creation and initial configuration of model objects
-- Reside alongside the model classes they create
-- Assign unique IDs from the Registry
-- Set up default state and internal connections
+The report of every operation carries the revision before and after it.
+An operation that needs the expected revision is refused when the caller
+sends another number
+([operations_api.md](operations_api.md#the-expected-revision)).
 
-### Commands (`zrythm::commands`)
-- Derive from `zrythm::commands::Command`
-- Perform single, reversible operations on models
-- Implement `redo()` (apply change) and `undo()` (revert change)
-- Declare at construction what the audio engine must do around their execution (see [Engine Cooperation](#10-engine-cooperation))
-- Dumb and focused - know how to apply/revert changes but not why
-- Reference deletable objects through registry handles (see
-  [Owner Handles](#9-owner-handles-in-commands)), never raw pointers
+### State Ids and Unsaved Changes
 
-### Actions (`zrythm::actions`)
-Two types of actions:
-1. **Operators**: Stateful, per-object actions for editing (e.g., `TrackOperator`)
-2. **Global Actions**: Stateless functions for object creation (e.g., `ProjectActions.addMidiTrack()`)
+`stateId()` identifies the state that the applied entries produce. It
+is 0 when no entry is applied, else the revision of the last push into
+the top applied entry. The same position gives the same id, also after
+undo and redo. Every push gives a new id, also a push that merges.
 
-Responsibilities:
-- Provide high-level, QML-friendly API for undoable operations
-- Orchestrate complex operations (potentially multiple commands)
-- Use Factories to create new objects
-- **Create Commands and push to UndoStack** (key distinction from Controllers)
+The session keeps the state id at the start of a save that succeeded.
+`hasUnsavedChanges` compares it with `stateId()` after each change of
+the history. An undo back to the saved state clears the flag.
 
-### Controllers (`zrythm::controllers`)
-QML-facing orchestrators for operations that don't require undo/redo:
+### The Journal
 
-Responsibilities:
-- Provide high-level, QML-friendly API for non-undoable operations
-- Handle navigation (e.g., playhead movement with `TransportController`)
-- Orchestrate project save/load
-- May read/serialize undo state but **never produce commands**
+After each mutation the stack hands one `JournalEntry` to the receiver
+of `set_journal_callback()`. An entry holds the revision, the kind and
+the texts of some commands.
 
-### Undo Stack (`zrythm::undo`)
-- Owns and manages command lifecycle
-- Handles persistence and serialization
-- Provides global hooks for undo/redo events
-- Exposed as QML type for UI integration
+| Kind | The mutation | The texts |
+|---|---|---|
+| `push` | A command ran and was appended or absorbed | the command that ran |
+| `undo` | The top applied entry was reverted | that entry |
+| `redo` | The next entry was applied | that entry |
+| `abort` | A transaction or `discard_from()` dropped commands | the label of the transaction, or the dropped entries |
 
-### Controllers (`zrythm::controllers`)
-QML-facing orchestrators for operations that don't require undo:
+The receiver runs synchronously after the mutation, in mutation order.
+It must not block and must not edit the project. The stack holds one
+receiver at a time. The MCP service sets it while it runs and publishes
+the entries as the resource `zrythm://journal`
+([mcp_frontend.md](mcp_frontend.md#resources)).
 
-Responsibilities:
-- Provide high-level, QML-friendly API for non-undoable operations
-- Handle navigation (e.g., playhead movement)
-- Orchestrate project save/load (may read/serialize undo state)
-- Direct model manipulation for ephemeral UI state
+`discard_from(revision)` reverts and drops every entry that a push
+touched at that revision or later. No code in `src/` calls it.
 
-Key distinction from Actions:
-- **Actions** produce commands and push to UndoStack
-- **Controllers** never produce commands (may read/serialize undo state but don't modify it)
+## 8. Engine Cooperation
 
----
+The audio thread reads the data of the model. Some commands change data
+that the audio thread reads, and some change the routing. The engine
+must pause its processing while such a command runs, and it must
+rebuild the processing graph after a change of the routing.
 
-## 5. QML Integration Patterns
+Each command states its `EngineRequirement` at construction. The base
+class has no default, so every command states one of:
 
-### Editing Existing Objects
-```qml
-// TrackView.qml
-import Zrythm 1.0
+| Value | The engine |
+|---|---|
+| `None` | keeps processing while the command runs |
+| `PauseProcessing` | pauses processing, because the change touches data that the audio thread reads, for example the tempo map |
+| `RebuildGraph` | pauses processing and rebuilds the processing graph, because the routing changed |
 
-required property UndoStack projectUndo
-required property Track currentTrack
+`RebuildGraph` implies `PauseProcessing`.
 
-TrackOperator {
-    id: trackOp
-    track: currentTrack
-    undoStack: projectUndo
-}
+A command with a fixed requirement passes it in its constructor, for
+example `AddEmptyTrackCommand` with `RebuildGraph`. A command whose
+requirement depends on the change takes it as a constructor argument,
+for example `ChangeQObjectPropertyCommand`.
 
-TextField {
-    text: trackOp.track.name
-    onEditingFinished: trackOp.rename(text)
-}
-```
+The stack takes the strongest requirement of a command and of the
+children of a macro. It passes the action to the requester that it got
+at construction. `Session` passes `AudioEngine::with_paused_processing`,
+which runs the action and returns.
 
-### Adding New Objects
-```qml
-// ProjectToolbar.qml
-import Zrythm 1.0
-
-required property UndoStack projectUndo
-
-Button {
-    text: "Add MIDI Track"
-    onClicked: ProjectActions.addMidiTrack(projectUndo)
-}
-```
-
----
-
-## 6. Checklist for New Undoable Action
-
-### For Editing Existing Objects:
-1. Add model setter (if not present)
-2. Add command class in `zrythm::commands`
-3. Implement operator method in `zrythm::actions`
-4. Register command for (de)serialization
-5. Add unit tests for command + operator
-6. Expose operator to QML if UI needs it
-
-### For Adding New Objects:
-1. Add factory class in `zrythm::model::Factories`
-2. Add command class in `zrythm::commands`
-3. Implement action function in `zrythm::actions`
-4. Register command for (de)serialization
-5. Add unit tests for factory, command and action
-6. Expose action to QML
-
-In both cases, commands that target arranger-object owners hold an
-owner handle instead of a raw owner pointer (see
-[Owner Handles](#9-owner-handles-in-commands)), and every command
-constructor states its engine requirement explicitly (see
-[Engine Cooperation](#10-engine-cooperation)).
-
----
-
-## 7. Non-Undoable State
-- View-only flags (visibility, window geometry) bypass operators; mutate model or view-model directly.
-- Transport navigation (playhead movement) uses Controllers instead of Actions.
-- Project save/load operations use Controllers (may serialize undo state but don't produce commands).
-
----
-
-## 8. Key Design Principles
-
-1. **Single Responsibility**: Each component has a clear, distinct purpose
-2. **Separation of Concerns**: Logic for creation, policy, and mechanism is isolated
-3. **Testability**:
-   - Commands can be tested with mock objects
-   - Actions can be tested by checking which commands they push
-   - Factories can be tested for proper object initialization
-4. **Lifetime Management**: Registry and reference-counted IDs ensure object safety
-5. **UI Agnosticism**: Core Model and Command logic is independent of QML/Qt Widgets
-
-This architecture ensures that Zrythm's codebase remains robust, flexible, and maintainable as it grows in complexity.
-
----
-
-## 9. Owner Handles in Commands
-
-Arranger objects live inside owners: tracks, track lanes, automation
-tracks, clip slots, the tempo/time-signature object manager, and clips
-that contain child objects. Owners are deletable one at a time as user
-operations (deleting a lane, deleting an automation track, …), while a
-command pushed today can be replayed arbitrarily later. A command
-therefore cannot hold a raw owner pointer: the owner may be gone by the
-time the stack redoes or undoes the command, and null checks do not
-catch dangling memory.
-
-Commands hold **owner handles** instead: small value types that pair
-the owner's registry identity with a keep-alive reference.
-
-- `ArrangerObjectOwnerRef` (`src/commands/arranger_object_owner_ref.h`)
-  is the handle used by the generic add/remove-object commands. It
-  stores a typed registry reference and resolves through the registry
-  on every `resolve()` call, so an owner detached and reattached in
-  between is still found. Holding the reference keeps the owner alive
-  for as long as the command exists.
-- Owners with dedicated commands use their own typed reference
-  directly — for example `AddClipToClipSlotCommand` stores a
-  `ClipSlotUuidReference`.
-- Owner kinds without a registry identity fall back to raw owner
-  pointers (`from_owner_pointers()`), reported with a warning: there is
-  no keep-alive, so the owner must outlive the command by construction.
-
-Handles are created and validated up front: `make_owner_ref()` throws
-when the owner is not registered. Operations that push multiple
-commands should construct and validate all of them before pushing, so a
-failing handle cannot leave a half-applied macro on the stack.
+When the engine cannot pause, because an offline render owns
+processing, it drops the action. The push then returns `false` and the
+command is destroyed. An undo or a redo does not run. A transaction
+stays open, and its abort can be called again.
 
 ```mermaid
 sequenceDiagram
-    participant Q as QML UI
-    participant O as Operator
-    participant S as UndoStack
-    participant C as Command
-    participant R as Registry
-
-    Q->>O: addClipToLane(clip, lane)
-    O->>R: make_owner_ref(lane) — keep-alive acquired
-    R-->>O: owner handle
-    O->>C: new AddArrangerObjectCommand(handle, clip)
-    O->>S: push(C)
-    S->>C: redo()
-    C->>R: handle.resolve()
-    R-->>C: lane (alive — keep-alive)
-    Note over S,C: …later, after unrelated edits…
-    S->>C: undo()
-    C->>R: handle.resolve()
-    R-->>C: lane (identity resolves through<br/>the registry every time)
-```
-
-Known trade-off (recorded follow-up): keep-alive references mean saving
-with a non-empty undo stack serializes owners that the project no
-longer references — they are re-serialized as inert orphans until the
-stack is cleared. The fix belongs to an undo-stack lifecycle policy on
-save, not to the handles themselves.
-
----
-
-## 10. Engine Cooperation
-
-The audio engine must sometimes pause processing (or rebuild the
-processing graph) while a command runs, because the model data the
-audio thread reads must not change underneath it. Each command declares
-this need itself; the undo stack aggregates the declarations and
-cooperates with the engine around `push()`, `undo()` and `redo()`.
-
-- `commands::Command` (base class of every command) carries an
-  `EngineRequirement` chosen at construction — there is deliberately no
-  default, so every command states one of:
-  - `None` — the engine keeps processing while the command runs.
-  - `PauseProcessing` — the change touches data the audio thread reads
-    (e.g. the tempo map) and must not race with it.
-  - `RebuildGraph` — routing changed (tracks, plugins, port
-    connections): the engine pauses and rebuilds the processing graph.
-  The values are ordered: `RebuildGraph` implies `PauseProcessing`.
-- Commands whose requirement varies per instance (e.g. property changes
-  that may or may not affect the tempo map) take the requirement as a
-  constructor parameter; the operator pushing the command knows which
-  value applies. Commands with a fixed requirement bake it into their
-  constructor.
-- The undo stack takes the strongest requirement found on a command and
-  any of its macro children, and maps it to the engine's
-  pause/rebuild callback.
-- Commands that merge consecutive edits override `merge_with()`: the
-  undo stack offers each newly pushed command to the most recently
-  executed one, and the implementation decides by type (and whatever else
-  must match, such as the target object or a short time window) whether to
-  absorb it. Commands with differing engine requirements refuse to merge,
-  so a pause-requiring edit can never disappear into a plain one.
-
-```mermaid
-sequenceDiagram
-    participant Q as QML UI
-    participant O as Operator
+    participant H as Handler
     participant S as UndoStack
     participant E as AudioEngine
     participant C as Command
 
-    Q->>O: addTrack()
-    O->>C: new AddEmptyTrackCommand(..., RebuildGraph)
-    O->>S: push(C)
+    H->>S: push_command(AddEmptyTrackCommand)
     S->>C: engine_requirement()
     C-->>S: RebuildGraph
-    S->>E: run with paused processing + graph rebuild
-    E->>S: paused
-    S->>C: redo()
-    E->>S: resumed
+    S->>E: with_paused_processing(action, rebuild)
+    E->>C: redo()
+    E-->>S: processing resumed
 ```
+
+## 9. The QML Surface and the History Operations
+
+`UndoStack` is a QML type that only the session creates. QML reads
+`canUndo`, `canRedo`, `undoActions`, `redoActions` and `index`, and
+calls `undo()` and `redo()`. Writing `index` steps through the history.
+`macroActive()` tells whether a group is open.
+
+```qml
+// UndoSplitButton.qml
+SplitButton {
+  required property bool isUndo
+  required property UndoStack undoStack
+
+  enabled: (isUndo ? undoStack?.canUndo : undoStack?.canRedo) ?? false
+  onClicked: isUndo ? undoStack.undo() : undoStack.redo()
+}
+```
+
+Scripts and MCP clients use the operations `history.undo` and
+`history.redo`. Both are Control operations, and both need the expected
+revision, because they act on the history that the caller last saw. They
+refuse with `invalid_state` when a group is open or when there is no
+such step. They refuse with `unavailable` when the engine declined the
+pause. The result names the text of the command under `undone` or
+`redone`.
+
+## 10. What Stays Outside the History
+
+- A Control operation pushes no command. Transport control, the two
+  history operations, and saving and loading a project are Control
+  operations.
+- The UI state of the project holds the tool, the snap settings and the
+  settings of the editors. The project file saves it under `uiState`.
+  No operation changes it, so it leaves no history entry.
+- The selection of the views is a state of the GUI.
+  [object_selection_system.md](object_selection_system.md) describes it.
+
+## 11. Saving and the History
+
+The history is not saved. The project document has an `undoHistory`
+entry, and `UndoStack::to_json()` writes an empty object into it. A
+project opens with an empty history, and the history ends with the
+session.
+
+## 12. Owner Handles in Commands
+
+Arranger objects live inside owners: tracks, track lanes, automation
+tracks, clip slots, the tempo and time-signature manager, and clips
+that contain child objects. A command pushed today can be replayed much
+later, after the user removed a lane or an automation track. A raw
+owner pointer would then point to a destroyed object.
+
+A command holds an owner handle for such an owner: a small value type
+that pairs the registry identity of the owner with a reference that
+keeps the owner alive.
+
+- `ArrangerObjectOwnerRef`
+  ([`arranger_object_owner_ref.h`](../../src/commands/arranger_object_owner_ref.h))
+  is the handle of the commands that add and remove arranger objects.
+  It stores a typed registry reference and resolves through the registry
+  on every `resolve()` call, so an owner that was detached and attached
+  again is still found.
+- Owners with a command of their own use their typed reference
+  directly. For example, `AddClipToClipSlotCommand` stores a
+  `ClipSlotUuidReference`.
+- Owner kinds without a registry identity fall back to raw owner
+  pointers (`from_owner_pointers()`), with a warning in the log. Nothing
+  keeps such an owner alive, so it must outlive the command.
+
+`make_owner_ref()` creates a handle and throws when the owner is not
+registered. A handler that pushes several commands creates all of them
+before the first push, so a handle that fails leaves no part of a group
+on the stack.
+
+```mermaid
+sequenceDiagram
+    participant H as Handler
+    participant S as UndoStack
+    participant C as Command
+    participant R as Registry
+
+    H->>R: make_owner_ref(lane)
+    R-->>H: owner handle
+    H->>C: new AddArrangerObjectCommand(handle, clip)
+    H->>S: push(C)
+    S->>C: redo()
+    C->>R: handle.resolve()
+    R-->>C: the lane
+    Note over S,C: later, after other edits
+    S->>C: undo()
+    C->>R: handle.resolve()
+    R-->>C: the lane, found through<br/>its identity each time
+```
+
+A handle keeps its owner registered, and the project file stores every
+registered object. A save after the user removed an owner therefore
+writes that owner again, because a command on the history still holds
+it. After the load the owner is in the registry and nothing in the
+project refers to it.
+
+## 13. Adding an Undoable Edit
+
+1. Add the setter to the model class when it does not exist.
+2. Add the command in `src/commands/`. State its engine requirement.
+   Hold an arranger object's owner through an owner handle. Override
+   `merge_with()` only for an edit that arrives as a stream.
+3. Declare the operation in `src/operations/` with the kind `Edit`
+   ([operations_api.md](operations_api.md#declaring-an-operation)). Its
+   handler creates the command, pushes it through the context and notes
+   the objects that changed.
+4. Add a test of the command in `tests/unit/commands/` and a test of the
+   operation in `tests/unit/operations/`.
+5. Give the GUI a way to call the operation: a method of a shell in
+   `src/frontends/gui/backend/`, which QML reaches through `session`.
+
+## 14. Tests
+
+- `tests/unit/undo/undo_stack_test.cpp` holds `UndoStackTest` for the
+  stack and `TransactionTest` for the transactions, the revisions, the
+  journal and `discard_from()`.
+- `tests/unit/commands/` holds one file per command: apply, revert and
+  merge.
+- `tests/unit/operations/` holds the tests of the operations, of the
+  dispatcher and of the job tracker.
