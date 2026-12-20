@@ -24,11 +24,13 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <exception>
 #include <memory>
 #include <ranges>
+#include <span>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -335,14 +337,15 @@ GraphScheduler::retire_generation (GraphGeneration &generation) noexcept
 
 std::unordered_map<const IProcessable *, GraphScheduler::ProcessingFormat>
 GraphScheduler::prepared_processables (
-  const GraphGeneration * freed_afterwards,
-  const GraphGeneration * except) const
+  std::span<const GraphGeneration * const> being_released) const
 {
   std::unordered_map<const IProcessable *, ProcessingFormat> prepared;
   const auto add_list = [&] (const GraphGeneration * generation) {
     for (; generation != nullptr; generation = generation->next_retired_)
       {
-        if (generation == except || generation->nodes_released_)
+        if (
+          generation->nodes_released_
+          || std::ranges::contains (being_released, generation))
           {
             continue;
           }
@@ -358,7 +361,6 @@ GraphScheduler::prepared_processables (
   add_list (installed_.load ());
   add_list (pending_.load (std::memory_order_acquire));
   add_list (retired_head_.load (std::memory_order_acquire));
-  add_list (freed_afterwards);
   return prepared;
 }
 
@@ -375,7 +377,7 @@ GraphScheduler::prepare_generation (
 
   /* A processable that a live generation holds prepared for this format
    * stays as it is: it is prepared once per format */
-  auto prepared = prepared_processables (nullptr, nullptr);
+  auto prepared = prepared_processables ({});
 
   run_on_main_thread_func_ ([&] () {
     const auto                 &nodes = generation.graph_.nodes ();
@@ -420,37 +422,14 @@ GraphScheduler::prepare_generation (
 }
 
 void
-GraphScheduler::release_generation_nodes (
-  GraphGeneration        &generation,
-  const GraphGeneration * freed_afterwards)
+GraphScheduler::release_generation_nodes (GraphGeneration &generation)
 {
-  /* A processable that another live generation holds prepared stays
-   * prepared: it is released when the last one is freed */
-  const auto still_prepared =
-    prepared_processables (freed_afterwards, &generation);
-  /* Each processable is released once, whatever its number of nodes */
-  std::unordered_set<const IProcessable *> released;
-
-  run_on_main_thread_func_ ([&] () {
-    for (const auto &node : generation.graph_.nodes ())
-      {
-        auto &processable = node->get_processable ();
-        if (
-          still_prepared.contains (&processable)
-          || !released.emplace (&processable).second)
-          {
-            continue;
-          }
-        processable.release_resources ();
-      }
-  });
-  generation.nodes_released_ = true;
+  const std::array generations{ &generation };
+  release_nodes (generations);
 }
 
 void
-GraphScheduler::free_generation (
-  std::unique_ptr<GraphGeneration> generation,
-  const GraphGeneration *          freed_afterwards)
+GraphScheduler::free_generation (std::unique_ptr<GraphGeneration> generation)
 {
   if (generation == nullptr)
     {
@@ -458,19 +437,58 @@ GraphScheduler::free_generation (
     }
   if (!generation->nodes_released_)
     {
-      release_generation_nodes (*generation, freed_afterwards);
+      release_generation_nodes (*generation);
     }
 }
 
 void
 GraphScheduler::free_retired_list (GraphGeneration * list)
 {
-  while (list != nullptr)
+  std::vector<GraphGeneration *> generations;
+  for (
+    auto * generation = list; generation != nullptr;
+    generation = generation->next_retired_)
     {
-      auto * next = list->next_retired_;
-      free_generation (std::unique_ptr<GraphGeneration> (list), next);
-      list = next;
+      generations.push_back (generation);
     }
+  release_nodes (generations);
+  for (auto * generation : generations)
+    {
+      delete generation;
+    }
+}
+
+void
+GraphScheduler::release_nodes (std::span<GraphGeneration * const> being_released)
+{
+  /* A processable that another live generation holds prepared stays
+   * prepared: it is released when the last one is freed */
+  const auto still_prepared = prepared_processables (being_released);
+  /* Each processable is released once, whatever its number of nodes or
+   * of generations being released */
+  std::unordered_set<const IProcessable *> released;
+
+  run_on_main_thread_func_ ([&] () {
+    for (auto * generation : being_released)
+      {
+        if (generation->nodes_released_)
+          {
+            continue;
+          }
+        for (const auto &node : generation->graph_.nodes ())
+          {
+            auto &processable = node->get_processable ();
+            if (
+              still_prepared.contains (&processable)
+              || !released.emplace (&processable).second)
+              {
+                continue;
+              }
+            processable.release_resources ();
+          }
+        generation->nodes_released_ = true;
+      }
+  });
 }
 
 void

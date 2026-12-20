@@ -30,6 +30,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <utility>
 
@@ -430,42 +431,42 @@ private:
    * @brief Releases the resources of each processable of @p generation
    * that no other live generation holds prepared, once.
    *
-   * @param generation The generation whose nodes are released. It counts
-   * as live when it is installed or pending, and not when it is being
-   * freed.
-   * @param freed_afterwards The generations that @ref free_retired_list()
-   * frees after @p generation, or null. They left the list of retired
-   * generations and are not freed yet, so they count as live.
+   * @param generation The generation whose nodes are released.
    */
-  void release_generation_nodes (
-    GraphGeneration        &generation,
-    const GraphGeneration * freed_afterwards = nullptr) [[clang::blocking]];
+  void
+  release_generation_nodes (GraphGeneration &generation) [[clang::blocking]];
 
   /**
-   * @brief Releases the resources of the nodes of @p generation unless
-   * they were released already, then frees @p generation.
+   * @brief Releases the resources of the processables of @p generation
+   * unless they were released already, then frees @p generation.
    *
    * Does nothing when @p generation is null.
-   *
-   * @param freed_afterwards The generations that are freed after @p
-   * generation, or null (see @ref release_generation_nodes()).
    */
-  void free_generation (
-    std::unique_ptr<GraphGeneration> generation,
-    const GraphGeneration * freed_afterwards = nullptr) [[clang::blocking]];
+  void free_generation (std::unique_ptr<GraphGeneration> generation)
+    [[clang::blocking]];
 
   /**
-   * @brief Calls @ref free_generation() on every generation of a list
-   * joined by their next retired generation.
+   * @brief Releases the resources of each processable of the generations
+   * of a list joined by their next retired generation, then frees them.
    *
-   * The generations of the list can share processables: each one is freed
-   * with the rest of the list counted as live, so a processable is
-   * released once, when the last generation of the list that holds it is
-   * freed.
+   * A processable that only generations of the list hold prepared is
+   * released once. A generation that released its nodes already is left
+   * as it is.
    *
    * @pre No graph thread touches a generation of the list.
    */
   void free_retired_list (GraphGeneration * list) [[clang::blocking]];
+
+  /**
+   * @brief Releases the resources of each processable of the generations
+   * @p being_released that no other live generation holds prepared,
+   * once.
+   *
+   * The generations of @p being_released do not count as live for each
+   * other. Each one that released its nodes already is left as it is.
+   */
+  void release_nodes (std::span<GraphGeneration * const> being_released)
+    [[clang::blocking]];
 
 private:
   /** The sample rate and the block length a processable is prepared for. */
@@ -475,16 +476,14 @@ private:
    * @brief The processables that the live generations hold prepared, with
    * the format of each.
    *
-   * The live generations are the installed one, the pending one, those of
-   * the list of retired generations and those of the list that starts at
-   * @p freed_afterwards, or none when it is null. A generation that
-   * released its nodes holds nothing prepared. @p except is left out: it
-   * is the generation that is prepared or freed.
+   * The live generations are the installed one, the pending one and those
+   * of the list of retired generations. A generation that released its
+   * nodes holds nothing prepared, and neither does one that is being
+   * released (@p being_released).
    */
   std::unordered_map<const IProcessable *, ProcessingFormat>
   prepared_processables (
-    const GraphGeneration * freed_afterwards,
-    const GraphGeneration * except) const;
+    std::span<const GraphGeneration * const> being_released) const;
 
 private:
   struct ThreadSet;
