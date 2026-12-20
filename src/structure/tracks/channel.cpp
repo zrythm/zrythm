@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: © 2018-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <ranges>
 #include <utility>
+#include <vector>
 
 #include "structure/tracks/channel.h"
 #include "utils/logger.h"
@@ -207,6 +209,43 @@ Channel::get_builtin_processors () const
     processors.push_back (&get_midi_post_fader ());
   processors.push_back (fader ());
   return processors;
+}
+
+std::vector<dsp::ProcessorBase *>
+Channel::get_stages () const
+{
+  const auto plugins_of = [] (const plugins::PluginGroup &group) {
+    return group.get_plugins ()
+           | std::views::transform (&plugins::PluginUuidReference::get)
+           | std::ranges::to<std::vector<dsp::ProcessorBase *>> ();
+  };
+
+  std::vector<dsp::ProcessorBase *> stages;
+  stages.append_range (plugins_of (*midi_fx_));
+  if (has_midi_event_tap ())
+    {
+      stages.push_back (&get_midi_event_tap ());
+    }
+  stages.append_range (plugins_of (*instruments_));
+  stages.append_range (plugins_of (*inserts_));
+  if (has_midi_pre_fader ())
+    {
+      stages.push_back (&get_midi_pre_fader ());
+    }
+  if (is_audio ())
+    {
+      stages.push_back (&get_audio_pre_fader ());
+    }
+  stages.push_back (fader ());
+  if (is_audio ())
+    {
+      stages.push_back (&get_audio_post_fader ());
+    }
+  else
+    {
+      stages.push_back (&get_midi_post_fader ());
+    }
+  return stages;
 }
 
 void

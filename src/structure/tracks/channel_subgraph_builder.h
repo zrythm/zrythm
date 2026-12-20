@@ -3,9 +3,10 @@
 
 #pragma once
 
+#include <cassert>
+
 #include "dsp/graph.h"
 #include "structure/tracks/channel.h"
-#include "utils/views.h"
 
 namespace zrythm::structure::tracks
 {
@@ -28,8 +29,8 @@ public:
    *
    * @param graph
    * @param ch
-   * @param track_processor_output Track processor output to connect to the
-   * channel's input (or the first plugin).
+   * @param track_processor_output The track processor output that feeds the
+   * first stage of the channel (see Channel::get_stages()).
    */
   static void add_connections (
     dsp::graph::Graph     &graph,
@@ -59,52 +60,6 @@ public:
     assert (src_port.is_output () && "Source port must be an output port");
     assert (dest_port.is_input () && "Destination port must be an input port");
     graph.connect (*src, *dest);
-  }
-
-  /**
-   * @brief Connects ports of the same type in the given source and destination
-   * ranges.
-   *
-   * @return Whether any connections were made.
-   */
-  static bool connect_like_ports (
-    dsp::graph::Graph                          &graph,
-    utils::RangeOf<dsp::PortUuidReference> auto src_refs,
-    utils::RangeOf<dsp::PortUuidReference> auto dest_refs)
-  {
-    const auto object_getter = [] (auto &&port_ref) { return port_ref.get (); };
-    auto src_output_ports = src_refs | std::views::transform (object_getter);
-    auto dest_input_ports = dest_refs | std::views::transform (object_getter);
-
-    using utils::views::qobject_cast_and_filter;
-    auto src_midi_out_ports =
-      src_output_ports | qobject_cast_and_filter<dsp::MidiPort>;
-    auto dest_midi_in_ports =
-      dest_input_ports | qobject_cast_and_filter<dsp::MidiPort>;
-    auto src_audio_out_ports =
-      src_output_ports | qobject_cast_and_filter<dsp::AudioPort>;
-    auto dest_audio_in_ports =
-      dest_input_ports | qobject_cast_and_filter<dsp::AudioPort>;
-    auto src_cv_out_ports =
-      src_output_ports | qobject_cast_and_filter<dsp::CVPort>;
-    auto dest_cv_in_ports =
-      dest_input_ports | qobject_cast_and_filter<dsp::CVPort>;
-
-    bool       connections_made{};
-    const auto make_conns = [&connections_made, &graph] (const auto &ports) {
-      const auto &[src_port, dest_port] = ports;
-      add_connection_for_ports (graph, *src_port, *dest_port);
-      connections_made = true;
-    };
-
-    std::ranges::for_each (
-      std::views::zip (src_midi_out_ports, dest_midi_in_ports), make_conns);
-    std::ranges::for_each (
-      std::views::zip (src_audio_out_ports, dest_audio_in_ports), make_conns);
-    std::ranges::for_each (
-      std::views::zip (src_cv_out_ports, dest_cv_in_ports), make_conns);
-
-    return connections_made;
   }
 };
 } // namespace zrythm::structure::tracks

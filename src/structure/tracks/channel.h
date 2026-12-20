@@ -189,6 +189,17 @@ public:
   std::vector<dsp::ProcessorBase *> get_builtin_processors () const;
 
   /**
+   * @brief The processors of the channel's signal chain, in signal-flow
+   * order.
+   *
+   * The three plugin groups are always listed in the order MIDI FX,
+   * instruments, inserts. On an instrument channel the MIDI event tap sits
+   * between the MIDI FX and the instrument plugins. The pre-fader, the fader
+   * and the post-fader of the channel's output type end the list.
+   */
+  std::vector<dsp::ProcessorBase *> get_stages () const;
+
+  /**
    * @brief Removes the given plugin.
    *
    * @note If moving the plugin, remember to also move automation tracks for

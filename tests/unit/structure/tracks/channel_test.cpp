@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
+#include <vector>
 
 #include "dsp/fader.h"
 #include "dsp/parameter.h"
@@ -265,6 +266,81 @@ TEST_F (ChannelTest, BuiltinProcessorsMatchChannelSignalTypes)
     instrument_processors, &instrument_channel->get_audio_pre_fader ()));
   EXPECT_TRUE (contains (
     instrument_processors, &instrument_channel->get_audio_post_fader ()));
+}
+
+// The stages of a channel are its plugins and its built-in processors in
+// signal-flow order.
+TEST_F (ChannelTest, StagesAreInSignalFlowOrder)
+{
+  audio_channel_ = createAudioChannel ();
+  midi_channel_ = createMidiChannel ();
+  auto instrument_channel = createInstrumentChannel ();
+
+  auto audio_insert_1 = createMockPlugin ();
+  auto audio_insert_2 = createMockPlugin ();
+  audio_channel_->inserts ()->append_plugin (audio_insert_1);
+  audio_channel_->inserts ()->append_plugin (audio_insert_2);
+
+  auto midi_fx_1 = createMockPlugin ();
+  auto midi_fx_2 = createMockPlugin ();
+  midi_channel_->midiFx ()->append_plugin (midi_fx_1);
+  midi_channel_->midiFx ()->append_plugin (midi_fx_2);
+
+  auto instrument_midi_fx = createMockPlugin ();
+  auto instrument = createMockPlugin ();
+  auto instrument_insert = createMockPlugin ();
+  instrument_channel->midiFx ()->append_plugin (instrument_midi_fx);
+  instrument_channel->instruments ()->append_plugin (instrument);
+  instrument_channel->inserts ()->append_plugin (instrument_insert);
+
+  EXPECT_EQ (
+    audio_channel_->get_stages (),
+    (std::vector<dsp::ProcessorBase *>{
+      audio_insert_1.get (), audio_insert_2.get (),
+      &audio_channel_->get_audio_pre_fader (), audio_channel_->fader (),
+      &audio_channel_->get_audio_post_fader () }));
+
+  EXPECT_EQ (
+    midi_channel_->get_stages (),
+    (std::vector<dsp::ProcessorBase *>{
+      midi_fx_1.get (), midi_fx_2.get (), &midi_channel_->get_midi_pre_fader (),
+      midi_channel_->fader (), &midi_channel_->get_midi_post_fader () }));
+
+  // The MIDI event tap sits between the MIDI FX and the instrument
+  EXPECT_EQ (
+    instrument_channel->get_stages (),
+    (std::vector<dsp::ProcessorBase *>{
+      instrument_midi_fx.get (), &instrument_channel->get_midi_event_tap (),
+      instrument.get (), instrument_insert.get (),
+      &instrument_channel->get_audio_pre_fader (), instrument_channel->fader (),
+      &instrument_channel->get_audio_post_fader () }));
+}
+
+// A channel without plugins has only its built-in processors as stages
+TEST_F (ChannelTest, StagesOfAChannelWithoutPlugins)
+{
+  audio_channel_ = createAudioChannel ();
+  midi_channel_ = createMidiChannel ();
+  auto instrument_channel = createInstrumentChannel ();
+
+  EXPECT_EQ (
+    audio_channel_->get_stages (),
+    (std::vector<dsp::ProcessorBase *>{
+      &audio_channel_->get_audio_pre_fader (), audio_channel_->fader (),
+      &audio_channel_->get_audio_post_fader () }));
+
+  EXPECT_EQ (
+    midi_channel_->get_stages (),
+    (std::vector<dsp::ProcessorBase *>{
+      &midi_channel_->get_midi_pre_fader (), midi_channel_->fader (),
+      &midi_channel_->get_midi_post_fader () }));
+
+  EXPECT_EQ (
+    instrument_channel->get_stages (),
+    (std::vector<dsp::ProcessorBase *>{
+      &instrument_channel->get_midi_event_tap (),
+      &instrument_channel->get_audio_pre_fader (), instrument_channel->fader (),
+      &instrument_channel->get_audio_post_fader () }));
 }
 
 // The channel's plugin groups are its MIDI FX, instrument and insert

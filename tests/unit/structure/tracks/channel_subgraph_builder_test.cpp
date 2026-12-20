@@ -1425,4 +1425,132 @@ TEST_F (ChannelSubgraphBuilderTest, MutedChannelKeepsEventsOnPostMidiFxPort)
   release_graph_resources ();
 }
 
+// A single audio output feeds every main-bus input of the next stage
+TEST_F (ChannelSubgraphBuilderTest, SingleAudioOutputFeedsEveryMainInput)
+{
+  audio_channel_ = createAudioChannel ();
+  ASSERT_NE (audio_channel_, nullptr);
+
+  auto plugin1_ref =
+    createMockPlugin (dsp::PortType::Audio, dsp::PortType::Audio, 1, 1);
+  auto plugin2_ref =
+    createMockPlugin (dsp::PortType::Audio, dsp::PortType::Audio, 2, 1);
+  audio_channel_->inserts ()->append_plugin (plugin1_ref);
+  audio_channel_->inserts ()->append_plugin (plugin2_ref);
+
+  ChannelSubgraphBuilder::add_nodes (graph_, *audio_channel_);
+
+  auto track_processor = createMockTrackProcessor (dsp::PortType::Audio, 2);
+  auto track_output = getProcessorOutputPort (*track_processor);
+  addTrackProcessorToGraph (*track_processor);
+
+  ChannelSubgraphBuilder::add_connections (
+    graph_, *audio_channel_, track_output);
+
+  const auto plugin1_outputs = plugin1_ref.get ()->get_all_output_ports ();
+  const auto plugin2_inputs = plugin2_ref.get ()->get_all_input_ports ();
+  ASSERT_EQ (plugin1_outputs.size (), 1u);
+  ASSERT_EQ (plugin2_inputs.size (), 2u);
+  auto &plugin1_out = *plugin1_outputs.front ().get_object_as<dsp::AudioPort> ();
+  for (const auto &input_ref : plugin2_inputs)
+    {
+      EXPECT_TRUE (hasConnection (
+        plugin1_out, *input_ref.get_object_as<dsp::AudioPort> ()));
+    }
+}
+
+// The first plugin gets the track processor MIDI on every MIDI input, as
+// every later plugin does
+TEST_F (ChannelSubgraphBuilderTest, FirstPluginGetsMidiOnEveryMidiInput)
+{
+  midi_channel_ = createMidiChannel ();
+  ASSERT_NE (midi_channel_, nullptr);
+
+  auto plugin_ref = createMockPlugin (
+    dsp::PortType::Midi, dsp::PortType::Midi, 0, 0, true, true);
+  auto * pl = plugin_ref.get_object_as<plugins::FaustPlugin> ();
+  auto   second_midi_in_ref =
+    createMockPort (dsp::PortType::Midi, u8"MIDI In 2", dsp::PortFlow::Input);
+  pl->add_input_port (second_midi_in_ref);
+  midi_channel_->midiFx ()->append_plugin (plugin_ref);
+
+  ChannelSubgraphBuilder::add_nodes (graph_, *midi_channel_);
+
+  auto track_processor = createMockTrackProcessor (dsp::PortType::Midi, 1);
+  auto track_output = getProcessorOutputPort (*track_processor);
+  addTrackProcessorToGraph (*track_processor);
+
+  ChannelSubgraphBuilder::add_connections (graph_, *midi_channel_, track_output);
+
+  const auto plugin_inputs = plugin_ref.get ()->get_all_input_ports ();
+  ASSERT_EQ (plugin_inputs.size (), 2u);
+  auto &track_out_port = *track_output.get_object_as<dsp::MidiPort> ();
+  for (const auto &input_ref : plugin_inputs)
+    {
+      EXPECT_TRUE (hasConnection (track_out_port, *input_ref.get ()));
+    }
+}
+
+// Adjacent stages without ports that fit get an edge that only orders them
+TEST_F (
+  ChannelSubgraphBuilderTest,
+  NeighborsWithoutMatchingPortsGetAnOrderingEdge)
+{
+  audio_channel_ = createAudioChannel ();
+  ASSERT_NE (audio_channel_, nullptr);
+
+  auto audio_plugin_ref =
+    createMockPlugin (dsp::PortType::Audio, dsp::PortType::Audio, 1, 1);
+  auto midi_plugin_ref = createMockPlugin (
+    dsp::PortType::Midi, dsp::PortType::Midi, 0, 0, true, true);
+  audio_channel_->inserts ()->append_plugin (audio_plugin_ref);
+  audio_channel_->inserts ()->append_plugin (midi_plugin_ref);
+
+  ChannelSubgraphBuilder::add_nodes (graph_, *audio_channel_);
+
+  auto track_processor = createMockTrackProcessor (dsp::PortType::Audio, 2);
+  auto track_output = getProcessorOutputPort (*track_processor);
+  addTrackProcessorToGraph (*track_processor);
+
+  ChannelSubgraphBuilder::add_connections (
+    graph_, *audio_channel_, track_output);
+
+  EXPECT_TRUE (
+    hasConnection (*audio_plugin_ref.get (), *midi_plugin_ref.get ()));
+
+  // No port of the audio plugin reaches the MIDI plugin
+  const auto midi_inputs = midi_plugin_ref.get ()->get_all_input_ports ();
+  ASSERT_FALSE (midi_inputs.empty ());
+  for (const auto &output_ref : audio_plugin_ref.get ()->get_all_output_ports ())
+    {
+      EXPECT_FALSE (
+        hasConnection (*output_ref.get (), *midi_inputs.front ().get ()));
+    }
+}
+
+// The MIDI event tap of an instrument channel without an instrument comes
+// before the audio pre-fader
+TEST_F (ChannelSubgraphBuilderTest, EventTapWithoutInstrumentPrecedesPreFader)
+{
+  instrument_channel_ = createInstrumentChannel ();
+  ASSERT_NE (instrument_channel_, nullptr);
+
+  auto midi_fx_ref = createMockPlugin (
+    dsp::PortType::Midi, dsp::PortType::Midi, 0, 0, true, true);
+  instrument_channel_->midiFx ()->append_plugin (midi_fx_ref);
+
+  ChannelSubgraphBuilder::add_nodes (graph_, *instrument_channel_);
+
+  auto track_processor = createMockTrackProcessor (dsp::PortType::Midi, 1);
+  auto track_output = getProcessorOutputPort (*track_processor);
+  addTrackProcessorToGraph (*track_processor);
+
+  ChannelSubgraphBuilder::add_connections (
+    graph_, *instrument_channel_, track_output);
+
+  EXPECT_TRUE (hasConnection (
+    instrument_channel_->get_midi_event_tap (),
+    instrument_channel_->get_audio_pre_fader ()));
+}
+
 } // namespace zrythm::structure::tracks
