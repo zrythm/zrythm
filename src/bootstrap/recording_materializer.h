@@ -21,6 +21,8 @@
 #include <QObject>
 #include <QUuid>
 
+#include "operations/transaction_tracker.h"
+
 /**
  * @addtogroup bootstrap
  *
@@ -43,8 +45,10 @@ namespace zrythm::bootstrap
  *
  * All clip creations within a single recording take (transport rolling to
  * transport stopped) are wrapped in a single undo macro so the entire take
- * can be undone in one step. The macro is finalized when
- * zrythm::dsp::RecordingCoordinator::recordingSessionEnded fires.
+ * can be undone in one step. The macro opens at the first clip creation of
+ * the take, after an open group of the undo history is committed, and is
+ * finalized when zrythm::dsp::RecordingCoordinator::recordingSessionEnded
+ * fires.
  *
  * Operates entirely on the non-RT (main) thread. The UndoStack is held via
  * QPointer to guard against unexpected destruction ordering.
@@ -132,12 +136,24 @@ public:
       chord_object;
   };
 
+  /**
+   * @brief Constructs the materializer of a recording.
+   *
+   * @param recording_coordinator Delivers the recorded packets.
+   * @param undo_stack Takes the macro of a take.
+   * @param transactions The open group of the undo history. The
+   * materializer commits it before the macro of a take opens.
+   * @param creators Create the clips and the events of the take.
+   * @param recording_mode_provider Tells the recording mode.
+   * @param parent Parent object.
+   */
   explicit RecordingMaterializer (
-    dsp::RecordingCoordinator &recording_coordinator,
-    undo::UndoStack           &undo_stack,
-    ArrangerObjectCreators     creators,
-    RecordingModeProvider      recording_mode_provider,
-    QObject *                  parent = nullptr);
+    dsp::RecordingCoordinator      &recording_coordinator,
+    undo::UndoStack                &undo_stack,
+    operations::TransactionTracker &transactions,
+    ArrangerObjectCreators          creators,
+    RecordingModeProvider           recording_mode_provider,
+    QObject *                       parent = nullptr);
 
   ~RecordingMaterializer () override;
 
@@ -246,10 +262,11 @@ private:
   /** Ends the undo macro and clears all per-track state. */
   void finalize_recording_macro ();
 
-  dsp::RecordingCoordinator &recording_coordinator_;
-  QPointer<undo::UndoStack>  undo_stack_;
-  ArrangerObjectCreators     creators_;
-  RecordingModeProvider      recording_mode_provider_;
+  dsp::RecordingCoordinator      &recording_coordinator_;
+  QPointer<undo::UndoStack>       undo_stack_;
+  operations::TransactionTracker &transactions_;
+  ArrangerObjectCreators          creators_;
+  RecordingModeProvider           recording_mode_provider_;
 
   /** Per-track recording state, populated on first packet for each track. */
   std::unordered_map<structure::tracks::TrackUuid, TrackRecordingState>

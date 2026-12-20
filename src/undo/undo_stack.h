@@ -113,9 +113,10 @@ public:
   // pushed. endMacro() without any intervening push() discards the macro, so
   // empty macros never pollute the undo history. A macro begun inside an
   // open transaction nests inside it, so endMacro() is refused only while
-  // the innermost open group is the transaction itself.
-  Q_INVOKABLE void beginMacro (const QString &text);
-  Q_INVOKABLE void endMacro ();
+  // the innermost open group is the transaction itself. QML cannot call
+  // either method.
+  void beginMacro (const QString &text);
+  void endMacro ();
 
   /**
    * @brief Returns whether a macro is currently open (begun but not ended).

@@ -28,6 +28,7 @@
 #include "operations/operation.h"
 #include "operations/operation_registry.h"
 #include "operations/param_types.h"
+#include "operations/track_operations.h"
 #include "unit/frontends/gui/backend/project_session_test.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -173,6 +174,77 @@ TEST_F (ProjectSessionOperationsTest, SessionDispatchesOperations)
 
   session->undoStack ()->undo ();
   EXPECT_EQ (session->undoStack ()->index (), 0);
+}
+
+// The session names "GUI" as the caller of its dispatcher: the
+// edits of its shells pass inside a gesture, and the gesture is one
+// undo step
+TEST_F (ProjectSessionOperationsTest, SessionNamesTheGuiAndGroupsAGesture)
+{
+  auto session = make_counting_session ();
+  session->project ()->add_default_tracks ();
+  ASSERT_TRUE (session->operation_dispatcher ()->caller ().has_value ());
+  EXPECT_EQ (session->operation_dispatcher ()->caller ()->name, "GUI");
+  auto * gestures = session->gestureController ();
+  ASSERT_NE (gestures, nullptr);
+  auto * collection = session->project ()->tracklist ()->collection ();
+  ASSERT_GE (collection->rowCount (), 2);
+
+  const auto id = gestures->beginGesture (QStringLiteral ("Rename Tracks"));
+
+  ASSERT_FALSE (id.isEmpty ());
+  for (const auto row : { 0, 1 })
+    {
+      // A dispatch through invoke(), as each shell of the session runs it
+      auto * track =
+        collection->index (row, 0)
+          .data (structure::tracks::TrackCollection::TrackPtrRole)
+          .value<structure::tracks::Track *> ();
+      ASSERT_NE (track, nullptr);
+      const auto report = session->operation_dispatcher ()->invoke (
+        operations::track_set_name_operation (), track,
+        utils::Utf8String::from_utf8_encoded_string ("Renamed in a gesture"));
+      EXPECT_TRUE (report.applied ()) << report.message;
+    }
+  EXPECT_FALSE (session->undoStack ()->canUndo ());
+
+  EXPECT_TRUE (gestures->commitGesture (id));
+
+  EXPECT_EQ (session->undoStack ()->count (), 1);
+  EXPECT_EQ (session->undoStack ()->text (0), QStringLiteral ("Rename Tracks"));
+}
+
+// dispatch() names the caller of its options. A dispatch that names
+// none, like an MCP request without a caller, is refused inside a
+// gesture of the GUI.
+TEST_F (ProjectSessionOperationsTest, SessionRefusesACallerlessEditInsideAGesture)
+{
+  auto session = make_counting_session ();
+  session->project ()->add_default_tracks ();
+  auto * gestures = session->gestureController ();
+  ASSERT_NE (gestures, nullptr);
+  const auto listed =
+    dispatch (*session, { "track", "list" }, nlohmann::json::object ());
+  ASSERT_TRUE (listed.applied ()) << listed.message;
+  const auto uuid =
+    listed.result.at ("items").at (0).at ("uuid").get<std::string> ();
+
+  const auto id = gestures->beginGesture (QStringLiteral ("Move Objects"));
+
+  ASSERT_FALSE (id.isEmpty ());
+  const operations::OperationId set_name{ "track", "set_name" };
+  const auto                    report = dispatch (
+    *session, set_name,
+    {
+      { "track",    uuid      },
+      { "new_name", "Refused" }
+  });
+  EXPECT_TRUE (report.refused ()) << report.message;
+  EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
+
+  EXPECT_TRUE (gestures->commitGesture (id));
+
+  EXPECT_EQ (session->undoStack ()->count (), 0);
 }
 
 // hasUnsavedChanges follows the undo history position, and a successful

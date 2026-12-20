@@ -102,6 +102,7 @@ GridLayout {
     automationEditor: root.automationEditor
     clipContext: root.clipEditor.clipObject
     clipEditor: root.clipEditor
+    gestureController: root.session.gestureController
     objectCreator: root.session.arrangerObjectCreator
     ruler: paneRuler
     arrangerObjectController: root.arrangerObjectController

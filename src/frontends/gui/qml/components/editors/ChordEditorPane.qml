@@ -174,6 +174,7 @@ GridLayout {
     chordTrack: root.chordTrack
     clipContext: root.clipEditor.clipObject
     clipEditor: root.clipEditor
+    gestureController: root.session.gestureController
     objectCreator: root.session.arrangerObjectCreator
     rowHeight: root.rowHeight
     ruler: paneRuler

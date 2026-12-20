@@ -113,6 +113,7 @@ ColumnLayout {
       clipContext: root.clipEditor.clipObject
       clipEditor: root.clipEditor
       selectedTransformEntryIndex: root.selectedTransformEntryIndex
+      gestureController: root.session.gestureController
       objectCreator: root.session.arrangerObjectCreator
       ruler: paneRuler
       arrangerObjectController: root.session.arrangerObjectController

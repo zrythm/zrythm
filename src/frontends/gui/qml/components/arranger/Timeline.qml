@@ -45,23 +45,22 @@ Arranger {
       return null;
     }
 
-    // Open the macro before creation so the creation, its snap adjustment
-    // and the post-creation drag fold into a single undo step; the arranger
-    // closes it on release
+    // Begin the gesture before creation so the creation, its snap
+    // adjustment and the post-creation drag form a single undo step; the
+    // arranger ends the gesture on release
     const objectType = timelineObjectTypeAt(coordinates);
     const isMoveOnlyObject = objectType === ArrangerObject.Marker || objectType === ArrangerObject.ScaleObject;
-    root.undoStack.beginMacro(isMoveOnlyObject
+    root.beginGesture(isMoveOnlyObject
       ? (objectType === ArrangerObject.Marker ? qsTr("Create Marker") : qsTr("Create Scale Object"))
       : qsTr("Create Clip"));
 
     const obj = createTimelineObjectAt(coordinates);
     if (obj === null) {
-      root.undoStack.endMacro();
+      root.commitGesture();
       return null;
     }
 
     root.selectObjectsByUuidStrings([obj.uuidString]);
-    root.creationMacroOpen = true;
 
     if (isMoveOnlyObject) {
       root.currentAction = Arranger.CreatingMoving;

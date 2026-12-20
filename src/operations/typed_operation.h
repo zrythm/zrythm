@@ -211,26 +211,29 @@ public:
   }
 
   /**
-   * Validates the given values and runs the handler, without JSON.
+   * Validates the given values and runs the handler for @p caller,
+   * without JSON.
    *
    * Each argument must be a value its parameter type accepts (see
    * ParamValue), in declaration order; anything else is a compile
-   * error. The invocation names no caller, so an Edit is refused with
-   * InvalidState while a group of the undo history is open. A value a
-   * parameter type rejects is refused before the handler runs.
+   * error. An Edit of a caller that does not own the open group of the
+   * undo history is refused with InvalidState (see
+   * TransactionTracker::check_call()), also for a dispatch that names
+   * no caller. A value a parameter type rejects is refused before the
+   * handler runs.
    */
   template <typename... Values>
-  OperationReport
-  invoke_typed (OperationEnvironment &env, Values &&... values) const
+  OperationReport invoke_typed (
+    OperationEnvironment          &env,
+    const std::optional<CallerId> &caller,
+    Values &&... values) const
   {
     static_assert (
       sizeof...(Values) == NumParams,
       "the handler takes exactly one value per parameter spec");
     const auto       revision_before = env.undo_stack ().revision ();
-    OperationContext ctx (env, id_);
-    if (
-      auto refused = refuse_unowned_edit (ctx, std::nullopt);
-      refused.has_value ())
+    OperationContext ctx (env, id_, caller);
+    if (auto refused = refuse_unowned_edit (ctx, caller); refused.has_value ())
       {
         return finish_invocation (
           ctx, env, revision_before, std::move (*refused));

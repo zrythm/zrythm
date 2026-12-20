@@ -256,6 +256,7 @@ SplitView {
           editorSettings: root.session.uiState.timeline
           laneHeight: root.tempoMapLaneHeight
           laneSpacing: root.tempoMapLaneSpacing
+          gestureController: root.session.gestureController
           objectCreator: root.session.arrangerObjectCreator
           ruler: timelineRuler
           arrangerObjectController: timelinePane.arrangerObjectController
@@ -279,6 +280,7 @@ SplitView {
         arrangerSelectionModel: timelineArrangerSelectionModel
         clipEditor: root.session.uiState.clipEditor
         fileImporter: root.session.fileImporter
+        gestureController: root.session.gestureController
         objectCreator: root.session.arrangerObjectCreator
         pinned: true
         pluginImporter: root.session.pluginImporter
@@ -340,6 +342,7 @@ SplitView {
         arrangerSelectionModel: timelineArrangerSelectionModel
         clipEditor: root.session.uiState.clipEditor
         fileImporter: root.session.fileImporter
+        gestureController: root.session.gestureController
         objectCreator: root.session.arrangerObjectCreator
         pinned: false
         pluginImporter: root.session.pluginImporter

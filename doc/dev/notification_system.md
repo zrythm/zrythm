@@ -66,8 +66,8 @@ is the producer for the outcome of the calls the GUI shells make.
 
 - `report(what, report)` takes the report of a refused or failed call:
   it logs the problem and posts an Error "Cannot Perform Operation"
-  whose detail is the reason. Inside an open undo macro only the first
-  report is posted, so one gesture shows one message.
+  whose detail is the reason. Inside an open group of the undo history
+  only the first report is posted, so one gesture shows one message.
 - `report(what, reason)` posts the same Error for a call the shell
   refused before an operation ran.
 - `log(what, report)` only logs. Drags and property edits that the
@@ -212,7 +212,7 @@ only identical titles.
 
 | Source | Severity | Notes |
 |---|---|---|
-| `OperationReporter::report` (refused or failed call) | Error | "Cannot Perform Operation"; once per open undo macro |
+| `OperationReporter::report` (refused or failed call) | Error | "Cannot Perform Operation"; once per open group of the undo history |
 | `OperationReporter::report_modified_paste` | Warning | "Pasted Content Modified"; content dropped / references severed summaries |
 | `OperationReporter::report_plugin_not_added` | Error | "Plugin Not Added"; name and reason in the detail |
 | `OperationReporter::report_failed_import` | Error | "Cannot Import File"; path and reason in the detail |

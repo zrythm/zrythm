@@ -14,6 +14,7 @@ target_sources(zrythm_frontends_gui_lib
     device_manager.cpp
     file_importer.cpp
     file_system_model.cpp
+    gesture_controller.cpp
     mcp_settings_controller.cpp
     modular_project_model.cpp
     notification.cpp
@@ -66,6 +67,7 @@ target_sources(zrythm_frontends_gui_lib
       device_manager.h
       file_importer.h
       file_system_model.h
+      gesture_controller.h
       global_state.h
       mcp_settings_controller.h
       modular_project_model.h

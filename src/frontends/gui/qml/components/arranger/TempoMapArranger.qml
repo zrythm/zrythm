@@ -22,18 +22,17 @@ Arranger {
   pasteAtPlayhead: root.pasteOnTimeline
 
   function beginTempoObjectCreation(coordinates: point): ArrangerObject {
-    // Open the macro before creation so the creation and the post-creation
-    // drag-move fold into a single undo step; the arranger closes it on
-    // release
+    // Begin the gesture before creation so the creation and the
+    // post-creation drag-move form a single undo step; the arranger ends
+    // the gesture on release
     const isTimeSignature = coordinates.y > laneHeight;
-    root.undoStack.beginMacro(isTimeSignature ? qsTr("Create Time Signature Object") : qsTr("Create Tempo Object"));
+    root.beginGesture(isTimeSignature ? qsTr("Create Time Signature Object") : qsTr("Create Tempo Object"));
     const obj = createTempoObjectAt(coordinates);
     if (obj === null) {
-      root.undoStack.endMacro();
+      root.commitGesture();
       return null;
     }
 
-    root.creationMacroOpen = true;
     if (isTimeSignature) {
       root.selectSingleObject(tempoObjectManager.timeSignatureObjects, tempoObjectManager.timeSignatureObjects.rowCount() - 1);
     } else {

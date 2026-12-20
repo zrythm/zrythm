@@ -20,15 +20,20 @@ namespace zrythm::test_helpers
 {
 
 /**
- * @brief Shared test fixture providing a minimal project environment
- * (temp directory, dummy audio hardware, mock MIDI hardware, settings,
- * port/param registries, fader, metronome) and a `create_minimal_project()`
- * factory.
+ * @brief The objects a minimal project needs, and a factory that makes
+ * the project.
+ *
+ * The constructor makes a temporary directory, a dummy audio interface,
+ * a mock MIDI interface, settings over an in-memory backend, a registry
+ * that holds the control-room fader and the metronome, and a plugin
+ * catalog that starts empty. create_minimal_project() makes a project
+ * over them. Every object lives until the environment is destroyed, so
+ * a project must not outlive it.
  */
-class ProjectTestFixture : public ::testing::Test, protected ScopedJuceQApplication
+class ProjectEnvironment
 {
-protected:
-  void SetUp () override
+public:
+  ProjectEnvironment ()
   {
     temp_dir_obj_ = utils::io::make_tmp_dir ();
     project_dir_ =
@@ -60,12 +65,11 @@ protected:
       utils::make_qobject_unique<plugins::discovery::PluginCatalog> ();
   }
 
-  void TearDown () override
-  {
-    // Intentionally empty — let RAII destroy members in the correct order
-    // (derived class destructor runs first, freeing the project that
-    // references these objects, then base destructor frees them).
-  }
+  ProjectEnvironment (const ProjectEnvironment &) = delete;
+  ProjectEnvironment &operator= (const ProjectEnvironment &) = delete;
+  ProjectEnvironment (ProjectEnvironment &&) = delete;
+  ProjectEnvironment &operator= (ProjectEnvironment &&) = delete;
+  ~ProjectEnvironment () = default;
 
   /**
    * @brief Recording callback that does nothing (the default).
@@ -94,9 +98,12 @@ protected:
   /**
    * Creates a minimal project.
    *
-   * @param install_recording_callback Pass false when the project will be
-   * handed to a ProjectSession: the session installs its own recording
-   * callback, and Project refuses a second installation.
+   * @param recording_callback Receives the recorded audio and MIDI of
+   * the tracks.
+   * @param window_factory Creates the windows of the plugins.
+   * @param install_recording_callback Pass false when the project will
+   * be handed to a ProjectSession: the session installs its own
+   * recording callback, and Project refuses a second installation.
    */
   std::unique_ptr<structure::project::Project> create_minimal_project (
     structure::tracks::TrackRecordingCallback recording_callback =
@@ -144,6 +151,19 @@ protected:
       make_null_recording_callback (), make_null_window_factory (), false);
   }
 
+  /** The settings of the application. */
+  [[nodiscard]] utils::AppSettings &app_settings () const
+  {
+    return *app_settings_;
+  }
+
+  /** The plugin catalog, which starts empty. */
+  [[nodiscard]] plugins::discovery::PluginCatalog &plugin_catalog () const
+  {
+    return *plugin_catalog_;
+  }
+
+protected:
   std::unique_ptr<QTemporaryDir>                    temp_dir_obj_;
   std::filesystem::path                             project_dir_;
   std::unique_ptr<dsp::DummyHardwareAudioInterface> hw_interface_;
@@ -154,6 +174,35 @@ protected:
   utils::QObjectUniquePtr<dsp::Fader>               monitor_fader_;
   utils::QObjectUniquePtr<dsp::Metronome>           metronome_;
   utils::QObjectUniquePtr<plugins::discovery::PluginCatalog> plugin_catalog_;
+};
+
+/**
+ * @brief Shared test fixture: a minimal project environment (see
+ * ProjectEnvironment) under a Qt application that also runs the JUCE
+ * message loop.
+ *
+ * The environment is ready before SetUp() runs. Its objects are
+ * protected members of the fixture, for the tests.
+ */
+class ProjectTestFixture
+    : public ::testing::Test,
+      protected ScopedJuceQApplication,
+      protected ProjectEnvironment
+{
+protected:
+  /**
+   * @brief Starts nothing: the environment is ready when the fixture
+   * is constructed. A test that overrides SetUp() may still call it
+   * first.
+   */
+  void SetUp () override { }
+
+  /**
+   * @brief Frees nothing: the members free themselves in the correct
+   * order (derived class destructor runs first, freeing the project
+   * that references these objects, then base destructor frees them).
+   */
+  void TearDown () override { }
 };
 
 } // namespace zrythm::test_helpers

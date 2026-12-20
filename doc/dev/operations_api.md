@@ -40,8 +40,10 @@ flowchart LR
 A session owns one registry, one environment and one dispatcher. The
 dispatcher is the entrance to both. It checks the expected revision,
 then runs the handler of the operation against the environment, and
-returns the report of the handler to the caller. A dispatch can name
-its caller; [Transactions](#transactions) says what a caller owns.
+returns the report of the handler to the caller. `invoke()` runs the
+operation for the caller of the dispatcher, and `dispatch()` for the
+caller of its options; [Transactions](#transactions) says what a caller
+owns.
 
 ## Kinds
 
@@ -370,7 +372,7 @@ the transaction, or the undo step of the script run in progress.
 
 - while a transaction is open;
 - while a plain macro of the undo stack is open, for example during a
-  drag or a recording, because the stack cannot open a group then;
+  recording, because the stack cannot open a group then;
 - while a script runs, because the run holds its own group or is about
   to open one;
 - while asynchronous work that ends with an edit runs (see
@@ -385,8 +387,12 @@ still running.
 
 A dispatch names its caller with `DispatchOptions::caller`, a
 `CallerId`: an id that tells callers apart and a name for messages. The
-GUI shells name no caller. An MCP request names its token, and a script
-run names the run.
+GUI has one caller, named "GUI". The project session sets it on the
+dispatcher of the session with `OperationDispatcher::set_caller()`, so
+every shell, the script runner and the gesture controller dispatch as
+the GUI through `invoke()`. `dispatch()` names the caller of its
+options: an MCP request names its token, and a script run names the
+run.
 
 While a group is open, only the caller that began it may edit.
 `TransactionTracker::check_call()` runs before every handler and
@@ -401,6 +407,37 @@ When the undo stack refuses to close a transaction, the report is
 `unavailable` and the transaction stays open, so the caller can try
 again.
 
+### Gestures of the GUI
+
+A gesture is a drag of the user in an arranger, a click that creates an
+object, or a brush stroke. Its edits form one undo step.
+`GestureController` in `src/frontends/gui/backend/` groups them with the
+transaction operations, as the GUI:
+
+| Member | Contract |
+|---|---|
+| `beginGesture(label)` | Begins the gesture with `transaction.begin` and returns the id of its transaction. A gesture that is still open is committed first. |
+| `commitGesture(id)` | Ends the gesture with `transaction.commit`, as one undo step. |
+| `abortGesture(id)` | Ends the gesture with `transaction.abort`. |
+| `openGesture` | The id of the open gesture, or an empty string. |
+
+`beginGesture()` returns an empty string when `transaction.begin`
+refused the gesture. The gesture then has no group of its own:
+
+- During a recording, its edits join the macro of the take.
+- While a script runs, or asynchronous work that ends with an edit
+  runs, its edits form undo steps of their own.
+- While a group of another caller is open, its edits are refused like
+  every Edit of the GUI.
+
+The controller forgets a gesture that the tracker ended another way: by
+the idle lease, by a recording, or at the end of the session. Ending a
+forgotten gesture does nothing.
+
+A recording take commits the open group of the undo history before it
+opens its macro, whichever caller began the group. A plain macro inside
+an open group would keep that group from ending.
+
 ### The Idle Lease
 
 The tracker reverts the open group when the idle timeout passes without
@@ -408,7 +445,8 @@ a call from its owner, and logs a warning, so that an abandoned
 transaction blocks no edit for good. Each call of the owner starts the
 time again. A session sets `TransactionTracker::kDefaultIdleTimeout`,
 five minutes. A tracker with a timeout of 0 keeps a group open until
-its owner ends it.
+its owner ends it. The lease ends a gesture of the GUI whose end its
+view missed; the next gesture commits such a gesture earlier.
 
 The session commits an open group before it stops the engine. A commit
 needs no cooperation of the engine, and the project closes with the
@@ -578,7 +616,7 @@ it. A session without one refuses the `chordpad.*` operations with
 | `typed_operation.h` | The declaration of an operation, the tool definition |
 | `param_types.h` | The parameter types |
 | `operation_registry.h` | Registration, dispatch by id |
-| `operation_dispatcher.h` | The QObject that wraps a registry and an environment |
+| `operation_dispatcher.h` | The QObject that wraps a registry and an environment, and holds the caller of `invoke()` |
 | `operation_context.h` | What a handler receives |
 | `operation_environment.h` | The environment, the session hooks, the selection scopes |
 | `builtin_operations.h` | `register_builtin_operations()` |

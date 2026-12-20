@@ -40,8 +40,8 @@ class OperationReporter : public QObject
 
 public:
   /**
-   * @param undo_stack The undo history of the session. An open undo
-   * macro groups the calls of one gesture of the user.
+   * @param undo_stack The undo history of the session. An open group of
+   * the undo history groups the calls of one gesture of the user.
    * @param notification_center Receives the reports the user sees. The
    * reporter keeps no ownership of it.
    */
@@ -56,8 +56,9 @@ public:
    *
    * A refused call is logged as a warning and a failed call as an
    * error. The reason is posted to the user as an error notification
-   * titled "Cannot Perform Operation", on each call outside a macro and
-   * once inside an open macro. An applied report is ignored.
+   * titled "Cannot Perform Operation", on each call outside an open
+   * group of the undo history and once inside one. An applied report is
+   * ignored.
    */
   void
   report (std::string_view what, const operations::OperationReport &report);
@@ -118,14 +119,15 @@ private:
 
   /**
    * @brief Posts @p reason to the user as a refused command: on each
-   * call outside an open macro and once inside one.
+   * call outside an open group of the undo history and once inside one.
    */
   void post_refusal (const QString &reason);
 
   undo::UndoStack             &undo_stack_;
   QPointer<NotificationCenter> notification_center_;
 
-  /** Whether a refusal was posted inside the undo macro that is open. */
+  /** Whether a refusal was posted inside the open group of the undo
+   * history. */
   bool refusal_posted_in_macro_{};
 };
 

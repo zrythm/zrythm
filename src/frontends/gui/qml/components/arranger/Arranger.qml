@@ -62,12 +62,12 @@ Item {
   // (coordinates: point) => ArrangerObject
   // Interactive object creation (single-press pencil, double-click):
   // creates an object and applies the interactive side effects (selection,
-  // current action, cursor, undo macros, popups). Returns null when nothing
+  // current action, cursor, gestures, popups). Returns null when nothing
   // can be created there. The default creates nothing.
   property var beginObjectCreation: defaultOperations.beginObjectCreation
   // (coordinates: point) => ArrangerObject
   // Creates an object at the given coordinates without interactive side
-  // effects (no selection, actions, macros or popups). The default creates
+  // effects (no selection, actions, gestures or popups). The default creates
   // nothing.
   property var createObjectAt: defaultOperations.createObjectAt
   // (coordinates: point) => int
@@ -175,9 +175,10 @@ Item {
   property Clip clipContext: null
   required property ClipEditor clipEditor
   default property alias content: extraContent.data
-  // Whether an undo macro was opened by object creation (e.g. marker
-  // creation) and must be closed on release.
-  property bool creationMacroOpen: false
+  // The id of the transaction of the gesture in progress (see
+  // beginGesture()), or empty when no gesture is in progress or the
+  // gesture got no transaction.
+  property string gesture: ""
   property int currentAction: Arranger.CurrentAction.None
   readonly property alias currentActionStartCoordinates: arrangerMouseArea.startCoordinates
   readonly property alias currentMousePosition: arrangerMouseArea.currentCoordinates
@@ -192,12 +193,13 @@ Item {
   }
   required property EditorSettings editorSettings
   property bool enableYScroll: false
+  required property GestureController gestureController
   property ArrangerObjectBaseView hoveredObject: null
   property real lastPaintedSlotTicks: 0
   required property ArrangerObjectCreator objectCreator
   property var objectPaintedSlots: null
   // Edit tool Ctrl+drag object painting state: consecutive snap-length
-  // objects are created inside a single undo macro while dragging.
+  // objects are created inside a single gesture while dragging.
   property bool objectPainting: false
   required property Ruler ruler
   property alias scrollView: scrollView
@@ -258,6 +260,12 @@ Item {
   signal canvasDragMoved(DragEvent drag)
   signal canvasDragExited()
 
+  // Begins a gesture whose edits form one undo step. A gesture that is
+  // still in progress is committed first.
+  function beginGesture(label: string): void {
+    root.gesture = root.gestureController.beginGesture(label);
+  }
+
   function calculateSnappedTimelinePosition(currentTicks: real, startTicks: real): real {
     // Clamp: timeline positions must be at or after the timeline origin
     const clampedTicks = Math.max(0, currentTicks);
@@ -268,8 +276,24 @@ Item {
     return root.objectPaintingEnabledForType(root.createdObjectTypeAt(coordinates));
   }
 
+  // Ends the gesture in progress as one undo step.
+  function commitGesture(): void {
+    if (root.gesture === "")
+      return;
+    root.gestureController.commitGesture(root.gesture);
+    root.gesture = "";
+  }
+
+  // Reverts the gesture in progress.
+  function abortGesture(): void {
+    if (root.gesture === "")
+      return;
+    root.gestureController.abortGesture(root.gesture);
+    root.gesture = "";
+  }
+
   // Deletes all objects intersecting a small rect around the given point
-  // (eraser tool). The caller wraps calls in an undo macro.
+  // (eraser tool). The caller wraps calls in a gesture.
   function eraseObjectsAround(x: real, y: real) {
     const eraserRadius = 6;
     eraseObjectsInRect(Qt.rect(x - eraserRadius, y - eraserRadius, eraserRadius * 2, eraserRadius * 2));
@@ -277,8 +301,8 @@ Item {
 
   // Deletes all objects intersecting the given rect (deduplicated across
   // loaders - the same object can appear multiple times, e.g. main track
-  // area and lane area in the timeline). The caller wraps calls in an undo
-  // macro.
+  // area and lane area in the timeline). The caller wraps calls in a
+  // gesture.
   function eraseObjectsInRect(rect: rect) {
     const hitLoaders = findArrangerObjectLoadersInRectRecursive(arrangerContent, rect, true);
     const objects = new Set();
@@ -940,7 +964,7 @@ Item {
                 // Fades use direct manipulation (live resizeObjects) because the
                 // plain Rectangle temp view cannot represent fade curves.
                 // FIXME: no drag reaches this branch yet. Each mouse move
-                // pushes one resize command, and no undo macro wraps the drag.
+                // pushes one resize command, and no gesture wraps the drag.
                 const startTicks = root.calculateSnappedTimelinePosition(currentTimelineTicks, startTimelineTicks);
                 const obj = root.getObjectAtCurrentIndex();
                 let delta = 0;
@@ -988,7 +1012,7 @@ Item {
                   // Fades use direct manipulation (live resizeObjects) because the
                   // plain Rectangle temp view cannot represent fade curves.
                   // FIXME: no drag reaches this branch yet. Each mouse move
-                  // pushes one resize command, and no undo macro wraps the drag.
+                  // pushes one resize command, and no gesture wraps the drag.
                   const obj = root.getObjectAtCurrentIndex();
                   let delta = 0;
                   if (obj.fadeRange) {
@@ -1020,17 +1044,13 @@ Item {
           preventStealing: true
           z: 1
 
-          // A stolen/canceled gesture (touch recognizer, popup hide) aborts
-          // without committing: reset the visual drag state and any global
-          // cursor override. Arranger drags preview visually and commit only in
-          // onReleased, so there is no model state to revert here.
+          // A canceled gesture (touch recognizer, popup hide) ends with an
+          // abort, so the edits it made so far are reverted. The visual drag
+          // state and any global cursor override are reset too.
           onCanceled: {
-            if (action === Arranger.StartingErasing || action === Arranger.Erasing || action === Arranger.StartingDeleteSelection || action === Arranger.DeleteSelecting || root.objectPainting || root.creationMacroOpen) {
-              root.undoStack.endMacro();
-            }
+            root.abortGesture();
             root.objectPainting = false;
             root.objectPaintedSlots = null;
-            root.creationMacroOpen = false;
             action = Arranger.None;
             root.dragState.reset();
             root.wasClickedObjectSelectedOnPress = false;
@@ -1093,7 +1113,7 @@ Item {
                 // instead. Mirrors the eraser tool split by press target
                 const manhattanDistance = Math.abs(currentCoordinates.x - startCoordinates.x) + Math.abs(currentCoordinates.y - startCoordinates.y);
                 if (manhattanDistance >= Qt.styleHints.startDragDistance) {
-                  root.undoStack.beginMacro(qsTr("Erase Objects"));
+                  root.beginGesture(qsTr("Erase Objects"));
                   action = root.secondaryErasePressedOnObject ? Arranger.Erasing : Arranger.DeleteSelecting;
                 }
               } else if (action === Arranger.StartingRamp)
@@ -1158,13 +1178,13 @@ Item {
                   }
                   action = Arranger.Cutting;
                 } else if (root.tool.effectiveToolValue === ArrangerTool.Eraser) {
-                  // Eraser, all inside one undo macro until release:
+                  // Eraser, all inside one gesture until release:
                   // - starting on an object: touch-erase - delete objects
                   //   under the cursor immediately, keep erasing while
                   //   dragging
                   // - starting on empty space: rectangle erase - drag a
                   //   rectangle, delete enclosed objects on release
-                  root.undoStack.beginMacro(qsTr("Erase Objects"));
+                  root.beginGesture(qsTr("Erase Objects"));
                   action = root.hoveredObject ? Arranger.StartingErasing : Arranger.StartingDeleteSelection;
                   root.eraseObjectsAround(mouse.x, mouse.y);
                 } else if (root.tool.effectiveToolValue === ArrangerTool.Audition) {
@@ -1181,8 +1201,8 @@ Item {
                   const unsnappedTicks = Math.max(0, mouse.x) / root.ruler.pxPerTick;
                   if (KeyboardState.ctrlHeld && root.shouldSnap && root.canPaintObjectAt(Qt.point(mouse.x, mouse.y))) {
                     // Pencil Ctrl+drag: paint consecutive snap-length
-                    // objects, one undo macro for the whole drag
-                    root.undoStack.beginMacro(qsTr("Paint Objects"));
+                    // objects, one gesture for the whole drag
+                    root.beginGesture(qsTr("Paint Objects"));
                     root.objectPainting = true;
                     root.objectPaintedSlots = new Set();
                     root.lastPaintedSlotTicks = root.snapGrid.snapWithoutStartTicks(unsnappedTicks);
@@ -1255,18 +1275,18 @@ Item {
             } else if (action === Arranger.Auditioning) {
               root.stopAudition();
             } else if (action === Arranger.StartingErasing || action === Arranger.Erasing) {
-              root.undoStack.endMacro();
+              root.commitGesture();
             } else if (action === Arranger.StartingDeleteSelection) {
               // Click on empty space with the eraser - nothing more to do
-              root.undoStack.endMacro();
+              root.commitGesture();
             } else if (action === Arranger.DeleteSelecting) {
               // Rectangle erase: delete all objects enclosed in the drag rect
               root.eraseObjectsInRect(dragRect);
-              root.undoStack.endMacro();
+              root.commitGesture();
             } else if (root.objectPainting) {
               root.objectPainting = false;
               root.objectPaintedSlots = null;
-              root.undoStack.endMacro();
+              root.commitGesture();
             } else if (action === Arranger.StartingMovingCopy) {
               // Ctrl+click without drag — perform the deferred toggle.
               root.handleDeferredCtrlClickToggle();
@@ -1280,7 +1300,7 @@ Item {
                 const hasHorizontalMove = Math.abs(finalTicksDiff) > 0.001;
                 let canMove = true;
                 if (action === Arranger.MovingCopy) {
-                  root.undoStack.beginMacro(qsTr("Copy Objects"));
+                  root.beginGesture(qsTr("Copy Objects"));
                   // This creates new object clones at the original positions, and the following move operations move the original objects
                   canMove = root.arrangerObjectController.cloneObjects(root.arrangerSelectionModel);
                 } else if (action === Arranger.MovingLink) {
@@ -1288,9 +1308,9 @@ Item {
                   // (ArrangerObjectController has no linkObjects() method).
                   // For now this performs a plain move. Replace with a proper link
                   // operation once the C++ API is available.
-                  root.undoStack.beginMacro(qsTr("Move Objects"));
+                  root.beginGesture(qsTr("Move Objects"));
                 } else if (hasHorizontalMove) {
-                  root.undoStack.beginMacro(qsTr("Move Objects"));
+                  root.beginGesture(qsTr("Move Objects"));
                 }
                 if (canMove) {
                   if (hasHorizontalMove || action === Arranger.MovingCopy || action === Arranger.MovingLink)
@@ -1298,13 +1318,10 @@ Item {
                   root.moveSelectionsY(finalYDiff, dragStartObjectY);
                 }
                 if (hasHorizontalMove || action === Arranger.MovingCopy || action === Arranger.MovingLink)
-                  root.undoStack.endMacro();
+                  root.commitGesture();
               } else if (action === Arranger.CreatingMoving
                          || action === Arranger.CreatingResizingR) {
-                if (root.creationMacroOpen) {
-                  root.creationMacroOpen = false;
-                  root.undoStack.endMacro();
-                }
+                root.commitGesture();
               } else if ([Arranger.ResizingL, Arranger.ResizingLLoop, Arranger.ResizingR, Arranger.ResizingRLoop].includes(action)) {
                 let resizeType = ArrangerObjectController.Bounds;
                 let direction = ArrangerObjectController.FromEnd;

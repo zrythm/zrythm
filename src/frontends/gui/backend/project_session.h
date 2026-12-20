@@ -17,6 +17,7 @@
 #include "frontends/gui/backend/editor_arranger_objects_model.h"
 #include "frontends/gui/backend/editor_function_registry.h"
 #include "frontends/gui/backend/file_importer.h"
+#include "frontends/gui/backend/gesture_controller.h"
 #include "frontends/gui/backend/modular_project_model.h"
 #include "frontends/gui/backend/operation_reporter.h"
 #include "frontends/gui/backend/parameter_controller.h"
@@ -64,8 +65,9 @@ class NotificationCenter;
  * chord pads, the parameters, the plugins, the files, the port
  * connections and the tracks), the reporter of the calls that did not
  * apply, the transport controller, the selection source, the generic
- * plugin UI controller, the modular project model, the recording
- * coordinator with its materializer, and the application clipboard.
+ * plugin UI controller, the modular project model, the gesture
+ * controller, the recording coordinator with its materializer, and the
+ * application clipboard.
  * QML accesses UI
  * components (tool, clipEditor, timeline, snapGrids) via the uiState
  * property.
@@ -89,6 +91,9 @@ class ProjectSession : public bootstrap::Session
   Q_PROPERTY (
     zrythm::frontends::gui::OperationReporter * operationReporter READ
       operationReporter CONSTANT FINAL)
+  Q_PROPERTY (
+    zrythm::frontends::gui::GestureController * gestureController READ
+      gestureController CONSTANT FINAL)
   Q_PROPERTY (
     zrythm::frontends::gui::TimelineArrangerObjectsModel *
       timelineArrangerObjects READ timelineArrangerObjects CONSTANT FINAL)
@@ -207,6 +212,12 @@ public:
     return operation_reporter_.get ();
   }
 
+  /** The controller of the gestures of the user. */
+  GestureController * gestureController () const
+  {
+    return gesture_controller_.get ();
+  }
+
   TimelineArrangerObjectsModel *      timelineArrangerObjects () const;
   EditorArrangerObjectsModel *        editorArrangerObjects () const;
   EditorFunctionRegistry *            editorFunctions () const;
@@ -291,6 +302,9 @@ private:
   // The reporter of the shells below, created before them and destroyed
   // after them
   utils::QObjectUniquePtr<OperationReporter> operation_reporter_;
+
+  // Groups the edits of a gesture of the user into one undo step
+  utils::QObjectUniquePtr<GestureController> gesture_controller_;
 
   // Shells for user operations
   utils::QObjectUniquePtr<ArrangerObjectCreator>    arranger_object_creator_;

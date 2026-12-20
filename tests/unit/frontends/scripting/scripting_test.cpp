@@ -858,7 +858,7 @@ TEST_F (ScriptingTest, AScriptDoesNotRunWhileAPlainMacroIsOpen)
 {
   auto *     track = add_audio_track ();
   const auto original_name = track->name ();
-  undo_stack_->beginMacro (QStringLiteral ("A macro of the user interface"));
+  undo_stack_->beginMacro (QStringLiteral ("Record"));
   const auto result = run_transaction_script (
     R"js(
     const listed = zrythm.track.list ();

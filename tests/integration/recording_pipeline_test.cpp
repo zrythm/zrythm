@@ -35,6 +35,7 @@
 #include "helpers/mock_undo_stack.h"
 #include "helpers/project_fixture.h"
 
+#include "operations/transaction_tracker.h"
 #include <gtest/gtest.h>
 
 namespace zrythm
@@ -245,9 +246,11 @@ protected:
   void create_materializer ()
   {
     undo_stack_ = zrythm::test_helpers::create_mock_undo_stack ();
+    transactions_ =
+      std::make_unique<operations::TransactionTracker> (*undo_stack_);
 
     materializer_ = std::make_unique<bootstrap::RecordingMaterializer> (
-      *coordinator_, *undo_stack_,
+      *coordinator_, *undo_stack_, *transactions_,
       bootstrap::RecordingMaterializer::ArrangerObjectCreators{
         .audio_clip =
           [this] (
@@ -362,6 +365,7 @@ protected:
   std::unique_ptr<structure::project::Project>                project_;
   utils::QObjectUniquePtr<structure::project::ProjectUiState> ui_state_;
   std::unique_ptr<undo::UndoStack>                            undo_stack_;
+  std::unique_ptr<operations::TransactionTracker>             transactions_;
   std::unique_ptr<bootstrap::RecordingMaterializer>           materializer_;
 
   std::vector<structure::arrangement::ArrangerObjectUuidReference>

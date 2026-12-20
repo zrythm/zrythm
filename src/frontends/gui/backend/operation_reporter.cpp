@@ -17,7 +17,7 @@ OperationReporter::OperationReporter (
     : QObject (parent), undo_stack_ (undo_stack),
       notification_center_ (&notification_center)
 {
-  // The undo stack reports each closed macro, so the next macro posts
+  // The undo stack reports each closed group, so the next group posts
   // its first refusal again
   QObject::connect (
     &undo_stack_, &undo::UndoStack::canUndoChanged, this, [this] () {

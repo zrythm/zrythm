@@ -81,6 +81,9 @@ ProjectSession::ProjectSession (
       operation_reporter_ (
         utils::make_qobject_unique<
           OperationReporter> (*undo_stack (), notification_center, this)),
+      gesture_controller_ (
+        utils::make_qobject_unique<
+          GestureController> (*operation_dispatcher (), this)),
       arranger_object_creator_ (
         utils::make_qobject_unique<ArrangerObjectCreator> (
           *operation_dispatcher (),
@@ -146,6 +149,10 @@ ProjectSession::ProjectSession (
           this)),
       selection_source_ (utils::make_qobject_unique<SelectionSource> (this))
 {
+  // invoke() names this caller, and nothing dispatches before the
+  // constructor ends
+  operation_dispatcher ()->set_caller (operations::make_caller ("GUI"));
+
   modular_project_model_ = utils::make_qobject_unique<ModularProjectModel> (
     *project (), *ui_state (), this);
 
@@ -321,6 +328,7 @@ ProjectSession::ProjectSession (
   recording_materializer_ = utils::make_qobject_unique<
     bootstrap::RecordingMaterializer> (
     *recording_coordinator_, *undo_stack (),
+    operation_dispatcher ()->environment ().transactions (),
     bootstrap::RecordingMaterializer::ArrangerObjectCreators{
       .audio_clip =
         [dispatcher, to_clip, get_lane_info] (

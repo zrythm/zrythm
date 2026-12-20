@@ -162,8 +162,11 @@ Each session has pre-allocated packet slots, sized for the block length of the e
 
 One undo macro, named `Record`, wraps a whole take across all tracks. It starts when the materializer creates the first clip of the take and ends when `recordingSessionEnded` arrives. `ProjectSession` creates every clip, note and control event through an operation and every chord object through `ArrangerObjectCreator`. Each goes in with an add command, so one undo step removes the take.
 
+Before the macro opens, the materializer commits the open group of the undo history with `TransactionTracker::commit_all()`, whichever caller began it. A plain macro inside an open group keeps that group from ending.
+
 ```
-first clip of the take     beginMacro("Record")
+first clip of the take     commit_all() (a gesture or a transaction that is open)
+                             beginMacro("Record")
                              AddArrangerObjectCommand (track A, clip 1)
                              AddArrangerObjectCommand (track A, clip 2, after a loop jump)
                              AddArrangerObjectCommand (track B, clip 1)

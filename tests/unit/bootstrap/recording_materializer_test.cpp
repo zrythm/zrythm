@@ -22,6 +22,7 @@
 #include "helpers/mock_undo_stack.h"
 #include "helpers/scoped_qcoreapplication.h"
 
+#include "operations/transaction_tracker.h"
 #include <gtest/gtest.h>
 
 namespace zrythm::bootstrap
@@ -70,6 +71,8 @@ protected:
       utils::UserDirectories{});
     coordinator_ = std::make_unique<dsp::RecordingCoordinator> ();
     undo_stack_ = zrythm::test_helpers::create_mock_undo_stack ();
+    transactions_ =
+      std::make_unique<operations::TransactionTracker> (*undo_stack_);
     temp_dir_obj_ = utils::io::make_tmp_dir ();
     block_store_ = std::make_shared<dsp::AudioBlockStore> (
       utils::Utf8String::from_qstring (temp_dir_obj_->path ()).to_path ()
@@ -80,6 +83,7 @@ protected:
   {
     materializer_.reset ();
     coordinator_.reset ();
+    transactions_.reset ();
     undo_stack_.reset ();
     source_obj_refs_.clear ();
     clip_refs_.clear ();
@@ -131,7 +135,7 @@ protected:
     midi_control_event_creations_.clear ();
 
     materializer_ = std::make_unique<RecordingMaterializer> (
-      *coordinator_, *undo_stack_,
+      *coordinator_, *undo_stack_, *transactions_,
       RecordingMaterializer::ArrangerObjectCreators{
         .audio_clip =
           [this] (
@@ -199,7 +203,7 @@ protected:
     chord_object_creations_.clear ();
 
     materializer_ = std::make_unique<RecordingMaterializer> (
-      *coordinator_, *undo_stack_,
+      *coordinator_, *undo_stack_, *transactions_,
       RecordingMaterializer::ArrangerObjectCreators{
         .audio_clip =
           [] (TrackUuid, units::sample_t, const utils::audio::AudioBuffer &, size_t)
@@ -289,10 +293,11 @@ protected:
 
   std::unique_ptr<zrythm::test_helpers::ScopedQCoreApplication> app_;
   std::unique_ptr<dsp::TempoMap>                                tempo_map_;
-  std::unique_ptr<dsp::TempoMapWrapper>      tempo_map_wrapper_;
-  std::unique_ptr<dsp::RecordingCoordinator> coordinator_;
-  std::unique_ptr<undo::UndoStack>           undo_stack_;
-  std::unique_ptr<RecordingMaterializer>     materializer_;
+  std::unique_ptr<dsp::TempoMapWrapper>           tempo_map_wrapper_;
+  std::unique_ptr<dsp::RecordingCoordinator>      coordinator_;
+  std::unique_ptr<undo::UndoStack>                undo_stack_;
+  std::unique_ptr<operations::TransactionTracker> transactions_;
+  std::unique_ptr<RecordingMaterializer>          materializer_;
 
   utils::ObjectRegistry                 registry_;
   std::unique_ptr<QTemporaryDir>        temp_dir_obj_;
@@ -469,6 +474,33 @@ TEST_F (RecordingMaterializerTest, TransportStopFinalizesMacro)
     << "Macro should be finalized after session ends";
 }
 
+// A take commits the open group of the undo history before its macro
+// opens, so that group ends and the commands of the take land in the
+// macro of the take
+TEST_F (RecordingMaterializerTest, ATakeCommitsTheOpenGroupBeforeItsMacroOpens)
+{
+  create_materializer ();
+  const auto owner = operations::make_caller ("the GUI of the test");
+  const auto gesture = transactions_->begin_transaction (
+    utils::Utf8String::from_utf8_encoded_string ("Move Objects"), owner);
+  ASSERT_TRUE (gesture.has_value ());
+  ASSERT_TRUE (transactions_->open ().has_value ());
+
+  auto track_id = TrackUuid (QUuid::createUuid ());
+  coordinator_->arm_track (
+    type_safe::get (track_id), units::samples (256), SessionType::Audio);
+
+  write_and_drain (track_id, units::samples (0), true);
+
+  EXPECT_EQ (clip_create_count_, 1);
+  EXPECT_FALSE (transactions_->open ().has_value ());
+  EXPECT_TRUE (undo_stack_->macroActive ());
+
+  coordinator_->disarm_track (type_safe::get (track_id));
+  coordinator_->process_pending ();
+  EXPECT_FALSE (undo_stack_->macroActive ());
+}
+
 TEST_F (RecordingMaterializerTest, MultipleTracksSameMacro)
 {
   create_materializer ();
@@ -513,7 +545,7 @@ TEST_F (RecordingMaterializerTest, NullClipCreatorDoesNotCorruptState)
   clip_create_count_ = 0;
 
   materializer_ = std::make_unique<RecordingMaterializer> (
-    *coordinator_, *undo_stack_,
+    *coordinator_, *undo_stack_, *transactions_,
     RecordingMaterializer::ArrangerObjectCreators{
       .audio_clip =
         [] (TrackUuid, units::sample_t, const utils::audio::AudioBuffer &, size_t)

@@ -20,13 +20,15 @@ namespace zrythm::bootstrap
 {
 
 RecordingMaterializer::RecordingMaterializer (
-  dsp::RecordingCoordinator &recording_coordinator,
-  undo::UndoStack           &undo_stack,
-  ArrangerObjectCreators     creators,
-  RecordingModeProvider      recording_mode_provider,
-  QObject *                  parent)
+  dsp::RecordingCoordinator      &recording_coordinator,
+  undo::UndoStack                &undo_stack,
+  operations::TransactionTracker &transactions,
+  ArrangerObjectCreators          creators,
+  RecordingModeProvider           recording_mode_provider,
+  QObject *                       parent)
     : QObject (parent), recording_coordinator_ (recording_coordinator),
-      undo_stack_ (&undo_stack), creators_ (std::move (creators)),
+      undo_stack_ (&undo_stack), transactions_ (transactions),
+      creators_ (std::move (creators)),
       recording_mode_provider_ (std::move (recording_mode_provider))
 {
   assert (
@@ -203,6 +205,10 @@ RecordingMaterializer::ensure_recording_macro ()
   if (!recording_macro_active_)
     {
       assert (!undo_stack_.isNull ());
+      // The take commits the open group of the undo history before its
+      // macro opens: a plain macro inside an open group keeps that group
+      // from ending
+      transactions_.commit_all ();
       undo_stack_->beginMacro (QObject::tr ("Record"));
       recording_macro_active_ = true;
     }

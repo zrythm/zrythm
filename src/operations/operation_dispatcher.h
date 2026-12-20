@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <optional>
+
 #include <QObject>
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -33,7 +35,8 @@ public:
     QObject *                parent = nullptr);
 
   /**
-   * Looks up the operation by id and runs it against the environment.
+   * Looks up the operation by id and runs it against the environment
+   * for the caller of @p options.
    *
    * An unknown id is an Error report; anything the operation rejects
    * is a Refused report. An Edit without an expected revision is refused
@@ -46,6 +49,19 @@ public:
     const DispatchOptions &options = {}) const;
 
   /**
+   * Sets @p caller as the caller that invoke() names.
+   *
+   * Until then, invoke() names no caller.
+   */
+  void set_caller (CallerId caller);
+
+  /** The caller of invoke(), or no value when the host set none. */
+  [[nodiscard]] const std::optional<CallerId> &caller () const
+  {
+    return caller_;
+  }
+
+  /**
    * The session environment operations run against.
    */
   OperationEnvironment &environment () const { return environment_; }
@@ -54,7 +70,8 @@ public:
   const OperationRegistry &registry () const { return registry_; }
 
   /**
-   * Runs the given typed operation against the environment.
+   * Runs the given typed operation against the environment for the
+   * caller of the dispatcher.
    *
    * The values are checked against the operation's handler signature at
    * compile time; renaming the operation or changing its parameters
@@ -66,12 +83,13 @@ public:
     Values &&... values) const
   {
     return operation.invoke_typed (
-      environment_, std::forward<Values> (values)...);
+      environment_, caller_, std::forward<Values> (values)...);
   }
 
 private:
   const OperationRegistry &registry_;
   OperationEnvironment    &environment_;
+  std::optional<CallerId>  caller_;
 };
 
 } // namespace zrythm::operations

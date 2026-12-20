@@ -11,6 +11,7 @@ add_executable(zrythm_frontends_gui_backend_unit_tests
   device_manager_test.cpp
   editor_arranger_objects_model_test.cpp
   file_importer_test.cpp
+  gesture_controller_test.cpp
   mcp_settings_controller_test.cpp
   modular_project_model_test.cpp
   notification_center_test.cpp

@@ -4285,7 +4285,7 @@ TEST_F (OperationsTest, AnAbortedTransactionLeavesNoEntry)
 TEST_F (OperationsTest, TransactionBeginRefusesWhileTheUndoHistoryIsBusy)
 {
   const auto caller = make_caller ("the test caller");
-  undo_stack_->beginMacro (QStringLiteral ("A macro of the user interface"));
+  undo_stack_->beginMacro (QStringLiteral ("Record"));
   expect_invalid_state (
     dispatch (
       kTransactionBeginId, nlohmann::json::object (),
@@ -4303,6 +4303,63 @@ TEST_F (OperationsTest, TransactionBeginNeedsACaller)
 {
   expect_invalid_state (dispatch (kTransactionBeginId), "names no caller");
   EXPECT_FALSE (environment_->transactions ().open ().has_value ());
+}
+
+// invoke() runs an operation for the caller of its dispatcher, the host
+// of a session. dispatch() runs it for the caller of its options.
+TEST_F (OperationsTest, InvokeNamesTheCallerOfTheDispatcher)
+{
+  auto *                          track = add_audio_track_directly ();
+  operations::OperationDispatcher dispatcher (
+    operation_registry_, *environment_);
+  const auto host = make_caller ("the host");
+  dispatcher.set_caller (host);
+
+  // The host begins and edits a transaction through invoke()
+  const auto begun = dispatcher.invoke (
+    transaction_begin_operation (),
+    utils::Utf8String::from_utf8_encoded_string ("Batch"));
+  ASSERT_TRUE (begun.applied ()) << begun.message;
+  const auto id = begun.result.at ("id").get<std::string> ();
+  ASSERT_TRUE (environment_->transactions ().open ().has_value ());
+  EXPECT_EQ (environment_->transactions ().open ()->owner, host);
+  const auto edit = dispatcher.invoke (
+    track_set_name_operation (), track,
+    utils::Utf8String::from_utf8_encoded_string ("Intro"));
+  EXPECT_TRUE (edit.applied ()) << edit.message;
+
+  // dispatch() names the caller of its options, so the host ends its
+  // transaction through it
+  const auto committed = dispatcher.dispatch (
+    kTransactionCommitId,
+    {
+      { "id", id }
+  },
+    DispatchOptions{ .expected_revision = std::nullopt, .caller = host });
+  ASSERT_TRUE (committed.applied ()) << committed.message;
+  ASSERT_EQ (undo_stack_->count (), 1);
+  EXPECT_EQ (undo_stack_->text (0), QString ("Batch"));
+
+  // dispatch() names no caller when its options name none
+  expect_invalid_state (
+    dispatcher.dispatch (kTransactionBeginId), "names no caller");
+}
+
+// A dispatcher names no caller in invoke() until its host sets one:
+// inside a transaction of another caller, its Edit is refused
+TEST_F (OperationsTest, InvokeNamesNoCallerUntilTheHostSetsOne)
+{
+  auto *     track = add_audio_track_directly ();
+  const auto client = make_caller ("the client");
+  ASSERT_FALSE (begin_transaction_as (client).empty ());
+  operations::OperationDispatcher dispatcher (
+    operation_registry_, *environment_);
+
+  const auto report = dispatcher.invoke (
+    track_set_name_operation (), track,
+    utils::Utf8String::from_utf8_encoded_string ("Intro"));
+
+  expect_invalid_state (report, "only the caller that began it may edit");
 }
 
 // The completion of asynchronous work that runs would push its

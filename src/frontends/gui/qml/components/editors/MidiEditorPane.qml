@@ -212,6 +212,7 @@ GridLayout {
     dragState: editorDragState
     highlightMode: root.highlightMode
     midiEditor: root.midiEditor
+    gestureController: root.session.gestureController
     objectCreator: root.session.arrangerObjectCreator
     ruler: paneRuler
     arrangerObjectController: root.arrangerObjectController
@@ -240,6 +241,7 @@ GridLayout {
     clipEditor: root.clipEditor
     dragState: editorDragState
     midiEditor: root.midiEditor
+    gestureController: root.session.gestureController
     objectCreator: root.session.arrangerObjectCreator
     ruler: paneRuler
     arrangerObjectController: root.arrangerObjectController
