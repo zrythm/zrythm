@@ -44,6 +44,7 @@
 #include "utils/compression.h"
 #include "utils/exceptions.h"
 #include "utils/icloneable.h"
+#include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 #include "utils/serialization.h"
 
@@ -87,16 +88,15 @@ protected:
     plugin_catalog_ = std::make_unique<plugins::discovery::PluginCatalog> ();
 
     // Factories needed for payload imports (one set per registry)
-    const auto make_track_factory = [this] (utils::IObjectRegistry &reg) {
-      structure::tracks::FinalTrackDependencies track_deps{
-        *tempo_map_wrapper_,
-        reg,
-        {},
+    const auto make_track_factory =
+      [this] (
+        utils::IObjectRegistry &reg, utils::ObjectRegistry &processing_registry) {
+        structure::tracks::FinalTrackDependencies track_deps{
+          *tempo_map_wrapper_, reg, {}, processing_registry
+        };
+        return std::make_unique<structure::tracks::TrackFactory> (
+          [track_deps] () { return track_deps; });
       };
-      return std::make_unique<structure::tracks::TrackFactory> ([track_deps] () {
-        return track_deps;
-      });
-    };
     const auto make_plugin_factory = [this] (utils::IObjectRegistry &reg) {
       return std::make_unique<
         plugins::PluginFactory> (plugins::PluginFactory::CommonFactoryDependencies{
@@ -115,9 +115,11 @@ protected:
             std::make_shared<test_helpers::MockPluginHostWindowState> ()),
         .main_thread_dispatcher_ = main_dispatcher_ });
     };
-    track_factory_ = make_track_factory (source_registry_);
+    track_factory_ =
+      make_track_factory (source_registry_, source_processing_registry_);
     plugin_factory_ = make_plugin_factory (source_registry_);
-    target_track_factory_ = make_track_factory (target_registry_);
+    target_track_factory_ =
+      make_track_factory (target_registry_, target_processing_registry_);
     target_plugin_factory_ = make_plugin_factory (target_registry_);
     source_registry_.set_deserialization_dependencies (
       { *track_factory_, *arranger_factory_, *plugin_factory_,
@@ -162,6 +164,12 @@ protected:
     });
     return it == bucket.end () ? nullptr : &*it;
   }
+
+  // Declared before the registries below so that they are destroyed after
+  // them: the tracks of those registries hold references on the processors
+  // in them
+  utils::ObjectRegistry source_processing_registry_;
+  utils::ObjectRegistry target_processing_registry_;
 
   ProjectRegistry source_registry_;
   ProjectRegistry target_registry_;

@@ -252,7 +252,7 @@ TEST_F (AddArrangerObjectCommandTest, MultipleObjectsSameOwner)
 TEST_F (AddArrangerObjectCommandTest, RedoReattachesTrimmedLane)
 {
   structure::tracks::FinalTrackDependencies dependencies{
-    *tempo_map_wrapper, object_registry, {}
+    *tempo_map_wrapper, object_registry, {}, object_registry
   };
   structure::tracks::TrackFactory track_factory{
     [dependencies] () -> structure::tracks::FinalTrackDependencies {
@@ -303,7 +303,7 @@ TEST_F (AddArrangerObjectCommandTest, RedoReattachesTrimmedLane)
 TEST_F (AddArrangerObjectCommandTest, RedoPutsBackTheLanesTheUndoTrimmed)
 {
   structure::tracks::FinalTrackDependencies dependencies{
-    *tempo_map_wrapper, object_registry, {}
+    *tempo_map_wrapper, object_registry, {}, object_registry
   };
   structure::tracks::TrackFactory track_factory{
     [dependencies] () -> structure::tracks::FinalTrackDependencies {
@@ -352,7 +352,7 @@ TEST_F (AddArrangerObjectCommandTest, RedoPutsBackTheLanesTheUndoTrimmed)
 TEST_F (AddArrangerObjectCommandTest, RedoOfTwoUndoneAddsKeepsTheLanes)
 {
   structure::tracks::FinalTrackDependencies dependencies{
-    *tempo_map_wrapper, object_registry, {}
+    *tempo_map_wrapper, object_registry, {}, object_registry
   };
   structure::tracks::TrackFactory track_factory{
     [dependencies] () -> structure::tracks::FinalTrackDependencies {

@@ -8,6 +8,8 @@
 #include "structure/project/project.h"
 #include "utils/app_settings.h"
 #include "utils/io_utils.h"
+#include "utils/registry_utils.h"
+#include "utils/typed_uuid_reference.h"
 
 #include "helpers/in_memory_settings_backend.h"
 #include "helpers/mock_hardware_midi_interface.h"
@@ -34,6 +36,22 @@ class ProjectEnvironment
 {
 public:
   ProjectEnvironment ()
+      : registry_ (std::make_unique<utils::ObjectRegistry> (nullptr)),
+        monitor_fader_ (
+          utils::create_object<dsp::Fader> (
+            *registry_,
+            *registry_,
+            dsp::PortType::Audio,
+            u8"Test Control Room",
+            dsp::Fader::Options{ .hard_limit_output = true })),
+        metronome_ (
+          utils::create_object<dsp::Metronome> (
+            *registry_,
+            *registry_,
+            juce::AudioSampleBuffer (2, 512),
+            juce::AudioSampleBuffer (2, 512),
+            true,
+            1.0f))
   {
     temp_dir_obj_ = utils::io::make_tmp_dir ();
     project_dir_ =
@@ -47,16 +65,6 @@ public:
     auto settings_backend = std::make_unique<InMemorySettingsBackend> ();
     app_settings_ = std::make_unique<utils::AppSettings> (
       std::move (settings_backend), utils::UserDirectories{});
-
-    registry_ = std::make_unique<utils::ObjectRegistry> (nullptr);
-    monitor_fader_ = utils::make_qobject_unique<dsp::Fader> (
-      *registry_, dsp::PortType::Audio, u8"Test Control Room",
-      dsp::Fader::Options{ .hard_limit_output = true });
-
-    juce::AudioSampleBuffer emphasis_sample (2, 512);
-    juce::AudioSampleBuffer normal_sample (2, 512);
-    metronome_ = utils::make_qobject_unique<dsp::Metronome> (
-      *registry_, emphasis_sample, normal_sample, true, 1.0f, nullptr);
 
     plugin_catalog_ =
       utils::make_qobject_unique<plugins::discovery::PluginCatalog> ();
@@ -168,8 +176,8 @@ protected:
   std::shared_ptr<juce::AudioPluginFormatManager>   plugin_format_manager_;
   std::unique_ptr<utils::AppSettings>               app_settings_;
   std::unique_ptr<utils::ObjectRegistry>            registry_;
-  utils::QObjectUniquePtr<dsp::Fader>               monitor_fader_;
-  utils::QObjectUniquePtr<dsp::Metronome>           metronome_;
+  utils::TypedUuidReference<dsp::Fader>             monitor_fader_;
+  utils::TypedUuidReference<dsp::Metronome>         metronome_;
   utils::QObjectUniquePtr<plugins::discovery::PluginCatalog> plugin_catalog_;
 };
 

@@ -122,6 +122,7 @@ protected:
       tempo_map_wrapper_,
       registry_,
       {},
+      registry_,
     };
     track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
       [factory_deps] () -> structure::tracks::FinalTrackDependencies {

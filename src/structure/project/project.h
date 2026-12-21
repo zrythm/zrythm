@@ -23,6 +23,7 @@
 #include "structure/tracks/track_factory.h"
 #include "structure/tracks/tracklist.h"
 #include "utils/main_thread_dispatcher.h"
+#include "utils/object_registry.h"
 
 #include <QTimer>
 namespace zrythm::dsp
@@ -283,6 +284,19 @@ private:
   utils::QObjectUniquePtr<dsp::TempoMapWrapper> tempo_map_wrapper_;
 
   plugins::PluginHostWindowFactory plugin_host_window_provider_;
+
+  /**
+   * @brief The registry that owns the processing objects of the project
+   * that are not project content: the track processors, the channel and
+   * plugin-group faders, and the port observers.
+   *
+   * No project data refers to its objects by UUID; their ports and
+   * parameters are in @ref project_registry_. It is declared before @ref
+   * project_registry_ so that it is destroyed after it: the tracks of the
+   * project registry hold references on the processors and release them
+   * while this registry still exists.
+   */
+  utils::ObjectRegistry processing_registry_;
 
   ProjectRegistry project_registry_;
 

@@ -7,7 +7,9 @@
 
 #include "dsp/fader.h"
 #include "plugins/plugin_all.h"
+#include "utils/object_registry.h"
 #include "utils/qt.h"
+#include "utils/typed_uuid_reference.h"
 
 #include <QAbstractListModel>
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -99,8 +101,14 @@ public:
     return DeviceGroupType::Audio;
   }
 
+  /**
+   * @param registry The registry of the plugins of the group and of the
+   * ports and parameters of its fader.
+   * @param processor_registry The registry that owns the fader of the group.
+   */
   PluginGroup (
     utils::IObjectRegistry &registry,
+    utils::ObjectRegistry  &processor_registry,
     DeviceGroupType         type,
     ProcessingTypeHint      processing_type,
     QObject *               parent = nullptr);
@@ -164,11 +172,13 @@ private:
   friend void           from_json (const nlohmann::json &j, PluginGroup &l);
 
 private:
-  utils::IObjectRegistry             &registry_;
-  const ProcessingTypeHint            processing_type_;
-  const DeviceGroupType               type_;
-  utils::QObjectUniquePtr<dsp::Fader> fader_;
-  QString                             name_;
+  utils::IObjectRegistry  &registry_;
+  utils::ObjectRegistry   &processor_registry_;
+  const ProcessingTypeHint processing_type_;
+  const DeviceGroupType    type_;
+  /** Registered in @ref processor_registry_, which owns it. */
+  utils::TypedUuidReference<dsp::Fader> fader_;
+  QString                               name_;
 
   struct DeviceGroupImpl;
   std::unique_ptr<DeviceGroupImpl> pimpl_;

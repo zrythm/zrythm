@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
+#include <optional>
 
 #include "dsp/audio_input_selection.h"
 #include "dsp/audio_port.h"
@@ -20,6 +21,7 @@
 #include "utils/io_utils.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
+#include "utils/typed_uuid_reference.h"
 
 #include "helpers/mock_hardware_audio_interface.h"
 #include "helpers/mock_hardware_midi_interface.h"
@@ -38,6 +40,25 @@ class ProjectGraphBuilderTest
       public test_helpers::ScopedJuceQApplication
 {
 protected:
+  ProjectGraphBuilderTest ()
+      : monitor_fader_ (
+          utils::create_object<dsp::Fader> (
+            registry_,
+            registry_,
+            dsp::PortType::Audio,
+            u8"Test Control Room",
+            dsp::Fader::Options{ .hard_limit_output = true })),
+        metronome_ (
+          utils::create_object<dsp::Metronome> (
+            registry_,
+            registry_,
+            juce::AudioSampleBuffer (2, 512),
+            juce::AudioSampleBuffer (2, 512),
+            true,
+            1.0f))
+  {
+  }
+
   void SetUp () override
   {
     temp_dir_obj_ = utils::io::make_tmp_dir ();
@@ -58,23 +79,11 @@ protected:
     app_settings_ = std::make_unique<utils::AppSettings> (
       std::move (mock_backend), utils::UserDirectories{});
 
-    registry_ = std::make_unique<utils::ObjectRegistry> ();
-    monitor_fader_ = utils::make_qobject_unique<dsp::Fader> (
-      *registry_, dsp::PortType::Audio, u8"Test Control Room",
-      dsp::Fader::Options{ .hard_limit_output = true });
-
-    juce::AudioSampleBuffer emphasis_sample (2, 512);
-    juce::AudioSampleBuffer normal_sample (2, 512);
-    metronome_ = utils::make_qobject_unique<dsp::Metronome> (
-      *registry_, emphasis_sample, normal_sample, true, 1.0f, nullptr);
     plugin_catalog_ = std::make_unique<plugins::discovery::PluginCatalog> ();
   }
 
   void TearDown () override
   {
-    metronome_.reset ();
-    monitor_fader_.reset ();
-    registry_.reset ();
     app_settings_.reset ();
     plugin_format_manager_.reset ();
     hw_interface_.reset ();
@@ -211,9 +220,9 @@ protected:
   std::shared_ptr<juce::AudioPluginFormatManager>    plugin_format_manager_;
   test_helpers::MockSettingsBackend *                mock_backend_ptr_{};
   std::unique_ptr<utils::AppSettings>                app_settings_;
-  std::unique_ptr<utils::ObjectRegistry>             registry_;
-  utils::QObjectUniquePtr<dsp::Fader>                monitor_fader_;
-  utils::QObjectUniquePtr<dsp::Metronome>            metronome_;
+  utils::ObjectRegistry                              registry_;
+  utils::TypedUuidReference<dsp::Fader>              monitor_fader_;
+  utils::TypedUuidReference<dsp::Metronome>          metronome_;
   std::unique_ptr<plugins::discovery::PluginCatalog> plugin_catalog_;
 };
 

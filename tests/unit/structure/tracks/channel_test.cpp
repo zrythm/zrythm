@@ -52,19 +52,22 @@ protected:
   std::unique_ptr<Channel> createAudioChannel ()
   {
     return std::make_unique<Channel> (
-      *registry_, dsp::PortType::Audio, dsp::PortType::Audio, name_, false);
+      *registry_, *registry_, dsp::PortType::Audio, dsp::PortType::Audio, name_,
+      false);
   }
 
   std::unique_ptr<Channel> createMidiChannel ()
   {
     return std::make_unique<Channel> (
-      *registry_, dsp::PortType::Midi, dsp::PortType::Midi, name_, false);
+      *registry_, *registry_, dsp::PortType::Midi, dsp::PortType::Midi, name_,
+      false);
   }
 
   std::unique_ptr<Channel> createInstrumentChannel ()
   {
     return std::make_unique<Channel> (
-      *registry_, dsp::PortType::Midi, dsp::PortType::Audio, name_, false);
+      *registry_, *registry_, dsp::PortType::Midi, dsp::PortType::Audio, name_,
+      false);
   }
 
   plugins::PluginUuidReference createMockPlugin ()
@@ -292,7 +295,8 @@ TEST_F (ChannelTest, HardLimitFaderOutput)
 {
   // Test channel with hard limiting enabled
   auto hard_limit_channel = std::make_unique<Channel> (
-    *registry_, dsp::PortType::Audio, dsp::PortType::Audio, name_, true);
+    *registry_, *registry_, dsp::PortType::Audio, dsp::PortType::Audio, name_,
+    true);
 
   EXPECT_NE (hard_limit_channel->fader (), nullptr);
   EXPECT_TRUE (hard_limit_channel->fader ()->hard_limiting_enabled ());
@@ -301,7 +305,7 @@ TEST_F (ChannelTest, HardLimitFaderOutput)
 TEST_F (ChannelTest, FaderNameFollowsTheTrackName)
 {
   auto channel = std::make_unique<Channel> (
-    *registry_, dsp::PortType::Audio, dsp::PortType::Audio,
+    *registry_, *registry_, dsp::PortType::Audio, dsp::PortType::Audio,
     u8"Custom Channel Name", false);
 
   EXPECT_EQ (channel->fader ()->get_node_name (), u8"Custom Channel Name Fader");
@@ -313,7 +317,8 @@ TEST_F (ChannelTest, FaderNameFollowsTheTrackName)
 TEST_F (ChannelTest, FaderMutedByTheSoloStateOfOtherFaders)
 {
   auto channel = std::make_unique<Channel> (
-    *registry_, dsp::PortType::Audio, dsp::PortType::Audio, name_, false);
+    *registry_, *registry_, dsp::PortType::Audio, dsp::PortType::Audio, name_,
+    false);
   auto * fader = channel->fader ();
 
   EXPECT_FALSE (fader->muted_by_others_solo ());
@@ -323,6 +328,24 @@ TEST_F (ChannelTest, FaderMutedByTheSoloStateOfOtherFaders)
 
   fader->set_muted_by_others_solo (false);
   EXPECT_FALSE (fader->muted_by_others_solo ());
+}
+
+// The fader of the channel and the faders of its three plugin groups are
+// registered in the processing registry and in no other registry. They are
+// deleted with the channel.
+TEST_F (ChannelTest, FadersAreOwnedByTheProcessingRegistry)
+{
+  utils::ObjectRegistry processing_registry;
+  utils::ObjectRegistry project_registry;
+  {
+    Channel channel (
+      project_registry, processing_registry, dsp::PortType::Midi,
+      dsp::PortType::Audio, name_, false);
+    EXPECT_EQ (processing_registry.count_matching<dsp::Fader> (), 4u);
+    EXPECT_EQ (project_registry.count_matching<dsp::Fader> (), 0u);
+    EXPECT_EQ (processing_registry.ref_count (channel.fader ()->raw_uuid ()), 1);
+  }
+  EXPECT_EQ (processing_registry.count_matching<dsp::Fader> (), 0u);
 }
 
 TEST_F (ChannelTest, InstrumentManagement)

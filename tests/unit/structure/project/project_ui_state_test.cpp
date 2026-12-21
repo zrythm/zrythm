@@ -11,6 +11,7 @@
 #include "utils/qt.h"
 #include "utils/registry_utils.h"
 #include "utils/serialization.h"
+#include "utils/typed_uuid_reference.h"
 
 #include <QSignalSpy>
 
@@ -31,6 +32,25 @@ class ProjectUiStateTest
       public test_helpers::ScopedJuceQApplication
 {
 protected:
+  ProjectUiStateTest ()
+      : monitor_fader (
+          utils::create_object<dsp::Fader> (
+            registry_,
+            registry_,
+            dsp::PortType::Audio,
+            u8"Test Control Room",
+            dsp::Fader::Options{ .hard_limit_output = true })),
+        metronome (
+          utils::create_object<dsp::Metronome> (
+            registry_,
+            registry_,
+            juce::AudioSampleBuffer (2, 512),
+            juce::AudioSampleBuffer (2, 512),
+            true,
+            1.0f))
+  {
+  }
+
   void SetUp () override
   {
     temp_dir_obj = utils::io::make_tmp_dir ();
@@ -50,15 +70,6 @@ protected:
     app_settings = std::make_unique<utils::AppSettings> (
       std::move (mock_backend), utils::UserDirectories{});
 
-    registry_ = std::make_unique<utils::ObjectRegistry> ();
-    monitor_fader = utils::make_qobject_unique<dsp::Fader> (
-      *registry_, dsp::PortType::Audio, u8"Test Control Room",
-      dsp::Fader::Options{ .hard_limit_output = true });
-
-    juce::AudioSampleBuffer emphasis_sample (2, 512);
-    juce::AudioSampleBuffer normal_sample (2, 512);
-    metronome = utils::make_qobject_unique<dsp::Metronome> (
-      *registry_, emphasis_sample, normal_sample, true, 1.0f, nullptr);
     plugin_catalog = std::make_unique<plugins::discovery::PluginCatalog> ();
   }
 
@@ -66,9 +77,6 @@ protected:
   {
     ui_state.reset ();
     project.reset ();
-    metronome.reset ();
-    monitor_fader.reset ();
-    registry_.reset ();
     app_settings.reset ();
     plugin_format_manager.reset ();
     hw_interface.reset ();
@@ -114,9 +122,9 @@ protected:
   std::shared_ptr<juce::AudioPluginFormatManager>    plugin_format_manager;
   test_helpers::MockSettingsBackend *                mock_backend_ptr{};
   std::unique_ptr<utils::AppSettings>                app_settings;
-  std::unique_ptr<utils::ObjectRegistry>             registry_;
-  utils::QObjectUniquePtr<dsp::Fader>                monitor_fader;
-  utils::QObjectUniquePtr<dsp::Metronome>            metronome;
+  utils::ObjectRegistry                              registry_;
+  utils::TypedUuidReference<dsp::Fader>              monitor_fader;
+  utils::TypedUuidReference<dsp::Metronome>          metronome;
   std::unique_ptr<plugins::discovery::PluginCatalog> plugin_catalog;
   std::unique_ptr<Project>                           project;
   utils::QObjectUniquePtr<ProjectUiState>            ui_state;

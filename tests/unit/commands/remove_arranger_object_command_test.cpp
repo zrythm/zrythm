@@ -285,7 +285,7 @@ TEST_F (
   UndoRestoresObjectWhenLaterUndoTrimmedItsLane)
 {
   structure::tracks::FinalTrackDependencies dependencies{
-    *tempo_map_wrapper, object_registry, {}
+    *tempo_map_wrapper, object_registry, {}, object_registry
   };
   structure::tracks::TrackFactory track_factory{
     [dependencies] () -> structure::tracks::FinalTrackDependencies {
@@ -341,7 +341,7 @@ TEST_F (
 TEST_F (RemoveArrangerObjectCommandTest, RedoTrimsTrailingEmptyLane)
 {
   structure::tracks::FinalTrackDependencies dependencies{
-    *tempo_map_wrapper, object_registry, {}
+    *tempo_map_wrapper, object_registry, {}, object_registry
   };
   structure::tracks::TrackFactory track_factory{
     [dependencies] () -> structure::tracks::FinalTrackDependencies {
@@ -392,7 +392,7 @@ TEST_F (RemoveArrangerObjectCommandTest, RedoTrimsTrailingEmptyLane)
 TEST_F (RemoveArrangerObjectCommandTest, UndoPutsEachLaneBackAtItsPosition)
 {
   structure::tracks::FinalTrackDependencies dependencies{
-    *tempo_map_wrapper, object_registry, {}
+    *tempo_map_wrapper, object_registry, {}, object_registry
   };
   structure::tracks::TrackFactory track_factory{
     [dependencies] () -> structure::tracks::FinalTrackDependencies {
@@ -469,7 +469,7 @@ TEST_F (RemoveArrangerObjectCommandTest, UndoPutsEachLaneBackAtItsPosition)
 TEST_F (RemoveArrangerObjectCommandTest, RedoOfTwoUndoneRemovalsKeepsTheLanes)
 {
   structure::tracks::FinalTrackDependencies dependencies{
-    *tempo_map_wrapper, object_registry, {}
+    *tempo_map_wrapper, object_registry, {}, object_registry
   };
   structure::tracks::TrackFactory track_factory{
     [dependencies] () -> structure::tracks::FinalTrackDependencies {

@@ -25,7 +25,7 @@ protected:
     registry_ = std::make_unique<utils::ObjectRegistry> ();
 
     device_group_ = std::make_unique<PluginGroup> (
-      *registry_, PluginGroup::DeviceGroupType::Audio,
+      *registry_, *registry_, PluginGroup::DeviceGroupType::Audio,
       PluginGroup::ProcessingTypeHint::Parallel);
   }
 
@@ -320,7 +320,7 @@ TEST_F (DeviceGroupTest, JsonSerializationRoundtrip)
 
   // Create new DeviceGroup and deserialize
   PluginGroup deserialized_list (
-    *registry_, PluginGroup::DeviceGroupType::Audio,
+    *registry_, *registry_, PluginGroup::DeviceGroupType::Audio,
     PluginGroup::ProcessingTypeHint::Parallel);
   from_json (j, deserialized_list);
 
@@ -345,7 +345,7 @@ TEST_F (DeviceGroupTest, EmptyJsonSerialization)
 
   // Create new DeviceGroup and deserialize
   PluginGroup deserialized_list (
-    *registry_, PluginGroup::DeviceGroupType::Audio,
+    *registry_, *registry_, PluginGroup::DeviceGroupType::Audio,
     PluginGroup::ProcessingTypeHint::Parallel);
   from_json (j, deserialized_list);
 

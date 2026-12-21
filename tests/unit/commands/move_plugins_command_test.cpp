@@ -20,10 +20,10 @@ protected:
   void SetUp () override
   {
     source_group_ = std::make_unique<plugins::PluginGroup> (
-      registry_, plugins::PluginGroup::DeviceGroupType::Audio,
+      registry_, registry_, plugins::PluginGroup::DeviceGroupType::Audio,
       plugins::PluginGroup::ProcessingTypeHint::Parallel);
     target_group_ = std::make_unique<plugins::PluginGroup> (
-      registry_, plugins::PluginGroup::DeviceGroupType::Audio,
+      registry_, registry_, plugins::PluginGroup::DeviceGroupType::Audio,
       plugins::PluginGroup::ProcessingTypeHint::Parallel);
 
     source_atl_ =

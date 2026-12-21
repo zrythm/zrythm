@@ -18,7 +18,7 @@ protected:
   void SetUp () override
   {
     plugin_group_ = std::make_unique<plugins::PluginGroup> (
-      registry_, plugins::PluginGroup::DeviceGroupType::Audio,
+      registry_, registry_, plugins::PluginGroup::DeviceGroupType::Audio,
       plugins::PluginGroup::ProcessingTypeHint::Parallel);
 
     create_test_plugin ();
@@ -221,7 +221,7 @@ TEST_F (AddPluginCommandTest, DifferentPluginGroupTypes)
 {
   // Test with MIDI plugin group
   auto midi_plugin_group = std::make_unique<plugins::PluginGroup> (
-    registry_, plugins::PluginGroup::DeviceGroupType::MIDI,
+    registry_, registry_, plugins::PluginGroup::DeviceGroupType::MIDI,
     plugins::PluginGroup::ProcessingTypeHint::Serial);
 
   AddPluginCommand midi_command (*midi_plugin_group, test_plugin_ref_);
@@ -236,7 +236,7 @@ TEST_F (AddPluginCommandTest, DifferentPluginGroupTypes)
 
   // Test with Instrument plugin group
   auto instrument_plugin_group = std::make_unique<plugins::PluginGroup> (
-    registry_, plugins::PluginGroup::DeviceGroupType::Instrument,
+    registry_, registry_, plugins::PluginGroup::DeviceGroupType::Instrument,
     plugins::PluginGroup::ProcessingTypeHint::Serial);
 
   AddPluginCommand instrument_command (

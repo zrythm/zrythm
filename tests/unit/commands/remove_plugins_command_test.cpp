@@ -23,7 +23,7 @@ protected:
   void SetUp () override
   {
     group_ = std::make_unique<plugins::PluginGroup> (
-      registry_, plugins::PluginGroup::DeviceGroupType::Audio,
+      registry_, registry_, plugins::PluginGroup::DeviceGroupType::Audio,
       plugins::PluginGroup::ProcessingTypeHint::Parallel);
 
     atl_ = std::make_unique<structure::tracks::AutomationTracklist> (atl_deps_);

@@ -84,7 +84,7 @@ protected:
     transport_ = std::make_unique<dsp::graph_test::MockTransport> ();
 
     final_deps_ = std::make_unique<FinalTrackDependencies> (
-      *tempo_map_wrapper_, *registry_, TrackRecordingCallback{});
+      *tempo_map_wrapper_, *registry_, TrackRecordingCallback{}, *registry_);
 
     chord_track_ = std::make_unique<ChordTrack> (*final_deps_);
 

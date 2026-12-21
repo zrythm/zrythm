@@ -12,6 +12,7 @@
 #include "structure/tracks/track_lane_list.h"
 #include "structure/tracks/track_processor.h"
 #include "utils/iobject_registry.h"
+#include "utils/object_registry.h"
 #include "utils/playback_cache_scheduler.h"
 #include "utils/typed_uuid_reference.h"
 
@@ -41,6 +42,8 @@ struct BaseTrackDependencies
   const dsp::TempoMapWrapper &tempo_map_;
   utils::IObjectRegistry     &registry_;
   TrackRecordingCallback      track_recording_callback;
+  /** The registry that owns the track processors and the faders. */
+  utils::ObjectRegistry &processing_registry_;
 };
 
 /**
@@ -634,7 +637,8 @@ protected:
    * The processor gets the capabilities that match the track, and the current
    * name, enabled state and MIDI input settings of the track.
    */
-  [[nodiscard]] utils::QObjectUniquePtr<TrackProcessor> make_track_processor ();
+  [[nodiscard]] utils::TypedUuidReference<TrackProcessor>
+  make_track_processor ();
 
   /**
    * @brief Called by @ref collect_timeline_objects to collect any additional
@@ -763,9 +767,12 @@ protected:
    * This is the starting point when processing a Track. Tracks that want to be
    * part of the DSP graph as signal producers must have this.
    *
+   * It is registered in the processing registry of the dependencies of the
+   * track, which owns it.
+   *
    * @see Channel for additional DSP graph functionality.
    */
-  utils::QObjectUniquePtr<TrackProcessor> processor_;
+  utils::TypedUuidReference<TrackProcessor> processor_;
 
   /**
    * @brief Channel for this track, if any.
@@ -821,8 +828,13 @@ struct FinalTrackDependencies : public BaseTrackDependencies
   FinalTrackDependencies (
     const dsp::TempoMapWrapper &tempo_map,
     utils::IObjectRegistry     &registry,
-    TrackRecordingCallback      recording_callback)
-      : BaseTrackDependencies (tempo_map, registry, std::move (recording_callback))
+    TrackRecordingCallback      recording_callback,
+    utils::ObjectRegistry      &processing_registry)
+      : BaseTrackDependencies (
+          tempo_map,
+          registry,
+          std::move (recording_callback),
+          processing_registry)
   {
   }
 

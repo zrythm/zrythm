@@ -97,7 +97,7 @@ protected:
       std::make_unique<structure::project::PortConnectionsManager> ();
 
     const structure::tracks::FinalTrackDependencies track_deps{
-      *tempo_map_wrapper_, registry_, {}
+      *tempo_map_wrapper_, registry_, {}, registry_
     };
     track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
       [track_deps] () { return track_deps; });

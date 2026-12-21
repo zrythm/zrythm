@@ -3,12 +3,15 @@
 
 #include <algorithm>
 #include <concepts>
+#include <optional>
 #include <ranges>
 
 #include "dsp/port.h"
 #include "dsp/port_observation_cache.h"
 #include "dsp/port_observation_manager.h"
 #include "dsp/port_observer.h"
+#include "utils/registry_utils.h"
+#include "utils/typed_uuid_reference.h"
 
 #include <QTimer>
 
@@ -37,9 +40,9 @@ append_capped (std::vector<T> &buf, R &&incoming, size_t cap)
 
 struct PortObservationManager::Impl
 {
-  Impl (utils::IObjectRegistry &registry) : registry_ (registry) { }
+  Impl (utils::ObjectRegistry &registry) : registry_ (registry) { }
 
-  utils::IObjectRegistry &registry_;
+  utils::ObjectRegistry &registry_;
 
   int next_id_ = 0;
 
@@ -50,17 +53,18 @@ struct PortObservationManager::Impl
     bool                                  paused{ false };
   };
 
-  std::unordered_map<RegistrationId, Registration>            registrations_;
-  std::unordered_map<PortUuid, int>                           ref_counts_;
-  std::unordered_map<PortUuid, std::unique_ptr<PortObserver>> observers_;
-  std::vector<PortObserver *>                                 observer_ptrs_;
+  std::unordered_map<RegistrationId, Registration> registrations_;
+  std::unordered_map<PortUuid, int>                ref_counts_;
+  std::unordered_map<PortUuid, utils::TypedUuidReference<PortObserver>>
+                              observers_;
+  std::vector<PortObserver *> observer_ptrs_;
 
   utils::QObjectUniquePtr<QTimer> drain_timer_;
 };
 
 PortObservationManager::PortObservationManager (
-  utils::IObjectRegistry &registry,
-  QObject *               parent)
+  utils::ObjectRegistry &registry,
+  QObject *              parent)
     : QObject (parent), impl_ (std::make_unique<Impl> (registry))
 {
   impl_->drain_timer_ = utils::make_qobject_unique<QTimer> (this);
@@ -89,7 +93,8 @@ PortObservationManager::register_request (const Port &port)
 
   if (was_empty)
     {
-      auto observer = std::make_unique<PortObserver> (impl_->registry_, port);
+      auto observer = utils::create_object<PortObserver> (
+        impl_->registry_, impl_->registry_, port);
       impl_->observer_ptrs_.push_back (observer.get ());
       impl_->observers_.emplace (port_uuid, std::move (observer));
       Q_EMIT observationChanged ();
@@ -117,13 +122,17 @@ PortObservationManager::unregister_request (RegistrationId id)
     {
       impl_->ref_counts_.erase (it);
 
-      std::unique_ptr<PortObserver> doomed;
-      auto                          obs_it = impl_->observers_.find (port_uuid);
+      // The observer stays registered until the end of this function:
+      // the graph rebuild that observationChanged() triggers still
+      // references it
+      std::optional<utils::TypedUuidReference<PortObserver>> doomed;
+      auto obs_it = impl_->observers_.find (port_uuid);
       if (obs_it != impl_->observers_.end ())
         {
+          auto * observer = obs_it->second.get ();
           doomed = std::move (obs_it->second);
           impl_->observers_.erase (obs_it);
-          std::erase (impl_->observer_ptrs_, doomed.get ());
+          std::erase (impl_->observer_ptrs_, observer);
         }
 
       Q_EMIT observationChanged ();

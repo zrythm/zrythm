@@ -44,7 +44,7 @@ public:
     tempo_map_wrapper_ = std::make_unique<dsp::TempoMapWrapper> (*tempo_map_);
 
     base_dependencies_ = std::make_unique<BaseTrackDependencies> (
-      *tempo_map_wrapper_, *registry_, TrackRecordingCallback{});
+      *tempo_map_wrapper_, *registry_, TrackRecordingCallback{}, *registry_);
   }
 
   std::unique_ptr<MockTrack> createMockTrack (

@@ -255,7 +255,7 @@ protected:
     RelocateArrangerObjectCommandTest::SetUp ();
 
     structure::tracks::FinalTrackDependencies dependencies{
-      tempo_map_wrapper_, registry_, {}
+      tempo_map_wrapper_, registry_, {}, registry_
     };
     structure::tracks::TrackFactory track_factory{
       [dependencies] () -> structure::tracks::FinalTrackDependencies {

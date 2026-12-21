@@ -22,7 +22,7 @@ parameter_amplitude (const dsp::ProcessorParameter &parameter)
 } // namespace
 
 ControlRoom::ControlRoom (
-  utils::IObjectRegistry &registry,
+  utils::ObjectRegistry  &registry,
   juce::AudioSampleBuffer metronome_emphasis_sample,
   juce::AudioSampleBuffer metronome_normal_sample,
   RealtimeFadersProvider  rt_faders_provider,
@@ -54,21 +54,25 @@ ControlRoom::ControlRoom (
             dsp::ParameterRange::Type::GainAmplitude, 0.0f, 0.5f, 0.f, 0.1f },
           utils::Utf8String (u8"Dim"))),
       monitor_fader_ (
-        utils::make_qobject_unique<dsp::Fader> (
+        utils::create_object<dsp::Fader> (
+          registry_,
           registry_,
           dsp::PortType::Audio,
           u8"Control Room",
           dsp::Fader::Options{ .hard_limit_output = true })),
+      metronome_ (
+        utils::create_object<dsp::Metronome> (
+          registry_,
+          registry_,
+          std::move (metronome_emphasis_sample),
+          std::move (metronome_normal_sample),
+          true,
+          1.0f)),
       rt_faders_provider_ (std::move (rt_faders_provider))
 {
   mute_volume_ = mute_volume_id_.get ();
   listen_volume_ = listen_volume_id_.get ();
   dim_volume_ = dim_volume_id_.get ();
-
-  // Create metronome in constructor body after registries are initialized
-  metronome_ = utils::make_qobject_unique<dsp::Metronome> (
-    registry_, std::move (metronome_emphasis_sample),
-    std::move (metronome_normal_sample), true, 1.0f, this);
 
   monitor_fader_->set_mute_gain_callback ([this] () {
     return parameter_amplitude (*mute_volume_);

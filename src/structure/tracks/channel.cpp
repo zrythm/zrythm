@@ -7,6 +7,7 @@
 
 #include "structure/tracks/channel.h"
 #include "utils/logger.h"
+#include "utils/registry_utils.h"
 #include "utils/serialization.h"
 #include "utils/views.h"
 
@@ -15,29 +16,34 @@ namespace zrythm::structure::tracks
 
 Channel::Channel (
   utils::IObjectRegistry &registry,
+  utils::ObjectRegistry  &processor_registry,
   dsp::PortType           input_signal_type,
   dsp::PortType           output_signal_type,
   utils::Utf8String       name,
   bool                    hard_limit_fader_output,
   QObject *               parent)
-    : QObject (parent), registry_ (registry), name_ (std::move (name)),
+    : QObject (parent), registry_ (registry),
+      processor_registry_ (processor_registry), name_ (std::move (name)),
       input_signal_type_ (input_signal_type), signal_type_ (output_signal_type),
       hard_limit_fader_output_ (hard_limit_fader_output),
       midi_fx_ (
         utils::make_qobject_unique<plugins::PluginGroup> (
           registry,
+          processor_registry_,
           plugins::PluginGroup::DeviceGroupType::MIDI,
           plugins::PluginGroup::ProcessingTypeHint::Serial,
           this)),
       instruments_ (
         utils::make_qobject_unique<plugins::PluginGroup> (
           registry,
+          processor_registry_,
           plugins::PluginGroup::DeviceGroupType::Instrument,
           plugins::PluginGroup::ProcessingTypeHint::Serial,
           this)),
       inserts_ (
         utils::make_qobject_unique<plugins::PluginGroup> (
           registry,
+          processor_registry_,
           plugins::PluginGroup::DeviceGroupType::Audio,
           plugins::PluginGroup::ProcessingTypeHint::Serial,
           this)),
@@ -45,14 +51,14 @@ Channel::Channel (
         utils::make_qobject_unique<
           ChannelSendGroup> (registry, signal_type_, this)),
       fader_ (
-        utils::make_qobject_unique<dsp::Fader> (
+        utils::create_object<dsp::Fader> (
+          processor_registry_,
           registry,
           signal_type_,
           name_,
           dsp::Fader::Options{
             .hard_limit_output = hard_limit_fader_output_,
-            .make_params_automatable = true },
-          this))
+            .make_params_automatable = true }))
 {
 }
 
@@ -168,7 +174,7 @@ to_json (nlohmann::json &j, const Channel &c)
   j[Channel::kInsertsKey] = *c.inserts_;
   j[Channel::kSendsKey] = *c.sends_;
   j[Channel::kInstrumentsKey] = *c.instruments_;
-  j[Channel::kFaderKey] = c.fader_;
+  j[Channel::kFaderKey] = *c.fader_;
 }
 
 void

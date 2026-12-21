@@ -84,6 +84,7 @@ protected:
       *tempo_map_wrapper_,
       *registry_,
       {},
+      *registry_,
     };
     auto track_ref = utils::create_object<structure::tracks::MidiTrack> (
       *registry_, std::move (deps));

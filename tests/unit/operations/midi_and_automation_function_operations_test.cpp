@@ -86,7 +86,7 @@ protected:
       std::make_unique<structure::project::PortConnectionsManager> ();
 
     const structure::tracks::FinalTrackDependencies track_deps{
-      *tempo_map_wrapper_, registry_, {}
+      *tempo_map_wrapper_, registry_, {}, processing_registry_
     };
     track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
       [track_deps] () { return track_deps; });
@@ -240,9 +240,12 @@ protected:
       .back ();
   }
 
-  std::unique_ptr<test_helpers::ScopedQCoreApplication>  app_;
-  std::unique_ptr<dsp::TempoMap>                         tempo_map_;
-  std::unique_ptr<dsp::TempoMapWrapper>                  tempo_map_wrapper_;
+  std::unique_ptr<test_helpers::ScopedQCoreApplication> app_;
+  std::unique_ptr<dsp::TempoMap>                        tempo_map_;
+  std::unique_ptr<dsp::TempoMapWrapper>                 tempo_map_wrapper_;
+  // Declared before registry_ so that it is destroyed after it: the tracks
+  // of registry_ hold references on the processors in it
+  utils::ObjectRegistry                                  processing_registry_;
   structure::project::ProjectRegistry                    registry_;
   utils::ObjectRegistry                                  app_registry_;
   std::unique_ptr<utils::CompositeObjectRegistry>        composite_registry_;

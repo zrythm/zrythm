@@ -103,6 +103,7 @@ Project::Project (
       modulators_ (
         utils::make_qobject_unique<plugins::PluginGroup> (
           project_registry_,
+          processing_registry_,
           plugins::PluginGroup::DeviceGroupType::CV,
           plugins::PluginGroup::ProcessingTypeHint::Custom,
           this)),
@@ -175,7 +176,7 @@ Project::Project (
       monitor_fader_ (monitor_fader), metronome_ (metronome),
       port_observation_manager_ (
         utils::make_qobject_unique<
-          dsp::PortObservationManager> (project_registry_, this)),
+          dsp::PortObservationManager> (processing_registry_, this)),
       fixed_graph_endpoints_ (
         std::views::single (
           static_cast<dsp::graph::IProcessable *> (
@@ -389,7 +390,8 @@ Project::get_final_track_dependencies ()
         "Recording callback not installed — call install_recording_callback() first");
     }
   return structure::tracks::FinalTrackDependencies{
-    *tempo_map_wrapper_, project_registry_, track_recording_callback_
+    *tempo_map_wrapper_, project_registry_, track_recording_callback_,
+    processing_registry_
   };
 }
 

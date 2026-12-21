@@ -131,19 +131,22 @@ protected:
   std::unique_ptr<Channel> createAudioChannel ()
   {
     return std::make_unique<Channel> (
-      *registry_, dsp::PortType::Audio, dsp::PortType::Audio, name_, false);
+      *registry_, *registry_, dsp::PortType::Audio, dsp::PortType::Audio, name_,
+      false);
   }
 
   std::unique_ptr<Channel> createMidiChannel ()
   {
     return std::make_unique<Channel> (
-      *registry_, dsp::PortType::Midi, dsp::PortType::Midi, name_, false);
+      *registry_, *registry_, dsp::PortType::Midi, dsp::PortType::Midi, name_,
+      false);
   }
 
   std::unique_ptr<Channel> createInstrumentChannel ()
   {
     return std::make_unique<Channel> (
-      *registry_, dsp::PortType::Midi, dsp::PortType::Audio, name_, false);
+      *registry_, *registry_, dsp::PortType::Midi, dsp::PortType::Audio, name_,
+      false);
   }
 
   plugins::PluginUuidReference createMockPlugin (
@@ -1300,7 +1303,8 @@ TEST_F (
 TEST_F (ChannelSubgraphBuilderTest, MutedChannelKeepsEventsOnTheLastMidiFxOutput)
 {
   instrument_channel_ = std::make_unique<Channel> (
-    *registry_, dsp::PortType::Midi, dsp::PortType::Audio, name_, false);
+    *registry_, *registry_, dsp::PortType::Midi, dsp::PortType::Audio, name_,
+    false);
   ASSERT_NE (instrument_channel_, nullptr);
   instrument_channel_->fader ()->set_muted_by_others_solo (true);
 

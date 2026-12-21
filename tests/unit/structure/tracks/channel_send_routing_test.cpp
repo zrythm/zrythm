@@ -43,6 +43,7 @@ protected:
     tempo_map_wrapper_,
     registry_,
     {},
+    registry_,
   };
 
   std::unique_ptr<TrackCollection>    collection_;

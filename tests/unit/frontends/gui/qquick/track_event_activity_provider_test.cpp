@@ -42,7 +42,7 @@ protected:
     mock_transport_ = std::make_unique<MockTransport> ();
 
     structure::tracks::FinalTrackDependencies deps{
-      *tempo_map_wrapper_, registry_, {}
+      *tempo_map_wrapper_, registry_, {}, registry_
     };
     factory_ = std::make_unique<TrackFactory> (
       [deps] () -> structure::tracks::FinalTrackDependencies { return deps; });

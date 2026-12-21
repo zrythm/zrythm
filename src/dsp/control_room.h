@@ -8,6 +8,7 @@
 #include "dsp/fader.h"
 #include "dsp/metronome.h"
 #include "utils/iobject_registry.h"
+#include "utils/object_registry.h"
 #include "utils/typed_uuid_reference.h"
 
 namespace zrythm::dsp
@@ -43,14 +44,15 @@ public:
 
   /**
    * @param registry The application registry the control room's state
-   *   registers in.
+   *   registers in. It also owns the monitor fader and the metronome, and
+   *   the ports and parameters of both are in it.
    * @param metronome_emphasis_sample Bar-click sample played by the metronome.
    * @param metronome_normal_sample Beat-click sample played by the metronome.
    * @param rt_faders_provider Returns the channel faders to scan for Listen
    *   state during each processing cycle.
    */
   ControlRoom (
-    utils::IObjectRegistry &registry,
+    utils::ObjectRegistry  &registry,
     juce::AudioSampleBuffer metronome_emphasis_sample,
     juce::AudioSampleBuffer metronome_normal_sample,
     RealtimeFadersProvider  rt_faders_provider,
@@ -84,7 +86,7 @@ private:
    * @brief The application registry the control room's state registers
    * in.
    */
-  utils::IObjectRegistry &registry_;
+  utils::ObjectRegistry &registry_;
 
   /**
    * The volume to set muted channels to when
@@ -120,17 +122,19 @@ private:
   /**
    * Monitor fader.
    *
-   * The Master stereo out should connect to this.
+   * The Master stereo out should connect to this. It is registered in
+   * @ref registry_, which owns it.
    */
-  utils::QObjectUniquePtr<dsp::Fader> monitor_fader_;
+  utils::TypedUuidReference<dsp::Fader> monitor_fader_;
 
   /**
    * Metronome.
    *
    * The metronome is a global processor that connects to the monitor fader.
-   * Its tempo map is set by the active project.
+   * Its tempo map is set by the active project. It is registered in
+   * @ref registry_, which owns it.
    */
-  utils::QObjectUniquePtr<dsp::Metronome> metronome_;
+  utils::TypedUuidReference<dsp::Metronome> metronome_;
 
   RealtimeFadersProvider rt_faders_provider_;
 };

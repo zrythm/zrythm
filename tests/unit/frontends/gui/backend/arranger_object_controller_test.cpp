@@ -92,7 +92,7 @@ protected:
 
     // Factory needed for OperationParts and audio track helpers
     const structure::tracks::FinalTrackDependencies track_deps{
-      *tempo_map_wrapper, registry_, {}
+      *tempo_map_wrapper, registry_, {}, processing_registry_
     };
     track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
       [track_deps] () { return track_deps; });
@@ -249,7 +249,10 @@ protected:
 
   std::unique_ptr<dsp::TempoMap>        tempo_map;
   std::unique_ptr<dsp::TempoMapWrapper> tempo_map_wrapper;
-  structure::project::ProjectRegistry   registry_;
+  // Declared before registry_ so that it is destroyed after it: the tracks
+  // of registry_ hold references on the processors in it
+  utils::ObjectRegistry               processing_registry_;
+  structure::project::ProjectRegistry registry_;
   structure::arrangement::ArrangerObjectRefMultiIndexContainer test_objects_;
   std::unique_ptr<undo::UndoStack>                             undo_stack_;
   bool engine_pause_requested_{ false };

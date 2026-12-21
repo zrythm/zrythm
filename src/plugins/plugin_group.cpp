@@ -3,6 +3,7 @@
 
 #include "plugins/plugin_group.h"
 #include "utils/logger.h"
+#include "utils/registry_utils.h"
 #include "utils/serialization.h"
 
 namespace zrythm::plugins
@@ -21,17 +22,22 @@ struct PluginGroup::DeviceGroupImpl
 
 PluginGroup::PluginGroup (
   utils::IObjectRegistry &registry,
+  utils::ObjectRegistry  &processor_registry,
   DeviceGroupType         type,
   ProcessingTypeHint      processing_type,
   QObject *               parent)
     : QAbstractListModel (parent), registry_ (registry),
+      processor_registry_ (processor_registry),
       processing_type_ (processing_type), type_ (type),
+      fader_ (
+        utils::create_object<dsp::Fader> (
+          processor_registry_,
+          registry,
+          type == DeviceGroupType::MIDI ? dsp::PortType::Midi : dsp::PortType::Audio,
+          u8"Device Group",
+          dsp::Fader::Options{})),
       pimpl_ (std::make_unique<DeviceGroupImpl> (*this))
 {
-  fader_ = utils::make_qobject_unique<dsp::Fader> (
-    registry,
-    type == DeviceGroupType::MIDI ? dsp::PortType::Midi : dsp::PortType::Audio,
-    u8"Device Group", dsp::Fader::Options{}, this);
 }
 
 // ============================================================================
@@ -206,7 +212,8 @@ from_json (const nlohmann::json &j, PluginGroup &l)
       else
         {
           auto group = utils::make_qobject_unique<PluginGroup> (
-            l.registry_, PluginGroup::DeviceGroupType::Audio,
+            l.registry_, l.processor_registry_,
+            PluginGroup::DeviceGroupType::Audio,
             PluginGroup::ProcessingTypeHint::Parallel);
           device_group_json.get_to (*group);
           l.pimpl_->devices_.emplace_back (std::move (group));

@@ -69,6 +69,7 @@ protected:
       tempo_map_wrapper_,
       registry_,
       {},
+      registry_,
     };
     track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
       [factory_deps] () -> structure::tracks::FinalTrackDependencies {
@@ -917,6 +918,7 @@ protected:
       tempo_map_wrapper_,
       registry_,
       {},
+      processing_registry_,
     };
     track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
       [factory_deps] () -> structure::tracks::FinalTrackDependencies {
@@ -1053,7 +1055,10 @@ protected:
 
   // Declared before the controllers so destruction (reverse order) destroys
   // them while the registry and clipboard they reference still exist
-  plugins::discovery::PluginCatalog   plugin_catalog_;
+  plugins::discovery::PluginCatalog plugin_catalog_;
+  // Declared before registry_ so that it is destroyed after it: the tracks
+  // of registry_ hold references on the processors in it
+  utils::ObjectRegistry               processing_registry_;
   structure::project::ProjectRegistry registry_;
   utils::ObjectRegistry               app_registry_;
   utils::CompositeObjectRegistry composite_registry_{ registry_, app_registry_ };

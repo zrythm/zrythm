@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -23,6 +24,7 @@
 #include "utils/concurrency.h"
 #include "utils/inplace_function.h"
 #include "utils/object_registry.h"
+#include "utils/typed_uuid_reference.h"
 
 namespace zrythm::dsp
 {
@@ -277,17 +279,26 @@ public:
     monitor_out_source_ = &port;
   }
 
+  /**
+   * @brief Returns the MIDI panic processor. Main thread only.
+   */
   auto * midi_panic_processor () const { return midi_panic_processor_.get (); }
 
   /**
    * @brief Returns the audio input processor, or nullptr if no audio device has
-   * started.
+   * started. Main thread only.
    */
   auto * audio_input_processor () const
   {
-    return audio_input_processor_.get ();
+    return audio_input_processor_.has_value ()
+             ? audio_input_processor_->get ()
+             : nullptr;
   }
 
+  /**
+   * The MIDI input processors of the active devices, by device identifier.
+   * Main thread only.
+   */
   const auto &midi_input_processors () const { return midi_input_processors_; }
 
   /**
@@ -440,12 +451,13 @@ private:
    * @note Must only be called with processing paused.
    *
    * @param active_buffers Map of device identifier to MidiDeviceBuffer.
-   * @return Processors for devices that are no longer active, removed from
-   * this engine. The current processing graph's nodes reference them until
-   * the next graph rebuild releases its old node collection, so the
-   * caller must keep them alive until that rebuild completes.
+   * @return References on the processors of devices that are no longer
+   * active. They are removed from this engine; its own reference on each
+   * is dropped. The processing graph references them until the next
+   * graph rebuild releases its old node collection, so the caller keeps
+   * the returned references until that rebuild completes.
    */
-  std::vector<utils::QObjectUniquePtr<MidiInputProcessor>>
+  std::vector<utils::TypedUuidReference<MidiInputProcessor>>
   update_midi_processors (
     const IHardwareMidiInterface::BufferMap &active_buffers);
 
@@ -543,15 +555,31 @@ private:
 
   std::optional<dsp::AudioDeviceInfo> cached_device_info_;
 
-  utils::QObjectUniquePtr<dsp::MidiPanicProcessor> midi_panic_processor_;
+  /** Registered in @ref local_registry_, which owns it. */
+  utils::TypedUuidReference<dsp::MidiPanicProcessor> midi_panic_processor_;
 
   std::unique_ptr<AudioCallback> audio_callback_;
 
-  utils::QObjectUniquePtr<AudioInputProcessor> audio_input_processor_;
+  /**
+   * The audio input processor of the open audio device, registered in
+   * @ref local_registry_, which owns it. Empty before a device started.
+   */
+  std::optional<utils::TypedUuidReference<AudioInputProcessor>>
+    audio_input_processor_;
 
-  std::map<utils::Utf8String, utils::QObjectUniquePtr<MidiInputProcessor>>
+  /** The MIDI input processors, registered in @ref local_registry_. */
+  std::map<utils::Utf8String, utils::TypedUuidReference<MidiInputProcessor>>
     midi_input_processors_;
 
+  /**
+   * The processors of @ref midi_input_processors_, for the audio thread,
+   * which must not look them up in the registry.
+   *
+   * Rebuilt together with the map, either with the processing lock held
+   * or while the audio device is stopped, so a cycle either skips or sees
+   * both containers consistent.
+   */
+  std::vector<MidiInputProcessor *> midi_input_processor_ptrs_;
   /**
    * @brief Current hardware audio input channels, updated each audio callback.
    *

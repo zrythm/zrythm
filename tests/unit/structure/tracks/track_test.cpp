@@ -1,11 +1,16 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include "dsp/fader.h"
 #include "dsp/midi_event.h"
+#include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/timebase.h"
 #include "plugins/plugin_descriptor.h"
+#include "structure/tracks/midi_track.h"
 #include "structure/tracks/track.h"
 #include "utils/midi.h"
+#include "utils/object_registry.h"
+#include "utils/registry_utils.h"
 
 #include <QSignalSpy>
 
@@ -101,6 +106,40 @@ TEST_F (TrackTest, PluginGroupsCoverChannelGroupsAndModulatorRack)
     Track::Type::Marker, dsp::PortType::Audio, dsp::PortType::CV,
     MockTrack::TrackFeatures::Automation);
   EXPECT_TRUE (channel_less->plugin_groups ().empty ());
+}
+
+// The track processor and the faders of the track (its channel, the three
+// plugin groups of the channel and its modulators group each have one) are
+// registered in the processing registry of the dependencies of the track
+// and in no other registry, and the ports of the processor in the project
+// registry. The processor is deleted with the track.
+TEST_F (TrackTest, ProcessorsAreOwnedByTheProcessingRegistry)
+{
+  // The processing registry is declared first so that it is destroyed
+  // after the registry of the ports: the track releases its reference on
+  // its processor while the processing registry still exists
+  utils::ObjectRegistry processing_registry;
+  utils::ObjectRegistry project_registry;
+  auto tempo_map = std::make_unique<dsp::TempoMap> (units::sample_rate (48000));
+  dsp::TempoMapWrapper tempo_map_wrapper (*tempo_map);
+  const auto           processor_uuid = [&] {
+    auto         track = std::make_unique<MidiTrack> (FinalTrackDependencies{
+      tempo_map_wrapper, project_registry, TrackRecordingCallback{},
+      processing_registry });
+    const auto * processor = track->get_track_processor ();
+    const auto   uuid = processor->raw_uuid ();
+    EXPECT_FALSE (utils::contains (project_registry, processor->get_uuid ()));
+    EXPECT_EQ (processing_registry.ref_count (uuid), 1);
+    for (const auto &port_id : processor->get_all_port_ids ())
+      {
+        EXPECT_TRUE (utils::contains (project_registry, port_id));
+      }
+    EXPECT_EQ (processing_registry.count_matching<dsp::Fader> (), 5u);
+    EXPECT_EQ (project_registry.count_matching<dsp::Fader> (), 0u);
+    return uuid;
+  }();
+  EXPECT_FALSE (processing_registry.contains (processor_uuid));
+  EXPECT_EQ (processing_registry.count_matching<dsp::Fader> (), 0u);
 }
 
 TEST_F (TrackTest, TrackTypeProperties)

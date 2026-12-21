@@ -30,6 +30,7 @@ protected:
       *tempo_map_wrapper,
       *registry_,
       {},
+      *registry_,
     };
 
     // Create factory

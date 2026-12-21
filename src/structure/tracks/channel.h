@@ -7,6 +7,8 @@
 #include "plugins/plugin_group.h"
 #include "structure/tracks/channel_send_group.h"
 #include "utils/icloneable.h"
+#include "utils/object_registry.h"
+#include "utils/typed_uuid_reference.h"
 
 namespace zrythm::structure::tracks
 {
@@ -48,6 +50,11 @@ public:
 
 public:
   /**
+   * @param registry The registry of the plugins and sends of the channel
+   * and of the ports and parameters of its fader.
+   * @param processor_registry The registry that owns the fader of the
+   * channel and the faders of its plugin groups. The ports and parameters
+   * of those faders are in @p registry.
    * @param name Name of the channel's track. The node name of the channel's
    * fader is this name followed by " Fader", or "Fader" when the name is
    * empty.
@@ -55,6 +62,7 @@ public:
    */
   explicit Channel (
     utils::IObjectRegistry &registry,
+    utils::ObjectRegistry  &processor_registry,
     dsp::PortType           input_signal_type,
     dsp::PortType           output_signal_type,
     utils::Utf8String       name,
@@ -150,6 +158,7 @@ private:
 
 private:
   utils::IObjectRegistry &registry_;
+  utils::ObjectRegistry  &processor_registry_;
 
   /** Name of the channel's track. Main thread only. */
   utils::Utf8String name_;
@@ -178,8 +187,9 @@ private:
   /** The channel's sends. */
   utils::QObjectUniquePtr<ChannelSendGroup> sends_;
 
-  /** The channel fader. */
-  utils::QObjectUniquePtr<dsp::Fader> fader_;
+  /** The channel fader, registered in @ref processor_registry_, which
+   * owns it. */
+  utils::TypedUuidReference<dsp::Fader> fader_;
 };
 
 }; // namespace zrythm::structure::tracks

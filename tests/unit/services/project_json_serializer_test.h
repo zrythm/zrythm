@@ -18,6 +18,8 @@
 #include "utils/app_settings.h"
 #include "utils/io_utils.h"
 #include "utils/object_registry.h"
+#include "utils/registry_utils.h"
+#include "utils/typed_uuid_reference.h"
 
 #include "helpers/mock_hardware_audio_interface.h"
 #include "helpers/mock_hardware_midi_interface.h"
@@ -159,6 +161,25 @@ class ProjectSerializationTest
       public test_helpers::ScopedJuceQApplication
 {
 protected:
+  ProjectSerializationTest ()
+      : monitor_fader (
+          utils::create_object<dsp::Fader> (
+            registry_,
+            registry_,
+            dsp::PortType::Audio,
+            u8"Test Control Room",
+            dsp::Fader::Options{ .hard_limit_output = true })),
+        metronome (
+          utils::create_object<dsp::Metronome> (
+            registry_,
+            registry_,
+            juce::AudioSampleBuffer (2, 512),
+            juce::AudioSampleBuffer (2, 512),
+            true,
+            1.0f))
+  {
+  }
+
   void SetUp () override
   {
     // Create a temporary directory for the project
@@ -182,16 +203,6 @@ protected:
     app_settings = std::make_unique<utils::AppSettings> (
       std::move (mock_backend), utils::UserDirectories{});
 
-    // Create registry, monitor fader and metronome
-    monitor_fader = utils::make_qobject_unique<dsp::Fader> (
-      registry_, dsp::PortType::Audio, u8"Test Control Room",
-      dsp::Fader::Options{ .hard_limit_output = true });
-
-    // Create metronome with test samples
-    juce::AudioSampleBuffer emphasis_sample (2, 512);
-    juce::AudioSampleBuffer normal_sample (2, 512);
-    metronome = utils::make_qobject_unique<dsp::Metronome> (
-      registry_, emphasis_sample, normal_sample, true, 1.0f, nullptr);
     plugin_catalog = std::make_unique<plugins::discovery::PluginCatalog> ();
   }
 
@@ -199,8 +210,6 @@ protected:
   {
     undo_stack.reset ();
     ui_state.reset ();
-    metronome.reset ();
-    monitor_fader.reset ();
     app_settings.reset ();
     plugin_format_manager.reset ();
     hw_interface.reset ();
@@ -287,8 +296,8 @@ protected:
   std::unique_ptr<utils::AppSettings>                app_settings;
   utils::ObjectRegistry                              registry_;
   std::unique_ptr<plugins::discovery::PluginCatalog> plugin_catalog;
-  utils::QObjectUniquePtr<dsp::Fader>                monitor_fader;
-  utils::QObjectUniquePtr<dsp::Metronome>            metronome;
+  utils::TypedUuidReference<dsp::Fader>              monitor_fader;
+  utils::TypedUuidReference<dsp::Metronome>          metronome;
   utils::QObjectUniquePtr<structure::project::ProjectUiState> ui_state;
   utils::QObjectUniquePtr<undo::UndoStack>                    undo_stack;
 };

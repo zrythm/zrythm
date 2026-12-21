@@ -42,6 +42,7 @@ protected:
       *tempo_map_wrapper,
       *registry_,
       {},
+      *registry_,
     };
     return utils::create_object<MidiTrack> (*registry_, std::move (deps));
   }

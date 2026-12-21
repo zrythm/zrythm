@@ -163,6 +163,7 @@ protected:
       tempo_map_wrapper_,
       registry_,
       {},
+      registry_,
     };
     track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
       [factory_deps] () -> structure::tracks::FinalTrackDependencies {
@@ -426,7 +427,7 @@ protected:
   void use_plugin_factory ()
   {
     global_modulators_ = std::make_unique<plugins::PluginGroup> (
-      registry_, plugins::PluginGroup::DeviceGroupType::CV,
+      registry_, registry_, plugins::PluginGroup::DeviceGroupType::CV,
       plugins::PluginGroup::ProcessingTypeHint::Custom);
     plugin_factory_ = std::make_unique<test_helpers::TestPluginFactory> (
       registry_, *plugin_catalog_, main_dispatcher_,

@@ -62,7 +62,7 @@ protected:
     track_collection_
   };
   structure::tracks::FinalTrackDependencies
-    factory_deps_{ tempo_map_wrapper_, registry_, {} };
+    factory_deps_{ tempo_map_wrapper_, registry_, {}, registry_ };
   structure::tracks::TrackFactory track_factory_{
     [this] () -> structure::tracks::FinalTrackDependencies {
       return factory_deps_;

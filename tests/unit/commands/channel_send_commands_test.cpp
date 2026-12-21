@@ -17,8 +17,8 @@ protected:
   void SetUp () override
   {
     channel_ = std::make_unique<structure::tracks::Channel> (
-      registry_, dsp::PortType::Audio, dsp::PortType::Audio, u8"Test Channel",
-      false);
+      registry_, registry_, dsp::PortType::Audio, dsp::PortType::Audio,
+      u8"Test Channel", false);
   }
 
   utils::ObjectRegistry                       registry_;

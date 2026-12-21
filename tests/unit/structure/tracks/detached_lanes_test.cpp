@@ -20,7 +20,7 @@ protected:
     tempo_map_ = std::make_unique<dsp::TempoMap> (units::sample_rate (44100.0));
     tempo_map_wrapper_ = std::make_unique<dsp::TempoMapWrapper> (*tempo_map_);
     auto dependencies =
-      FinalTrackDependencies{ *tempo_map_wrapper_, registry_, {} };
+      FinalTrackDependencies{ *tempo_map_wrapper_, registry_, {}, registry_ };
     TrackFactory track_factory{ [dependencies] () -> FinalTrackDependencies {
       return dependencies;
     } };

@@ -45,6 +45,7 @@ protected:
       *tempo_map_wrapper,
       *registry_,
       {},
+      *registry_,
     };
 
     return utils::create_object<FolderTrack> (*registry_, std::move (deps));
@@ -53,7 +54,8 @@ protected:
   // Helper to create an audio bus track
   TrackUuidReference create_audio_bus_track ()
   {
-    auto deps = FinalTrackDependencies{ *tempo_map_wrapper, *registry_, {} };
+    auto deps =
+      FinalTrackDependencies{ *tempo_map_wrapper, *registry_, {}, *registry_ };
 
     return utils::create_object<AudioBusTrack> (*registry_, std::move (deps));
   }
@@ -64,6 +66,7 @@ protected:
       *tempo_map_wrapper,
       *registry_,
       {},
+      *registry_,
     };
     return utils::create_object<AudioTrack> (*registry_, std::move (deps));
   }

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "dsp/port.h"
+#include "utils/object_registry.h"
 
 #include <QObject>
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -49,9 +50,12 @@ class PortObservationManager : public QObject
 public:
   using RegistrationId = int;
 
+  /**
+   * @param registry The registry that owns the port observers.
+   */
   PortObservationManager (
-    utils::IObjectRegistry &registry,
-    QObject *               parent = nullptr);
+    utils::ObjectRegistry &registry,
+    QObject *              parent = nullptr);
 
   ~PortObservationManager () override;
 

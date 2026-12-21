@@ -75,7 +75,7 @@ protected:
   {
     app_ = std::make_unique<test_helpers::ScopedQCoreApplication> ();
     structure::tracks::FinalTrackDependencies factory_deps{
-      tempo_map_wrapper_, object_registry_, {}
+      tempo_map_wrapper_, object_registry_, {}, object_registry_
     };
     track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
       [factory_deps] { return factory_deps; });

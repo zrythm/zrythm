@@ -30,6 +30,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
+#include <ranges>
 #include <thread>
 
 #include "dsp/engine.h"
@@ -37,7 +38,9 @@
 #include "utils/enum_utils.h"
 #include "utils/float_ranges.h"
 #include "utils/logger.h"
+#include "utils/registry_utils.h"
 #include "utils/tracy.h"
+#include "utils/typed_uuid_reference.h"
 
 #include <QThread>
 
@@ -87,7 +90,8 @@ AudioEngine::AudioEngine (
       midi_in_ (
         std::make_unique<dsp::MidiPort> (u8"MIDI in", dsp::PortFlow::Input)),
       midi_panic_processor_ (
-        utils::make_qobject_unique<dsp::MidiPanicProcessor> (local_registry_)),
+        utils::create_object<
+          dsp::MidiPanicProcessor> (local_registry_, local_registry_)),
       audio_callback_ (
         std::make_unique<AudioCallback> (
           [this] (
@@ -140,21 +144,23 @@ AudioEngine::AudioEngine (
             const auto info = hw_interface_.get_device_info ();
             cached_device_info_ = info;
 
-            // The previous processors are still referenced by the current
-            // graph's nodes: retire them only after the rebuild below
-            // releases the old node collection
+            // The previous audio input processor is still referenced by
+            // the current graph's nodes: the reference moved out here is
+            // released only after the rebuild below releases the old node
+            // collection
             auto old_audio_input_processor = std::move (audio_input_processor_);
-            audio_input_processor_ = utils::make_qobject_unique<
-              AudioInputProcessor> (
-              [this] () -> std::span<const float * const> {
-                return current_hw_input_;
-              },
-              info.input_channel_count, local_registry_, this);
+            audio_input_processor_.emplace (
+              utils::create_object<AudioInputProcessor> (
+                local_registry_,
+                [this] () -> std::span<const float * const> {
+                  return current_hw_input_;
+                },
+                info.input_channel_count, local_registry_));
             midi_interface_.set_device_change_callback ([this] () {
               // Processors for removed devices must outlive the
               // rebuild performed below, which releases the old node
               // collection still referencing them
-              std::vector<utils::QObjectUniquePtr<MidiInputProcessor>>
+              std::vector<utils::TypedUuidReference<MidiInputProcessor>>
                 removed_processors;
               with_paused_processing (
                 [this, &removed_processors] () {
@@ -174,6 +180,7 @@ AudioEngine::AudioEngine (
           [this] () {
             midi_interface_.set_device_change_callback (std::nullopt);
             graph_dispatcher_.clear_graph ();
+            midi_input_processor_ptrs_.clear ();
             midi_input_processors_.clear ();
             cached_device_info_.reset ();
             audio_callback_active_ = false;
@@ -351,11 +358,11 @@ AudioEngine::deactivate ()
   activate_impl (false);
 }
 
-std::vector<utils::QObjectUniquePtr<MidiInputProcessor>>
+std::vector<utils::TypedUuidReference<MidiInputProcessor>>
 AudioEngine::update_midi_processors (
   const IHardwareMidiInterface::BufferMap &active_buffers)
 {
-  std::vector<utils::QObjectUniquePtr<MidiInputProcessor>> removed_processors;
+  std::vector<utils::TypedUuidReference<MidiInputProcessor>> removed_processors;
 
   // Remove processors for devices no longer active
   for (
@@ -380,9 +387,15 @@ AudioEngine::update_midi_processors (
         {
           midi_input_processors_.emplace (
             ident,
-            utils::make_qobject_unique<MidiInputProcessor> (
-              buffer, local_registry_, this));
+            utils::create_object<MidiInputProcessor> (
+              local_registry_, buffer, local_registry_));
         }
+    }
+
+  midi_input_processor_ptrs_.clear ();
+  for (const auto &processor : midi_input_processors_ | std::views::values)
+    {
+      midi_input_processor_ptrs_.push_back (processor.get ());
     }
 
   return removed_processors;
@@ -568,7 +581,7 @@ AudioEngine::process (
     transport_.playhead ()->playhead ()
   };
 
-  for (const auto &mip : midi_input_processors_ | std::views::values)
+  for (auto * mip : midi_input_processor_ptrs_)
     {
       mip->set_block_start_time (block_start_time_);
     }

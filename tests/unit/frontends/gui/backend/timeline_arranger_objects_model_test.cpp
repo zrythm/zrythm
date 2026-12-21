@@ -59,6 +59,7 @@ protected:
       *tempo_map_wrapper_,
       *registry_,
       {},
+      *registry_,
     };
     return utils::create_object<structure::tracks::MidiTrack> (
       *registry_, std::move (deps));
@@ -70,6 +71,7 @@ protected:
       *tempo_map_wrapper_,
       *registry_,
       {},
+      *registry_,
     };
     return utils::create_object<structure::tracks::MarkerTrack> (
       *registry_, std::move (deps));

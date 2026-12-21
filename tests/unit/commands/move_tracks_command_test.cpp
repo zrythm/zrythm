@@ -33,6 +33,7 @@ protected:
       *tempo_map_wrapper_,
       registry_,
       {},
+      registry_,
     };
   }
 

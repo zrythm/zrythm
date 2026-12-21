@@ -133,12 +133,12 @@ struct ClipboardProjectHost
         arranger_parts_ (tempo_map_wrapper_, registry_, track_collection_)
   {
     const structure::tracks::FinalTrackDependencies track_deps{
-      tempo_map_wrapper_, registry_, {}
+      tempo_map_wrapper_, registry_, {}, processing_registry_
     };
     track_factory_ = std::make_unique<structure::tracks::TrackFactory> (
       [track_deps] { return track_deps; });
     global_modulators_ = std::make_unique<plugins::PluginGroup> (
-      registry_, plugins::PluginGroup::DeviceGroupType::CV,
+      registry_, processing_registry_, plugins::PluginGroup::DeviceGroupType::CV,
       plugins::PluginGroup::ProcessingTypeHint::Custom);
     plugin_factory_ = std::make_unique<test_helpers::TestPluginFactory> (
       registry_, plugin_catalog_, main_dispatcher,
@@ -371,6 +371,9 @@ struct ClipboardProjectHost
   QString              project_id_;
   dsp::TempoMap        tempo_map_{ units::sample_rate (44100.0) };
   dsp::TempoMapWrapper tempo_map_wrapper_{ tempo_map_ };
+  // Declared before registry_ so that it is destroyed after it: the tracks
+  // of registry_ hold references on the processors in it
+  utils::ObjectRegistry                            processing_registry_;
   structure::project::ProjectRegistry              registry_;
   utils::ObjectRegistry                            app_registry_;
   utils::CompositeObjectRegistry                   composite_registry_;
@@ -1041,7 +1044,10 @@ TEST_F (
   // importing anything.
   structure::tracks::MidiTrack unregistered_track (
     structure::tracks::FinalTrackDependencies{
-      host_->tempo_map_wrapper_, host_->registry_, {} });
+      host_->tempo_map_wrapper_,
+      host_->registry_,
+      {},
+      host_->processing_registry_ });
   report = host_->dispatcher_->invoke (
     arranger_paste_operation (), dsp::TimelineTick{ units::ticks (kBarTicks) },
     std::optional<structure::tracks::Track *>{ &unregistered_track },

@@ -9,6 +9,7 @@
 #include "structure/tracks/track.h"
 #include "structure/tracks/track_processor.h"
 #include "utils/logger.h"
+#include "utils/registry_utils.h"
 #include "utils/serialization.h"
 #include "utils/tracy.h"
 #include "utils/views.h"
@@ -41,7 +42,8 @@ Track::Track (
   BaseTrackDependencies   dependencies)
     : base_dependencies_ (std::move (dependencies)), type_ (type),
       features_ (enabled_features), in_signal_type_ (in_signal_type),
-      out_signal_type_ (out_signal_type)
+      out_signal_type_ (out_signal_type),
+      processor_ (base_dependencies_.processing_registry_)
 {
   z_debug ("creating {} track", type);
 
@@ -149,7 +151,7 @@ Track::get_midi_ch (const arrangement::MidiClip &midi_clip) const
   return piano_roll_track_mixin_->midiChannel ();
 }
 
-utils::QObjectUniquePtr<TrackProcessor>
+utils::TypedUuidReference<TrackProcessor>
 Track::make_track_processor ()
 {
   auto caps = TrackProcessor::Capabilities{};
@@ -181,9 +183,10 @@ Track::make_track_processor ()
         };
     }
 
-  auto tp = utils::make_qobject_unique<TrackProcessor> (
+  auto tp = utils::create_object<TrackProcessor> (
+    base_dependencies_.processing_registry_,
     base_dependencies_.tempo_map_.get_tempo_map (), in_signal_type_.value (),
-    caps, base_dependencies_.registry_, internal_recording_cb, this);
+    caps, base_dependencies_.registry_, internal_recording_cb, nullptr);
 
   tp->set_track_name (name_);
   tp->set_enabled (enabled_);
@@ -214,7 +217,7 @@ Track::set_name (const utils::Utf8String &name)
     {
       channel_->set_name (name);
     }
-  if (processor_ != nullptr)
+  if (processor_.has_value ())
     {
       processor_->set_track_name (name);
     }
@@ -224,7 +227,7 @@ void
 Track::set_enabled (bool enabled)
 {
   enabled_ = enabled;
-  if (processor_ != nullptr)
+  if (processor_.has_value ())
     {
       processor_->set_enabled (enabled);
     }
@@ -235,7 +238,7 @@ Track::recordingParam () const
 {
   if (!ENUM_BITSET_TEST (features_, TrackFeatures::Recording))
     return nullptr;
-  assert (processor_ != nullptr);
+  assert (processor_.has_value ());
   return &processor_->get_recording_param ();
 }
 
@@ -244,7 +247,7 @@ Track::monitorParam () const
 {
   if (type_ != Type::Audio)
     return nullptr;
-  assert (processor_ != nullptr);
+  assert (processor_.has_value ());
   return &processor_->get_monitor_audio_param ();
 }
 
@@ -282,15 +285,17 @@ utils::QObjectUniquePtr<Channel>
 Track::make_channel ()
 {
   return utils::make_qobject_unique<Channel> (
-    base_dependencies_.registry_, in_signal_type_.value (),
-    out_signal_type_.value (), name_, is_master (), this);
+    base_dependencies_.registry_, base_dependencies_.processing_registry_,
+    in_signal_type_.value (), out_signal_type_.value (), name_, is_master (),
+    this);
 }
 
 utils::QObjectUniquePtr<plugins::PluginGroup>
 Track::make_modulators ()
 {
   return utils::make_qobject_unique<plugins::PluginGroup> (
-    base_dependencies_.registry_, plugins::PluginGroup::DeviceGroupType::CV,
+    base_dependencies_.registry_, base_dependencies_.processing_registry_,
+    plugins::PluginGroup::DeviceGroupType::CV,
     plugins::PluginGroup::ProcessingTypeHint::Custom, this);
 }
 
@@ -416,7 +421,7 @@ Track::generate_basic_automation_tracks ()
       gen (*channel_->fader ());
     }
 
-  if (processor_)
+  if (processor_.has_value ())
     {
       gen (*processor_);
     }
@@ -754,9 +759,9 @@ to_json (nlohmann::json &j, const Track &track)
   // j[Track::kOutputSignalTypeKey] = track.out_signal_type_;
   j[Track::kCommentKey] = track.comment_;
   // j[Track::kFrozenClipIdKey] = track.frozen_clip_id_;
-  if (track.processor_)
+  if (track.processor_.has_value ())
     {
-      j[Track::kProcessorKey] = track.processor_;
+      j[Track::kProcessorKey] = *track.processor_;
     }
   if (track.automation_tracklist_)
     {
@@ -816,7 +821,7 @@ from_json (const nlohmann::json &j, Track &track)
     {
       j.at (Track::kChannelKey).get_to (*track.channel_);
     }
-  if (track.processor_)
+  if (track.processor_.has_value ())
     {
       j.at (Track::kProcessorKey).get_to (*track.processor_);
     }
@@ -850,7 +855,7 @@ from_json (const nlohmann::json &j, Track &track)
 dsp::MidiPort *
 Track::trackProcessorMidiOut () const
 {
-  if (processor_ && processor_->is_midi ())
+  if (processor_.has_value () && processor_->is_midi ())
     return &processor_->get_midi_out_port ();
   return nullptr;
 }
