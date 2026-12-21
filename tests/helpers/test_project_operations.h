@@ -148,9 +148,9 @@ public:
       }
     operations::call_when_job_ends (
       environment_->jobs (), report.job->id, job_context_,
-      [this, on_added = std::move (on_added)] (
+      [this, added_handler = std::move (on_added)] (
         const operations::OperationReport &ended) {
-        report_added (ended, on_added);
+        report_added (ended, added_handler);
       });
   }
 
