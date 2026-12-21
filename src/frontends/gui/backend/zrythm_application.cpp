@@ -962,6 +962,10 @@ void
 ZrythmApplication::onAboutToQuit ()
 {
   z_info ("Shutting down...");
+  // QML Canvas items give up their textures with deleteLater(), which Qt
+  // processes during the exit cleanup of the main event loop. The engine
+  // must therefore be destroyed before the loop ends.
+  impl_->qml_engine_.reset ();
 }
 
 bool
@@ -980,8 +984,10 @@ ZrythmApplication::~ZrythmApplication ()
 
   impl_->device_manager_->closeAudioDevice ();
 
-  // The QML objects bind to project objects. They are destroyed while the
-  // project objects still exist.
+  // The QML engine is normally destroyed in onAboutToQuit(). This is the
+  // fallback for paths that end without aboutToQuit. The QML objects bind
+  // to project objects and are destroyed while the project objects still
+  // exist.
   impl_->qml_engine_.reset ();
 
   // Release project resources (engine, tracks, etc.) before tearing down
