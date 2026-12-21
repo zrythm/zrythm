@@ -131,15 +131,6 @@ TEST_F (ModularProjectModelTest, TrackScopeProjectsTheChannelFaderOnly)
       for (const auto &node : model.nodes ())
         node_ids.append (node.toMap ().value ("nodeId").toString ());
       EXPECT_TRUE (node_ids.contains (fader_id)) << fader_id.toStdString ();
-      for (const auto * processor : channel->get_builtin_processors ())
-        {
-          if (processor == channel->fader ())
-            continue;
-          const auto node_id =
-            QStringLiteral ("processor:")
-            + processor->raw_uuid ().toString (QUuid::WithoutBraces);
-          EXPECT_FALSE (node_ids.contains (node_id)) << node_id.toStdString ();
-        }
       checked_channel = true;
     }
   EXPECT_TRUE (checked_channel);

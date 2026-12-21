@@ -8,6 +8,7 @@
 #include "structure/tracks/track.h"
 #include "utils/qt.h"
 
+#include <QAbstractItemModel>
 #include <QObject>
 #include <QPointer>
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -19,8 +20,10 @@ namespace zrythm::frontends::gui::qquick
  * @brief Single event-activity source for a track header.
  *
  * Exposes the track's note events as one eventReceived() signal for
- * indicators. The note source is the channel's post-MIDI-FX stream (see
- * Channel::postMidiFxPort()).
+ * indicators. The note source is the stream after the track's MIDI FX
+ * chain: the first MIDI output of the last MIDI FX plugin, or the track
+ * processor's MIDI output when the chain is empty. There is no note
+ * source when that plugin has no attached MIDI output.
  */
 class TrackEventActivityProvider : public QObject
 {
@@ -87,10 +90,12 @@ public:
   // ============================================================================
 
 private:
-  void rebind_sources ();
+  void            rebind_sources ();
+  dsp::MidiPort * post_midi_fx_port () const;
 
   structure::tracks::Track *            track_ = nullptr;
   QPointer<dsp::PortObservationManager> manager_;
+  QPointer<QAbstractItemModel>          midi_fx_group_;
 
   utils::QObjectUniquePtr<dsp::MidiActivityProvider> note_provider_;
 

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include "dsp/midi_port.h"
+#include "dsp/port.h"
 #include "frontends/gui/qquick/track_event_activity_provider.h"
 #include "structure/tracks/channel.h"
 
@@ -120,12 +122,31 @@ TrackEventActivityProvider::setActive (bool active)
 void
 TrackEventActivityProvider::rebind_sources ()
 {
-  dsp::MidiPort * note_port = nullptr;
-  if (track_ != nullptr && track_->channel () != nullptr)
+  // The post-MIDI-FX stream changes when the MIDI FX list changes
+  auto * midi_fx_group =
+    track_ != nullptr && track_->channel () != nullptr
+      ? track_->channel ()->midiFx ()
+      : nullptr;
+  if (midi_fx_group_.data () != midi_fx_group)
     {
-      note_port = track_->channel ()->postMidiFxPort ();
+      if (midi_fx_group_ != nullptr)
+        {
+          QObject::disconnect (midi_fx_group_, nullptr, this, nullptr);
+        }
+      midi_fx_group_ = midi_fx_group;
+      if (midi_fx_group_ != nullptr)
+        {
+          const auto rebind = [this] () { rebind_sources (); };
+          QObject::connect (
+            midi_fx_group_, &QAbstractItemModel::rowsInserted, this, rebind);
+          QObject::connect (
+            midi_fx_group_, &QAbstractItemModel::rowsRemoved, this, rebind);
+          QObject::connect (
+            midi_fx_group_, &QAbstractItemModel::modelReset, this, rebind);
+        }
     }
 
+  dsp::MidiPort * note_port = post_midi_fx_port ();
   note_provider_->setPort (note_port);
   note_provider_->setPortObservationManager (manager_);
 
@@ -135,6 +156,30 @@ TrackEventActivityProvider::rebind_sources ()
       has_event_source_ = has_source;
       Q_EMIT hasEventSourceChanged ();
     }
+}
+
+dsp::MidiPort *
+TrackEventActivityProvider::post_midi_fx_port () const
+{
+  if (track_ == nullptr)
+    return nullptr;
+  if (
+    auto * channel = track_->channel ();
+    channel != nullptr && channel->has_midi_input ())
+    {
+      const auto &midi_fx = channel->midiFx ()->get_plugins ();
+      if (!midi_fx.empty ())
+        {
+          auto * plugin = midi_fx.back ().get ();
+          for (const auto &ref : plugin->get_attached_output_ports ())
+            {
+              if (auto * port = qobject_cast<dsp::MidiPort *> (ref.get ()))
+                return port;
+            }
+          return nullptr;
+        }
+    }
+  return track_->trackProcessorMidiOut ();
 }
 
 } // namespace zrythm::frontends::gui::qquick

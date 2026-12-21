@@ -404,24 +404,12 @@ protected:
     const auto &nodes = graph_.nodes ();
     EXPECT_GT (nodes.size (), 0);
 
-    // Verify we have the expected processors
-    auto * prefader =
-      findNodeForProcessable (audio_channel_->get_audio_pre_fader ());
     auto * fader = findNodeForProcessable (audio_channel_->get_fader ());
-    auto * postfader =
-      findNodeForProcessable (audio_channel_->get_audio_post_fader ());
 
-    EXPECT_NE (prefader, nullptr);
     EXPECT_NE (fader, nullptr);
-    EXPECT_NE (postfader, nullptr);
 
     // Verify processors are connected correctly
-    verifyProcessorsConnected (
-      track_processor, audio_channel_->get_audio_pre_fader ());
-    verifyProcessorsConnected (
-      audio_channel_->get_audio_pre_fader (), audio_channel_->get_fader ());
-    verifyProcessorsConnected (
-      audio_channel_->get_fader (), audio_channel_->get_audio_post_fader ());
+    verifyProcessorsConnected (track_processor, audio_channel_->get_fader ());
   }
 
   void verifyBasicMidiChannelConnections (MockTrackProcessor &track_processor)
@@ -429,36 +417,22 @@ protected:
     const auto &nodes = graph_.nodes ();
     EXPECT_GT (nodes.size (), 0);
 
-    // Verify we have the expected processors
-    auto * prefader =
-      findNodeForProcessable (midi_channel_->get_midi_pre_fader ());
     auto * fader = findNodeForProcessable (midi_channel_->get_fader ());
-    auto * postfader =
-      findNodeForProcessable (midi_channel_->get_midi_post_fader ());
 
-    EXPECT_NE (prefader, nullptr);
     EXPECT_NE (fader, nullptr);
-    EXPECT_NE (postfader, nullptr);
 
     // Verify processors are connected correctly
-    verifyProcessorsConnected (
-      track_processor, midi_channel_->get_midi_pre_fader ());
-    verifyProcessorsConnected (
-      midi_channel_->get_midi_pre_fader (), midi_channel_->get_fader ());
-    verifyProcessorsConnected (
-      midi_channel_->get_fader (), midi_channel_->get_midi_post_fader ());
+    verifyProcessorsConnected (track_processor, midi_channel_->get_fader ());
   }
 
   void
   verifyChannelToTrackConnections (const dsp::PortUuidReference &track_output)
   {
-    // Verify post-fader connects to track output
-    auto * postfader_node =
-      findNodeForProcessable (audio_channel_->get_audio_post_fader ());
-    ASSERT_NE (postfader_node, nullptr);
+    // The fader output leaves the channel
+    auto * fader_node = findNodeForProcessable (audio_channel_->get_fader ());
+    ASSERT_NE (fader_node, nullptr);
 
-    // For now, just verify we have connections from post-fader
-    EXPECT_FALSE (postfader_node->feeds ().empty ());
+    EXPECT_FALSE (fader_node->feeds ().empty ());
   }
 };
 
@@ -471,8 +445,8 @@ TEST_F (ChannelSubgraphBuilderTest, AddNodesForEmptyAudioChannel)
     ChannelSubgraphBuilder::add_nodes (graph_, *audio_channel_);
   });
 
-  // Verify that nodes were added for pre-fader, fader, and post-fader
-  EXPECT_GT (graph_.nodes ().size (), 0);
+  // Verify that nodes were added for the fader and its ports
+  EXPECT_EQ (graph_.nodes ().size (), 3u);
 }
 
 TEST_F (ChannelSubgraphBuilderTest, AddNodesForEmptyMidiChannel)
@@ -484,8 +458,8 @@ TEST_F (ChannelSubgraphBuilderTest, AddNodesForEmptyMidiChannel)
     ChannelSubgraphBuilder::add_nodes (graph_, *midi_channel_);
   });
 
-  // Verify that nodes were added for pre-fader, fader, and post-fader
-  EXPECT_GT (graph_.nodes ().size (), 0);
+  // Verify that nodes were added for the fader and its ports
+  EXPECT_EQ (graph_.nodes ().size (), 3u);
 }
 
 TEST_F (ChannelSubgraphBuilderTest, AddNodesWithAudioPlugins)
@@ -506,10 +480,8 @@ TEST_F (ChannelSubgraphBuilderTest, AddNodesWithAudioPlugins)
     ChannelSubgraphBuilder::add_nodes (graph_, *audio_channel_);
   });
 
-  // Verify nodes for plugins were added
-  EXPECT_GT (
-    graph_.nodes ().size (),
-    3); // pre-fader, fader, post-fader + 2 plugins
+  // Nodes for the plugins, the fader and their ports were added
+  EXPECT_GT (graph_.nodes ().size (), 3u);
 }
 
 TEST_F (ChannelSubgraphBuilderTest, AddNodesWithMidiPlugins)
@@ -530,10 +502,8 @@ TEST_F (ChannelSubgraphBuilderTest, AddNodesWithMidiPlugins)
     ChannelSubgraphBuilder::add_nodes (graph_, *midi_channel_);
   });
 
-  // Verify nodes for plugins were added
-  EXPECT_GT (
-    graph_.nodes ().size (),
-    3); // pre-fader, fader, post-fader + 2 plugins
+  // Nodes for the plugins, the fader and their ports were added
+  EXPECT_GT (graph_.nodes ().size (), 3u);
 }
 
 TEST_F (ChannelSubgraphBuilderTest, AddNodesWithSends)
@@ -541,13 +511,15 @@ TEST_F (ChannelSubgraphBuilderTest, AddNodesWithSends)
   audio_channel_ = createAudioChannel ();
   ASSERT_NE (audio_channel_, nullptr);
 
-  // The channel already has pre and post fader sends by default
+  // One send is added: its nodes join those of the fader
+  audio_channel_->sends ()->append_send (false);
+
   EXPECT_NO_THROW ({
     ChannelSubgraphBuilder::add_nodes (graph_, *audio_channel_);
   });
 
-  // Verify nodes for sends were added
-  EXPECT_GT (graph_.nodes ().size (), 3); // pre-fader, fader, post-fader + sends
+  // The fader, its two ports, the send and its two ports
+  EXPECT_EQ (graph_.nodes ().size (), 6u);
 }
 
 TEST_F (ChannelSubgraphBuilderTest, AddConnectionsForEmptyAudioChannel)
@@ -635,12 +607,7 @@ TEST_F (ChannelSubgraphBuilderTest, AddConnectionsWithAudioPlugins)
   // Verify connections
   verifyProcessorsConnected (*track_processor, *plugins[0]);
   verifyProcessorsConnected (*plugins[0], *plugins[1]);
-  verifyProcessorsConnected (
-    *plugins.back (), audio_channel_->get_audio_pre_fader ());
-  verifyProcessorsConnected (
-    audio_channel_->get_audio_pre_fader (), audio_channel_->get_fader ());
-  verifyProcessorsConnected (
-    audio_channel_->get_fader (), audio_channel_->get_audio_post_fader ());
+  verifyProcessorsConnected (*plugins.back (), audio_channel_->get_fader ());
 }
 
 TEST_F (ChannelSubgraphBuilderTest, AddConnectionsWithMidiPlugins)
@@ -682,12 +649,7 @@ TEST_F (ChannelSubgraphBuilderTest, AddConnectionsWithMidiPlugins)
   // Verify connections
   verifyProcessorsConnected (*track_processor, *plugins[0]);
   verifyProcessorsConnected (*plugins[0], *plugins[1]);
-  verifyProcessorsConnected (
-    *plugins.back (), midi_channel_->get_midi_pre_fader ());
-  verifyProcessorsConnected (
-    midi_channel_->get_midi_pre_fader (), midi_channel_->get_fader ());
-  verifyProcessorsConnected (
-    midi_channel_->get_fader (), midi_channel_->get_midi_post_fader ());
+  verifyProcessorsConnected (*plugins.back (), midi_channel_->get_fader ());
 }
 
 TEST_F (ChannelSubgraphBuilderTest, AddConnectionsWithPreFaderSends)
@@ -726,8 +688,8 @@ TEST_F (ChannelSubgraphBuilderTest, AddConnectionsWithPreFaderSends)
   // Verify basic connections
   verifyBasicAudioChannelConnections (*track_processor);
 
-  // Check that pre-fader has connections to sends
-  verifyProcessorsConnected (audio_channel_->get_audio_pre_fader (), *send);
+  // The channel has no plugins, so the track processor feeds the send
+  verifyProcessorsConnected (*track_processor, *send);
 
   // Verify send output is connected to destination port by ChannelSubgraphBuilder
   EXPECT_TRUE (
@@ -812,12 +774,7 @@ TEST_F (ChannelSubgraphBuilderTest, AddConnectionsWithSingleMonoAudioPlugin)
 
   // Check that we have connections between components
   verifyProcessorsConnected (*track_processor, *plugins.front ());
-  verifyProcessorsConnected (
-    *plugins.front (), audio_channel_->get_audio_pre_fader ());
-  verifyProcessorsConnected (
-    audio_channel_->get_audio_pre_fader (), audio_channel_->get_fader ());
-  verifyProcessorsConnected (
-    audio_channel_->get_fader (), audio_channel_->get_audio_post_fader ());
+  verifyProcessorsConnected (*plugins.front (), audio_channel_->get_fader ());
 }
 
 TEST_F (ChannelSubgraphBuilderTest, AddConnectionsWithAsymmetricAudioPlugins)
@@ -868,12 +825,7 @@ TEST_F (ChannelSubgraphBuilderTest, AddConnectionsWithAsymmetricAudioPlugins)
   EXPECT_FALSE (hasConnection (
     *plugins[0]->get_all_output_ports ().at (0).get_object_as<dsp::AudioPort> (),
     *plugins[1]->get_all_input_ports ().at (1).get_object_as<dsp::AudioPort> ()));
-  verifyProcessorsConnected (
-    *plugins[1], audio_channel_->get_audio_pre_fader ());
-  verifyProcessorsConnected (
-    audio_channel_->get_audio_pre_fader (), audio_channel_->get_fader ());
-  verifyProcessorsConnected (
-    audio_channel_->get_fader (), audio_channel_->get_audio_post_fader ());
+  verifyProcessorsConnected (*plugins[1], audio_channel_->get_fader ());
 }
 
 TEST_F (ChannelSubgraphBuilderTest, AddConnectionsWithInstrumentPlugin)
@@ -910,12 +862,7 @@ TEST_F (ChannelSubgraphBuilderTest, AddConnectionsWithInstrumentPlugin)
 
   // Verify MIDI to audio conversion path
   verifyProcessorsConnected (*track_processor, *plugins.front ());
-  verifyProcessorsConnected (
-    *plugins.front (), audio_channel_->get_audio_pre_fader ());
-  verifyProcessorsConnected (
-    audio_channel_->get_audio_pre_fader (), audio_channel_->get_fader ());
-  verifyProcessorsConnected (
-    audio_channel_->get_fader (), audio_channel_->get_audio_post_fader ());
+  verifyProcessorsConnected (*plugins.front (), audio_channel_->get_fader ());
 }
 
 TEST_F (ChannelSubgraphBuilderTest, AddConnectionsWithEmptyTrackProcessorOutputs)
@@ -1108,7 +1055,7 @@ TEST_F (
 
 TEST_F (
   ChannelSubgraphBuilderTest,
-  LastPluginSidechainOutputIsNotConnectedToPrefader)
+  LastPluginSidechainOutputIsNotConnectedToFader)
 {
   audio_channel_ = createAudioChannel ();
   ASSERT_NE (audio_channel_, nullptr);
@@ -1135,13 +1082,12 @@ TEST_F (
   ChannelSubgraphBuilder::add_connections (
     graph_, *audio_channel_, track_output);
 
-  auto &prefader_in =
-    audio_channel_->get_audio_pre_fader ().get_audio_in_port ();
+  auto &fader_in = audio_channel_->get_fader ().get_stereo_in_port ();
   auto &main_out_port = *main_out_ref.get_object_as<dsp::AudioPort> ();
   auto &sidechain_out_port = *sidechain_out_ref.get_object_as<dsp::AudioPort> ();
 
-  EXPECT_TRUE (hasConnection (main_out_port, prefader_in));
-  EXPECT_FALSE (hasConnection (sidechain_out_port, prefader_in));
+  EXPECT_TRUE (hasConnection (main_out_port, fader_in));
+  EXPECT_FALSE (hasConnection (sidechain_out_port, fader_in));
 }
 
 TEST_F (ChannelSubgraphBuilderTest, SidechainOnlyFirstPluginGetsNoAudioConnection)
@@ -1177,7 +1123,7 @@ TEST_F (ChannelSubgraphBuilderTest, SidechainOnlyFirstPluginGetsNoAudioConnectio
   EXPECT_TRUE (hasConnection (track_out_port, *pl));
 }
 
-TEST_F (ChannelSubgraphBuilderTest, InstrumentChannelRoutesMidiThroughEventTap)
+TEST_F (ChannelSubgraphBuilderTest, InstrumentChannelRoutesMidiToTheInstrument)
 {
   instrument_channel_ = createInstrumentChannel ();
   ASSERT_NE (instrument_channel_, nullptr);
@@ -1205,26 +1151,15 @@ TEST_F (ChannelSubgraphBuilderTest, InstrumentChannelRoutesMidiThroughEventTap)
   auto * midi_fx = plugin_refs[0].get ();
   auto * instrument = plugin_refs[1].get ();
 
-  // track processor -> MIDI FX -> MIDI event tap -> instrument -> audio
-  // pre-fader -> fader -> audio post-fader
+  // track processor -> MIDI FX -> instrument -> fader
   verifyProcessorsConnected (*track_processor, *midi_fx);
-  verifyProcessorsConnected (
-    *midi_fx, instrument_channel_->get_midi_event_tap ());
-  verifyProcessorsConnected (
-    instrument_channel_->get_midi_event_tap (), *instrument);
-  verifyProcessorsConnected (
-    *instrument, instrument_channel_->get_audio_pre_fader ());
-  verifyProcessorsConnected (
-    instrument_channel_->get_audio_pre_fader (),
-    instrument_channel_->get_fader ());
-  verifyProcessorsConnected (
-    instrument_channel_->get_fader (),
-    instrument_channel_->get_audio_post_fader ());
+  verifyProcessorsConnected (*midi_fx, *instrument);
+  verifyProcessorsConnected (*instrument, instrument_channel_->get_fader ());
 }
 
 TEST_F (
   ChannelSubgraphBuilderTest,
-  InstrumentChannelWithoutMidiFxRoutesThroughEventTap)
+  InstrumentChannelWithoutMidiFxRoutesFromTheProcessorToTheInstrument)
 {
   instrument_channel_ = createInstrumentChannel ();
   ASSERT_NE (instrument_channel_, nullptr);
@@ -1244,15 +1179,12 @@ TEST_F (
       graph_, *instrument_channel_, track_output);
   });
 
+  verifyProcessorsConnected (*track_processor, *instrument_ref.get ());
   verifyProcessorsConnected (
-    *track_processor, instrument_channel_->get_midi_event_tap ());
-  verifyProcessorsConnected (
-    instrument_channel_->get_midi_event_tap (), *instrument_ref.get ());
-  verifyProcessorsConnected (
-    *instrument_ref.get (), instrument_channel_->get_audio_pre_fader ());
+    *instrument_ref.get (), instrument_channel_->get_fader ());
 }
 
-TEST_F (ChannelSubgraphBuilderTest, InstrumentChannelWithOnlyMidiFxFeedsEventTap)
+TEST_F (ChannelSubgraphBuilderTest, InstrumentChannelWithOnlyMidiFxEndsAtTheFader)
 {
   instrument_channel_ = createInstrumentChannel ();
   ASSERT_NE (instrument_channel_, nullptr);
@@ -1272,14 +1204,15 @@ TEST_F (ChannelSubgraphBuilderTest, InstrumentChannelWithOnlyMidiFxFeedsEventTap
       graph_, *instrument_channel_, track_output);
   });
 
+  // The MIDI FX plugin has no audio output, so it only orders the fader
   verifyProcessorsConnected (*track_processor, *midi_fx_ref.get ());
-  verifyProcessorsConnected (
-    *midi_fx_ref.get (), instrument_channel_->get_midi_event_tap ());
+  EXPECT_TRUE (
+    hasConnection (*midi_fx_ref.get (), instrument_channel_->get_fader ()));
 }
 
 TEST_F (
   ChannelSubgraphBuilderTest,
-  InstrumentChannelWithoutPluginsFeedsEventTapFromProcessor)
+  InstrumentChannelWithoutPluginsFeedsTheFaderFromTheProcessor)
 {
   instrument_channel_ = createInstrumentChannel ();
   ASSERT_NE (instrument_channel_, nullptr);
@@ -1296,50 +1229,14 @@ TEST_F (
   });
 
   verifyProcessorsConnected (
-    *track_processor, instrument_channel_->get_midi_event_tap ());
+    *track_processor, instrument_channel_->get_fader ());
 }
 
-TEST_F (ChannelSubgraphBuilderTest, PostMidiFxPortStableAcrossGraphRebuilds)
-{
-  instrument_channel_ = createInstrumentChannel ();
-  ASSERT_NE (instrument_channel_, nullptr);
-
-  const auto * tap = instrument_channel_->postMidiFxPort ();
-  ASSERT_NE (tap, nullptr);
-
-  {
-    auto track_processor = createMockTrackProcessor (dsp::PortType::Midi, 1);
-    auto track_output = getProcessorOutputPort (*track_processor);
-    addTrackProcessorToGraph (*track_processor);
-    ChannelSubgraphBuilder::add_nodes (graph_, *instrument_channel_);
-    ChannelSubgraphBuilder::add_connections (
-      graph_, *instrument_channel_, track_output);
-    EXPECT_NE (graph_.find_node_for_processable (*tap), nullptr);
-  }
-
-  // A graph rebuild re-adds nodes and connections without touching the
-  // channel-owned port.
-  dsp::graph::Graph second_graph;
-  {
-    auto track_processor = createMockTrackProcessor (dsp::PortType::Midi, 1);
-    auto track_output = getProcessorOutputPort (*track_processor);
-    auto track_processor_node =
-      second_graph.add_node_for_processable (*track_processor);
-    for (const auto &port_ref : track_processor->get_all_output_ports ())
-      {
-        auto * node = second_graph.add_node_for_processable (*port_ref.get ());
-        second_graph.connect (*track_processor_node, *node);
-      }
-    ChannelSubgraphBuilder::add_nodes (second_graph, *instrument_channel_);
-    ChannelSubgraphBuilder::add_connections (
-      second_graph, *instrument_channel_, track_output);
-    EXPECT_NE (second_graph.find_node_for_processable (*tap), nullptr);
-  }
-
-  EXPECT_EQ (instrument_channel_->postMidiFxPort (), tap);
-}
-
-TEST_F (ChannelSubgraphBuilderTest, PostMidiFxPortCarriesSourceAndGeneratedNotes)
+// The MIDI output of the last MIDI FX plugin carries the notes it received
+// and the notes it generated
+TEST_F (
+  ChannelSubgraphBuilderTest,
+  LastMidiFxOutputCarriesSourceAndGeneratedNotes)
 {
   instrument_channel_ = createInstrumentChannel ();
   ASSERT_NE (instrument_channel_, nullptr);
@@ -1360,16 +1257,18 @@ TEST_F (ChannelSubgraphBuilderTest, PostMidiFxPortCarriesSourceAndGeneratedNotes
 
   process_graph_once (std::move (graph_));
 
-  const auto * tap = instrument_channel_->postMidiFxPort ();
-  ASSERT_NE (tap, nullptr);
-  EXPECT_THAT (pitches_on (*tap), ::testing::UnorderedElementsAre (60, 96));
+  const auto * generator = generator_ref.get_object_as<NoteGeneratorPlugin> ();
+  const auto  &last_midi_fx_out =
+    *generator->get_all_output_ports ().front ().get_object_as<dsp::MidiPort> ();
+  EXPECT_THAT (
+    pitches_on (last_midi_fx_out), ::testing::UnorderedElementsAre (60, 96));
 
   release_graph_resources ();
 }
 
 TEST_F (
   ChannelSubgraphBuilderTest,
-  BypassedMidiFxDropsGeneratedNotesFromPostMidiFxPort)
+  BypassedMidiFxPassesOnlyTheSourceNotesToItsOutput)
 {
   instrument_channel_ = createInstrumentChannel ();
   ASSERT_NE (instrument_channel_, nullptr);
@@ -1389,17 +1288,17 @@ TEST_F (
 
   process_graph_once (std::move (graph_));
 
-  const auto * tap = instrument_channel_->postMidiFxPort ();
-  ASSERT_NE (tap, nullptr);
   // bypass passes the source note through without the generated one
-  EXPECT_THAT (pitches_on (*tap), ::testing::ElementsAre (60));
+  const auto * generator = generator_ref.get_object_as<NoteGeneratorPlugin> ();
+  const auto  &last_midi_fx_out =
+    *generator->get_all_output_ports ().front ().get_object_as<dsp::MidiPort> ();
+  EXPECT_THAT (pitches_on (last_midi_fx_out), ::testing::ElementsAre (60));
 
   release_graph_resources ();
 }
 
-TEST_F (ChannelSubgraphBuilderTest, MutedChannelKeepsEventsOnPostMidiFxPort)
+TEST_F (ChannelSubgraphBuilderTest, MutedChannelKeepsEventsOnTheLastMidiFxOutput)
 {
-  // channel-muted fader: the event tap sits before the fader/mute stage
   instrument_channel_ = std::make_unique<Channel> (
     *registry_, dsp::PortType::Midi, dsp::PortType::Audio, name_, false);
   ASSERT_NE (instrument_channel_, nullptr);
@@ -1418,9 +1317,12 @@ TEST_F (ChannelSubgraphBuilderTest, MutedChannelKeepsEventsOnPostMidiFxPort)
 
   process_graph_once (std::move (graph_));
 
-  const auto * tap = instrument_channel_->postMidiFxPort ();
-  ASSERT_NE (tap, nullptr);
-  EXPECT_THAT (pitches_on (*tap), ::testing::UnorderedElementsAre (60, 96));
+  // the MIDI FX output sits before the muted fader
+  const auto * generator = generator_ref.get_object_as<NoteGeneratorPlugin> ();
+  const auto  &last_midi_fx_out =
+    *generator->get_all_output_ports ().front ().get_object_as<dsp::MidiPort> ();
+  EXPECT_THAT (
+    pitches_on (last_midi_fx_out), ::testing::UnorderedElementsAre (60, 96));
 
   release_graph_resources ();
 }
@@ -1528,9 +1430,8 @@ TEST_F (
     }
 }
 
-// The MIDI event tap of an instrument channel without an instrument comes
-// before the audio pre-fader
-TEST_F (ChannelSubgraphBuilderTest, EventTapWithoutInstrumentPrecedesPreFader)
+// A MIDI FX plugin without an instrument only orders the fader
+TEST_F (ChannelSubgraphBuilderTest, MidiFxWithoutInstrumentPrecedesTheFader)
 {
   instrument_channel_ = createInstrumentChannel ();
   ASSERT_NE (instrument_channel_, nullptr);
@@ -1548,9 +1449,56 @@ TEST_F (ChannelSubgraphBuilderTest, EventTapWithoutInstrumentPrecedesPreFader)
   ChannelSubgraphBuilder::add_connections (
     graph_, *instrument_channel_, track_output);
 
-  EXPECT_TRUE (hasConnection (
-    instrument_channel_->get_midi_event_tap (),
-    instrument_channel_->get_audio_pre_fader ()));
+  EXPECT_TRUE (
+    hasConnection (*midi_fx_ref.get (), instrument_channel_->get_fader ()));
+}
+
+// A pre-fader send taps the output of the last plugin, which also feeds the
+// fader
+TEST_F (ChannelSubgraphBuilderTest, PreFaderSendTapsTheLastPlugin)
+{
+  audio_channel_ = createAudioChannel ();
+  ASSERT_NE (audio_channel_, nullptr);
+
+  auto plugin_ref =
+    createMockPlugin (dsp::PortType::Audio, dsp::PortType::Audio, 2, 2);
+  audio_channel_->inserts ()->append_plugin (plugin_ref);
+  auto * send = audio_channel_->sends ()->append_send (true).get ();
+
+  ChannelSubgraphBuilder::add_nodes (graph_, *audio_channel_);
+
+  auto track_processor = createMockTrackProcessor (dsp::PortType::Audio, 2);
+  auto track_output = getProcessorOutputPort (*track_processor);
+  addTrackProcessorToGraph (*track_processor);
+
+  ChannelSubgraphBuilder::add_connections (
+    graph_, *audio_channel_, track_output);
+
+  verifyProcessorsConnected (*plugin_ref.get (), *send);
+  EXPECT_FALSE (hasConnection (*track_processor, *send));
+}
+
+// A pre-fader MIDI send taps the MIDI output of the last MIDI FX plugin
+TEST_F (ChannelSubgraphBuilderTest, PreFaderMidiSendTapsTheLastMidiFx)
+{
+  midi_channel_ = createMidiChannel ();
+  ASSERT_NE (midi_channel_, nullptr);
+
+  auto midi_fx_ref = createMockPlugin (
+    dsp::PortType::Midi, dsp::PortType::Midi, 0, 0, true, true);
+  midi_channel_->midiFx ()->append_plugin (midi_fx_ref);
+  auto * send = midi_channel_->sends ()->append_send (true).get ();
+
+  ChannelSubgraphBuilder::add_nodes (graph_, *midi_channel_);
+
+  auto track_processor = createMockTrackProcessor (dsp::PortType::Midi, 1);
+  auto track_output = getProcessorOutputPort (*track_processor);
+  addTrackProcessorToGraph (*track_processor);
+
+  ChannelSubgraphBuilder::add_connections (graph_, *midi_channel_, track_output);
+
+  verifyProcessorsConnected (*midi_fx_ref.get (), *send);
+  EXPECT_FALSE (hasConnection (midi_channel_->get_fader (), *send));
 }
 
 } // namespace zrythm::structure::tracks

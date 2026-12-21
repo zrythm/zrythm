@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include <algorithm>
 #include <vector>
 
 #include "dsp/fader.h"
@@ -185,91 +184,37 @@ TEST_F (ChannelTest, FaderIntegration)
   EXPECT_EQ (midi_channel_->fader ()->is_midi (), true);
 }
 
-TEST_F (ChannelTest, PassthroughProcessors)
-{
-  audio_channel_ = createAudioChannel ();
-  midi_channel_ = createMidiChannel ();
-
-  // Test audio channel passthrough processors
-  EXPECT_NO_THROW (audio_channel_->get_audio_pre_fader ());
-  EXPECT_NO_THROW (audio_channel_->get_audio_post_fader ());
-
-  // Test MIDI channel passthrough processors
-  EXPECT_NO_THROW (midi_channel_->get_midi_pre_fader ());
-  EXPECT_NO_THROW (midi_channel_->get_midi_post_fader ());
-}
-
 TEST_F (ChannelTest, SplitSignalTypeCapabilities)
 {
   audio_channel_ = createAudioChannel ();
   midi_channel_ = createMidiChannel ();
   auto instrument_channel = createInstrumentChannel ();
 
-  // Audio channels carry no MIDI processing stages.
+  // Only MIDI-output channels have a MIDI output, and only audio channels
+  // have an audio output; both are the fader's outputs
   EXPECT_FALSE (audio_channel_->has_midi_input ());
-  EXPECT_FALSE (audio_channel_->has_midi_pre_fader ());
-  EXPECT_EQ (audio_channel_->postMidiFxPort (), nullptr);
+  EXPECT_EQ (
+    audio_channel_->audioOutPort (),
+    &audio_channel_->fader ()->get_stereo_out_port ());
+  EXPECT_EQ (audio_channel_->getMidiOut (), nullptr);
 
-  // MIDI channels keep their full MIDI chain.
   EXPECT_TRUE (midi_channel_->has_midi_input ());
-  EXPECT_TRUE (midi_channel_->has_midi_pre_fader ());
-  EXPECT_NE (midi_channel_->postMidiFxPort (), nullptr);
+  EXPECT_EQ (midi_channel_->audioOutPort (), nullptr);
+  EXPECT_EQ (
+    midi_channel_->getMidiOut (),
+    &midi_channel_->fader ()->get_midi_out_port ());
 
-  // Instrument channels receive MIDI and output audio: their MIDI chain ends
-  // at the event tap, and their fader stages process audio.
+  // Instrument channels receive MIDI and output audio
   EXPECT_TRUE (instrument_channel->has_midi_input ());
-  EXPECT_FALSE (instrument_channel->has_midi_pre_fader ());
-  EXPECT_TRUE (instrument_channel->has_midi_event_tap ());
   EXPECT_TRUE (instrument_channel->is_audio ());
   EXPECT_EQ (instrument_channel->getMidiOut (), nullptr);
-  EXPECT_NE (instrument_channel->audioOutPort (), nullptr);
-  EXPECT_NE (instrument_channel->postMidiFxPort (), nullptr);
+  EXPECT_EQ (
+    instrument_channel->audioOutPort (),
+    &instrument_channel->fader ()->get_stereo_out_port ());
 }
 
-// Each channel kind reports exactly its fixed processing stages: audio
-// channels carry the audio pre/post-faders, MIDI channels the MIDI
-// pre/post-faders, instrument channels the MIDI event tap plus the audio
-// pre/post-faders; every kind carries the fader.
-TEST_F (ChannelTest, BuiltinProcessorsMatchChannelSignalTypes)
-{
-  audio_channel_ = createAudioChannel ();
-  midi_channel_ = createMidiChannel ();
-  auto instrument_channel = createInstrumentChannel ();
-
-  const auto contains = [] (const auto &processors, const auto * processor) {
-    return std::ranges::find (processors, processor) != processors.end ();
-  };
-
-  const auto audio_processors = audio_channel_->get_builtin_processors ();
-  EXPECT_EQ (audio_processors.size (), 3u);
-  EXPECT_TRUE (contains (audio_processors, audio_channel_->fader ()));
-  EXPECT_TRUE (
-    contains (audio_processors, &audio_channel_->get_audio_pre_fader ()));
-  EXPECT_TRUE (
-    contains (audio_processors, &audio_channel_->get_audio_post_fader ()));
-
-  const auto midi_processors = midi_channel_->get_builtin_processors ();
-  EXPECT_EQ (midi_processors.size (), 3u);
-  EXPECT_TRUE (contains (midi_processors, midi_channel_->fader ()));
-  EXPECT_TRUE (
-    contains (midi_processors, &midi_channel_->get_midi_pre_fader ()));
-  EXPECT_TRUE (
-    contains (midi_processors, &midi_channel_->get_midi_post_fader ()));
-
-  const auto instrument_processors =
-    instrument_channel->get_builtin_processors ();
-  EXPECT_EQ (instrument_processors.size (), 4u);
-  EXPECT_TRUE (contains (instrument_processors, instrument_channel->fader ()));
-  EXPECT_TRUE (contains (
-    instrument_processors, &instrument_channel->get_midi_event_tap ()));
-  EXPECT_TRUE (contains (
-    instrument_processors, &instrument_channel->get_audio_pre_fader ()));
-  EXPECT_TRUE (contains (
-    instrument_processors, &instrument_channel->get_audio_post_fader ()));
-}
-
-// The stages of a channel are its plugins and its built-in processors in
-// signal-flow order.
+// The stages of a channel are its plugins in signal-flow order, then its
+// fader
 TEST_F (ChannelTest, StagesAreInSignalFlowOrder)
 {
   audio_channel_ = createAudioChannel ();
@@ -296,27 +241,21 @@ TEST_F (ChannelTest, StagesAreInSignalFlowOrder)
   EXPECT_EQ (
     audio_channel_->get_stages (),
     (std::vector<dsp::ProcessorBase *>{
-      audio_insert_1.get (), audio_insert_2.get (),
-      &audio_channel_->get_audio_pre_fader (), audio_channel_->fader (),
-      &audio_channel_->get_audio_post_fader () }));
+      audio_insert_1.get (), audio_insert_2.get (), audio_channel_->fader () }));
 
   EXPECT_EQ (
     midi_channel_->get_stages (),
     (std::vector<dsp::ProcessorBase *>{
-      midi_fx_1.get (), midi_fx_2.get (), &midi_channel_->get_midi_pre_fader (),
-      midi_channel_->fader (), &midi_channel_->get_midi_post_fader () }));
+      midi_fx_1.get (), midi_fx_2.get (), midi_channel_->fader () }));
 
-  // The MIDI event tap sits between the MIDI FX and the instrument
   EXPECT_EQ (
     instrument_channel->get_stages (),
     (std::vector<dsp::ProcessorBase *>{
-      instrument_midi_fx.get (), &instrument_channel->get_midi_event_tap (),
-      instrument.get (), instrument_insert.get (),
-      &instrument_channel->get_audio_pre_fader (), instrument_channel->fader (),
-      &instrument_channel->get_audio_post_fader () }));
+      instrument_midi_fx.get (), instrument.get (), instrument_insert.get (),
+      instrument_channel->fader () }));
 }
 
-// A channel without plugins has only its built-in processors as stages
+// A channel without plugins has only its fader as a stage
 TEST_F (ChannelTest, StagesOfAChannelWithoutPlugins)
 {
   audio_channel_ = createAudioChannel ();
@@ -325,22 +264,15 @@ TEST_F (ChannelTest, StagesOfAChannelWithoutPlugins)
 
   EXPECT_EQ (
     audio_channel_->get_stages (),
-    (std::vector<dsp::ProcessorBase *>{
-      &audio_channel_->get_audio_pre_fader (), audio_channel_->fader (),
-      &audio_channel_->get_audio_post_fader () }));
+    (std::vector<dsp::ProcessorBase *>{ audio_channel_->fader () }));
 
   EXPECT_EQ (
     midi_channel_->get_stages (),
-    (std::vector<dsp::ProcessorBase *>{
-      &midi_channel_->get_midi_pre_fader (), midi_channel_->fader (),
-      &midi_channel_->get_midi_post_fader () }));
+    (std::vector<dsp::ProcessorBase *>{ midi_channel_->fader () }));
 
   EXPECT_EQ (
     instrument_channel->get_stages (),
-    (std::vector<dsp::ProcessorBase *>{
-      &instrument_channel->get_midi_event_tap (),
-      &instrument_channel->get_audio_pre_fader (), instrument_channel->fader (),
-      &instrument_channel->get_audio_post_fader () }));
+    (std::vector<dsp::ProcessorBase *>{ instrument_channel->fader () }));
 }
 
 // The channel's plugin groups are its MIDI FX, instrument and insert
@@ -354,23 +286,6 @@ TEST_F (ChannelTest, PluginGroupsAreMidiFxInstrumentsAndInserts)
   EXPECT_EQ (groups[0], audio_channel_->midiFx ());
   EXPECT_EQ (groups[1], audio_channel_->instruments ());
   EXPECT_EQ (groups[2], audio_channel_->inserts ());
-}
-
-TEST_F (ChannelTest, PostMidiFxPortIsStablePostMidiFxOutput)
-{
-  midi_channel_ = createMidiChannel ();
-  EXPECT_EQ (
-    midi_channel_->postMidiFxPort (),
-    &midi_channel_->get_midi_pre_fader ().get_midi_out_port (0));
-
-  auto instrument_channel = createInstrumentChannel ();
-  EXPECT_EQ (
-    instrument_channel->postMidiFxPort (),
-    &instrument_channel->get_midi_event_tap ().get_midi_out_port (0));
-
-  // The port pointer stays identical for the channel's lifetime.
-  const auto * first = instrument_channel->postMidiFxPort ();
-  EXPECT_EQ (instrument_channel->postMidiFxPort (), first);
 }
 
 TEST_F (ChannelTest, HardLimitFaderOutput)

@@ -53,6 +53,16 @@ Control {
     item: root
   }
 
+  // The track's note event source: it drives the activity indicator, and the
+  // meters show their MIDI meter only when it is absent
+  TrackEventActivityProvider {
+    id: eventActivityProvider
+
+    active: itemVisibility.active && root.track.visible
+    portObservationManager: root.portObservationManager
+    track: root.track
+  }
+
   height: track.fullVisibleHeight
   hoverEnabled: true
   implicitHeight: 48
@@ -440,7 +450,7 @@ Control {
           audioEngine: root.audioEngine
           channel: root.track.channel
           portObservationManager: root.portObservationManager
-          showMidiMeter: !root.track.channel?.postMidiFxPort
+          showMidiMeter: !eventActivityProvider.hasEventSource
           track: root.track
         }
       }
@@ -630,25 +640,26 @@ Control {
 
             objectName: "eventIndicatorLoader"
 
+            active: eventActivityProvider.hasEventSource
+            visible: active
+
             Layout.alignment: Qt.AlignLeft | Qt.AlignTop
             Layout.fillWidth: false
             Layout.preferredHeight: ZrythmTheme.compactControlHeight
             Layout.preferredWidth: 4
-            active: root.track.channel && root.track.channel.postMidiFxPort
-            visible: active
 
             sourceComponent: EventActivityIndicator {
               id: eventIndicator
 
-              TrackEventActivityProvider {
-                id: eventActivityProvider
+              Connections {
+                target: eventActivityProvider
 
-                active: itemVisibility.active && root.track.visible
-                portObservationManager: root.portObservationManager
-                track: root.track
-
-                onEventReceived: eventIndicator.pulse()
-                onTrackChanged: eventIndicator.reset()
+                function onEventReceived(): void {
+                  eventIndicator.pulse();
+                }
+                function onTrackChanged(): void {
+                  eventIndicator.reset();
+                }
               }
             }
           }

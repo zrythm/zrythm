@@ -4,39 +4,12 @@
 #pragma once
 
 #include "dsp/fader.h"
-#include "dsp/passthrough_processors.h"
 #include "plugins/plugin_group.h"
 #include "structure/tracks/channel_send_group.h"
 #include "utils/icloneable.h"
-#include "utils/object_registry.h"
 
 namespace zrythm::structure::tracks
 {
-
-class ChannelMidiPassthroughProcessor final : public dsp::MidiPassthroughProcessor
-{
-  Q_OBJECT
-  QML_ELEMENT
-  QML_UNCREATABLE ("")
-
-public:
-  ChannelMidiPassthroughProcessor (
-    utils::IObjectRegistry &registry,
-    QObject *               parent = nullptr);
-};
-
-class ChannelAudioPassthroughProcessor final
-    : public dsp::StereoPassthroughProcessor
-{
-  Q_OBJECT
-  QML_ELEMENT
-  QML_UNCREATABLE ("")
-
-public:
-  ChannelAudioPassthroughProcessor (
-    utils::IObjectRegistry &registry,
-    QObject *               parent = nullptr);
-};
 
 /**
  * @brief Represents a channel strip on the mixer.
@@ -56,11 +29,8 @@ class Channel : public QObject
   Q_OBJECT
   QML_ELEMENT
   Q_PROPERTY (zrythm::dsp::Fader * fader READ fader CONSTANT)
-  Q_PROPERTY (QVariant preFader READ preFader CONSTANT)
   Q_PROPERTY (zrythm::dsp::AudioPort * audioOutPort READ audioOutPort CONSTANT)
   Q_PROPERTY (zrythm::dsp::MidiPort * midiOut READ getMidiOut CONSTANT)
-  Q_PROPERTY (
-    zrythm::dsp::MidiPort * postMidiFxPort READ postMidiFxPort CONSTANT)
   Q_PROPERTY (zrythm::plugins::PluginGroup * inserts READ inserts CONSTANT)
   Q_PROPERTY (zrythm::plugins::PluginGroup * midiFx READ midiFx CONSTANT)
   Q_PROPERTY (
@@ -105,41 +75,15 @@ public:
    */
   void set_name (const utils::Utf8String &name);
 
-  QVariant preFader () const
-  {
-    return is_midi () ? QVariant::fromValue (midi_prefader_.get ())
-                      : QVariant::fromValue (audio_prefader_.get ());
-  }
+  /** The channel's audio output, or null for a MIDI channel. */
   dsp::AudioPort * audioOutPort () const
   {
-    return is_audio ()
-             ? std::addressof (audio_postfader_->get_audio_out_port ())
-             : nullptr;
+    return is_audio () ? &fader_->get_stereo_out_port () : nullptr;
   }
+  /** The channel's MIDI output, or null for an audio channel. */
   dsp::MidiPort * getMidiOut () const
   {
-    return is_midi () ? std::addressof (midi_postfader_->get_midi_out_port (0))
-                      : nullptr;
-  }
-
-  /**
-   * @brief The MIDI stream after the channel's MIDI FX chain, for
-   * observation.
-   *
-   * On MIDI-output channels this is the MIDI pre-fader output. On instrument
-   * channels it is the MIDI event tap between the MIDI FX chain and the
-   * instrument. The returned port stays valid for the channel's lifetime.
-   * Null when the channel has no MIDI input.
-   */
-  dsp::MidiPort * postMidiFxPort () const
-  {
-    if (has_midi_event_tap ())
-      {
-        return std::addressof (midi_event_tap_->get_midi_out_port (0));
-      }
-    return has_midi_pre_fader ()
-             ? std::addressof (midi_prefader_->get_midi_out_port (0))
-             : nullptr;
+    return is_midi () ? &fader_->get_midi_out_port () : nullptr;
   }
 
   plugins::PluginGroup * midiFx () const { return midi_fx_.get (); }
@@ -157,15 +101,6 @@ public:
   /** Whether the channel receives MIDI input (MIDI and instrument tracks). */
   bool has_midi_input () const { return input_signal_type_ == PortType::Midi; }
 
-  /** Whether the channel owns a MIDI pre-fader processor. */
-  bool has_midi_pre_fader () const { return midi_prefader_ != nullptr; }
-
-  /**
-   * Whether the channel owns the MIDI event tap between its MIDI FX chain
-   * and instrument (instrument tracks).
-   */
-  bool has_midi_event_tap () const { return midi_event_tap_ != nullptr; }
-
   /**
    * @brief Returns all existing plugins in the channel.
    */
@@ -178,24 +113,11 @@ public:
   std::vector<plugins::PluginGroup *> plugin_groups () const;
 
   /**
-   * @brief Returns the channel's built-in processors, in signal-flow
-   * order.
-   *
-   * These exist for the channel's lifetime and are chosen at construction
-   * from its signal types: the MIDI event tap, the pre-faders, the fader
-   * and the post-faders. User-added content is enumerated separately:
-   * plugins (get_plugins()) and sends (sends()).
-   */
-  std::vector<dsp::ProcessorBase *> get_builtin_processors () const;
-
-  /**
    * @brief The processors of the channel's signal chain, in signal-flow
    * order.
    *
    * The three plugin groups are always listed in the order MIDI FX,
-   * instruments, inserts. On an instrument channel the MIDI event tap sits
-   * between the MIDI FX and the instrument plugins. The pre-fader, the fader
-   * and the post-fader of the channel's output type end the list.
+   * instruments, inserts. The fader ends the list.
    */
   std::vector<dsp::ProcessorBase *> get_stages () const;
 
@@ -213,11 +135,6 @@ public:
     utils::ObjectCloneType clone_type);
 
   dsp::Fader &get_fader () const { return *fader_; }
-  auto       &get_midi_pre_fader () const { return *midi_prefader_; }
-  auto       &get_midi_event_tap () const { return *midi_event_tap_; }
-  auto       &get_audio_pre_fader () const { return *audio_prefader_; }
-  auto       &get_midi_post_fader () const { return *midi_postfader_; }
-  auto       &get_audio_post_fader () const { return *audio_postfader_; }
 
 private:
   static constexpr auto kMidiFxKey = "midiFx"sv;
@@ -233,8 +150,6 @@ private:
 
 private:
   utils::IObjectRegistry &registry_;
-
-  utils::QObjectUniquePtr<utils::ObjectRegistry> local_registry_;
 
   /** Name of the channel's track. Main thread only. */
   utils::Utf8String name_;
@@ -265,33 +180,6 @@ private:
 
   /** The channel fader. */
   utils::QObjectUniquePtr<dsp::Fader> fader_;
-
-  /**
-   * The MIDI pre-fader.
-   *
-   * Present on MIDI-output channels. The last MIDI FX plugin (or the track
-   * processor) connects to its input, and its output feeds the MIDI fader.
-   */
-  utils::QObjectUniquePtr<ChannelMidiPassthroughProcessor> midi_prefader_;
-
-  /**
-   * The MIDI event tap.
-   *
-   * Present on instrument channels, between the MIDI FX group and the
-   * instrument. It provides a stable post-MIDI-FX output port for event
-   * observation; it is not a fader stage.
-   */
-  utils::QObjectUniquePtr<ChannelMidiPassthroughProcessor>  midi_event_tap_;
-  utils::QObjectUniquePtr<ChannelAudioPassthroughProcessor> audio_prefader_;
-
-  /**
-   * @brief Post-fader passthrough processor.
-   *
-   * This is used so we avoid custom logic for the channel output by offloading
-   * that task to these.
-   */
-  utils::QObjectUniquePtr<ChannelMidiPassthroughProcessor>  midi_postfader_;
-  utils::QObjectUniquePtr<ChannelAudioPassthroughProcessor> audio_postfader_;
 };
 
 }; // namespace zrythm::structure::tracks

@@ -200,45 +200,8 @@ viewport_key (bool global, const std::optional<Track::Uuid> &scope_track)
          + type_safe::get (*scope_track).toString (QUuid::WithoutBraces);
 }
 
-/**
- * @brief Whether one of the processor's ports or parameters is registered in
- * the project registry.
- *
- * This marks processors that can participate in project connections and
- * parameter modulation. Processors whose ports live in a private registry
- * (the channel's passthrough stages) are internal to their owner and are not
- * projected.
- */
-bool
-processor_is_project_addressable (
-  const dsp::ProcessorBase     &processor,
-  const utils::IObjectRegistry &registry)
-{
-  const auto has_registered_port = [&registry] (auto port_refs) {
-    return std::ranges::any_of (port_refs, [&registry] (const auto &ref) {
-      const auto * port = ref.get ();
-      return port != nullptr && registry.contains (port->raw_uuid ());
-    });
-  };
-  if (has_registered_port (processor.get_attached_input_ports ()))
-    return true;
-  if (has_registered_port (processor.get_attached_output_ports ()))
-    return true;
-  for (const auto &param_ref : processor.get_parameters ())
-    {
-      const auto * param = param_ref.get ();
-      if (param == nullptr)
-        continue;
-      const auto   mod_ref = param->get_modulation_input_port_ref ();
-      const auto * mod_port = mod_ref.get ();
-      if (mod_port != nullptr && registry.contains (mod_port->raw_uuid ()))
-        return true;
-    }
-  return false;
-}
-
 std::vector<dsp::ProcessorBase *>
-processors_for_track (Track &track, const utils::IObjectRegistry &registry)
+processors_for_track (Track &track)
 {
   std::vector<dsp::ProcessorBase *> processors;
   if (auto * processor = track.get_track_processor ())
@@ -253,13 +216,7 @@ processors_for_track (Track &track, const utils::IObjectRegistry &registry)
     }
   if (auto * channel = track.channel ())
     {
-      // Only channel processors with project-registered ports are projected;
-      // the passthrough stages live in the channel's private registry.
-      for (auto * processor : channel->get_builtin_processors ())
-        {
-          if (processor_is_project_addressable (*processor, registry))
-            processors.push_back (processor);
-        }
+      processors.push_back (channel->fader ());
     }
   return processors;
 }
@@ -268,8 +225,7 @@ processors_for_track (Track &track, const utils::IObjectRegistry &registry)
  * @brief Live processor with the given UUID, or null.
  *
  * Walks the same object graph the projection is built from: processors are
- * registered in different registries (e.g. per-channel ones), so no single
- * registry can answer this.
+ * registered in different registries, so no single registry can answer this.
  */
 dsp::ProcessorBase *
 find_processor_by_uuid (Project &project, QStringView processor_uuid)
@@ -282,8 +238,7 @@ find_processor_by_uuid (Project &project, QStringView processor_uuid)
   };
   for (const auto &ref : project.tracklist ()->collection ()->tracks ())
     {
-      auto processors =
-        processors_for_track (*ref.get (), project.get_registry ());
+      auto       processors = processors_for_track (*ref);
       const auto found = std::ranges::find_if (processors, matches);
       if (found != processors.end ())
         return *found;
@@ -872,9 +827,7 @@ ModularProjectModel::modulatableParameters (const QString &node_id) const
           auto * track = ref.get ();
           if ("track:" + uuid_string (*track) != node_id)
             continue;
-          for (
-            auto * processor :
-            processors_for_track (*track, project_.get_registry ()))
+          for (auto * processor : processors_for_track (*track))
             append_params (*processor, true);
           break;
         }
@@ -1162,9 +1115,8 @@ ModularProjectModel::rebuild_projection ()
           register_endpoint (*mod_port, true);
         }
     };
-  // A track node renders the channel's exposed output ports as its own
-  // outputs; those ports live on the post-fader stage, which is not a
-  // projected processor, so they are registered directly.
+  // A track node renders the channel's output ports (the fader's outputs)
+  // as its own outputs; they are registered directly.
   const auto register_exposed_port =
     [this, register_port] (const QString &node_id, const dsp::Port &port) {
       register_port (&port);
@@ -1242,8 +1194,7 @@ ModularProjectModel::rebuild_projection ()
           auto * track = ref.get ();
           watch_track (*track);
 
-          const auto processors =
-            processors_for_track (*track, project_.get_registry ());
+          const auto processors = processors_for_track (*track);
           if (processors.empty ())
             continue;
 
@@ -1363,9 +1314,7 @@ ModularProjectModel::rebuild_projection ()
     {
       auto &track = *scope_track;
       watch_track (track);
-      for (
-        auto * processor :
-        processors_for_track (track, project_.get_registry ()))
+      for (auto * processor : processors_for_track (track))
         {
           const auto inputs = attached_ports (*processor, dsp::PortFlow::Input);
           const auto outputs =

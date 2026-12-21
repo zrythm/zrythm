@@ -13,22 +13,6 @@
 namespace zrythm::structure::tracks
 {
 
-ChannelMidiPassthroughProcessor::ChannelMidiPassthroughProcessor (
-  utils::IObjectRegistry &registry,
-  QObject *               parent)
-    : dsp::MidiPassthroughProcessor (registry, 1, parent)
-{
-  set_name (u8"MIDI Passthrough");
-}
-
-ChannelAudioPassthroughProcessor::ChannelAudioPassthroughProcessor (
-  utils::IObjectRegistry &registry,
-  QObject *               parent)
-    : dsp::StereoPassthroughProcessor (registry, parent)
-{
-  set_name (u8"Audio PreFader");
-}
-
 Channel::Channel (
   utils::IObjectRegistry &registry,
   dsp::PortType           input_signal_type,
@@ -36,10 +20,8 @@ Channel::Channel (
   utils::Utf8String       name,
   bool                    hard_limit_fader_output,
   QObject *               parent)
-    : QObject (parent), registry_ (registry),
-      local_registry_ (utils::make_qobject_unique<utils::ObjectRegistry> (this)),
-      name_ (std::move (name)), input_signal_type_ (input_signal_type),
-      signal_type_ (output_signal_type),
+    : QObject (parent), registry_ (registry), name_ (std::move (name)),
+      input_signal_type_ (input_signal_type), signal_type_ (output_signal_type),
       hard_limit_fader_output_ (hard_limit_fader_output),
       midi_fx_ (
         utils::make_qobject_unique<plugins::PluginGroup> (
@@ -72,36 +54,6 @@ Channel::Channel (
             .make_params_automatable = true },
           this))
 {
-
-  // The passthrough processors follow the output signal type. Instrument
-  // channels additionally get a MIDI event tap between their MIDI FX and
-  // instrument, so the post-MIDI-FX stream can be observed without treating
-  // that point as a fader stage.
-  if (signal_type_ == PortType::Midi)
-    {
-      midi_prefader_ = utils::make_qobject_unique<
-        ChannelMidiPassthroughProcessor> (*local_registry_, this);
-      midi_prefader_->set_name (u8"MIDI Pre-Fader");
-      midi_postfader_ = utils::make_qobject_unique<
-        ChannelMidiPassthroughProcessor> (*local_registry_, this);
-      midi_postfader_->set_name (u8"MIDI Post-Fader");
-    }
-  else if (signal_type_ == PortType::Audio)
-    {
-      audio_prefader_ = utils::make_qobject_unique<
-        ChannelAudioPassthroughProcessor> (*local_registry_, this);
-      audio_prefader_->set_name (u8"Audio Pre-Fader");
-      audio_postfader_ = utils::make_qobject_unique<
-        ChannelAudioPassthroughProcessor> (*local_registry_, this);
-      audio_postfader_->set_name (u8"Audio Post-Fader");
-
-      if (input_signal_type_ == PortType::Midi)
-        {
-          midi_event_tap_ = utils::make_qobject_unique<
-            ChannelMidiPassthroughProcessor> (*local_registry_, this);
-          midi_event_tap_->set_name (u8"MIDI Event Tap");
-        }
-    }
 }
 
 void
@@ -193,25 +145,6 @@ Channel::plugin_groups () const
 }
 
 std::vector<dsp::ProcessorBase *>
-Channel::get_builtin_processors () const
-{
-  std::vector<dsp::ProcessorBase *> processors;
-  if (has_midi_event_tap ())
-    processors.push_back (&get_midi_event_tap ());
-  if (has_midi_pre_fader ())
-    processors.push_back (&get_midi_pre_fader ());
-  if (is_audio ())
-    {
-      processors.push_back (&get_audio_pre_fader ());
-      processors.push_back (&get_audio_post_fader ());
-    }
-  if (is_midi ())
-    processors.push_back (&get_midi_post_fader ());
-  processors.push_back (fader ());
-  return processors;
-}
-
-std::vector<dsp::ProcessorBase *>
 Channel::get_stages () const
 {
   const auto plugins_of = [] (const plugins::PluginGroup &group) {
@@ -222,29 +155,9 @@ Channel::get_stages () const
 
   std::vector<dsp::ProcessorBase *> stages;
   stages.append_range (plugins_of (*midi_fx_));
-  if (has_midi_event_tap ())
-    {
-      stages.push_back (&get_midi_event_tap ());
-    }
   stages.append_range (plugins_of (*instruments_));
   stages.append_range (plugins_of (*inserts_));
-  if (has_midi_pre_fader ())
-    {
-      stages.push_back (&get_midi_pre_fader ());
-    }
-  if (is_audio ())
-    {
-      stages.push_back (&get_audio_pre_fader ());
-    }
   stages.push_back (fader ());
-  if (is_audio ())
-    {
-      stages.push_back (&get_audio_post_fader ());
-    }
-  else
-    {
-      stages.push_back (&get_midi_post_fader ());
-    }
   return stages;
 }
 

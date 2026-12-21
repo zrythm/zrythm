@@ -416,11 +416,8 @@ TEST_F (TrackFactoryTest, ChannelSignalTypesMatchTrackTypes)
   auto * instrument_channel = instrument_track->channel ();
   ASSERT_NE (instrument_channel, nullptr);
   EXPECT_TRUE (instrument_channel->has_midi_input ());
-  EXPECT_FALSE (instrument_channel->has_midi_pre_fader ());
-  EXPECT_TRUE (instrument_channel->has_midi_event_tap ());
   EXPECT_TRUE (instrument_channel->is_audio ());
   EXPECT_EQ (instrument_channel->getMidiOut (), nullptr);
-  EXPECT_NE (instrument_channel->postMidiFxPort (), nullptr);
 
   auto   midi_track_ref = factory->create_empty_track<MidiTrack> ();
   auto * midi_track = midi_track_ref.get_object_as<MidiTrack> ();
@@ -428,7 +425,9 @@ TEST_F (TrackFactoryTest, ChannelSignalTypesMatchTrackTypes)
   auto * midi_channel = midi_track->channel ();
   ASSERT_NE (midi_channel, nullptr);
   EXPECT_TRUE (midi_channel->has_midi_input ());
-  EXPECT_NE (midi_channel->postMidiFxPort (), nullptr);
+  EXPECT_TRUE (midi_channel->is_midi ());
+  EXPECT_EQ (midi_channel->audioOutPort (), nullptr);
+  EXPECT_NE (midi_channel->getMidiOut (), nullptr);
 
   auto   audio_track_ref = factory->create_empty_track<AudioTrack> ();
   auto * audio_track = audio_track_ref.get_object_as<AudioTrack> ();
@@ -436,7 +435,9 @@ TEST_F (TrackFactoryTest, ChannelSignalTypesMatchTrackTypes)
   auto * audio_channel = audio_track->channel ();
   ASSERT_NE (audio_channel, nullptr);
   EXPECT_FALSE (audio_channel->has_midi_input ());
-  EXPECT_EQ (audio_channel->postMidiFxPort (), nullptr);
+  EXPECT_TRUE (audio_channel->is_audio ());
+  EXPECT_NE (audio_channel->audioOutPort (), nullptr);
+  EXPECT_EQ (audio_channel->getMidiOut (), nullptr);
 }
 
 // Test that a cloned track has the piano roll settings of its source

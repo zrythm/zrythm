@@ -371,7 +371,7 @@ ProjectGraphBuilder::build_graph_impl (dsp::graph::Graph &graph)
                   if (output_track->input_signal_type () == dsp::PortType::Audio)
                     {
                       connect_ports (
-                        ch->get_audio_post_fader ().get_audio_out_port (),
+                        ch->fader ()->get_stereo_out_port (),
                         output_track->get_track_processor ()
                           ->get_stereo_in_port ());
                     }
@@ -379,7 +379,7 @@ ProjectGraphBuilder::build_graph_impl (dsp::graph::Graph &graph)
                     output_track->input_signal_type () == dsp::PortType::Midi)
                     {
                       connect_ports (
-                        ch->get_midi_post_fader ().get_midi_out_port (0),
+                        ch->fader ()->get_midi_out_port (),
                         output_track->get_track_processor ()
                           ->get_midi_in_port ());
                     }
@@ -390,8 +390,7 @@ ProjectGraphBuilder::build_graph_impl (dsp::graph::Graph &graph)
                 {
                   auto &monitor_fader_in = monitor_fader_->get_stereo_in_port ();
                   connect_ports (
-                    ch->get_audio_post_fader ().get_audio_out_port (),
-                    monitor_fader_in);
+                    ch->fader ()->get_stereo_out_port (), monitor_fader_in);
                 }
               // Connect all track outputs to master processor:
               // 1. track faders are checked for

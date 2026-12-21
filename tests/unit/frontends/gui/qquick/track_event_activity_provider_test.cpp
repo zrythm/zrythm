@@ -7,6 +7,9 @@
 #include "dsp/port_observer.h"
 #include "dsp/tempo_map.h"
 #include "frontends/gui/qquick/track_event_activity_provider.h"
+#include "plugins/faust/faust_plugin.h"
+#include "plugins/plugin.h"
+#include "plugins/plugin_descriptor.h"
 #include "structure/tracks/channel.h"
 #include "structure/tracks/track_factory.h"
 #include "utils/midi.h"
@@ -54,8 +57,8 @@ protected:
     };
   }
 
-  // Pushes a raw MIDI message into the track's post-MIDI-FX port and runs one
-  // observation cycle through the facade's note provider.
+  // Pushes a raw MIDI message into the provider's note port and runs one
+  // observation cycle.
   void send_message (
     TrackEventActivityProvider  &facade,
     std::span<const midi_byte_t> message,
@@ -154,10 +157,8 @@ TEST_F (TrackEventActivityProviderTest, NoteTracksHaveEventSource)
     facade.setPortObservationManager (&manager_);
     facade.setTrack (&track);
     EXPECT_EQ (facade.hasEventSource (), expected);
-
-    const auto * expected_port =
-      track.channel () != nullptr ? track.channel ()->postMidiFxPort () : nullptr;
-    EXPECT_EQ (facade.midiActivityProvider ()->port (), expected_port);
+    EXPECT_EQ (
+      facade.midiActivityProvider ()->port (), track.trackProcessorMidiOut ());
   };
 
   verify (*instrument_ref.get (), true);
@@ -166,6 +167,71 @@ TEST_F (TrackEventActivityProviderTest, NoteTracksHaveEventSource)
   verify (*audio_ref.get (), false);
   verify (*audio_bus_ref.get (), false);
   verify (*folder_ref.get (), false);
+}
+
+// The note port is the track processor's MIDI output while the MIDI FX chain
+// is empty, and the MIDI output of the last MIDI FX plugin otherwise
+TEST_F (TrackEventActivityProviderTest, MidiFxChangesMoveTheNotePort)
+{
+  auto instrument_ref = factory_->create_empty_track (Track::Type::Instrument);
+  auto * channel = instrument_ref.get ()->channel ();
+  ASSERT_NE (channel, nullptr);
+  auto * track_midi_out = instrument_ref.get ()->trackProcessorMidiOut ();
+  ASSERT_NE (track_midi_out, nullptr);
+
+  TrackEventActivityProvider facade;
+  facade.setPortObservationManager (&manager_);
+  facade.setTrack (instrument_ref.get ());
+  ASSERT_EQ (facade.midiActivityProvider ()->port (), track_midi_out);
+
+  // The port moves to the MIDI output of the added MIDI FX plugin
+  plugins::PluginConfiguration config;
+  config.descr_ = std::make_unique<plugins::PluginDescriptor> ();
+  config.descr_->name_ = u8"MIDI FX";
+  config.descr_->protocol_ = plugins::Protocol::ProtocolType::Internal;
+  auto fx_ref =
+    utils::create_object<plugins::FaustPlugin> (registry_, registry_, nullptr);
+  auto * fx = fx_ref.get_object_as<plugins::FaustPlugin> ();
+  fx->set_configuration (config);
+  fx->add_output_port (
+    utils::create_object<dsp::MidiPort> (
+      registry_, u8"MIDI Out", dsp::PortFlow::Output));
+  auto * fx_midi_out =
+    fx->get_all_output_ports ().front ().get_object_as<dsp::MidiPort> ();
+  channel->midiFx ()->append_plugin (fx_ref);
+  EXPECT_EQ (facade.midiActivityProvider ()->port (), fx_midi_out);
+  EXPECT_TRUE (facade.hasEventSource ());
+
+  channel->midiFx ()->remove_plugin (fx_ref.id ());
+  EXPECT_EQ (facade.midiActivityProvider ()->port (), track_midi_out);
+}
+
+// An audio track has no note source, whatever its MIDI FX group holds
+TEST_F (TrackEventActivityProviderTest, AudioTrackWithMidiFxHasNoEventSource)
+{
+  auto   audio_ref = factory_->create_empty_track (Track::Type::Audio);
+  auto * channel = audio_ref.get ()->channel ();
+  ASSERT_NE (channel, nullptr);
+
+  plugins::PluginConfiguration config;
+  config.descr_ = std::make_unique<plugins::PluginDescriptor> ();
+  config.descr_->name_ = u8"MIDI FX";
+  config.descr_->protocol_ = plugins::Protocol::ProtocolType::Internal;
+  auto fx_ref =
+    utils::create_object<plugins::FaustPlugin> (registry_, registry_, nullptr);
+  auto * fx = fx_ref.get_object_as<plugins::FaustPlugin> ();
+  fx->set_configuration (config);
+  fx->add_output_port (
+    utils::create_object<dsp::MidiPort> (
+      registry_, u8"MIDI Out", dsp::PortFlow::Output));
+  channel->midiFx ()->append_plugin (fx_ref);
+  ASSERT_EQ (channel->midiFx ()->rowCount (), 1);
+
+  TrackEventActivityProvider facade;
+  facade.setPortObservationManager (&manager_);
+  facade.setTrack (audio_ref.get ());
+  EXPECT_FALSE (facade.hasEventSource ());
+  EXPECT_EQ (facade.midiActivityProvider ()->port (), nullptr);
 }
 
 TEST_F (TrackEventActivityProviderTest, ForwardsNoteEventsFromPostMidiFxPort)

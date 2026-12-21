@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <cstddef>
+#include <iterator>
 #include <ranges>
 #include <vector>
 
@@ -138,16 +139,10 @@ connect_stage (
 void
 ChannelSubgraphBuilder::add_nodes (dsp::graph::Graph &graph, Channel &ch)
 {
-  // built-in processors (passthrough stages, MIDI event tap, fader)
-  for (auto * processor : ch.get_builtin_processors ())
+  // the stages of the channel: its plugins and its fader
+  for (auto * stage : ch.get_stages ())
     {
-      dsp::ProcessorGraphBuilder::add_nodes (graph, *processor);
-    }
-
-  // plugins
-  for (const auto &pl_ref : ch.get_plugins ())
-    {
-      dsp::ProcessorGraphBuilder::add_nodes (graph, *pl_ref.get ());
+      dsp::ProcessorGraphBuilder::add_nodes (graph, *stage);
     }
 
   // sends
@@ -195,22 +190,50 @@ ChannelSubgraphBuilder::add_connections (
         graph, stage->get_attached_output_ports (), *stage, *next_stage);
     }
 
+  // A pre-fader send reads what feeds the fader: the stage before it, or
+  // the track processor output when the fader is the first stage
+  const auto * pre_fader_source =
+    stages.size () > 1 ? *std::ranges::prev (stages.end (), 2) : nullptr;
+  const auto connect_pre_fader_send = [&] (dsp::ProcessorBase &send) {
+    if (pre_fader_source != nullptr)
+      {
+        connect_stage (
+          graph, pre_fader_source->get_attached_output_ports (),
+          *pre_fader_source, send);
+      }
+    else
+      {
+        connect_stage (
+          graph, std::views::single (track_processor_output),
+          *track_processor_output.get (), send);
+      }
+  };
+
   // connect sends
   auto * fader = ch.fader ();
   for (const auto &send_ref : ch.sends ()->get_sends ())
     {
       auto * send = send_ref.get ();
       dsp::ProcessorGraphBuilder::add_connections (graph, *send);
+
+      // connect the tap point output to the send input
+      if (send->is_prefader ())
+        {
+          connect_pre_fader_send (*send);
+        }
+      else if (send->is_midi ())
+        {
+          connect_ports (fader->get_midi_out_port (), send->get_midi_in_port ());
+        }
+      else if (send->is_audio ())
+        {
+          connect_ports (
+            fader->get_stereo_out_port (), send->get_stereo_in_port ());
+        }
+
+      // connect send output to destination port (if set)
       if (send->is_midi ())
         {
-          // connect the tap point output to the send input
-          connect_ports (
-            send->is_prefader ()
-              ? ch.get_midi_pre_fader ().get_midi_out_port (0)
-              : fader->get_midi_out_port (),
-            send->get_midi_in_port ());
-
-          // connect send output to destination port (if set)
           if (auto dest = send->destination_port ())
             {
               if (auto * dest_port = dest->get_object_as<dsp::MidiPort> ())
@@ -226,14 +249,6 @@ ChannelSubgraphBuilder::add_connections (
         }
       else if (send->is_audio ())
         {
-          // connect the tap point output to the send input
-          connect_ports (
-            send->is_prefader ()
-              ? ch.get_audio_pre_fader ().get_audio_out_port ()
-              : fader->get_stereo_out_port (),
-            send->get_stereo_in_port ());
-
-          // connect send output to destination port (if set)
           if (auto dest = send->destination_port ())
             {
               if (auto * dest_port = dest->get_object_as<dsp::AudioPort> ())
