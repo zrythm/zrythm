@@ -175,7 +175,7 @@ protected:
   {
     std::optional<utils::TypedUuidReference<graph_test::RegisteredProcessable>>
                                         reference;
-    graph_test::RegisteredProcessable * processable;
+    graph_test::RegisteredProcessable * processable{};
 
     QUuid uuid () const { return processable->raw_uuid (); }
   };

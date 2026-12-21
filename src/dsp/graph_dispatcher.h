@@ -187,7 +187,7 @@ private:
    *
    * @param time_nfo Current cycle time info.
    */
-  void preprocess_at_start_of_cycle (
+  static void preprocess_at_start_of_cycle (
     const dsp::graph::ProcessBlockInfo &time_nfo) noexcept
     [[clang::nonblocking]];
 

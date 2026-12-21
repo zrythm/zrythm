@@ -88,7 +88,7 @@ protected:
     };
     auto track_ref = utils::create_object<structure::tracks::MidiTrack> (
       *registry_, std::move (deps));
-    auto * lane = track_ref.get ()->lanes ()->getFirstLane ();
+    auto * lane = track_ref->lanes ()->getFirstLane ();
     for (const auto _ : std::views::iota (0, clip_count))
       {
         lane->arrangement::ArrangerObjectOwner<arrangement::MidiClip>::add_object (

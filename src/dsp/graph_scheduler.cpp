@@ -946,7 +946,8 @@ GraphScheduler::run_cycle (
   const dsp::ITransport             &transport,
   const dsp::TempoMap               &tempo_map) noexcept
 {
-  const bool was_in_progress = cycle_in_progress_.exchange (true);
+  const bool was_in_progress
+    [[maybe_unused]] = cycle_in_progress_.exchange (true);
   assert (!was_in_progress);
   time_nfo_ = time_nfo;
   time_nfo_.fork_join_executor_ = &fork_join_executor_;

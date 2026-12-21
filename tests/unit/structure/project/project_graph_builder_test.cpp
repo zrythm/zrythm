@@ -113,7 +113,7 @@ protected:
     return project;
   }
 
-  tracks::AudioBusTrack * add_audio_bus_track (Project &project)
+  static tracks::AudioBusTrack * add_audio_bus_track (Project &project)
   {
     auto track_ref =
       project.track_factory_->create_empty_track<tracks::AudioBusTrack> ();
@@ -123,7 +123,7 @@ protected:
     return raw;
   }
 
-  tracks::AudioTrack * add_audio_track (Project &project)
+  static tracks::AudioTrack * add_audio_track (Project &project)
   {
     auto track_ref =
       project.track_factory_->create_empty_track<tracks::AudioTrack> ();
@@ -133,7 +133,7 @@ protected:
     return raw;
   }
 
-  plugins::modulators::Modulator * add_global_macro (Project &project)
+  static plugins::modulators::Modulator * add_global_macro (Project &project)
   {
     const auto descriptor = plugins::modulators::Modulator::make_descriptor (
       plugins::modulators::MacroEngine::kDescriptorId);
@@ -148,7 +148,7 @@ protected:
     return plugin_ref.get_object_as<plugins::modulators::Modulator> ();
   }
 
-  plugins::modulators::Modulator *
+  static plugins::modulators::Modulator *
   add_track_macro (Project &project, tracks::Track &track)
   {
     const auto descriptor = plugins::modulators::Modulator::make_descriptor (
@@ -164,7 +164,7 @@ protected:
     return plugin_ref.get_object_as<plugins::modulators::Modulator> ();
   }
 
-  bool has_audio_input_connection (
+  static bool has_audio_input_connection (
     dsp::graph::Graph &graph,
     Project           &project,
     tracks::Track     &track)
@@ -195,7 +195,7 @@ protected:
    *
    * Reports a failure when one of the ports has no node.
    */
-  bool feeds (
+  static bool feeds (
     dsp::graph::Graph              &graph,
     const dsp::graph::IProcessable &source,
     const dsp::graph::IProcessable &destination)

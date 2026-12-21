@@ -163,10 +163,10 @@ wiring_of (
 }
 
 /** A reference into a temporary graph would dangle. */
-inline const dsp::graph::GraphNode &
+const dsp::graph::GraphNode &
 node_of (const dsp::graph::FinalizedGraph &&, const dsp::graph::IProcessable &) =
   delete;
-inline const dsp::graph::NodeWiring &
+const dsp::graph::NodeWiring &
 wiring_of (
   const dsp::graph::FinalizedGraph &&,
   const dsp::graph::IProcessable &) = delete;

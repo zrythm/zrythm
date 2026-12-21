@@ -401,14 +401,14 @@ private:
     assert (!start_job_);
     start_job_ =
       [id = id_, env = env_, job_work = std::move (work),
-       build = std::move (build)] (
+       report_builder = std::move (build)] (
         JobTracker &jobs, const OperationReport &started) mutable {
         // The end of this work pushes no command
         constexpr bool ends_with_edit = false;
         return jobs.start (
           id, started, job_work,
-          [env, build] (OperationReport &report) {
-            detail::complete_report_with (*env, build (), report);
+          [env, report_builder] (OperationReport &report) {
+            detail::complete_report_with (*env, report_builder (), report);
           },
           env->transactions ().open_id (), ends_with_edit);
       };

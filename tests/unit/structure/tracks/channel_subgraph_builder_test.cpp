@@ -288,7 +288,7 @@ protected:
     return processor;
   }
 
-  dsp::PortUuidReference
+  static dsp::PortUuidReference
   getProcessorOutputPort (const dsp::ProcessorBase &processor)
   {
     return processor.get_all_output_ports ().front ();
@@ -674,7 +674,7 @@ TEST_F (ChannelSubgraphBuilderTest, AddConnectionsWithPreFaderSends)
   ChannelSubgraphBuilder::add_nodes (graph_, *audio_channel_);
 
   // Add destination port node to graph (required for connection)
-  graph_.add_node_for_processable (*dest_port_ref.get ());
+  graph_.add_node_for_processable (*dest_port_ref);
 
   // Create mock track processor
   auto track_processor = createMockTrackProcessor (dsp::PortType::Audio, 2);
@@ -718,7 +718,7 @@ TEST_F (ChannelSubgraphBuilderTest, AddConnectionsWithPostFaderSends)
   ChannelSubgraphBuilder::add_nodes (graph_, *audio_channel_);
 
   // Add destination port node to graph (required for connection)
-  graph_.add_node_for_processable (*dest_port_ref.get ());
+  graph_.add_node_for_processable (*dest_port_ref);
 
   // Create mock track processor
   auto track_processor = createMockTrackProcessor (dsp::PortType::Audio, 2);

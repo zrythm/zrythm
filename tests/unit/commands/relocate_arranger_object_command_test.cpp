@@ -273,7 +273,7 @@ protected:
     lane_3_ = lane_list_->at (3);
   }
 
-  size_t clips_in_lane (structure::tracks::TrackLane * lane) const
+  static size_t clips_in_lane (structure::tracks::TrackLane * lane)
   {
     return lane
       ->structure::arrangement::ArrangerObjectOwner<

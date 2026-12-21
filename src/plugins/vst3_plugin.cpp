@@ -1685,7 +1685,8 @@ Vst3Plugin::load_plugin (
             pimpl_->component_->getBusCount (media_type, dir);
           for (const auto i : std::views::iota (0, bus_count))
             {
-              pimpl_->component_->activateBus (media_type, dir, i, true);
+              pimpl_->component_->activateBus (
+                media_type, dir, i, static_cast<TBool> (true));
             }
         }
     }
@@ -2637,7 +2638,7 @@ Vst3Plugin::prepare_plugin_for_processing (
       return;
     }
 
-  if (pimpl_->component_->setActive (true) != kResultOk)
+  if (pimpl_->component_->setActive (static_cast<TBool> (true)) != kResultOk)
     {
       z_warning ("VST3: setActive(true) failed");
       return;
@@ -2645,10 +2646,12 @@ Vst3Plugin::prepare_plugin_for_processing (
 
   // setProcessing is optional for plugins - the SDK's AudioEffect base class
   // returns kNotImplemented, which must not be treated as an error
-  if (pimpl_->processor_->setProcessing (true) == kResultFalse)
+  if (
+    pimpl_->processor_->setProcessing (static_cast<TBool> (true))
+    == kResultFalse)
     {
       z_warning ("VST3: setProcessing(true) failed");
-      pimpl_->component_->setActive (false);
+      pimpl_->component_->setActive (static_cast<TBool> (false));
       return;
     }
 
@@ -2686,8 +2689,8 @@ Vst3Plugin::release_resources_impl ()
   if (!pimpl_->processing_active_)
     return;
 
-  pimpl_->processor_->setProcessing (false);
-  pimpl_->component_->setActive (false);
+  pimpl_->processor_->setProcessing (static_cast<TBool> (false));
+  pimpl_->component_->setActive (static_cast<TBool> (false));
   pimpl_->processing_active_ = false;
 }
 

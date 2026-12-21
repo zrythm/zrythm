@@ -88,7 +88,7 @@ TEST_F (ArrangerObjectOwnerRefTest, ResolvesTempoObjectManagerOwnerBases)
   const auto tom_ref = utils::create_object<
     structure::arrangement::TempoObjectManager> (registry_, registry_);
 
-  const auto owner_ref = make_owner_ref (*tom_ref.get (), registry_);
+  const auto owner_ref = make_owner_ref (*tom_ref, registry_);
   EXPECT_NE (owner_ref.resolve<structure::arrangement::TempoObject> (), nullptr);
   EXPECT_NE (
     owner_ref.resolve<structure::arrangement::TimeSignatureObject> (), nullptr);
@@ -103,7 +103,7 @@ TEST_F (ArrangerObjectOwnerRefTest, ResolvesClipOwnerBases)
     factory_->get_builder<structure::arrangement::MidiClip> ()
       .build_in_registry ();
 
-  const auto owner_ref = make_owner_ref (*clip_ref.get (), registry_);
+  const auto owner_ref = make_owner_ref (*clip_ref, registry_);
   EXPECT_NE (owner_ref.resolve<structure::arrangement::MidiNote> (), nullptr);
   EXPECT_NE (
     owner_ref.resolve<structure::arrangement::MidiControlEvent> (), nullptr);
@@ -121,7 +121,7 @@ TEST_F (ArrangerObjectOwnerRefTest, AutomationTrackHandleResolvesOwnerBase)
   auto at_ref = utils::create_object<structure::tracks::AutomationTrack> (
     registry_, tempo_map_wrapper_, registry_, param_ref);
 
-  const auto owner_ref = make_owner_ref (*at_ref.get (), registry_);
+  const auto owner_ref = make_owner_ref (*at_ref, registry_);
   EXPECT_NE (
     owner_ref.resolve<structure::arrangement::AutomationClip> (), nullptr);
   EXPECT_EQ (owner_ref.resolve<structure::arrangement::TempoObject> (), nullptr);

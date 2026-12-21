@@ -110,7 +110,7 @@ protected:
     return at_ptr;
   }
 
-  void add_midi_clip_to_first_lane (
+  static void add_midi_clip_to_first_lane (
     structure::tracks::Track *                                 track,
     const structure::arrangement::ArrangerObjectUuidReference &clip_ref)
   {

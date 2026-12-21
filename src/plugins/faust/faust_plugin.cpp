@@ -228,7 +228,7 @@ FaustPlugin::rebuild_param_mapping ()
   param_to_control_.assign (params.size (), kNoControl);
   for (const auto &[param_idx, param_ref] : utils::views::enumerate (params))
     {
-      const auto &unique_id = param_ref.get ()->get_unique_id ();
+      const auto &unique_id = param_ref->get_unique_id ();
       for (
         const auto &[control_idx, control] : utils::views::enumerate (controls_))
         {
@@ -293,9 +293,11 @@ FaustPlugin::prepare_plugin_for_processing (
         dsp_->getNumOutputs (), max_block_length);
       for (const auto &voice : voice_manager_.voices ())
         {
-          static_cast<faust::FaustSynthVoice *> (voice.get ())
-            ->prepare (
-              sr, max_block, voice_release_seconds_, voice_silence_threshold_db_);
+          auto * faust_voice =
+            dynamic_cast<faust::FaustSynthVoice *> (voice.get ());
+          assert (faust_voice != nullptr);
+          faust_voice->prepare (
+            sr, max_block, voice_release_seconds_, voice_silence_threshold_db_);
         }
       voice_manager_.all_notes_off ();
     }
@@ -308,8 +310,10 @@ FaustPlugin::write_control_value (size_t control_index, float real_value) noexce
     {
       for (const auto &voice : voice_manager_.voices ())
         {
-          static_cast<faust::FaustSynthVoice *> (voice.get ())
-            ->set_control_value (control_index, real_value);
+          auto * faust_voice =
+            dynamic_cast<faust::FaustSynthVoice *> (voice.get ());
+          assert (faust_voice != nullptr);
+          faust_voice->set_control_value (control_index, real_value);
         }
     }
   else

@@ -237,7 +237,7 @@ protected:
   {
     return std::make_pair (units::samples (start), units::samples (end));
   }
-  void verify_sine_wave_samples (
+  static void verify_sine_wave_samples (
     const juce::AudioSampleBuffer &result,
     float                          sample_rate = 48000.0f,
     float                          frequency = 440.0f,
@@ -272,7 +272,7 @@ protected:
       }
   }
 
-  void verify_samples_are_zero (
+  static void verify_samples_are_zero (
     const juce::AudioSampleBuffer &result,
     int                            start_sample = 0,
     int                            num_samples = -1)

@@ -1002,7 +1002,7 @@ protected:
     return ref;
   }
 
-  QList<structure::tracks::Track *>
+  static QList<structure::tracks::Track *>
   track_list (std::initializer_list<structure::tracks::TrackUuidReference> refs)
   {
     QList<structure::tracks::Track *> tracks;
@@ -1973,7 +1973,7 @@ TEST_F (
   plugin_catalog_.add_descriptor (utils::clone_unique (*descr));
   auto config = std::make_unique<plugins::PluginConfiguration> ();
   config->descr_ = std::move (descr);
-  plugin_ref.get ()->set_configuration (*config);
+  plugin_ref->set_configuration (*config);
   EXPECT_EQ (
     plugin_ref.get ()->instantiationStatus (),
     plugins::Plugin::InstantiationStatus::Successful);
@@ -2027,7 +2027,7 @@ TEST_F (TrackCollectionControllerClipboardTest, PasteCarriesLaneClipContent)
   const auto pasted_ids = paste_tracks ();
   ASSERT_EQ (pasted_ids.size (), 1);
 
-  const auto pasted_midi_track = static_cast<structure::tracks::MidiTrack *> (
+  const auto pasted_midi_track = dynamic_cast<structure::tracks::MidiTrack *> (
     track_collection_->get_track_at_index (1));
   ASSERT_NE (pasted_midi_track, nullptr);
   auto * pasted_lane = pasted_midi_track->lanes ()->at (0);
@@ -2044,14 +2044,10 @@ TEST_F (TrackCollectionControllerClipboardTest, PasteCarriesLaneClipContent)
 
   undo_stack_->redo ();
   EXPECT_EQ (track_collection_->track_count (), 2);
-  EXPECT_EQ (
-    static_cast<structure::tracks::MidiTrack *> (
-      track_collection_->get_track_at_index (1))
-      ->lanes ()
-      ->at (0)
-      ->midiClips ()
-      ->rowCount (),
-    1);
+  auto * redone_midi_track = dynamic_cast<structure::tracks::MidiTrack *> (
+    track_collection_->get_track_at_index (1));
+  ASSERT_NE (redone_midi_track, nullptr);
+  EXPECT_EQ (redone_midi_track->lanes ()->at (0)->midiClips ()->rowCount (), 1);
 }
 
 /** A track collection controller over a project with the builtin operations. */

@@ -6414,7 +6414,7 @@ TEST_F (
   // parameter
   const auto &automation = result.at ("automation_tracks");
   const auto  described = std::ranges::find (
-    automation, id_of (*at_ref.get ()), [] (const nlohmann::json &entry) {
+    automation, id_of (*at_ref), [] (const nlohmann::json &entry) {
       return entry.at ("uuid").get<std::string> ();
     });
   ASSERT_NE (described, automation.end ());
@@ -12086,9 +12086,9 @@ parameter_uuid_with_label (const plugins::Plugin &plugin, const QString &label)
 {
   for (const auto &parameter_ref : plugin.get_parameters ())
     {
-      if (parameter_ref.get ()->label () == label)
+      if (parameter_ref->label () == label)
         {
-          return uuid_to_string (*parameter_ref.get ());
+          return uuid_to_string (*parameter_ref);
         }
     }
   return {};

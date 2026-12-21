@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
 #include <set>
 
 #include "dsp/cv_port.h"
@@ -136,10 +137,9 @@ protected:
       return j.get<std::string> () == str;
     if (j.is_object ())
       {
-        for (const auto &value : j)
-          if (json_contains_uuid (value, id))
-            return true;
-        return false;
+        return std::ranges::any_of (j, [&] (const auto &value) {
+          return json_contains_uuid (value, id);
+        });
       }
     if (j.is_array ())
       {
@@ -1284,7 +1284,7 @@ protected:
     plugin_catalog_->add_descriptor (utils::clone_unique (*descr));
     auto config = std::make_unique<plugins::PluginConfiguration> ();
     config->descr_ = std::move (descr);
-    plugin_ref.get ()->set_configuration (*config);
+    plugin_ref->set_configuration (*config);
     audio_bus.get_object_as<structure::tracks::AudioBusTrack> ()
       ->channel ()
       ->inserts ()

@@ -679,6 +679,7 @@ public:
     /** Copies @p src into the body. The body array stays
      * default-initialized until the copy: zeroing 16 KiB per record
      * would be wasted real-time work. */
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
     PendingUiAtom (uint32_t port_index_, std::span<const std::byte> src)
         : port_index (port_index_), size (static_cast<uint32_t> (src.size ()))
     {
@@ -780,11 +781,11 @@ public:
   juce::AbstractFifo ui_to_plugin_fifo_{
     static_cast<int> (kUiEventRingCapacity)
   };
-  std::array<std::byte, kUiEventRingCapacity> ui_to_plugin_buf_;
+  std::array<std::byte, kUiEventRingCapacity> ui_to_plugin_buf_{};
   juce::AbstractFifo                          plugin_to_ui_fifo_{
     static_cast<int> (kUiEventRingCapacity)
   };
-  std::array<std::byte, kUiEventRingCapacity> plugin_to_ui_buf_;
+  std::array<std::byte, kUiEventRingCapacity> plugin_to_ui_buf_{};
 
   /** Serializes UI -> plugin record writers (a UI may write from
    * several of its own threads) against the session-open reset. The
@@ -869,8 +870,10 @@ public:
    * @return False when @p buf holds no well-formed sequence.
    */
   template <typename Fn>
-  bool
-  for_each_atom_output_event (const uint8_t * buf, size_t buf_size, Fn &&fn) noexcept
+  bool for_each_atom_output_event (
+    const uint8_t * buf,
+    size_t          buf_size,
+    const Fn       &fn) noexcept
   {
     const auto * seq = reinterpret_cast<const LV2_Atom_Sequence *> (buf);
     if (buf_size < sizeof (LV2_Atom))
@@ -889,7 +892,7 @@ public:
           + ev->body.size
         > seq_end)
         break;
-      std::forward<Fn> (fn) (ev);
+      fn (ev);
     }
     return true;
   }
@@ -902,8 +905,8 @@ public:
    * their ports expect the selected scale point's value, so the two
    * spaces are mapped through the scale points.
    */
-  float
-  control_value_for_param (const CtrlInParam &ctrl, float value_0_to_1) const
+  static float
+  control_value_for_param (const CtrlInParam &ctrl, float value_0_to_1)
   {
     const auto range_value = ctrl.param->range ().convertFrom0To1 (value_0_to_1);
     if (
@@ -912,7 +915,8 @@ public:
       return range_value;
     const auto index = static_cast<size_t> (std::lround (
       std::clamp (
-        range_value, 0.f, ctrl.port->scale_point_values.size () - 1.f)));
+        range_value, 0.f,
+        static_cast<float> (ctrl.port->scale_point_values.size ()) - 1.f)));
     return ctrl.port->scale_point_values[index];
   }
 
@@ -922,9 +926,8 @@ public:
    * control_value_for_param(): enumeration ports map to the nearest
    * scale point's index).
    */
-  float
+  static float
   param_value_0_to_1_for_control (const CtrlInParam &ctrl, float control_value)
-    const
   {
     const auto &range = ctrl.param->range ();
     if (
@@ -1482,13 +1485,21 @@ Lv2Plugin::Lv2PluginImpl::read_port_metadata ()
       info.flow = is_input ? dsp::PortFlow::Input : dsp::PortFlow::Output;
 
       if (lilv_port_is_a (plugin_, port, audio_port.get ()))
-        info.type = PortInfo::Type::Audio;
+        {
+          info.type = PortInfo::Type::Audio;
+        }
       else if (lilv_port_is_a (plugin_, port, control_port.get ()))
-        info.type = PortInfo::Type::Control;
+        {
+          info.type = PortInfo::Type::Control;
+        }
       else if (lilv_port_is_a (plugin_, port, cv_port.get ()))
-        info.type = PortInfo::Type::CV;
+        {
+          info.type = PortInfo::Type::CV;
+        }
       else if (lilv_port_is_a (plugin_, port, atom_port.get ()))
-        info.type = PortInfo::Type::Atom;
+        {
+          info.type = PortInfo::Type::Atom;
+        }
       else
         {
           // Directed ports with an unrecognized type, e.g. the legacy
@@ -2143,7 +2154,7 @@ Lv2Plugin::create_ports_and_parameters (bool generate_new)
   for (const auto &[i, param_ref] : utils::views::enumerate (params))
     {
       param_index_by_id.emplace (
-        type_safe::get (param_ref.get ()->get_unique_id ()).view (), i);
+        type_safe::get (param_ref->get_unique_id ()).view (), i);
     }
 
   pimpl_->ctrl_in_params_.assign (pimpl_->control_in_bufs_.size (), {});

@@ -239,8 +239,10 @@ protected:
   std::unique_ptr<TempoMapWrapper>         tempo_map_wrapper_;
   std::unique_ptr<Transport>               transport_;
 
-  /** Three routes. The test sets the latency of each. */
-  std::array<RouteEnd, 3>            routes_;
+  static constexpr std::size_t kRouteCount = 3;
+
+  /** One route end for each route. The test sets the latency of each. */
+  std::array<RouteEnd, kRouteCount>  routes_;
   std::vector<graph::IProcessable *> route_ptrs_;
   /** Outlives the take function the scheduler of the dispatcher holds. */
   utils::ObjectRegistry               registry_;
@@ -264,8 +266,8 @@ TEST_F (EngineLatencyTest, LatencyUpdateReachesTheNextCycleWithoutAPause)
   engine_->set_running (true);
 
   // The activation built the graph: each route is prepared
-  std::array<unsigned int, routes_.size ()> prepare_counts{};
-  std::array<unsigned int, routes_.size ()> release_counts{};
+  std::array<unsigned int, kRouteCount> prepare_counts{};
+  std::array<unsigned int, kRouteCount> release_counts{};
   for (const auto i : std::views::iota (0uz, routes_.size ()))
     {
       prepare_counts[i] = routes_[i].prepare_count ();

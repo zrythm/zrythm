@@ -102,7 +102,7 @@ protected:
     return { track, clip };
   }
 
-  ArrangerObjectPtrVariant variant_of (const ArrangerObject &object) const
+  static ArrangerObjectPtrVariant variant_of (const ArrangerObject &object)
   {
     return utils::convert_to_variant_qobj<ArrangerObjectPtrVariant> (&object);
   }

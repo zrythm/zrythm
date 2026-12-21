@@ -553,7 +553,7 @@ JucePlugin::sync_changed_params_to_juce (
         continue;
 
       const auto &mapping = parameter_mappings_[it->second];
-      if (!mapping.juce_param)
+      if (mapping.juce_param == nullptr)
         continue;
 
       // Feedback prevention: skip if this value originated from the plugin
@@ -595,7 +595,7 @@ JucePlugin::JuceParamListener::parameterValueChanged (
     return;
 
   const auto &mapping = parent_.parameter_mappings_[it->second];
-  if (!mapping.zrythm_param)
+  if (mapping.zrythm_param == nullptr)
     return;
 
   const size_t param_index = mapping.zrythm_param_index;
@@ -684,7 +684,7 @@ JucePlugin::sync_param_values_from_juce ()
   int updated = 0;
   for (const auto &mapping : parameter_mappings_)
     {
-      if (mapping.juce_param && mapping.zrythm_param)
+      if (mapping.juce_param != nullptr && mapping.zrythm_param != nullptr)
         {
           const auto old_base = mapping.zrythm_param->baseValue ();
           const auto new_val = mapping.juce_param->getValue ();

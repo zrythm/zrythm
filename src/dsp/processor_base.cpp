@@ -185,7 +185,9 @@ ProcessorBase::process_block (
           nframes = units::samples (0);
         }
       else
-        nframes = processing_caches_->max_block_length_ - local_offset;
+        {
+          nframes = processing_caches_->max_block_length_ - local_offset;
+        }
 
       time_nfo.buffer_offset_ = local_offset;
       time_nfo.nframes_ = nframes;

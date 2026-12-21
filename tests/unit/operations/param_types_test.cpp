@@ -968,8 +968,7 @@ TEST_F (ParamTypesTest, VariantParamTakesAnObjectOfEachKindAndRefusesAnother)
   auto * slot = slot_ref.get ();
   auto   clip_ref = utils::create_object<structure::arrangement::MidiClip> (
     registry_, tempo_map_wrapper_, registry_);
-  const auto clip_id =
-    uuid_to_string (type_safe::get (clip_ref.get ()->get_uuid ()));
+  const auto clip_id = uuid_to_string (type_safe::get (clip_ref->get_uuid ()));
 
   // the schema has one branch per kind
   const auto  schema = Owner::describe ();
@@ -999,7 +998,7 @@ TEST_F (ParamTypesTest, VariantParamTakesAnObjectOfEachKindAndRefusesAnother)
     std::get<structure::scenes::ClipSlot *> (slot_value->value ()), slot);
 
   // a registered object of another kind
-  const auto other_kind = parsed (*clip_ref.get ());
+  const auto other_kind = parsed (*clip_ref);
   ASSERT_FALSE (other_kind.has_value ());
   EXPECT_EQ (other_kind.error ().kind, utils::RefusalKind::NotFound);
   EXPECT_EQ (

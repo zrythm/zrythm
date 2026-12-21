@@ -71,7 +71,7 @@ protected:
       << "Timed out waiting for counts to reset";
   }
 
-  void wait_for_complete_count_on (
+  static void wait_for_complete_count_on (
     PlaybackCacheActivityAggregator &agg,
     int                              expected,
     int                              timeout_ms = 5000)

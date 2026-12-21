@@ -510,7 +510,7 @@ TEST_F (
       "clip", "add_audio_transform"
   },
     {
-      { "clip", id_of (*detached_ref.get ()) },
+      { "clip", id_of (*detached_ref) },
       { "transform", { { "kind", "invert_polarity" } } },
     });
   EXPECT_TRUE (detached.refused ());

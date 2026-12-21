@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cassert>
 #include <functional>
 
 #include "dsp/graph_node.h"
@@ -114,7 +115,10 @@ inline RegisteredProcessable &
 get_registered_processable (
   const utils::TypedUuidReference<RegisteredProcessable> &reference)
 {
-  return *static_cast<RegisteredProcessable *> (reference.get_object_base ());
+  auto * processable =
+    dynamic_cast<RegisteredProcessable *> (reference.get_object_base ());
+  assert (processable != nullptr);
+  return *processable;
 }
 
 /**

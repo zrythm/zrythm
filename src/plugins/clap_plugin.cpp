@@ -148,7 +148,7 @@ public:
 
   /* clap host callbacks */
 
-  [[nodiscard]] bool
+  [[nodiscard]] static bool
   check_valid_param_value (const ClapParamAdapter &param, double value);
   std::optional<double> get_param_value (const clap_param_info &info);
   static bool           clap_params_rescan_may_value_change (uint32_t flags)
@@ -2197,9 +2197,7 @@ ClapPlugin::ClapPluginImpl::handle_plugin_output_events (
               owner_.midi_out_ports_[static_cast<size_t> (ev->port_index)];
             // Plugin-reported times are chunk-relative; the MIDI port
             // buffer holds cycle-relative times
-            const auto time =
-              units::samples (static_cast<uint32_t> (h->time))
-              + event_time_offset;
+            const auto time = units::samples (h->time) + event_time_offset;
             // NOTE_END/NOTE_CHOKE, and NOTE_ON with velocity 0, all
             // terminate the note
             const auto midi_ev =
@@ -2235,9 +2233,7 @@ ClapPlugin::ClapPluginImpl::handle_plugin_output_events (
               owner_.midi_out_ports_[static_cast<size_t> (ev->port_index)];
             // Plugin-reported times are chunk-relative; the MIDI port
             // buffer holds cycle-relative times
-            const auto time =
-              units::samples (static_cast<uint32_t> (h->time))
-              + event_time_offset;
+            const auto time = units::samples (h->time) + event_time_offset;
             if (!midi_out_port->buffer_.push_back (
                   time, std::span<const midi_byte_t> (ev->data, 3)))
               log_invalid_output_event_drop ("MIDI output buffer overflow"sv);
@@ -3377,9 +3373,9 @@ ClapPlugin::paramsRescan (uint32_t flags) noexcept
                 static_cast<float> (info.default_value)
               };
 
-              if (info.flags & CLAP_PARAM_IS_STEPPED)
+              if ((info.flags & CLAP_PARAM_IS_STEPPED) != 0)
                 {
-                  if (info.flags & CLAP_PARAM_IS_BYPASS)
+                  if ((info.flags & CLAP_PARAM_IS_BYPASS) != 0)
                     {
                       range = dsp::ParameterRange::make_toggle (
                         info.default_value > 0.5);
@@ -3489,7 +3485,9 @@ ClapPlugin::paramsRescan (uint32_t flags) noexcept
   for (auto it = param_maps->by_id_.begin (); it != param_maps->by_id_.end ();)
     {
       if (param_ids.contains (it->first))
-        ++it;
+        {
+          ++it;
+        }
       else
         {
           assert ((flags & CLAP_PARAM_RESCAN_ALL) != 0u);

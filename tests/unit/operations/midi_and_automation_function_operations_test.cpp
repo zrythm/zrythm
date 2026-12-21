@@ -442,7 +442,7 @@ TEST_F (
       "note", "shift_velocities"
   },
     {
-      { "notes", nlohmann::json::array ({ id_of (*detached_note_ref.get ()) }) },
+      { "notes", nlohmann::json::array ({ id_of (*detached_note_ref) }) },
       { "delta", 10 },
     });
   EXPECT_TRUE (detached.refused ());
@@ -592,7 +592,7 @@ TEST_F (
       "note", "ramp_velocities"
   },
     {
-      { "notes", nlohmann::json::array ({ id_of (*orphan_ref.get ()) }) },
+      { "notes", nlohmann::json::array ({ id_of (*orphan_ref) }) },
       { "start_ticks", 0.0 },
       { "start_velocity", 10 },
       { "end_ticks", 1000.0 },
@@ -1016,8 +1016,7 @@ TEST_F (
       "automation", "apply_function"
   },
     {
-      { "automation_points",
-        nlohmann::json::array ({ id_of (*orphan_ref.get ()) }) },
+      { "automation_points", nlohmann::json::array ({ id_of (*orphan_ref) }) },
       { "function", "flatten" },
     });
   EXPECT_TRUE (orphan.refused ());

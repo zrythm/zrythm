@@ -184,10 +184,15 @@ ChannelSubgraphBuilder::add_connections (
   connect_stage (
     graph, std::views::single (track_processor_output),
     *track_processor_output.get (), *stages.front ());
-  for (const auto &[stage, next_stage] : std::views::pairwise (stages))
+  if (stages.size () > 1)
     {
-      connect_stage (
-        graph, stage->get_attached_output_ports (), *stage, *next_stage);
+      for (
+        const auto i : std::views::iota (std::size_t{ 0 }, stages.size () - 1))
+        {
+          connect_stage (
+            graph, stages[i]->get_attached_output_ports (), *stages[i],
+            *stages[i + 1]);
+        }
     }
 
   // A pre-fader send reads what feeds the fader: the stage before it, or
