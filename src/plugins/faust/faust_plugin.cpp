@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <charconv>
+#include <span>
 
 #include "plugins/faust/faust_plugin.h"
 #include "plugins/faust/faust_synth_voice.h"
@@ -318,9 +319,10 @@ FaustPlugin::write_control_value (size_t control_index, float real_value) noexce
 }
 
 void
-FaustPlugin::sync_params_to_zones () noexcept
+FaustPlugin::sync_params_to_zones (
+  std::span<const dsp::graph::NodeWiring::ParameterChange> changes) noexcept
 {
-  for (const auto &change : change_tracker ().changes ())
+  for (const auto &change : changes)
     {
       if (change.index >= param_to_control_.size ())
         continue;
@@ -337,15 +339,15 @@ FaustPlugin::sync_params_to_zones () noexcept
 
 void
 FaustPlugin::process_impl (
-  const dsp::graph::NodeWiring &,
-  dsp::graph::ProcessBlockInfo time_info,
+  const dsp::graph::NodeWiring &wiring,
+  dsp::graph::ProcessBlockInfo  time_info,
   const dsp::ITransport &,
   const dsp::TempoMap &) noexcept
 {
   if (dsp_ == nullptr)
     return;
 
-  sync_params_to_zones ();
+  sync_params_to_zones (wiring.parameter_changes ());
 
   if (is_instrument_)
     {

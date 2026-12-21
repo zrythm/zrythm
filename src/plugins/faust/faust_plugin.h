@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <span>
+
 #include "dsp/poly_voice_manager.h"
 #include "plugins/faust/faust_controls.h"
 #include "plugins/faust/faust_registry.h"
@@ -39,8 +41,8 @@ protected:
     units::sample_u32_t  max_block_length) override;
 
   void process_impl (
-    const dsp::graph::NodeWiring &,
-    dsp::graph::ProcessBlockInfo time_info,
+    const dsp::graph::NodeWiring &wiring,
+    dsp::graph::ProcessBlockInfo  time_info,
     const dsp::ITransport &,
     const dsp::TempoMap &) noexcept [[clang::nonblocking]] override;
 
@@ -77,8 +79,16 @@ private:
    */
   void push_all_params_to_zones ();
 
-  /** Writes changed Zrythm parameter values to the Faust control zones. */
-  void sync_params_to_zones () noexcept [[clang::nonblocking]];
+  /**
+   * Writes the values of the changed Zrythm parameters to the Faust control
+   * zones.
+   *
+   * @param changes The parameter changes of the node of this plugin in the
+   * current cycle.
+   */
+  void sync_params_to_zones (
+    std::span<const dsp::graph::NodeWiring::ParameterChange> changes) noexcept
+    [[clang::nonblocking]];
 
   /**
    * @brief Writes a real (denormalized) value to the given control: to the

@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 
 #include "plugins/plugin.h"
 #include "utils/utf8_string.h"
@@ -98,10 +99,10 @@ protected:
     units::sample_u32_t  max_block_length) override;
 
   void process_impl (
-    const dsp::graph::NodeWiring &,
-    dsp::graph::ProcessBlockInfo time_info,
-    const dsp::ITransport       &transport,
-    const dsp::TempoMap         &tempo_map) noexcept override;
+    const dsp::graph::NodeWiring &wiring,
+    dsp::graph::ProcessBlockInfo  time_info,
+    const dsp::ITransport        &transport,
+    const dsp::TempoMap          &tempo_map) noexcept override;
 
   void on_ui_visibility_changed () override;
 

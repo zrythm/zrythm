@@ -87,10 +87,10 @@ protected:
     units::sample_u32_t  max_block_length) override;
 
   void process_impl (
-    const dsp::graph::NodeWiring &,
-    dsp::graph::ProcessBlockInfo time_info,
-    const dsp::ITransport       &transport,
-    const dsp::TempoMap         &tempo_map) noexcept override;
+    const dsp::graph::NodeWiring &wiring,
+    dsp::graph::ProcessBlockInfo  time_info,
+    const dsp::ITransport        &transport,
+    const dsp::TempoMap          &tempo_map) noexcept override;
 
   void release_resources_impl () override;
 

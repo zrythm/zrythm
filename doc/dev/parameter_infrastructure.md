@@ -7,18 +7,20 @@ SPDX-License-Identifier: FSFAP
 
 ## 1. Overview
 
-Parameters flow through four layers, each with a clear responsibility:
+Parameters flow through these layers, each with a clear responsibility:
 
 ```mermaid
 graph TD
     PP["<b>ProcessorParameter</b><br/>Owns the value<br/>[0,1] normalized"]
-    PB["<b>ProcessorBase</b><br/>Detects changes<br/>during process_block()"]
+    PB["<b>ProcessorBase</b><br/>Processes the parameters<br/>in process_block()"]
+    NW["<b>NodeWiring</b><br/>Holds the parameter changes<br/>of the current cycle"]
     PL["<b>Plugin</b><br/>Bidirectional sync<br/>Feedback prevention"]
     AD["<b>Adapter</b><br/>Format-specific<br/>event conversion"]
     PG["<b>Plugin Instance</b><br/>CLAP / VST3 / AU"]
 
-    PP -->|"currentValue()"| PB
-    PB -->|"change_tracker"| PL
+    PP -->|"take_change()"| PB
+    PB -->|"add_parameter_change()"| NW
+    NW -->|"parameter_changes()"| PL
     PL -->|"changed params"| AD
     AD -->|"format events"| PG
     PG -->|"output events"| AD
@@ -27,14 +29,16 @@ graph TD
 
     style PP fill:#e8f5e9
     style PB fill:#e3f2fd
+    style NW fill:#e8eaf6
     style PL fill:#fff3e0
     style AD fill:#fce4ec
 ```
 
 | Layer | Source | Owns |
 |-------|--------|------|
-| **ProcessorParameter** | `src/dsp/parameter.h` | The parameter value, range metadata, Qt signals |
-| **ProcessorBase** | `src/dsp/processor_base.h` | Change detection during the processing loop |
+| **ProcessorParameter** | `src/dsp/parameter.h` | The parameter value, the last reported value, range metadata, Qt signals |
+| **ProcessorBase** | `src/dsp/processor_base.h` | The parameter loop of the processing cycle |
+| **NodeWiring** | `src/dsp/graph_node.h` | The parameter changes of the current cycle |
 | **Plugin** | `src/plugins/plugin.h` | Bidirectional sync state, cross-thread bridge |
 | **Adapter** | `src/plugins/clap_plugin.*`, `juce_plugin.*` | Format-specific event conversion |
 
@@ -67,24 +71,28 @@ before modulation) is available via `valueAfterAutomationApplied()`.
 `ProcessorBase` owns a collection of parameters, ports, and a processing cache that
 holds pointers to the live objects used during audio processing.
 
-### ParameterChangeTracker
+### Parameter changes
 
-The tracker detects which parameters changed between processing cycles. It lives
-inside `BaseProcessingCache` and is populated during the existing parameter loop —
-no extra passes:
+Each parameter keeps the modulated value reported for it by the last cycle
+(`ProcessorParameter::take_change()`). The record of the node keeps the list of
+the parameters that changed in the current cycle
+(`NodeWiring::parameter_changes()`). The parameter loop of `process_block()` fills
+it:
 
 ```
 for each parameter:
-    parameter.process_block()          // apply automation + modulation
-    tracker.record_if_changed(param)   // compare prev vs current
+    parameter.process()                 // apply automation + modulation
+    change = parameter.take_change(i)   // compare with the last reported value
+    if change: wiring.add_parameter_change(change)
 ```
 
-Each `Change` records the parameter index, base value, automated value, and
-modulated value. After `custom_process_block()` returns (the adapter has consumed
-the changes), the tracker is cleared.
+Each change holds the position of the parameter in the record, its modulated
+value and the parameter. After `custom_process_block()` returns (the adapter has
+consumed the changes), the list is cleared.
 
-The tracker is only accessible during `custom_process_block()` via an
-`is_processing_` flag with RAII guard.
+The list is filled and read on the audio thread only. Its capacity is reserved
+when the record is built or copied, so a change of every parameter in one cycle
+does not allocate. Finalizing a graph writes no state of the processor.
 
 ## 4. Plugin
 
@@ -117,18 +125,20 @@ plugin-reported values to Qt signals.
 
 ## 5. Adapter Patterns
 
-Both CLAP and JUCE adapters follow the same contract using the shared
-infrastructure:
+All plugin adapters follow the same contract:
 
 ### Host → Plugin
 
-Iterate `change_tracker().changes()`, apply feedback prevention, convert to
-format-specific events:
+Iterate `wiring.parameter_changes()` (the record of the node), apply feedback
+prevention, convert to format-specific events:
 
 | Adapter | Method | Sends |
 |---------|--------|-------|
-| ClapPlugin | `generateChangedParamInputEvents()` | `CLAP_EVENT_PARAM_VALUE` |
+| ClapPlugin | `generate_changed_param_input_events()` | `CLAP_EVENT_PARAM_VALUE` |
 | JucePlugin | `sync_changed_params_to_juce()` | `juce_param->setValue()` |
+| Lv2Plugin | `Lv2PluginImpl::apply_changed_param_values()` | `patch:Set` messages and control input values |
+| Vst3Plugin | the parameter loop of `process_impl()` | points of `IParameterChanges` |
+| FaustPlugin | `sync_params_to_zones()` | control zone values |
 
 ### Plugin → Host
 
@@ -164,7 +174,7 @@ sequenceDiagram
 
     UI->>PP: setBaseValue(X)
     Note over PB: Next audio cycle
-    PB->>PB: record_if_changed: prev=old, current=X → change!
+    PB->>PB: take_change: last reported=old, current=X → change!
     AD->>PG: format event(X)
 ```
 
@@ -206,13 +216,13 @@ sequenceDiagram
     participant PG as Plugin
 
     Note over PB: Cycle N
-    PB->>PP: process_block() → automation → 0.7
-    PB->>PB: prev=0.5, current=0.7 → change!
+    PB->>PP: process() → automation → 0.7
+    PB->>PB: last reported=0.5, current=0.7 → change!
     AD->>PG: send 0.7
 
     Note over PB: Cycle N+1
-    PB->>PP: process_block() → automation → 0.7
-    PB->>PB: prev=0.7, current=0.7 → no change
+    PB->>PP: process() → automation → 0.7
+    PB->>PB: last reported=0.7, current=0.7 → no change
     Note over AD: nothing to send
 ```
 
@@ -222,7 +232,8 @@ sequenceDiagram
 |-------|--------|-----------|
 | `base_value_` write | Main | `std::atomic<float>` |
 | `base_value_` read | Audio | `std::atomic<float>` |
-| Change tracking | Audio only | No synchronization needed |
+| Last reported value (`ProcessorParameter`) | Audio only, after construction and deserialization | Plain float, no synchronization |
+| Parameter change list (`NodeWiring`) | Audio only | Only `process_block()` of the processor of the node touches it; its capacity is reserved before a cycle runs on the record |
 | `last_from_plugin` | Audio only | Plain float, no synchronization |
 | `pending_value` store | Audio | `std::memory_order_release` |
 | `pending_value` exchange | Main | `std::memory_order_acq_rel` |

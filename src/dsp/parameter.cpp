@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <cassert>
+#include <optional>
 #include <utility>
 
 #include "dsp/parameter.h"
@@ -133,6 +134,7 @@ ProcessorParameter::ProcessorParameter (
     : utils::UuidIdentifiableObject (parent), unique_id_ (std::move (unique_id)),
       range_ (std::move (range)), label_ (std::move (label)),
       base_value_ (range_.convertTo0To1 (range_.deff_)),
+      last_reported_value_ (base_value_.load ()),
       modulation_input_uuid_ (
         utils::create_object<
           dsp::CVPort> (registry, label_ + u8" Mod In", dsp::PortFlow::Input))
@@ -235,6 +237,20 @@ ProcessorParameter::process (
   last_modulated_value_.store (current_val);
 }
 
+std::optional<graph::NodeWiring::ParameterChange>
+ProcessorParameter::take_change (size_t index) noexcept
+{
+  const float modulated = last_modulated_value_.load ();
+  if (utils::math::floats_equal (last_reported_value_, modulated))
+    {
+      return std::nullopt;
+    }
+  last_reported_value_ = modulated;
+  return graph::NodeWiring::ParameterChange{
+    .index = index, .modulated_value = modulated, .param = this
+  };
+}
+
 QStringList
 ProcessorParameter::groupPath () const
 {
@@ -284,6 +300,7 @@ from_json (const nlohmann::json &j, ProcessorParameter &p)
   float base_val{};
   j.at (ProcessorParameter::kBaseValueKey).get_to (base_val);
   p.base_value_.store (base_val);
+  p.last_reported_value_ = base_val;
   if (j.contains (ProcessorParameter::kAutomatableKey))
     j.at (ProcessorParameter::kAutomatableKey).get_to (p.automatable_);
   if (j.contains (ProcessorParameter::kHiddenKey))

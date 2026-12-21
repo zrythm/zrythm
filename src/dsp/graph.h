@@ -135,8 +135,8 @@ public:
    * @brief Builds the wiring record of every node, computes the derived
    * trigger/terminal node sets and returns the finalized collection.
    *
-   * @pre No processing cycle is in progress on a processable of the graph,
-   * because complete_wiring() runs for every node here.
+   * Only the wiring records are written here: complete_wiring() fills the
+   * record of the node of its processable.
    *
    * The graph is consumed: it owns no nodes afterwards.
    */

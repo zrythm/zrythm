@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -54,6 +55,7 @@ class Utf8String;
 
 namespace zrythm::dsp
 {
+class ProcessorBase;
 class ProcessorParameter;
 }
 
@@ -111,12 +113,20 @@ template <typename PortT> struct PortSource
  *
  * The sources, ports and parameters are fixed when the graph is finalized.
  * The latencies are written by FinalizedGraph::update_latencies(), before
- * the generation is published. The reference count changes in every
- * processing cycle.
+ * the generation is published. The reference count and the parameter
+ * changes change in every processing cycle.
  */
 class NodeWiring
 {
 public:
+  NodeWiring () = default;
+  /** A record is neither copied nor moved: copy_from() makes the record
+   * of a copy of a graph. */
+  NodeWiring (const NodeWiring &) = delete;
+  NodeWiring &operator= (const NodeWiring &) = delete;
+  NodeWiring (NodeWiring &&) = delete;
+  NodeWiring &operator= (NodeWiring &&) = delete;
+
   /**
    * @brief An input port of the node's processor, with the wiring of the
    * node of that port.
@@ -147,6 +157,16 @@ public:
     const NodeWiring * modulation_input;
   };
 
+  /** A parameter of the node's processor whose value changed in a cycle. */
+  struct ParameterChange
+  {
+    /** The position of the parameter in parameters(). */
+    size_t index{};
+    /** The modulated value of the parameter in that cycle. */
+    float                     modulated_value{};
+    dsp::ProcessorParameter * param{};
+  };
+
   /**
    * @brief The ports that feed this node.
    *
@@ -173,6 +193,19 @@ public:
   std::span<const Parameter> parameters () const noexcept [[clang::nonblocking]]
   {
     return parameters_;
+  }
+
+  /**
+   * @brief The parameters of this node whose values changed in the current
+   * processing cycle.
+   *
+   * The processor of the node fills the list while process_block() runs
+   * and clears it before process_block() returns.
+   */
+  std::span<const ParameterChange>
+  parameter_changes () const noexcept [[clang::nonblocking]]
+  {
+    return parameter_changes_;
   }
 
   /**
@@ -221,6 +254,17 @@ public:
   }
 
   /**
+   * @brief Reserves the parameter changes for @p count parameters.
+   *
+   * A change of each of these parameters in one cycle then does not
+   * allocate.
+   */
+  void reserve_parameter_changes (size_t count)
+  {
+    parameter_changes_.reserve (count);
+  }
+
+  /**
    * @brief Makes this record a copy of @p other, for a copy of a graph.
    *
    * The ports and the parameters stay the ones of the processables. A
@@ -228,7 +272,9 @@ public:
    * gives for it: the wiring of an input port and the modulation input of
    * a parameter then point into the copy. The latencies are copied as they
    * are. The reference count is left alone: it counts the incoming edges,
-   * which GraphNode::connect_to() adds to the copied node.
+   * which GraphNode::connect_to() adds to the copied node. The parameter
+   * changes are not copied: the list of the copy is empty and reserved for
+   * the same number of parameters.
    *
    * @param other The record to copy.
    * @param record_of Gives the record of the copy for a record of the
@@ -257,6 +303,8 @@ public:
         parameters_.push_back (
           { parameter.parameter, record_of (parameter.modulation_input) });
       }
+    parameter_changes_.clear ();
+    parameter_changes_.reserve (parameters_.size ());
   }
 
   /** @} */
@@ -293,12 +341,45 @@ public:
   units::sample_u32_t route_playback_latency_{};
 
 private:
+  friend class ::zrythm::dsp::ProcessorBase;
+
+  /**
+   * @name Processing
+   *
+   * Audio thread only.
+   * @{
+   */
+
+  /** Adds a parameter change of the current cycle. */
+  void add_parameter_change (const ParameterChange &change) const noexcept
+    [[clang::nonblocking]]
+  {
+    parameter_changes_.push_back (change);
+  }
+
+  /** Clears the parameter changes of the current cycle. */
+  void clear_parameter_changes () const noexcept [[clang::nonblocking]]
+  {
+    parameter_changes_.clear ();
+  }
+
+  /** @} */
+
   std::vector<PortSource<dsp::AudioPort>> audio_sources_;
   std::vector<PortSource<dsp::CVPort>>    cv_sources_;
   std::vector<PortSource<dsp::MidiPort>>  midi_sources_;
   std::vector<Input>                      inputs_;
   std::vector<dsp::PortPtrVariant>        outputs_;
   std::vector<Parameter>                  parameters_;
+
+  /**
+   * @brief The parameter changes of the current processing cycle.
+   *
+   * Mutable: the processor of the node fills it through a const reference
+   * on the audio thread. Its capacity is reserved when the record is built
+   * or copied.
+   */
+  mutable std::vector<ParameterChange> parameter_changes_;
 };
 
 template <typename PortT>
@@ -457,10 +538,8 @@ public:
    * @brief Completes the wiring of the node of this processable.
    *
    * Called for the node of this processable when the graph is finalized,
-   * after the sources of the node were added.
-   *
-   * @pre No processing cycle is in progress. A processable may write state
-   * here that process_block() reads.
+   * after the sources of the node were added. A processable writes only
+   * its wiring record here.
    *
    * @param wiring The wiring of the node of this processable.
    * @param graph The graph being finalized.
@@ -563,10 +642,11 @@ public:
 
   /**
    * @brief The wiring record of this node: its sources, ports, parameters,
-   * latencies and reference count.
+   * latencies, reference count and parameter changes.
    *
    * The record is read-only here. It is built when the graph is finalized.
-   * Only the latencies and the reference count change after that.
+   * Only the latencies, the reference count and the parameter changes
+   * change after that.
    */
   const NodeWiring &wiring () const noexcept { return wiring_; }
 

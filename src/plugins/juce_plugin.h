@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <span>
 
 #include "plugins/plugin.h"
 
@@ -63,8 +64,8 @@ protected:
     units::sample_u32_t  max_block_length) override;
 
   void process_impl (
-    const dsp::graph::NodeWiring &,
-    dsp::graph::ProcessBlockInfo time_info,
+    const dsp::graph::NodeWiring &wiring,
+    dsp::graph::ProcessBlockInfo  time_info,
     const dsp::ITransport &,
     const dsp::TempoMap &) noexcept override;
 
@@ -100,11 +101,15 @@ private:
   /**
    * @brief Send changed parameter values from Zrythm to JUCE.
    *
-   * Uses change_tracker() to only send params that changed since the last
-   * cycle, with feedback prevention via param_sync_ last_from_plugin guards.
-   * Called on the audio thread during process_impl().
+   * Sends the parameters in @p changes, with feedback prevention via
+   * param_sync_ last_from_plugin guards. Audio thread only.
+   *
+   * @param changes The parameter changes of the node of this plugin in the
+   * current cycle.
    */
-  void sync_changed_params_to_juce () noexcept [[clang::nonblocking]];
+  void sync_changed_params_to_juce (
+    std::span<const dsp::graph::NodeWiring::ParameterChange> changes) noexcept
+    [[clang::nonblocking]];
 
   /**
    * @brief Read back JUCE parameter values into Zrythm's base values.

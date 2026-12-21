@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <optional>
+
 #include "dsp/audio_port.h"
 #include "dsp/cv_port.h"
 #include "dsp/graph_node.h"
@@ -451,6 +453,22 @@ public:
     const dsp::TempoMap &tempo_map) noexcept [[clang::nonblocking]];
 
   /**
+   * @brief The change of this parameter since the last cycle that reported
+   * it.
+   *
+   * The modulated value of the last process() call is compared with the
+   * value reported before. On a difference the value is reported and the
+   * change is returned.
+   *
+   * @pre process() ran for the current cycle, on the audio thread.
+   *
+   * @param index The position of this parameter in the parameters of the
+   * node that processes it.
+   */
+  [[nodiscard]] std::optional<graph::NodeWiring::ParameterChange>
+  take_change (size_t index) noexcept [[clang::nonblocking]];
+
+  /**
    * @brief Sets the automation value provider invoked by process().
    *
    * @pre The audio engine is paused: the provider is read and invoked on
@@ -593,6 +611,16 @@ private:
    * This should be equal to juce parameter's getValue().
    */
   std::atomic<float> last_modulated_value_;
+
+  /**
+   * @brief The modulated value that the last cycle reported for this
+   * parameter.
+   *
+   * Before the first cycle it is the base value of the parameter as it was
+   * at construction or as from_json() loaded it. From then on only
+   * take_change() reads and writes it, on the audio thread.
+   */
+  float last_reported_value_;
 
   /**
    * @brief Input CV port for modulation, if parameter is modulatable.

@@ -353,8 +353,16 @@ public:
    */
   void reset_atom_output () noexcept [[clang::nonblocking]];
 
-  /** Writes changed parameter values into the control input buffers. */
-  void apply_changed_param_values () noexcept [[clang::nonblocking]];
+  /**
+   * Writes the values of the changed parameters into the control input
+   * buffers.
+   *
+   * @param changes The parameter changes of the node of the plugin in the
+   * current cycle.
+   */
+  void apply_changed_param_values (
+    std::span<const dsp::graph::NodeWiring::ParameterChange> changes) noexcept
+    [[clang::nonblocking]];
 
   /**
    * @brief Creates parameters for the plugin's patch:writable
@@ -3159,10 +3167,10 @@ Lv2Plugin::Lv2PluginImpl::connect_sample_ports (
 
 void
 Lv2Plugin::process_impl (
-  const dsp::graph::NodeWiring &,
-  dsp::graph::ProcessBlockInfo time_info,
-  const dsp::ITransport       &transport,
-  const dsp::TempoMap         &tempo_map) noexcept
+  const dsp::graph::NodeWiring &wiring,
+  dsp::graph::ProcessBlockInfo  time_info,
+  const dsp::ITransport        &transport,
+  const dsp::TempoMap          &tempo_map) noexcept
 {
   if (pimpl_->instance_ == nullptr || !pimpl_->instance_active_)
     return;
@@ -3179,7 +3187,7 @@ Lv2Plugin::process_impl (
       return;
     }
 
-  pimpl_->apply_changed_param_values ();
+  pimpl_->apply_changed_param_values (wiring.parameter_changes ());
   pimpl_->connect_sample_ports (local_offset);
   pimpl_->forge_atom_inputs (time_info, transport, tempo_map);
   pimpl_->reset_atom_output ();
@@ -3495,9 +3503,10 @@ Lv2Plugin::Lv2PluginImpl::parse_atom_outputs (
 }
 
 void
-Lv2Plugin::Lv2PluginImpl::apply_changed_param_values () noexcept
+Lv2Plugin::Lv2PluginImpl::apply_changed_param_values (
+  std::span<const dsp::graph::NodeWiring::ParameterChange> changes) noexcept
 {
-  for (const auto &change : owner_.change_tracker ().changes ())
+  for (const auto &change : changes)
     {
       if (change.index >= param_to_patch_.size ())
         continue;

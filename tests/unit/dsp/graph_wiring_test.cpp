@@ -5,6 +5,7 @@
 #include <array>
 #include <memory>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <variant>
 
@@ -51,7 +52,7 @@ protected:
   {
     const auto ref =
       utils::create_object<PortT> (*registry_, std::forward<Args> (args)...);
-    port_refs_.push_back (ref.as_untyped ());
+    object_refs_.push_back (ref.as_untyped ());
     auto * port = ref.get ();
     port->prepare_for_processing (sample_rate_, block_length_);
     return port;
@@ -63,11 +64,57 @@ protected:
       label, flow, dsp::SpeakerArrangement::mono ());
   }
 
+  /**
+   * @brief Creates a linear parameter whose default value is 0.5 and keeps
+   * it alive until the test ends.
+   */
+  dsp::ProcessorParameterUuidReference
+  make_parameter (const char8_t * unique_id)
+  {
+    auto ref = utils::create_object<dsp::ProcessorParameter> (
+      *registry_, *registry_, dsp::ProcessorParameter::UniqueId (unique_id),
+      dsp::ParameterRange{
+        dsp::ParameterRange::Type::Linear, 0.f, 1.f, 0.f, 0.5f },
+      unique_id);
+    object_refs_.push_back (ref.as_untyped ());
+    return ref;
+  }
+
   std::unique_ptr<utils::ObjectRegistry> registry_;
-  /** Keeps the ports made by make_port() alive until the test ends. */
-  std::vector<utils::UuidReference>          port_refs_;
+  /** Keeps the ports and parameters the fixture makes alive until the
+   * test ends. */
+  std::vector<utils::UuidReference>          object_refs_;
   std::unique_ptr<graph_test::MockTransport> mock_transport_;
   std::unique_ptr<dsp::TempoMap>             tempo_map_;
+};
+
+/**
+ * @brief A processor that stores the parameter changes of its last
+ * process_block().
+ */
+class ChangeCapturingProcessor : public dsp::ProcessorBase
+{
+public:
+  using ProcessorBase::ProcessorBase;
+
+  std::span<const dsp::graph::NodeWiring::ParameterChange>
+  changes_seen () const noexcept
+  {
+    return changes_seen_;
+  }
+
+protected:
+  void custom_process_block (
+    const dsp::graph::NodeWiring &wiring,
+    dsp::graph::ProcessBlockInfo,
+    const dsp::ITransport &,
+    const dsp::TempoMap &) noexcept override
+  {
+    changes_seen_ = std::ranges::to<std::vector> (wiring.parameter_changes ());
+  }
+
+private:
+  std::vector<dsp::graph::NodeWiring::ParameterChange> changes_seen_;
 };
 
 TEST_F (GraphWiringTest, SourcesKeepTheirEdgeConfigurations)
@@ -274,6 +321,200 @@ TEST_F (GraphWiringTest, ParameterReadsModulationSourcesFromTheProcessorRecord)
     *mock_transport_, *tempo_map_);
 
   EXPECT_FLOAT_EQ (param->currentValue (), 0.9f);
+}
+
+// A parameter whose value equals the base value it starts with is not in
+// the list, and the list is empty outside a cycle
+TEST_F (
+  GraphWiringTest,
+  ParameterChangesAreEmptyOnTheFirstCycleOfAnUntouchedParameter)
+{
+  ChangeCapturingProcessor processor (*registry_, u8"Test");
+  processor.add_parameter (make_parameter (u8"test-param"));
+  processor.prepare_for_processing (sample_rate_, block_length_);
+  const auto  graph = test_helpers::make_processor_graph (processor);
+  const auto &wiring = test_helpers::wiring_of (graph, processor);
+
+  EXPECT_TRUE (wiring.parameter_changes ().empty ());
+
+  processor.process_block (
+    wiring, whole_block (), *mock_transport_, *tempo_map_);
+
+  EXPECT_TRUE (processor.changes_seen ().empty ());
+  EXPECT_TRUE (wiring.parameter_changes ().empty ());
+}
+
+// A parameter whose value stays the same is not in the list of the next
+// cycle
+TEST_F (GraphWiringTest, ParameterChangesSkipUnchangedParameters)
+{
+  ChangeCapturingProcessor processor (*registry_, u8"Test");
+  processor.add_parameter (make_parameter (u8"test-param"));
+  processor.prepare_for_processing (sample_rate_, block_length_);
+  const auto  graph = test_helpers::make_processor_graph (processor);
+  const auto &wiring = test_helpers::wiring_of (graph, processor);
+
+  for (const auto _ : std::views::iota (0, 2))
+    {
+      processor.process_block (
+        wiring, whole_block (), *mock_transport_, *tempo_map_);
+      EXPECT_TRUE (processor.changes_seen ().empty ());
+    }
+}
+
+// The cycle after an edit holds a change for the edited parameter, with
+// its position, its modulated value and the parameter
+TEST_F (GraphWiringTest, ParameterChangesReportAParameterEdit)
+{
+  ChangeCapturingProcessor processor (*registry_, u8"Test");
+  auto                     param_ref = make_parameter (u8"test-param");
+  processor.add_parameter (param_ref);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+  const auto  graph = test_helpers::make_processor_graph (processor);
+  const auto &wiring = test_helpers::wiring_of (graph, processor);
+
+  processor.process_block (
+    wiring, whole_block (), *mock_transport_, *tempo_map_);
+  EXPECT_TRUE (processor.changes_seen ().empty ());
+
+  param_ref.get ()->setBaseValue (0.8f);
+  processor.process_block (
+    wiring, whole_block (), *mock_transport_, *tempo_map_);
+
+  ASSERT_EQ (processor.changes_seen ().size (), 1u);
+  EXPECT_EQ (processor.changes_seen ()[0].index, 0u);
+  EXPECT_FLOAT_EQ (processor.changes_seen ()[0].modulated_value, 0.8f);
+  EXPECT_EQ (processor.changes_seen ()[0].param, param_ref.get ());
+}
+
+// An edit made after the finalize of a graph is reported by the first
+// cycle on that graph
+TEST_F (GraphWiringTest, ParameterChangesReportAnEditMadeAfterTheFinalize)
+{
+  ChangeCapturingProcessor processor (*registry_, u8"Test");
+  auto                     param_ref = make_parameter (u8"test-param");
+  processor.add_parameter (param_ref);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+  const auto  graph = test_helpers::make_processor_graph (processor);
+  const auto &wiring = test_helpers::wiring_of (graph, processor);
+
+  param_ref.get ()->setBaseValue (0.8f);
+  processor.process_block (
+    wiring, whole_block (), *mock_transport_, *tempo_map_);
+
+  ASSERT_EQ (processor.changes_seen ().size (), 1u);
+  EXPECT_FLOAT_EQ (processor.changes_seen ()[0].modulated_value, 0.8f);
+}
+
+// An edit made between the finalize of two graphs of one processor is
+// reported by the first cycle on the second graph
+TEST_F (GraphWiringTest, ParameterChangesKeepAPendingEditAcrossGraphGenerations)
+{
+  ChangeCapturingProcessor processor (*registry_, u8"Test");
+  auto                     param_ref = make_parameter (u8"test-param");
+  processor.add_parameter (param_ref);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+  const auto first_graph = test_helpers::make_processor_graph (processor);
+
+  processor.process_block (
+    test_helpers::wiring_of (first_graph, processor), whole_block (),
+    *mock_transport_, *tempo_map_);
+  EXPECT_TRUE (processor.changes_seen ().empty ());
+
+  param_ref.get ()->setBaseValue (0.8f);
+  const auto second_graph = test_helpers::make_processor_graph (processor);
+  processor.process_block (
+    test_helpers::wiring_of (second_graph, processor), whole_block (),
+    *mock_transport_, *tempo_map_);
+
+  ASSERT_EQ (processor.changes_seen ().size (), 1u);
+  EXPECT_FLOAT_EQ (processor.changes_seen ()[0].modulated_value, 0.8f);
+}
+
+// Each edited parameter is in the list once, with its position
+TEST_F (GraphWiringTest, ParameterChangesRecordEachChangedParameter)
+{
+  ChangeCapturingProcessor processor (*registry_, u8"Test");
+  auto                     param1_ref = make_parameter (u8"param-a");
+  auto                     param2_ref = make_parameter (u8"param-b");
+  processor.add_parameter (param1_ref);
+  processor.add_parameter (param2_ref);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+  const auto  graph = test_helpers::make_processor_graph (processor);
+  const auto &wiring = test_helpers::wiring_of (graph, processor);
+
+  // An edit of the first parameter
+  param1_ref.get ()->setBaseValue (0.25f);
+  processor.process_block (
+    wiring, whole_block (), *mock_transport_, *tempo_map_);
+  ASSERT_EQ (processor.changes_seen ().size (), 1u);
+  EXPECT_EQ (processor.changes_seen ()[0].index, 0u);
+  EXPECT_EQ (processor.changes_seen ()[0].param, param1_ref.get ());
+
+  // An edit of both parameters
+  param1_ref.get ()->setBaseValue (0.2f);
+  param2_ref.get ()->setBaseValue (0.7f);
+  processor.process_block (
+    wiring, whole_block (), *mock_transport_, *tempo_map_);
+  ASSERT_EQ (processor.changes_seen ().size (), 2u);
+  EXPECT_EQ (processor.changes_seen ()[0].index, 0u);
+  EXPECT_FLOAT_EQ (processor.changes_seen ()[0].modulated_value, 0.2f);
+  EXPECT_EQ (processor.changes_seen ()[1].index, 1u);
+  EXPECT_FLOAT_EQ (processor.changes_seen ()[1].modulated_value, 0.7f);
+}
+
+// Each graph of a processor reports an edit in the cycle that processes
+// it, once
+TEST_F (GraphWiringTest, ParameterChangesAreHeldByTheGenerationThatProcesses)
+{
+  ChangeCapturingProcessor processor (*registry_, u8"Test");
+  auto                     param_ref = make_parameter (u8"test-param");
+  processor.add_parameter (param_ref);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+  const auto  first_graph = test_helpers::make_processor_graph (processor);
+  const auto  second_graph = test_helpers::make_processor_graph (processor);
+  const auto &first_wiring = test_helpers::wiring_of (first_graph, processor);
+  const auto &second_wiring = test_helpers::wiring_of (second_graph, processor);
+
+  param_ref.get ()->setBaseValue (0.8f);
+  processor.process_block (
+    second_wiring, whole_block (), *mock_transport_, *tempo_map_);
+  ASSERT_EQ (processor.changes_seen ().size (), 1u);
+  EXPECT_FLOAT_EQ (processor.changes_seen ()[0].modulated_value, 0.8f);
+
+  // The other graph reports nothing new for the same value
+  processor.process_block (
+    first_wiring, whole_block (), *mock_transport_, *tempo_map_);
+  EXPECT_TRUE (processor.changes_seen ().empty ());
+
+  param_ref.get ()->setBaseValue (0.3f);
+  processor.process_block (
+    first_wiring, whole_block (), *mock_transport_, *tempo_map_);
+  ASSERT_EQ (processor.changes_seen ().size (), 1u);
+  EXPECT_FLOAT_EQ (processor.changes_seen ()[0].modulated_value, 0.3f);
+}
+
+// The record of a copy holds the parameter changes of a cycle on the copy
+TEST_F (GraphWiringTest, CopyRecordsParameterChanges)
+{
+  ChangeCapturingProcessor processor (*registry_, u8"Test");
+  auto                     param_ref = make_parameter (u8"test-param");
+  processor.add_parameter (param_ref);
+  processor.prepare_for_processing (sample_rate_, block_length_);
+  auto        graph = test_helpers::make_processor_graph (processor);
+  const auto  copy = graph.clone ();
+  const auto &wiring = test_helpers::wiring_of (copy, processor);
+
+  EXPECT_TRUE (wiring.parameter_changes ().empty ());
+
+  param_ref.get ()->setBaseValue (0.8f);
+  processor.process_block (
+    wiring, whole_block (), *mock_transport_, *tempo_map_);
+
+  ASSERT_EQ (processor.changes_seen ().size (), 1u);
+  EXPECT_EQ (processor.changes_seen ()[0].index, 0u);
+  EXPECT_FLOAT_EQ (processor.changes_seen ()[0].modulated_value, 0.8f);
+  EXPECT_EQ (processor.changes_seen ()[0].param, param_ref.get ());
 }
 
 // A copy has the same processables, edges and records, and its records

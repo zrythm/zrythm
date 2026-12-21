@@ -214,13 +214,17 @@ public:
   /**
    * @brief Generates CLAP param value events for changed parameters only.
    *
-   * Uses ParameterChangeTracker to iterate only params that changed this
-   * cycle, with feedback prevention via ParamSync. Audio thread only.
+   * Iterates the parameters in @p changes, with feedback prevention via
+   * ParamSync. Audio thread only.
    *
    * @param maps Parameter routing tables from the caller's realtime
    * ScopedAccess.
+   * @param changes The parameter changes of the node of the plugin in the
+   * current cycle.
    */
-  void generate_changed_param_input_events (const ParamMaps &maps) noexcept
+  void generate_changed_param_input_events (
+    const ParamMaps                                         &maps,
+    std::span<const dsp::graph::NodeWiring::ParameterChange> changes) noexcept
     [[clang::nonblocking]];
 
   /**
@@ -1343,10 +1347,10 @@ ClapPlugin::release_resources_impl ()
 
 void
 ClapPlugin::process_impl (
-  const dsp::graph::NodeWiring &,
-  dsp::graph::ProcessBlockInfo time_info,
-  const dsp::ITransport       &transport,
-  const dsp::TempoMap         &tempo_map) noexcept
+  const dsp::graph::NodeWiring &wiring,
+  dsp::graph::ProcessBlockInfo  time_info,
+  const dsp::ITransport        &transport,
+  const dsp::TempoMap          &tempo_map) noexcept
 {
   ScopedBool audio_thread_guard{ is_audio_thread };
 
@@ -1447,7 +1451,8 @@ ClapPlugin::process_impl (
   decltype (pimpl_->param_maps_)::ScopedAccess<farbot::ThreadType::realtime>
     param_maps{ pimpl_->param_maps_ };
 
-  pimpl_->generate_changed_param_input_events (*param_maps);
+  pimpl_->generate_changed_param_input_events (
+    *param_maps, wiring.parameter_changes ());
   pimpl_->generate_midi_input_events (
     time_info.buffer_offset_, time_info.nframes_);
 
@@ -1813,10 +1818,11 @@ ClapPlugin::threadCheckIsMainThread () const noexcept
 
 void
 ClapPlugin::ClapPluginImpl::generate_changed_param_input_events (
-  const ParamMaps &maps) noexcept
+  const ParamMaps                                         &maps,
+  std::span<const dsp::graph::NodeWiring::ParameterChange> changes) noexcept
 {
   // Audio thread: send only changed params with feedback prevention.
-  for (const auto &change : owner_.change_tracker ().changes ())
+  for (const auto &change : changes)
     {
       auto &entry = owner_.param_sync_.entries[change.index];
 

@@ -530,6 +530,61 @@ TEST_F (ProcessorParameterTest, ModulationInputWithoutSourcesKeepsBaseValue)
   process_param ({});
   EXPECT_FLOAT_EQ (param->currentValue (), 0.5f);
 }
+
+// A parameter reports no change while its modulated value equals the base
+// value it starts with
+TEST_F (
+  ProcessorParameterTest,
+  TakeChangeReportsNothingWhileTheValueEqualsTheInitialBaseValue)
+{
+  mod_sources.clear ();
+  for (const auto _ : std::views::iota (0, 2))
+    {
+      process_param ({});
+      EXPECT_FALSE (param->take_change (0).has_value ());
+    }
+}
+
+// An edit made before the first cycle is reported by the first cycle
+TEST_F (ProcessorParameterTest, TakeChangeReportsAnEditMadeBeforeTheFirstCycle)
+{
+  mod_sources.clear ();
+  param->setBaseValue (0.8f);
+
+  process_param ({});
+  const auto change = param->take_change (3);
+  ASSERT_TRUE (change.has_value ());
+  EXPECT_EQ (change->index, 3u);
+  EXPECT_FLOAT_EQ (change->modulated_value, 0.8f);
+  EXPECT_EQ (change->param, param);
+
+  // The same value is reported once
+  process_param ({});
+  EXPECT_FALSE (param->take_change (3).has_value ());
+}
+
+// The base value a parameter is loaded with is the value it starts from
+TEST_F (ProcessorParameterTest, TakeChangeReportsALoadedBaseValueAsUnchanged)
+{
+  param->setBaseValue (0.3f);
+  nlohmann::json j;
+  to_json (j, *param);
+  auto loaded = std::make_unique<ProcessorParameter> (
+    registry,
+    ProcessorParameter::UniqueId (
+      utils::Utf8String::from_utf8_encoded_string ("Cutoff")),
+    ParameterRange (
+      ParameterRange::Type::Logarithmic, 20.f, 20000.f, 20.f, 1000.f),
+    utils::Utf8String::from_utf8_encoded_string ("Cutoff"));
+  from_json (j, *loaded);
+  ASSERT_FLOAT_EQ (loaded->baseValue (), 0.3f);
+
+  const graph::NodeWiring::Parameter entry{
+    .parameter = loaded.get (), .modulation_input = nullptr
+  };
+  loaded->process (entry, {}, *mock_transport_, *tempo_map_);
+  EXPECT_FALSE (loaded->take_change (0).has_value ());
+}
 TEST_F (ProcessorParameterTest, ParameterRegistryLifecycle)
 {
   // Verify initial registry state (param + its internal CV port + mod source)

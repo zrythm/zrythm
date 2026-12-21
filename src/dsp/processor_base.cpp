@@ -1,12 +1,9 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include <unordered_map>
-
 #include "dsp/processor_base.h"
 #include "utils/float_ranges.h"
 #include "utils/logger.h"
-#include "utils/raii_utils.h"
 #include "utils/views.h"
 
 #include <nlohmann/json.hpp>
@@ -31,40 +28,6 @@ get_modulation_input_in_graph (const dsp::ProcessorParameter &param)
 }
 
 } // namespace
-
-void
-ProcessorBase::ParameterChangeTracker::prepare (
-  std::span<const graph::NodeWiring::Parameter> params)
-{
-  std::unordered_map<dsp::ProcessorParameter *, float> prev_by_param;
-  prev_by_param.reserve (prev_values_.size ());
-  for (const auto &prev : prev_values_)
-    prev_by_param.emplace (prev.param, prev.modulated_value);
-
-  prev_values_.clear ();
-  prev_values_.reserve (params.size ());
-  for (const auto &param : params)
-    {
-      // An entry with a null parameter only keeps the position of a
-      // reference that does not resolve
-      float modulated_value = 0.f;
-      if (param.parameter != nullptr)
-        {
-          const auto it = prev_by_param.find (param.parameter);
-          // No automation/modulation has been applied yet, so the base value
-          // is the effective current value (currentValue() is only updated
-          // during process())
-          modulated_value =
-            it != prev_by_param.end ()
-              ? it->second
-              : param.parameter->baseValue ();
-        }
-      prev_values_.push_back (
-        { .param = param.parameter, .modulated_value = modulated_value });
-    }
-  changes_.clear ();
-  changes_.reserve (params.size ());
-}
 
 ProcessorBase::ProcessorBase (
   utils::IObjectRegistry &registry,
@@ -173,7 +136,8 @@ ProcessorBase::complete_wiring (
         param, mod_port != nullptr ? wiring_of (*mod_port) : nullptr);
     }
 
-  change_tracker_.prepare (wiring.parameters ());
+  // A cycle can then record a change of every parameter without allocating
+  wiring.reserve_parameter_changes (wiring.parameters ().size ());
 }
 
 void
@@ -227,15 +191,18 @@ ProcessorBase::process_block (
       time_nfo.nframes_ = nframes;
     }
 
-  // process all parameters first and detect changes
-  const ScopedBool processing_guard (processing_caches_->is_processing_);
+  // process all parameters first and record their changes
   for (const auto &[i, param] : utils::views::enumerate (wiring.parameters ()))
     {
       if (param.parameter == nullptr)
         continue;
 
       param.parameter->process (param, time_nfo, transport, tempo_map);
-      change_tracker_.record_if_changed (i, param.parameter);
+      const auto change = param.parameter->take_change (i);
+      if (change.has_value ())
+        {
+          wiring.add_parameter_change (*change);
+        }
     }
 
   // clear output ports before processing
@@ -253,8 +220,8 @@ ProcessorBase::process_block (
   // do processor logic
   custom_process_block (wiring, time_nfo, transport, tempo_map);
 
-  // clear changes for next cycle
-  change_tracker_.clear ();
+  // clear the parameter changes for the next cycle
+  wiring.clear_parameter_changes ();
 
   // clear input ports for next cycle
   for (const auto &in_var : wiring.inputs ())

@@ -42,95 +42,12 @@ class ProcessorBase
 
 public:
   DEFINE_UUID_IDENTITY (ProcessorBaseUuid)
-  /**
-   * @brief Tracks parameter value changes across processing cycles.
-   *
-   * Built during the parameter loop in process_block(). When the wiring of
-   * the node of the processor is completed, previously unseen parameters
-   * are seeded from their base value and already-tracked parameters keep
-   * their last known value, so parameters whose values have not changed
-   * since then (e.g., values that originate from a plugin itself) are not
-   * reported.
-   *
-   * Only valid to read during custom_process_block(); cleared afterward.
-   */
-  struct ParameterChangeTracker
-  {
-    struct Change
-    {
-      size_t                    index{};
-      float                     base_value{};
-      float                     automated_value{};
-      float                     modulated_value{};
-      dsp::ProcessorParameter * param{};
-    };
-
-    /** Returns the changes accumulated during the current cycle. */
-    const auto &changes () const { return changes_; }
-
-  private:
-    friend class ProcessorBase;
-
-    /** Changes accumulated during the current cycle's parameter loop. */
-    std::vector<Change> changes_;
-
-    /** Last known modulated value per parameter. */
-    struct TrackedValue
-    {
-      dsp::ProcessorParameter * param{};
-      float                     modulated_value{};
-    };
-
-    /** Previously tracked values, parallel to the node's parameters. */
-    std::vector<TrackedValue> prev_values_;
-
-    /**
-     * Reseeds tracking for the given parameters.
-     *
-     * Parameters seen for the first time are seeded from their base value
-     * (the effective value before automation/modulation is applied);
-     * already-tracked parameters keep their previous value so that edits
-     * made since the last process cycle are still detected. An entry with a
-     * null parameter only keeps its position: no change is recorded for it.
-     *
-     * @pre No processing cycle is in progress.
-     */
-    void prepare (std::span<const graph::NodeWiring::Parameter> params);
-
-    /** Compares current modulated value against previous cycle; records a
-     * Change if different. Called once per parameter per process_block(). */
-    void record_if_changed (size_t i, dsp::ProcessorParameter * param)
-    {
-      assert (i < prev_values_.size ());
-      float modulated = param->currentValue ();
-      if (
-        !utils::math::floats_equal (prev_values_[i].modulated_value, modulated))
-        {
-          changes_.push_back (
-            { i, param->baseValue (), param->valueAfterAutomationApplied (),
-              modulated, param });
-          prev_values_[i].modulated_value = modulated;
-        }
-    }
-
-    /** Clears the change list after custom_process_block() returns. */
-    void clear () { changes_.clear (); }
-  };
 
 private:
   struct BaseProcessingCache
   {
     units::sample_rate_t sample_rate_;
     units::sample_u32_t  max_block_length_{};
-
-    /**
-     * @brief True while inside process_block(), false otherwise.
-     *
-     * Used to enforce that change_tracker_ is only accessed during
-     * custom_process_block(). Set at the start of process_block() and
-     * cleared before returning.
-     */
-    bool is_processing_ = false;
   };
 
 public:
@@ -230,18 +147,6 @@ public:
   }
 
   auto &get_parameters () const { return params_; }
-
-  /**
-   * @brief Returns the change tracker.
-   *
-   * Only valid to call during custom_process_block() (while is_processing_
-   * is true).
-   */
-  const ParameterChangeTracker &change_tracker () const noexcept
-  {
-    assert (processing_caches_ && processing_caches_->is_processing_);
-    return change_tracker_;
-  }
 
   /**
    * @brief Switches the processor into or out of offline rendering
@@ -363,15 +268,6 @@ private:
 
   // Caches
   std::unique_ptr<BaseProcessingCache> processing_caches_;
-
-  /**
-   * Parameter change tracking state.
-   *
-   * Kept outside processing_caches_, which is released and recreated with
-   * each preparation: the tracked values last until prepare() reseeds them
-   * for a new wiring.
-   */
-  ParameterChangeTracker change_tracker_;
 
   BOOST_DESCRIBE_CLASS (
     ProcessorBase,

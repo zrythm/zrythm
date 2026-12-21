@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cmath>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -2692,10 +2693,10 @@ Vst3Plugin::release_resources_impl ()
 
 void
 Vst3Plugin::process_impl (
-  const dsp::graph::NodeWiring &,
-  dsp::graph::ProcessBlockInfo time_info,
-  const dsp::ITransport       &transport,
-  const dsp::TempoMap         &tempo_map) noexcept
+  const dsp::graph::NodeWiring &wiring,
+  dsp::graph::ProcessBlockInfo  time_info,
+  const dsp::ITransport        &transport,
+  const dsp::TempoMap          &tempo_map) noexcept
 {
   auto &impl = *pimpl_;
 
@@ -2956,7 +2957,7 @@ Vst3Plugin::process_impl (
   // guard: skip values that came from the plugin itself. Queues were already
   // cleared (and possibly pre-populated with MIDI-CC-translated points) in
   // the MIDI input pass above.
-  for (const auto &change : change_tracker ().changes ())
+  for (const auto &change : wiring.parameter_changes ())
     {
       auto &entry = param_sync_.entries[change.index];
       if (

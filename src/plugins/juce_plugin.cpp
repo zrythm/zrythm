@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <cassert>
+#include <span>
 #include <utility>
 
 #include "utils/format_qt.h"
@@ -393,8 +394,8 @@ JucePlugin::prepare_plugin_for_processing (
 
 void
 JucePlugin::process_impl (
-  const dsp::graph::NodeWiring &,
-  dsp::graph::ProcessBlockInfo time_info,
+  const dsp::graph::NodeWiring &wiring,
+  dsp::graph::ProcessBlockInfo  time_info,
   const dsp::ITransport &,
   const dsp::TempoMap &) noexcept
 {
@@ -482,7 +483,7 @@ JucePlugin::process_impl (
     // plugins in the future)
     __rtsan::ScopedDisabler d;
 #endif
-    sync_changed_params_to_juce ();
+    sync_changed_params_to_juce (wiring.parameter_changes ());
     juce_plugin_->processBlock (temp_buffer_with_offset, juce_midi_buffer_);
   }
 
@@ -539,12 +540,12 @@ JucePlugin::process_impl (
 }
 
 void
-JucePlugin::sync_changed_params_to_juce () noexcept
+JucePlugin::sync_changed_params_to_juce (
+  std::span<const dsp::graph::NodeWiring::ParameterChange> changes) noexcept
 {
   if (!juce_plugin_)
     return;
 
-  const auto &changes = change_tracker ().changes ();
   for (const auto &change : changes)
     {
       auto it = zrythm_param_index_to_mapping_.find (change.index);
