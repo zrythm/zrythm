@@ -127,6 +127,7 @@ TEST (HazardSlotTest, ReplacedObjectIsFreedAfterTheLastReaderLeftIt)
   slot.exchange (new Value (0));
 
   std::atomic<bool> stop{ false };
+  std::atomic<bool> read_started{ false };
   std::atomic<int>  sum{ 0 };
   const auto        read = [&] (HazardPointer<Value> &hazard_pointer) {
     while (!stop.load (std::memory_order_relaxed))
@@ -135,6 +136,7 @@ TEST (HazardSlotTest, ReplacedObjectIsFreedAfterTheLastReaderLeftIt)
         if (object != nullptr)
           {
             sum.fetch_add (object->value, std::memory_order_relaxed);
+            read_started.store (true, std::memory_order_relaxed);
           }
       }
   };
@@ -143,6 +145,12 @@ TEST (HazardSlotTest, ReplacedObjectIsFreedAfterTheLastReaderLeftIt)
   for (auto &hazard_pointer : hazard_pointers)
     {
       readers.emplace_back (read, std::ref (hazard_pointer));
+    }
+
+  // The replacements start once a reader has read an object
+  while (!read_started.load (std::memory_order_relaxed))
+    {
+      std::this_thread::yield ();
     }
 
   for (const auto i : std::views::iota (1, kReplacements + 1))
