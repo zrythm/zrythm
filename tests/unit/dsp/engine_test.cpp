@@ -9,10 +9,13 @@
 #include "dsp/engine.h"
 #include "dsp/graph_builder.h"
 #include "dsp/midi_device_buffer.h"
+#include "dsp/processable_reference.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/tick_types.h"
 #include "dsp/transport.h"
+#include "utils/object_registry.h"
+#include "utils/registry_utils.h"
 
 #include "helpers/mock_hardware_audio_interface.h"
 #include "helpers/mock_hardware_midi_interface.h"
@@ -74,7 +77,23 @@ protected:
     graph_dispatcher_ = std::make_unique<DspGraphDispatcher> (
       std::move (graph_builder_),
       [this] () { return std::span (terminal_processables_); }, *hw_interface_,
-      run_function_with_engine_lock, run_function_with_engine_lock);
+      run_function_with_engine_lock, run_function_with_engine_lock,
+      graph_test::take_no_reference (registry_));
+  }
+
+  /** A dispatcher whose scheduler holds its processables in their
+   * registries, as the dispatcher of a project does. */
+  std::unique_ptr<DspGraphDispatcher> create_dispatcher_holding_references (
+    std::unique_ptr<graph::IGraphBuilder> graph_builder)
+  {
+    auto run_function_with_engine_lock = [] (std::function<void ()> func) {
+      func ();
+    };
+    return std::make_unique<DspGraphDispatcher> (
+      std::move (graph_builder),
+      [this] () { return std::span (terminal_processables_); }, *hw_interface_,
+      run_function_with_engine_lock, run_function_with_engine_lock,
+      dsp::acquire_processable_reference);
   }
 
   // Mock implementation of IGraphBuilder for testing
@@ -84,12 +103,14 @@ protected:
     MOCK_METHOD (void, build_graph_impl, (graph::Graph &), (override));
   };
 
-  std::unique_ptr<TempoMap>           tempo_map_;
-  std::unique_ptr<TempoMapWrapper>    tempo_map_wrapper_;
-  std::unique_ptr<Transport>          transport_;
-  std::unique_ptr<MockProcessable>    processable_;
-  std::unique_ptr<MockGraphBuilder>   graph_builder_;
-  MockGraphBuilder *                  mock_graph_builder_ = nullptr;
+  std::unique_ptr<TempoMap>         tempo_map_;
+  std::unique_ptr<TempoMapWrapper>  tempo_map_wrapper_;
+  std::unique_ptr<Transport>        transport_;
+  std::unique_ptr<MockProcessable>  processable_;
+  std::unique_ptr<MockGraphBuilder> graph_builder_;
+  MockGraphBuilder *                mock_graph_builder_ = nullptr;
+  /** Outlives the take function the dispatcher's scheduler holds. */
+  utils::ObjectRegistry               registry_;
   std::unique_ptr<DspGraphDispatcher> graph_dispatcher_;
   std::vector<graph::IProcessable *>  terminal_processables_;
   std::unique_ptr<test_helpers::MockHardwareAudioInterface> hw_interface_;
@@ -407,19 +428,25 @@ TEST_F (AudioEngineTest, MidiDeviceRemovalRemovesProcessor)
   engine->deactivate ();
 }
 
-// The processing graph's node collection holds raw references to the
-// per-device MIDI input processors. Removing a device must keep its processor
-// alive until the graph rebuild that follows has released the old node
-// collection.
+// The processing graph's nodes hold raw references to the per-device MIDI
+// input processors. Removing a device keeps its processor alive until the
+// graph rebuild that follows has freed the generation that holds it
 TEST_F (AudioEngineTest, MidiDeviceRemovalFreesProcessorOnlyAfterGraphRechained)
 {
+  // The graph holds registered processables only, as the graph of a
+  // project does, so the scheduler of the dispatcher holds them
+  auto node =
+    utils::create_object<graph_test::RegisteredProcessable> (registry_);
+  auto   builder = std::make_unique<MockGraphBuilder> ();
+  auto * mock_builder = builder.get ();
+  auto dispatcher = create_dispatcher_holding_references (std::move (builder));
   auto engine = std::make_unique<AudioEngine> (
-    *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *transport_, *hw_interface_, midi_interface_, *dispatcher, *tempo_map_);
 
-  ON_CALL (*mock_graph_builder_, build_graph_impl (_))
-    .WillByDefault ([this, &engine] (graph::Graph &graph) {
-      graph.add_node_for_processable (*processable_);
+  ON_CALL (*mock_builder, build_graph_impl (_))
+    .WillByDefault ([&] (graph::Graph &graph) {
+      graph.add_node_for_processable (
+        graph_test::get_registered_processable (node));
       for (const auto &mip : engine->midi_input_processors ())
         {
           dsp::ProcessorGraphBuilder::add_nodes (graph, *mip.second);

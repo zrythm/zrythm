@@ -448,17 +448,16 @@ private:
    * @brief Updates the per-device MIDI input processors based on active
    * buffers.
    *
+   * The processors of devices that are no longer active are removed from
+   * this engine, which drops its reference on each. The processing graph
+   * holds each one until its next rebuild frees the generation that
+   * processes it.
+   *
    * @note Must only be called with processing paused.
    *
    * @param active_buffers Map of device identifier to MidiDeviceBuffer.
-   * @return References on the processors of devices that are no longer
-   * active. They are removed from this engine; its own reference on each
-   * is dropped. The processing graph references them until the next
-   * graph rebuild releases its old node collection, so the caller keeps
-   * the returned references until that rebuild completes.
    */
-  std::vector<utils::TypedUuidReference<MidiInputProcessor>>
-  update_midi_processors (
+  void update_midi_processors (
     const IHardwareMidiInterface::BufferMap &active_buffers);
 
 private:

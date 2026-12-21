@@ -19,18 +19,19 @@ namespace zrythm::dsp
 {
 void
 GraphRenderer::render (
-  QPromise<juce::AudioSampleBuffer> &promise,
-  RenderOptions                      options,
-  graph::FinalizedGraph            &&nodes,
-  RunOnMainThread                    run_on_main_thread,
-  SampleRange                        range,
-  const dsp::TempoMap               &tempo_map)
+  QPromise<juce::AudioSampleBuffer>       &promise,
+  RenderOptions                            options,
+  graph::FinalizedGraph                  &&nodes,
+  RunOnMainThread                          run_on_main_thread,
+  graph::GraphScheduler::TakeReferenceFunc take_reference,
+  SampleRange                              range,
+  const dsp::TempoMap                     &tempo_map)
 {
   z_debug ("Rendering range {}...", range);
 
   graph::GraphScheduler graph_scheduler (
-    std::move (run_on_main_thread), options.sample_rate_, options.block_length_,
-    false);
+    std::move (take_reference), std::move (run_on_main_thread),
+    options.sample_rate_, options.block_length_, false);
 
   graph_scheduler.replace_generation_while_suspended (
     std::move (nodes), options.sample_rate_, options.block_length_);
@@ -208,25 +209,29 @@ GraphRenderer::render (
 
 QFuture<juce::AudioSampleBuffer>
 GraphRenderer::render_async (
-  RenderOptions           options,
-  graph::FinalizedGraph &&nodes,
-  RunOnMainThread         run_on_main_thread,
-  SampleRange             range,
-  const dsp::TempoMap    &tempo_map)
+  RenderOptions                            options,
+  graph::FinalizedGraph                  &&nodes,
+  RunOnMainThread                          run_on_main_thread,
+  graph::GraphScheduler::TakeReferenceFunc take_reference,
+  SampleRange                              range,
+  const dsp::TempoMap                     &tempo_map)
 {
   // This is a hack to work around the fact that QtConcurrent::run only supports
   // copyable arguments, and FinalizedGraph is not copyable
   return QtConcurrent::run (
     [inner_nodes = std::move (nodes)] (
-      QPromise<juce::AudioSampleBuffer> &promise,
-      GraphRenderer::RenderOptions       inner_options,
-      RunOnMainThread                    inner_run_on_main_thread,
-      GraphRenderer::SampleRange         inner_range,
-      const dsp::TempoMap               &inner_tempo_map) mutable {
+      QPromise<juce::AudioSampleBuffer>       &promise,
+      GraphRenderer::RenderOptions             inner_options,
+      RunOnMainThread                          inner_run_on_main_thread,
+      graph::GraphScheduler::TakeReferenceFunc inner_take_reference,
+      GraphRenderer::SampleRange               inner_range,
+      const dsp::TempoMap                     &inner_tempo_map) mutable {
       GraphRenderer::render (
         promise, inner_options, std::move (inner_nodes),
-        std::move (inner_run_on_main_thread), inner_range, inner_tempo_map);
+        std::move (inner_run_on_main_thread), std::move (inner_take_reference),
+        inner_range, inner_tempo_map);
     },
-    options, std::move (run_on_main_thread), range, tempo_map);
+    options, std::move (run_on_main_thread), std::move (take_reference), range,
+    tempo_map);
 }
 }

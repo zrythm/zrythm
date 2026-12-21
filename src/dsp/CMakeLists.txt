@@ -66,6 +66,7 @@ target_sources(zrythm_dsp_lib
     port_observation_manager.cpp
     port_observer.cpp
     position.cpp
+    processable_reference.cpp
     processor_base.cpp
     recording_coordinator.cpp
     recording_session.cpp
@@ -154,6 +155,7 @@ target_sources(zrythm_dsp_lib
       port_observation_token.h
       port_observer.h
       position.h
+      processable_reference.h
       processor_base.h
       recording_audio_packet.h
       recording_coordinator.h

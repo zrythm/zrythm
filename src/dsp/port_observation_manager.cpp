@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <concepts>
-#include <optional>
 #include <ranges>
 
 #include "dsp/port.h"
@@ -122,17 +121,11 @@ PortObservationManager::unregister_request (RegistrationId id)
     {
       impl_->ref_counts_.erase (it);
 
-      // The observer stays registered until the end of this function:
-      // the graph rebuild that observationChanged() triggers still
-      // references it
-      std::optional<utils::TypedUuidReference<PortObserver>> doomed;
       auto obs_it = impl_->observers_.find (port_uuid);
       if (obs_it != impl_->observers_.end ())
         {
-          auto * observer = obs_it->second.get ();
-          doomed = std::move (obs_it->second);
+          std::erase (impl_->observer_ptrs_, obs_it->second.get ());
           impl_->observers_.erase (obs_it);
-          std::erase (impl_->observer_ptrs_, observer);
         }
 
       Q_EMIT observationChanged ();

@@ -1,15 +1,22 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <atomic>
 #include <cmath>
 #include <numbers>
 
 #include "dsp/graph.h"
 #include "dsp/graph_renderer.h"
 #include "dsp/port_all.h"
+#include "dsp/processable_reference.h"
+#include "utils/object_registry.h"
+#include "utils/registry_utils.h"
 #include "utils/utf8_string.h"
 
+#include <QEventLoop>
 #include <QFuture>
+#include <QFutureWatcher>
+#include <QThread>
 
 #include "helpers/scoped_qcoreapplication.h"
 
@@ -285,6 +292,8 @@ protected:
       }
   }
 
+  /** Outlives the take functions the tests pass to the renderer. */
+  utils::ObjectRegistry                                 registry_;
   std::unique_ptr<test_helpers::ScopedQCoreApplication> application_;
   GraphRenderer::RenderOptions                          options_;
   std::unique_ptr<MockProcessable>                      processable_;
@@ -304,8 +313,8 @@ TEST_F (GraphRendererTest, RenderEmptyRange)
   bool fail_handler_called{};
   auto future =
     GraphRenderer::render_async (
-      options_, std::move (collection), [] (auto func) { func (); }, range,
-      *tempo_map_)
+      options_, std::move (collection), [] (auto func) { func (); },
+      graph_test::take_no_reference (registry_), range, *tempo_map_)
       .onFailed ([&fail_handler_called] () {
         fail_handler_called = true;
         return juce::AudioSampleBuffer{};
@@ -326,7 +335,8 @@ TEST_F (GraphRendererTest, RenderSingleBlock)
 
   auto future = GraphRenderer::render_async (
     options_, std::move (collection),
-    [] (std::function<void ()> func) { func (); }, range, *tempo_map_);
+    [] (std::function<void ()> func) { func (); },
+    graph_test::take_no_reference (registry_), range, *tempo_map_);
 
   auto result = future.result ();
   future.waitForFinished ();
@@ -348,7 +358,8 @@ TEST_F (GraphRendererTest, RenderMultipleBlocks)
 
   auto future = GraphRenderer::render_async (
     options_, std::move (collection),
-    [] (std::function<void ()> func) { func (); }, range, *tempo_map_);
+    [] (std::function<void ()> func) { func (); },
+    graph_test::take_no_reference (registry_), range, *tempo_map_);
 
   auto result = future.result ();
   future.waitForFinished ();
@@ -383,7 +394,8 @@ TEST_F (GraphRendererTest, RenderWithLatency)
 
   auto future = GraphRenderer::render_async (
     options_, std::move (collection),
-    [] (std::function<void ()> func) { func (); }, range, *tempo_map_);
+    [] (std::function<void ()> func) { func (); },
+    graph_test::take_no_reference (registry_), range, *tempo_map_);
 
   auto result = future.result ();
   future.waitForFinished ();
@@ -418,7 +430,8 @@ TEST_F (GraphRendererTest, RenderWithMixedLatency)
 
   auto future = GraphRenderer::render_async (
     options_, std::move (collection),
-    [] (std::function<void ()> func) { func (); }, range, *tempo_map_);
+    [] (std::function<void ()> func) { func (); },
+    graph_test::take_no_reference (registry_), range, *tempo_map_);
 
   auto result = future.result ();
   future.waitForFinished ();
@@ -478,7 +491,8 @@ TEST_F (GraphRendererTest, RenderDifferentBlockLengths)
 
   auto future = GraphRenderer::render_async (
     block_options, std::move (collection),
-    [] (std::function<void ()> func) { func (); }, range, *tempo_map_);
+    [] (std::function<void ()> func) { func (); },
+    graph_test::take_no_reference (registry_), range, *tempo_map_);
 
   auto result = future.result ();
   future.waitForFinished ();
@@ -505,7 +519,8 @@ TEST_F (GraphRendererTest, ResourceManagement)
 
   auto future = GraphRenderer::render_async (
     options_, std::move (collection),
-    [] (std::function<void ()> func) { func (); }, range, *tempo_map_);
+    [] (std::function<void ()> func) { func (); },
+    graph_test::take_no_reference (registry_), range, *tempo_map_);
 
   auto result = future.result ();
   future.waitForFinished ();
@@ -526,7 +541,8 @@ TEST_F (GraphRendererTest, AudioPortCollection)
 
   auto future = GraphRenderer::render_async (
     options_, std::move (collection),
-    [] (std::function<void ()> func) { func (); }, range, *tempo_map_);
+    [] (std::function<void ()> func) { func (); },
+    graph_test::take_no_reference (registry_), range, *tempo_map_);
 
   auto result = future.result ();
   future.waitForFinished ();
@@ -549,7 +565,8 @@ TEST_F (GraphRendererTest, LargeRangeRendering)
 
   auto future = GraphRenderer::render_async (
     options_, std::move (collection),
-    [] (std::function<void ()> func) { func (); }, range, *tempo_map_);
+    [] (std::function<void ()> func) { func (); },
+    graph_test::take_no_reference (registry_), range, *tempo_map_);
 
   auto result = future.result ();
   future.waitForFinished ();
@@ -568,7 +585,8 @@ TEST_F (GraphRendererTest, RenderWithCancellation)
 
   auto future = GraphRenderer::render_async (
     options_, std::move (collection),
-    [] (std::function<void ()> func) { func (); }, range, *tempo_map_);
+    [] (std::function<void ()> func) { func (); },
+    graph_test::take_no_reference (registry_), range, *tempo_map_);
 
   // Cancel immediately
   future.cancel ();
@@ -588,7 +606,8 @@ TEST_F (GraphRendererTest, RenderWithProgressReporting)
 
   auto future = GraphRenderer::render_async (
     options_, std::move (collection),
-    [] (std::function<void ()> func) { func (); }, range, *tempo_map_);
+    [] (std::function<void ()> func) { func (); },
+    graph_test::take_no_reference (registry_), range, *tempo_map_);
 
   // No progress yet
   EXPECT_EQ (future.progressValue (), 0);
@@ -603,5 +622,57 @@ TEST_F (GraphRendererTest, RenderWithProgressReporting)
 
   // Verify the sine wave samples are correct
   verify_sine_wave_samples (result);
+}
+
+// A render takes a reference on each registered processable of its graph
+// on the main thread, and releases it when the render ended
+TEST_F (GraphRendererTest, RenderHoldsRegisteredProcessablesWhileItRenders)
+{
+  auto reference =
+    utils::create_object<graph_test::RegisteredProcessable> (registry_);
+  const auto       uuid = reference.get_object_base ()->raw_uuid ();
+  std::atomic<int> ref_count_while_rendering{ 0 };
+  graph_test::get_registered_processable (reference).on_process_ = [&] {
+    ref_count_while_rendering.store (registry_.ref_count (uuid));
+  };
+
+  graph::Graph graph;
+  graph.add_node (
+    std::make_unique<graph::GraphNode> (
+      1, graph_test::get_registered_processable (reference)));
+
+  // The scheduler of the render asks the main thread with blocking
+  // requests, as the scheduler of an export does
+  QThread * thread_of_requests = nullptr;
+  auto      run_on_main_thread = [&] (std::function<void ()> func) {
+    QMetaObject::invokeMethod (
+      QCoreApplication::instance (),
+      [func = std::move (func), &thread_of_requests] {
+        thread_of_requests = QThread::currentThread ();
+        func ();
+      },
+      Qt::BlockingQueuedConnection);
+  };
+
+  QFutureWatcher<juce::AudioSampleBuffer> watcher;
+  QEventLoop                              event_loop;
+  QObject::connect (
+    &watcher, &QFutureWatcherBase::finished, &event_loop, &QEventLoop::quit);
+  QObject::connect (
+    &watcher, &QFutureWatcherBase::canceled, &event_loop, &QEventLoop::quit);
+  watcher.setFuture (
+    GraphRenderer::render_async (
+      options_, std::move (graph).finalize (), run_on_main_thread,
+      dsp::acquire_processable_reference, create_test_range (0, 256),
+      *tempo_map_));
+  event_loop.exec ();
+
+  EXPECT_TRUE (watcher.isFinished ());
+  EXPECT_FALSE (watcher.isCanceled ());
+  EXPECT_EQ (thread_of_requests, QCoreApplication::instance ()->thread ());
+
+  // The test and the generation of the render hold the processable
+  EXPECT_EQ (ref_count_while_rendering.load (), 2);
+  EXPECT_EQ (registry_.ref_count (uuid), 1);
 }
 } // namespace zrythm::dsp

@@ -88,6 +88,15 @@ struct GraphGeneration
   units::sample_u32_t  max_block_length_;
 
   /**
+   * @brief One reference on each processable of the graph, except the
+   * initial processor.
+   *
+   * Taken when the generation is prepared and released when it is freed,
+   * inside main-thread requests only.
+   */
+  std::vector<utils::UuidReference> references_;
+
+  /**
    * @brief Whether the resources of the nodes were released.
    *
    * Written by the threads that publish, replace and drain, which never
@@ -111,6 +120,7 @@ GraphScheduler::num_threads () const noexcept [[clang::nonblocking]]
 }
 
 GraphScheduler::GraphScheduler (
+  TakeReferenceFunc                   take_reference,
   RunOnMainThreadFunc                 run_on_main_thread_func,
   units::sample_rate_t                sample_rate,
   units::sample_u32_t                 max_block_length,
@@ -118,6 +128,7 @@ GraphScheduler::GraphScheduler (
   std::optional<juce::AudioWorkgroup> thread_workgroup)
     : thread_set_ (std::make_unique<ThreadSet> ()),
       thread_workgroup_ (std::move (thread_workgroup)),
+      take_reference_func_ (std::move (take_reference)),
       run_on_main_thread_func_ (std::move (run_on_main_thread_func))
 {
   installed_.exchange (
@@ -380,8 +391,9 @@ GraphScheduler::prepare_generation (
   auto prepared = prepared_processables ({});
 
   run_on_main_thread_func_ ([&] () {
-    const auto                 &nodes = generation.graph_.nodes ();
-    std::vector<IProcessable *> prepared_here;
+    const auto                       &nodes = generation.graph_.nodes ();
+    std::vector<IProcessable *>       prepared_here;
+    std::vector<utils::UuidReference> references;
     try
       {
         for (const auto &node : nodes)
@@ -404,17 +416,39 @@ GraphScheduler::prepare_generation (
               &processable, ProcessingFormat{ sample_rate, max_block_length });
             prepared_here.push_back (&processable);
           }
+
+        /* One reference per processable keeps each one alive until the
+         * generation is freed. The graph owns the initial processor */
+        const auto * initial_processor = generation.graph_.initial_processor ();
+        std::unordered_set<const IProcessable *> referenced;
+        for (const auto &node : nodes)
+          {
+            auto &processable = node->get_processable ();
+            if (
+              &processable == initial_processor
+              || !referenced.emplace (&processable).second)
+              {
+                continue;
+              }
+            references.push_back (take_reference_func_ (processable));
+          }
       }
     catch (...)
       {
         /* The contract of publish_generation(): the processables prepared
-         * before a throw are released */
+         * before a throw are released, then the references taken before
+         * it are released */
         for (auto * processable : prepared_here)
           {
             processable->release_resources ();
           }
+        references.clear ();
         throw;
       }
+
+    /* A generation prepared again keeps its processables: each new
+     * reference exists before the reference it replaces is released */
+    generation.references_ = std::move (references);
   });
 
   generation.graph_.update_latencies ();
@@ -429,6 +463,18 @@ GraphScheduler::release_generation_nodes (GraphGeneration &generation)
 }
 
 void
+GraphScheduler::release_references (
+  std::span<GraphGeneration * const> generations)
+{
+  run_on_main_thread_func_ ([&] () {
+    for (auto * generation : generations)
+      {
+        generation->references_.clear ();
+      }
+  });
+}
+
+void
 GraphScheduler::free_generation (std::unique_ptr<GraphGeneration> generation)
 {
   if (generation == nullptr)
@@ -439,6 +485,8 @@ GraphScheduler::free_generation (std::unique_ptr<GraphGeneration> generation)
     {
       release_generation_nodes (*generation);
     }
+  const std::array generations{ generation.get () };
+  release_references (generations);
 }
 
 void
@@ -452,6 +500,7 @@ GraphScheduler::free_retired_list (GraphGeneration * list)
       generations.push_back (generation);
     }
   release_nodes (generations);
+  release_references (generations);
   for (auto * generation : generations)
     {
       delete generation;

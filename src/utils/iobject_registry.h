@@ -37,10 +37,16 @@ class IObjectRegistry
 public:
   virtual ~IObjectRegistry () = default;
 
+  /**
+   * @brief Registers @p obj, which becomes an object of this registry.
+   *
+   * @pre The calling thread is the thread this registry was created in.
+   */
   void register_object (UuidIdentifiableObject &obj)
   {
     assert_main_thread ();
     register_object_impl (obj);
+    obj.owning_registry_ = this;
   }
 
   void acquire_reference (const QUuid &id)

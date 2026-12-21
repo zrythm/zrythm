@@ -36,6 +36,7 @@
 #include "helpers/mock_hardware_midi_interface.h"
 #include "helpers/scoped_juce_qapplication.h"
 
+#include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
 
 namespace zrythm::dsp
@@ -211,7 +212,8 @@ protected:
         ++engine_lock_calls_;
         engine_->run_with_processing_suspended (func);
       },
-      [] (std::function<void ()> func) { func (); });
+      [] (std::function<void ()> func) { func (); },
+      graph_test::take_no_reference (registry_));
     engine_ = std::make_unique<AudioEngine> (
       *transport_, hw_interface_, midi_interface_, *graph_dispatcher_,
       *tempo_map_);
@@ -238,8 +240,10 @@ protected:
   std::unique_ptr<Transport>               transport_;
 
   /** Three routes. The test sets the latency of each. */
-  std::array<RouteEnd, 3>             routes_;
-  std::vector<graph::IProcessable *>  route_ptrs_;
+  std::array<RouteEnd, 3>            routes_;
+  std::vector<graph::IProcessable *> route_ptrs_;
+  /** Outlives the take function the scheduler of the dispatcher holds. */
+  utils::ObjectRegistry               registry_;
   std::unique_ptr<DspGraphDispatcher> graph_dispatcher_;
   /** Constructed last: it is destroyed before everything it uses. */
   std::unique_ptr<AudioEngine> engine_;

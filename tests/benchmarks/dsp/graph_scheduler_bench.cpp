@@ -21,8 +21,10 @@
 #include "dsp/itransport.h"
 #include "dsp/tempo_map.h"
 #include "utils/float_ranges.h"
+#include "utils/object_registry.h"
 #include "utils/units.h"
 #include "utils/utf8_string.h"
+#include "utils/uuid_reference.h"
 
 #include <benchmark/benchmark.h>
 
@@ -252,6 +254,9 @@ protected:
     transport_ = std::make_unique<BenchTransport> ();
     tempo_map_ = std::make_unique<dsp::TempoMap> (sample_rate_);
     scheduler_ = std::make_unique<GraphScheduler> (
+      [this] (graph::IProcessable &) {
+        return utils::UuidReference (registry_);
+      },
       [] (std::function<void ()> func) { func (); }, sample_rate_,
       max_block_length_);
   }
@@ -455,7 +460,9 @@ protected:
   units::sample_u32_t             max_block_length_{ units::samples (1024) };
   std::unique_ptr<BenchTransport> transport_;
   std::unique_ptr<dsp::TempoMap>  tempo_map_;
-  std::unique_ptr<GraphScheduler> scheduler_;
+  /** Outlives the take function the scheduler holds. */
+  utils::ObjectRegistry                          registry_;
+  std::unique_ptr<GraphScheduler>                scheduler_;
   std::vector<std::unique_ptr<BenchProcessable>> processables_;
 };
 

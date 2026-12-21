@@ -19,12 +19,14 @@ DspGraphDispatcher::DspGraphDispatcher (
   const IHardwareAudioInterface             &hw_interface,
   RunFunctionWithEngineLock                  run_function_with_engine_lock,
   graph::GraphScheduler::RunOnMainThreadFunc run_on_main_thread,
+  graph::GraphScheduler::TakeReferenceFunc   take_reference,
   std::optional<juce::AudioWorkgroup>        workgroup)
     : graph_builder_ (std::move (graph_builder)), hw_interface_ (hw_interface),
       workgroup_ (std::move (workgroup)),
       run_function_with_engine_lock_ (std::move (run_function_with_engine_lock)),
       terminal_processables_provider_ (std::move (terminal_processables_provider)),
-      run_on_main_thread_ (std::move (run_on_main_thread))
+      run_on_main_thread_ (std::move (run_on_main_thread)),
+      take_reference_ (std::move (take_reference))
 {
 }
 
@@ -198,7 +200,8 @@ DspGraphDispatcher::rebuild_graph ()
       {
         // No cycle can run before the threads start, so no lock is needed
         scheduler_ = std::make_unique<graph::GraphScheduler> (
-          run_on_main_thread_, sample_rate, buffer_size, true, workgroup_);
+          take_reference_, run_on_main_thread_, sample_rate, buffer_size, true,
+          workgroup_);
         build_and_install ();
         scheduler_->start_threads ();
       }

@@ -5,6 +5,7 @@
 
 #include "dsp/graph_pruner.h"
 #include "dsp/graph_renderer.h"
+#include "dsp/processable_reference.h"
 #include "frontends/gui/backend/project_exporter.h"
 #include "structure/project/project.h"
 #include "structure/project/project_graph_builder.h"
@@ -76,6 +77,7 @@ ProjectExporter::exportAudio (
           QMetaObject::invokeMethod (
             context, func, Qt::BlockingQueuedConnection);
         },
+        dsp::acquire_processable_reference,
         std::make_pair (
           project->tempo_map ().tick_to_samples_rounded (
             marker_track->get_start_marker ()->position ()->asTick ()),

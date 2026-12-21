@@ -10,12 +10,14 @@
 #include "dsp/port_observation_manager.h"
 #include "dsp/port_observation_token.h"
 #include "dsp/port_observer.h"
+#include "dsp/processable_reference.h"
 #include "dsp/tempo_map.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 
 #include "helpers/scoped_qcoreapplication.h"
 
+#include "unit/dsp/graph_helpers.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -106,6 +108,7 @@ TEST_F (PortObserverIntegrationTest, ObserverCapturesDataThroughGraphCycle)
   graph.connect (*port_node, *obs_node);
 
   auto scheduler = std::make_unique<graph::GraphScheduler> (
+    graph_test::take_no_reference (registry_),
     [] (std::function<void ()> f) { f (); }, sample_rate_, block_length_);
   scheduler->replace_generation_while_suspended (
     std::move (graph).finalize (), sample_rate_, block_length_);
@@ -145,6 +148,7 @@ TEST_F (PortObserverIntegrationTest, ObserverDrainPopulatesTokenCache)
   graph.connect (*port_node, *obs_node);
 
   auto scheduler = std::make_unique<graph::GraphScheduler> (
+    graph_test::take_no_reference (registry_),
     [] (std::function<void ()> f) { f (); }, sample_rate_, block_length_);
   scheduler->replace_generation_while_suspended (
     std::move (graph).finalize (), sample_rate_, block_length_);
@@ -164,6 +168,65 @@ TEST_F (PortObserverIntegrationTest, ObserverDrainPopulatesTokenCache)
   auto &cache = token.cache ();
   ASSERT_FALSE (cache.audio[0].empty ());
   EXPECT_FLOAT_EQ (cache.audio[0].front (), 0.42f);
+}
+
+// An observer whose observation ended stays alive while the installed
+// generation holds it, still processes cycles, and is deleted when the
+// scheduler is destroyed
+TEST_F (
+  PortObserverIntegrationTest,
+  ObserverOfAnEndedObservationIsHeldByTheGeneration)
+{
+  auto port_ref = utils::create_object<AudioPort> (
+    registry_, u8"Held Audio", PortFlow::Output, SpeakerArrangement::mono ());
+  auto * port = port_ref.get_object_as<AudioPort> ();
+
+  PortObserver * observer = nullptr;
+  QUuid          observer_uuid;
+  {
+    graph::GraphScheduler scheduler (
+      dsp::acquire_processable_reference,
+      [] (std::function<void ()> f) { f (); }, sample_rate_, block_length_);
+    {
+      PortObservationManager manager (registry_);
+      ObservationToken       token (manager, *port);
+      observer = manager.get_observer (*port);
+      ASSERT_NE (observer, nullptr);
+      observer_uuid = observer->raw_uuid ();
+
+      graph::Graph graph;
+      auto *       port_node =
+        graph.add_node (std::make_unique<graph::GraphNode> (1, *port));
+      auto * obs_node =
+        graph.add_node (std::make_unique<graph::GraphNode> (2, *observer));
+      graph.connect (*port_node, *obs_node);
+      scheduler.replace_generation_while_suspended (
+        std::move (graph).finalize (), sample_rate_, block_length_);
+
+      // The manager and the installed generation hold the observer
+      EXPECT_EQ (registry_.ref_count (observer_uuid), 2);
+    }
+
+    // The observation ended: the generation is the only owner of the
+    // observer
+    EXPECT_EQ (registry_.ref_count (observer_uuid), 1);
+
+    scheduler.start_threads (1);
+    port->buffers ()->clear ();
+    port->buffers ()->getWritePointer (0)[0] = 0.75f;
+
+    auto time_info = graph::ProcessBlockInfo::from_position_and_nframes (
+      units::samples (0), block_length_);
+
+    scheduler.run_cycle (time_info, units::samples (0), transport_, tempo_map_);
+    EXPECT_GT (observer->audio_ring (0).read_space (), 0u);
+
+    scheduler.terminate_threads ();
+    EXPECT_EQ (registry_.ref_count (observer_uuid), 1);
+  }
+
+  // The scheduler is destroyed: the observer is deleted
+  EXPECT_FALSE (registry_.contains (observer_uuid));
 }
 
 }

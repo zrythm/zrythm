@@ -6,6 +6,7 @@
 
 #include "dsp/graph_builder.h"
 #include "dsp/graph_dispatcher.h"
+#include "utils/object_registry.h"
 #include "utils/utf8_string.h"
 
 #include "helpers/mock_hardware_audio_interface.h"
@@ -109,7 +110,8 @@ protected:
       std::move (mock_graph_builder_),
       [this] () { return std::span (terminal_processables_); }, *hw_interface_,
       run_function_with_engine_lock_,
-      [this] (std::function<void ()> func) { run_on_main_thread (func); });
+      [this] (std::function<void ()> func) { run_on_main_thread (func); },
+      graph_test::take_no_reference (registry_));
   }
 
   std::vector<std::unique_ptr<MockProcessable>> processables_;
@@ -125,8 +127,10 @@ protected:
   bool trigger_reentrant_latency_update_ = false;
   bool trigger_reentrant_rebuild_ = false;
   std::unique_ptr<dsp::IHardwareAudioInterface> hw_interface_;
-  std::unique_ptr<DspGraphDispatcher>           dispatcher_;
-  std::unique_ptr<dsp::TempoMap>                tempo_map_;
+  /** Outlives the take function the scheduler of the dispatcher holds. */
+  utils::ObjectRegistry               registry_;
+  std::unique_ptr<DspGraphDispatcher> dispatcher_;
+  std::unique_ptr<dsp::TempoMap>      tempo_map_;
 };
 
 TEST_F (DspGraphDispatcherTest, ConstructorInitializesCorrectly)

@@ -144,11 +144,6 @@ AudioEngine::AudioEngine (
             const auto info = hw_interface_.get_device_info ();
             cached_device_info_ = info;
 
-            // The previous audio input processor is still referenced by
-            // the current graph's nodes: the reference moved out here is
-            // released only after the rebuild below releases the old node
-            // collection
-            auto old_audio_input_processor = std::move (audio_input_processor_);
             audio_input_processor_.emplace (
               utils::create_object<AudioInputProcessor> (
                 local_registry_,
@@ -157,20 +152,13 @@ AudioEngine::AudioEngine (
                 },
                 info.input_channel_count, local_registry_));
             midi_interface_.set_device_change_callback ([this] () {
-              // Processors for removed devices must outlive the
-              // rebuild performed below, which releases the old node
-              // collection still referencing them
-              std::vector<utils::TypedUuidReference<MidiInputProcessor>>
-                removed_processors;
               with_paused_processing (
-                [this, &removed_processors] () {
-                  removed_processors =
-                    update_midi_processors (midi_interface_.device_buffers ());
+                [this] () {
+                  update_midi_processors (midi_interface_.device_buffers ());
                 },
                 true);
             });
-            auto removed_midi_processors =
-              update_midi_processors (midi_interface_.device_buffers ());
+            update_midi_processors (midi_interface_.device_buffers ());
             graph_dispatcher_.rebuild_graph ();
             Q_EMIT sampleRateChanged (info.sample_rate.in (units::sample_rate));
             Q_EMIT blockLengthChanged (
@@ -358,12 +346,10 @@ AudioEngine::deactivate ()
   activate_impl (false);
 }
 
-std::vector<utils::TypedUuidReference<MidiInputProcessor>>
+void
 AudioEngine::update_midi_processors (
   const IHardwareMidiInterface::BufferMap &active_buffers)
 {
-  std::vector<utils::TypedUuidReference<MidiInputProcessor>> removed_processors;
-
   // Remove processors for devices no longer active
   for (
     auto it = midi_input_processors_.begin ();
@@ -375,7 +361,6 @@ AudioEngine::update_midi_processors (
         }
       else
         {
-          removed_processors.push_back (std::move (it->second));
           it = midi_input_processors_.erase (it);
         }
     }
@@ -397,8 +382,6 @@ AudioEngine::update_midi_processors (
     {
       midi_input_processor_ptrs_.push_back (processor.get ());
     }
-
-  return removed_processors;
 }
 
 void

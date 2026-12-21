@@ -38,6 +38,7 @@
 #include "dsp/graph_node.h"
 #include "utils/hazard_slot.h"
 #include "utils/rt_thread_id.h"
+#include "utils/uuid_reference.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
@@ -73,6 +74,13 @@ struct GraphGeneration;
  * does not prepare it again. The processable is released when the last
  * live generation that holds it is freed.
  *
+ * A generation holds a reference on each of its processables, from its
+ * preparation until it is freed. A processable that its owners drop
+ * therefore stays alive while a live generation holds it, and it is
+ * deleted when the reference of the last one is released, on the main
+ * thread. The initial processor is owned by the graph and gets no
+ * reference.
+ *
  * publish_generation(), replace_generation_while_suspended(),
  * drain_retired_generations(), start_threads() and terminate_threads()
  * run on control threads, one call at a time, and never on a graph
@@ -94,10 +102,29 @@ public:
   using RunOnMainThreadFunc = std::function<void (std::function<void ()>)>;
 
   /**
+   * @brief Returns a reference on a processable of a graph.
+   *
+   * The scheduler holds the reference from the preparation of the
+   * processable until the generation that holds it is freed, and calls
+   * the function on the main thread only.
+   *
+   * @throw Whatever the function throws when it cannot return a
+   * reference. The scheduler then handles the processable as one whose
+   * preparation threw (see @ref publish_generation()).
+   */
+  using TakeReferenceFunc =
+    std::function<utils::UuidReference (graph::IProcessable &)>;
+
+  /**
    * @brief Construct a new Graph Scheduler.
    *
    * The scheduler starts with an empty generation installed.
    *
+   * @param take_reference Returns a reference on a processable, see @ref
+   * TakeReferenceFunc.
+   * @param run_on_main_thread_func Runs a function on the main thread and
+   * returns when the function returned. The scheduler prepares and
+   * releases processables and takes and releases references through it.
    * @param sample_rate Sample rate.
    * @param max_block_length Maximum block length @ref run_cycle() is expected
    * to be called with.
@@ -105,6 +132,7 @@ public:
    * @param thread_workgroup Optional workgroup (used on Mac).
    */
   GraphScheduler (
+    TakeReferenceFunc                   take_reference,
     RunOnMainThreadFunc                 run_on_main_thread_func,
     units::sample_rate_t                sample_rate,
     units::sample_u32_t                 max_block_length,
@@ -135,9 +163,11 @@ public:
    * replace_generation_while_suspended(). An assertion checks this
    * precondition in debug builds.
    *
-   * If preparing a processable throws, the exception propagates. The
-   * processables prepared before the throw are released, the new
-   * generation is discarded, and the installed generation stays installed.
+   * If preparing a processable throws, or @ref TakeReferenceFunc throws
+   * for one, the exception propagates. The processables prepared before
+   * the throw are released, the references taken before it are released,
+   * the new generation is discarded, and the installed generation stays
+   * installed.
    *
    * @param graph Graph to publish. It owns no nodes afterwards.
    * @param sample_rate The sample rate to prepare the nodes for.
@@ -181,9 +211,10 @@ public:
    * or in a freed one and in @p graph has its resources released before
    * it is prepared again.
    *
-   * If preparing a processable throws, the exception propagates and the
-   * installed generation is prepared again. If that fails as well, a
-   * generation without nodes is installed and the exception propagates.
+   * If preparing a processable throws, or @ref TakeReferenceFunc throws
+   * for one, the exception propagates and the installed generation is
+   * prepared again. If that fails as well, a generation without nodes is
+   * installed and the exception propagates.
    *
    * @pre No cycle runs and none starts during this call.
    *
@@ -200,8 +231,10 @@ public:
    * @brief Frees the generations that were replaced.
    *
    * Releases the resources of the processables that no live generation
-   * holds prepared at that point, unless they were released already, and
-   * frees the generations. A generation is freed only once no graph thread
+   * holds prepared at that point, unless they were released already, then
+   * the references of the generations on their processables, and frees
+   * the generations. A processable whose last reference it was is deleted
+   * then. A generation is freed only once no graph thread
    * touches it: a thread that looked for work when the generation
    * was replaced may still be reading its trigger queue. This function
    * therefore waits until every graph thread touches another generation or
@@ -419,11 +452,16 @@ private:
 
   /**
    * @brief Prepares each processable of @p generation that is not prepared
-   * yet for @p sample_rate and @p max_block_length, once, then updates the
-   * latencies of its graph.
+   * yet for @p sample_rate and @p max_block_length, once, takes a
+   * reference on each processable of @p generation (see @ref
+   * TakeReferenceFunc), then updates the latencies of its graph.
    *
-   * @throw Whatever preparing a processable throws. The processables
-   * prepared before the throw are released then.
+   * A generation that holds references already keeps them until the new
+   * ones are taken.
+   *
+   * @throw Whatever preparing a processable or taking a reference throws.
+   * The processables prepared before the throw are released, then the
+   * references taken before it.
    */
   void prepare_generation (
     GraphGeneration     &generation,
@@ -434,14 +472,27 @@ private:
    * @brief Releases the resources of each processable of @p generation
    * that no other live generation holds prepared, once.
    *
+   * The references of @p generation stay.
+   *
    * @param generation The generation whose nodes are released.
    */
   void
   release_generation_nodes (GraphGeneration &generation) [[clang::blocking]];
 
   /**
+   * @brief Releases the references of the generations @p generations on
+   * their processables.
+   *
+   * Runs after the nodes of the generations were released. A processable
+   * whose last reference it was is deleted, on the main thread.
+   */
+  void release_references (std::span<GraphGeneration * const> generations)
+    [[clang::blocking]];
+
+  /**
    * @brief Releases the resources of the processables of @p generation
-   * unless they were released already, then frees @p generation.
+   * unless they were released already, then the references of @p
+   * generation, then frees @p generation.
    *
    * Does nothing when @p generation is null.
    */
@@ -450,7 +501,8 @@ private:
 
   /**
    * @brief Releases the resources of each processable of the generations
-   * of a list joined by their next retired generation, then frees them.
+   * of a list joined by their next retired generation, then the
+   * references of the generations, then frees them.
    *
    * A processable that only generations of the list hold prepared is
    * released once. A generation that released its nodes already is left
@@ -467,6 +519,7 @@ private:
    *
    * The generations of @p being_released do not count as live for each
    * other. Each one that released its nodes already is left as it is.
+   * The references of the generations stay.
    */
   void release_nodes (std::span<GraphGeneration * const> being_released)
     [[clang::blocking]];
@@ -567,6 +620,8 @@ private:
    * consumes the threads its tasks run on.
    */
   ForkJoinExecutor fork_join_executor_;
+
+  TakeReferenceFunc take_reference_func_;
 
   RunOnMainThreadFunc run_on_main_thread_func_;
 };

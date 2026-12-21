@@ -9,6 +9,7 @@
 #include "dsp/hardware_midi_interface.h"
 #include "dsp/juce_hardware_audio_interface.h"
 #include "dsp/port_observer.h"
+#include "dsp/processable_reference.h"
 #include "dsp/transport.h"
 #include "structure/project/port_connections_manager.h"
 #include "structure/project/project.h"
@@ -194,6 +195,7 @@ Project::Project (
         [context = this] (std::function<void ()> func) {
           QMetaObject::invokeMethod (context, func);
         },
+        dsp::acquire_processable_reference,
         [&] () -> std::optional<juce::AudioWorkgroup> {
           auto * juce_hw =
             dynamic_cast<dsp::JuceHardwareAudioInterface *> (&hw_interface_);

@@ -794,6 +794,15 @@ public:
   [[nodiscard]] FinalizedGraph clone () const;
 
   /**
+   * @brief The initial processor of the graph, or null when the graph has
+   * none.
+   */
+  const IProcessable * initial_processor () const
+  {
+    return initial_processor_.get ();
+  }
+
+  /**
    * @brief All nodes in the collection.
    */
   const std::vector<std::unique_ptr<GraphNode>> &nodes () const

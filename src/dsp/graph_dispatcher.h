@@ -33,12 +33,20 @@ public:
   using TerminalProcessablesProvider =
     std::function<std::span<graph::IProcessable *> ()>;
 
+  /**
+   * @param take_reference Returns a reference on a processable of the
+   * graph. The scheduler holds it while a generation holds the processable
+   * (see graph::GraphScheduler::TakeReferenceFunc).
+   * @param run_on_main_thread Runs a function on the main thread and
+   * returns when the function returned.
+   */
   DspGraphDispatcher (
     std::unique_ptr<graph::IGraphBuilder>      graph_builder,
     TerminalProcessablesProvider               terminal_processables_provider,
     const IHardwareAudioInterface             &hw_interface,
     RunFunctionWithEngineLock                  run_function_with_engine_lock,
     graph::GraphScheduler::RunOnMainThreadFunc run_on_main_thread,
+    graph::GraphScheduler::TakeReferenceFunc   take_reference,
     std::optional<juce::AudioWorkgroup>        workgroup = std::nullopt);
 
   /**
@@ -218,6 +226,8 @@ private:
   std::optional<unsigned int> process_kickoff_thread_;
 
   graph::GraphScheduler::RunOnMainThreadFunc run_on_main_thread_;
+
+  graph::GraphScheduler::TakeReferenceFunc take_reference_;
 
   /** Whether a rebuild or a latency update is in progress (main thread
    * only). */

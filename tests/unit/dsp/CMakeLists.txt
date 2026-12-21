@@ -60,6 +60,7 @@ add_executable(zrythm_dsp_unit_tests
   port_observation_manager_test.cpp
   port_observer_test.cpp
   port_test.cpp
+  processable_reference_test.cpp
   processor_base_test.cpp
   recording_coordinator_test.cpp
   recording_session_test.cpp

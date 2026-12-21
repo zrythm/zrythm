@@ -16,7 +16,10 @@
 #include "dsp/graph.h"
 #include "dsp/graph_scheduler.h"
 #include "dsp/graph_thread.h"
+#include "dsp/processable_reference.h"
 #include "utils/exceptions.h"
+#include "utils/object_registry.h"
+#include "utils/registry_utils.h"
 #include "utils/utf8_string.h"
 
 #include "./graph_helpers.h"
@@ -159,10 +162,42 @@ protected:
     processable_ = &new_processable ();
     other_processable_ = &new_processable ();
     scheduler_ = std::make_unique<GraphScheduler> (
+      graph_test::take_no_reference (registry_),
       [] (std::function<void ()> func) { func (); }, sample_rate_,
       block_length_);
 
     tempo_map_ = std::make_unique<dsp::TempoMap> (sample_rate_);
+  }
+
+  /** A registered processable of @ref registry_ that the test holds a
+   * reference on. */
+  struct RegisteredProcessableHandle
+  {
+    std::optional<utils::TypedUuidReference<graph_test::RegisteredProcessable>>
+                                        reference;
+    graph_test::RegisteredProcessable * processable;
+
+    QUuid uuid () const { return processable->raw_uuid (); }
+  };
+
+  /** A new registered processable. The reference of the test is the only
+   * one on it until a generation holds it. */
+  RegisteredProcessableHandle new_registered_processable ()
+  {
+    auto reference =
+      utils::create_object<graph_test::RegisteredProcessable> (registry_);
+    auto * processable = &graph_test::get_registered_processable (reference);
+    return { .reference = std::move (reference), .processable = processable };
+  }
+
+  /** Replaces the scheduler with one that holds its processables in @ref
+   * registry_, as the scheduler of a project does. */
+  void hold_references ()
+  {
+    scheduler_ = std::make_unique<GraphScheduler> (
+      dsp::acquire_processable_reference,
+      [] (std::function<void ()> func) { func (); }, sample_rate_,
+      block_length_);
   }
 
   /** A chain of @p num_nodes nodes that all process @p processable. */
@@ -239,8 +274,11 @@ protected:
   std::vector<std::unique_ptr<MockProcessable>> processables_;
   MockProcessable *                             processable_{};
   MockProcessable *                             other_processable_{};
-  std::unique_ptr<GraphScheduler>               scheduler_;
-  std::unique_ptr<dsp::TempoMap>                tempo_map_;
+  /** Declared before the scheduler so that it outlives it: the scheduler
+   * releases references in it when it is destroyed. */
+  utils::ObjectRegistry           registry_;
+  std::unique_ptr<GraphScheduler> scheduler_;
+  std::unique_ptr<dsp::TempoMap>  tempo_map_;
 };
 
 TEST_F (GraphSchedulerTest, ThreadStartAndTermination)
@@ -869,6 +907,128 @@ TEST_F (GraphSchedulerTest, ReplaceWithLargerBufferSize)
     dsp::graph::ProcessBlockInfo::from_position_and_nframes (
       units::samples (0), new_block_length),
     units::samples (0), *transport_, *tempo_map_);
+  scheduler_->terminate_threads ();
+}
+
+// A generation holds a reference on each of its processables. A
+// processable that its owners drop stays alive while a live generation
+// holds it, and it is deleted when the last one is freed
+TEST_F (GraphSchedulerTest, ProcessableDroppedByItsOwnersLivesUntilTheDrain)
+{
+  hold_references ();
+  auto       held = new_registered_processable ();
+  const auto uuid = held.uuid ();
+
+  replace_while_suspended (*held.processable, 2);
+  EXPECT_EQ (registry_.ref_count (uuid), 2);
+  scheduler_->start_threads (2);
+
+  // The owners of the processable drop it
+  held.reference.reset ();
+  EXPECT_EQ (registry_.ref_count (uuid), 1);
+
+  // The next cycle installs a generation without the processable and
+  // retires the one that holds it
+  auto other = new_registered_processable ();
+  publish (*other.processable, 1);
+  run_cycle ();
+  EXPECT_EQ (registry_.ref_count (uuid), 1);
+  EXPECT_TRUE (registry_.contains (uuid));
+
+  scheduler_->drain_retired_generations ();
+  EXPECT_EQ (registry_.ref_count (uuid), 0);
+  EXPECT_FALSE (registry_.contains (uuid));
+
+  scheduler_->terminate_threads ();
+}
+
+// A processable that a published generation shares with the installed
+// one gets a reference from each generation
+TEST_F (GraphSchedulerTest, SharedProcessableIsHeldByEachGeneration)
+{
+  hold_references ();
+  auto       held = new_registered_processable ();
+  const auto uuid = held.uuid ();
+
+  replace_while_suspended (*held.processable, 2);
+  scheduler_->start_threads (2);
+
+  // The published generation does not prepare the processable again
+  publish (*held.processable, 2);
+  EXPECT_EQ (registry_.ref_count (uuid), 3);
+
+  run_cycle ();
+  EXPECT_EQ (registry_.ref_count (uuid), 3);
+  scheduler_->drain_retired_generations ();
+  EXPECT_EQ (registry_.ref_count (uuid), 2);
+
+  scheduler_->terminate_threads ();
+  scheduler_.reset ();
+  EXPECT_EQ (registry_.ref_count (uuid), 1);
+}
+
+// The graph owns its initial processor: the scheduler takes no reference
+// on it, also in the copy that a latency update publishes, which has an
+// initial processor of its own
+TEST_F (GraphSchedulerTest, InitialProcessorGetsNoReference)
+{
+  int takes = 0;
+  scheduler_ = std::make_unique<GraphScheduler> (
+    [&] (IProcessable &processable) {
+      ++takes;
+      return dsp::acquire_processable_reference (processable);
+    },
+    [] (std::function<void ()> func) { func (); }, sample_rate_, block_length_);
+  auto held = new_registered_processable ();
+
+  Graph  graph;
+  auto * initial = graph.add_initial_processor ();
+  auto * node =
+    graph.add_node (std::make_unique<GraphNode> (1, *held.processable));
+  graph.connect (*initial, *node);
+  scheduler_->replace_generation_while_suspended (
+    std::move (graph).finalize (), sample_rate_, block_length_);
+
+  EXPECT_EQ (takes, 1);
+  EXPECT_EQ (registry_.ref_count (held.uuid ()), 2);
+
+  // The copy holds the processable as well
+  EXPECT_NO_THROW (scheduler_->publish_generation_with_updated_latencies ());
+  EXPECT_EQ (takes, 2);
+  EXPECT_EQ (registry_.ref_count (held.uuid ()), 3);
+}
+
+// A publish whose take function throws for a processable keeps the
+// installed generation: the processables the publish prepared are
+// released, and the references it took are released
+TEST_F (
+  GraphSchedulerTest,
+  PublishThatFailsToTakeAReferenceKeepsTheInstalledGeneration)
+{
+  hold_references ();
+  auto       held = new_registered_processable ();
+  const auto uuid = held.uuid ();
+
+  replace_while_suspended (*held.processable, 1);
+  scheduler_->start_threads (2);
+  run_cycle ();
+
+  // The other processable of the published generation is not a
+  // registered object
+  EXPECT_CALL (*other_processable_, release_resources ()).Times (1);
+  EXPECT_CALL (*other_processable_, process_block (_, _, _, _)).Times (0);
+  EXPECT_THROW (
+    scheduler_->publish_generation (
+      create_pair (*held.processable, *other_processable_), sample_rate_,
+      block_length_),
+    std::runtime_error);
+  EXPECT_EQ (registry_.ref_count (uuid), 2);
+
+  // The installed generation still runs
+  run_cycle ();
+  EXPECT_EQ (scheduler_->get_installed_graph ().nodes ().size (), 1u);
+  EXPECT_EQ (registry_.ref_count (uuid), 2);
+
   scheduler_->terminate_threads ();
 }
 

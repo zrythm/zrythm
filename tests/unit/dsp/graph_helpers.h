@@ -1,11 +1,18 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
 
+#include <functional>
+
 #include "dsp/graph_node.h"
+#include "dsp/graph_scheduler.h"
 #include "dsp/itransport.h"
 #include "dsp/tempo_map.h"
+#include "utils/typed_uuid_reference.h"
+#include "utils/utf8_string.h"
+#include "utils/uuid_identifiable_object.h"
+#include "utils/uuid_reference.h"
 
 #include <gmock/gmock.h>
 
@@ -69,4 +76,58 @@ public:
     (),
     (const, noexcept, override));
 };
+
+DEFINE_UUID_TYPE (RegisteredProcessableUuid)
+
+/** A processable that is a registered object, as the processables of a
+ * project are. */
+class RegisteredProcessable final
+    : public utils::UuidIdentifiableObject,
+      public graph::IProcessable
+{
+public:
+  DEFINE_UUID_IDENTITY (RegisteredProcessableUuid)
+
+  utils::Utf8String get_node_name () const override
+  {
+    return utils::Utf8String (u8"registered");
+  }
+
+  void process_block (
+    const graph::NodeWiring &,
+    dsp::graph::ProcessBlockInfo,
+    const dsp::ITransport &,
+    const dsp::TempoMap &) noexcept override
+  {
+    if (on_process_)
+      {
+        on_process_ ();
+      }
+  }
+
+  /** Called by every process call while set. */
+  std::function<void ()> on_process_;
+};
+
+/** Returns the processable that @p reference points to. */
+inline RegisteredProcessable &
+get_registered_processable (
+  const utils::TypedUuidReference<RegisteredProcessable> &reference)
+{
+  return *static_cast<RegisteredProcessable *> (reference.get_object_base ());
+}
+
+/**
+ * @brief A take function for a graph whose processables are not
+ * registered objects: it takes no reference.
+ *
+ * @param registry A registry that outlives the returned function.
+ */
+inline graph::GraphScheduler::TakeReferenceFunc
+take_no_reference (utils::IObjectRegistry &registry)
+{
+  return [&registry] (graph::IProcessable &) {
+    return utils::UuidReference (registry);
+  };
+}
 }

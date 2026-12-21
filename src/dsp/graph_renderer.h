@@ -4,6 +4,7 @@
 #pragma once
 
 #include "dsp/graph_node.h"
+#include "dsp/graph_scheduler.h"
 #include "utils/units.h"
 
 #include <QPromise>
@@ -35,14 +36,18 @@ public:
    * @param range
    * @param run_on_main_thread Used to invoke logic that needs to run on the
    * main thread (like graph node prepare_for_processing, etc.).
+   * @param take_reference Returns a reference on a processable of @p nodes.
+   * The scheduler holds it while it processes the graph (see
+   * graph::GraphScheduler::TakeReferenceFunc).
    * @param tempo_map Tempo map for timing calculations during rendering.
    */
   static QFuture<juce::AudioSampleBuffer> render_async (
-    RenderOptions           options,
-    graph::FinalizedGraph &&nodes,
-    RunOnMainThread         run_on_main_thread,
-    SampleRange             range,
-    const dsp::TempoMap    &tempo_map);
+    RenderOptions                            options,
+    graph::FinalizedGraph                  &&nodes,
+    RunOnMainThread                          run_on_main_thread,
+    graph::GraphScheduler::TakeReferenceFunc take_reference,
+    SampleRange                              range,
+    const dsp::TempoMap                     &tempo_map);
 
 private:
   /**
@@ -53,11 +58,12 @@ private:
    * @param tempo_map Tempo map for timing calculations during rendering.
    */
   static void render (
-    QPromise<juce::AudioSampleBuffer> &promise,
-    RenderOptions                      options,
-    graph::FinalizedGraph            &&nodes,
-    RunOnMainThread                    run_on_main_thread,
-    SampleRange                        range,
-    const dsp::TempoMap               &tempo_map);
+    QPromise<juce::AudioSampleBuffer>       &promise,
+    RenderOptions                            options,
+    graph::FinalizedGraph                  &&nodes,
+    RunOnMainThread                          run_on_main_thread,
+    graph::GraphScheduler::TakeReferenceFunc take_reference,
+    SampleRange                              range,
+    const dsp::TempoMap                     &tempo_map);
 };
 }

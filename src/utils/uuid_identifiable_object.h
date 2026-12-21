@@ -16,6 +16,9 @@
 
 namespace zrythm::utils
 {
+
+class IObjectRegistry;
+
 /**
  * @brief QObject base for all UUID-identifiable objects.
  *
@@ -76,6 +79,13 @@ public:
   QUuid raw_uuid () const { return uuid_; }
 
   /**
+   * @brief The registry that holds this object.
+   *
+   * Null until the object is registered in a registry.
+   */
+  IObjectRegistry * owning_registry () const { return owning_registry_; }
+
+  /**
    * @brief The UUID as a string without braces.
    */
   QString uuidString () const { return uuid_.toString (QUuid::WithoutBraces); }
@@ -107,10 +117,14 @@ public:
   }
 
 protected:
+  friend class IObjectRegistry;
+
   void set_raw_uuid (const QUuid &id) { uuid_ = id; }
 
 private:
   QUuid uuid_;
+
+  IObjectRegistry * owning_registry_{};
 
   BOOST_DESCRIBE_CLASS (UuidIdentifiableObject, (), (), (), (uuid_))
 };
