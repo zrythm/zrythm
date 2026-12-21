@@ -336,15 +336,26 @@ utils::Utf8String
 get_registry_string_val (const utils::Utf8String &key);
 #endif
 
-#if defined(__APPLE__) && ZRYTHM_IS_INSTALLER_VER
 /**
- * Gets the bundle path on MacOS.
- *
- * @return Non-zero on fail.
+ * Returns the path of the executable file of the current process.
  */
-[[gnu::nonnull]] int
-get_bundle_path (char * bundle_path);
-#endif
+[[nodiscard]] std::filesystem::path
+get_current_executable_path ();
+
+/**
+ * Returns the macOS app bundle that holds the resources and the helper
+ * apps of the process running from @p executable_path.
+ *
+ * An executable in the MacOS directory of an app bundle belongs to that
+ * bundle. An app bundle in the Helpers directory of another app bundle is
+ * a helper app and belongs to the enclosing bundle. Every other
+ * executable belongs to no bundle.
+ *
+ * @return The bundle path, or an empty path when the executable does not
+ * run from an app bundle.
+ */
+[[nodiscard]] std::filesystem::path
+get_host_app_bundle_dir (const std::filesystem::path &executable_path);
 
 /**
  * Returns whether the file/dir exists.

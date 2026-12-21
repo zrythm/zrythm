@@ -1051,6 +1051,12 @@ if(ZRYTHM_WITH_JACK)
   list(APPEND zrythm_link_libs zrythm::jack)
 endif()
 
+# On macOS the plugin scanner ships as an app bundle nested in the Helpers
+# directory of the app bundle. Its Info.plist declares it background-only,
+# so that macOS does not give it a Dock icon. The path is relative to the
+# root of the app bundle.
+set(ZRYTHM_PLUGIN_SCANNER_BUNDLE_DIR "Contents/Helpers/plugin-scanner.app")
+
 if(APPLE)
   find_library(FOUNDATION_LIBRARY Foundation REQUIRED)
   find_library(COCOA_LIBRARY Cocoa REQUIRED)
@@ -1063,6 +1069,12 @@ if(APPLE)
       ${APPKIT_LIBRARY}
   )
   list(APPEND zrythm_link_libs zrythm_apple_libs)
+
+  set(ZRYTHM_PLUGIN_SCANNER_INFO_PLIST
+    "${CMAKE_BINARY_DIR}/data/platform/macos/plugin-scanner-Info.plist")
+  configure_file(
+    "${CMAKE_SOURCE_DIR}/data/platform/macos/plugin-scanner-Info.plist.in"
+    "${ZRYTHM_PLUGIN_SCANNER_INFO_PLIST}")
 endif()
 
 configure_file(
@@ -1271,7 +1283,7 @@ elseif(APPLE)
         -qmldir=${CMAKE_BINARY_DIR}
         -always-overwrite
         -no-codesign
-        \"-executable=\$\{ZRYTHM_APP_BUNDLE_DIR\}/Contents/MacOS/$<TARGET_FILE_NAME:plugin-scanner>\"
+        \"-executable=\$\{ZRYTHM_APP_BUNDLE_DIR\}/${ZRYTHM_PLUGIN_SCANNER_BUNDLE_DIR}/Contents/MacOS/$<TARGET_FILE_NAME:plugin-scanner>\"
         \"-executable=\$\{ZRYTHM_APP_BUNDLE_DIR\}/Contents/MacOS/$<TARGET_FILE_NAME:zrythm-headless>\"
       COMMAND_ERROR_IS_FATAL ANY
     )
@@ -1315,14 +1327,14 @@ elseif(APPLE)
       endif()
     endforeach()
 
-    # Sign helper executables explicitly with the app entitlements so they
-    # receive the Hardened Runtime exceptions needed to load third-party
-    # plugins.
-    set(_helper_executables
-      \"\$\{ZRYTHM_APP_BUNDLE_DIR\}/Contents/MacOS/$<TARGET_FILE_NAME:plugin-scanner>\"
+    # Sign the helper executables and the nested plugin scanner bundle
+    # explicitly with the app entitlements so they receive the Hardened
+    # Runtime exceptions needed to load third-party plugins.
+    set(_helpers
+      \"\$\{ZRYTHM_APP_BUNDLE_DIR\}/${ZRYTHM_PLUGIN_SCANNER_BUNDLE_DIR}\"
       \"\$\{ZRYTHM_APP_BUNDLE_DIR\}/Contents/MacOS/$<TARGET_FILE_NAME:zrythm-headless>\"
     )
-    foreach(_helper \$\{_helper_executables\})
+    foreach(_helper \$\{_helpers\})
       execute_process(
         COMMAND codesign
           \$\{_codesign_common_args\}
@@ -1349,7 +1361,7 @@ elseif(APPLE)
         \"\$\{ZRYTHM_APP_BUNDLE_DIR\}\"
       COMMAND_ERROR_IS_FATAL ANY
     )
-    foreach(_helper \$\{_helper_executables\})
+    foreach(_helper \$\{_helpers\})
       execute_process(
         COMMAND codesign --verify --strict --verbose \"\$\{_helper\}\"
         COMMAND_ERROR_IS_FATAL ANY

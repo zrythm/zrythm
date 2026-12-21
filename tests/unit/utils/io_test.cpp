@@ -481,3 +481,28 @@ TEST (IoTest, TryRemoveAndRemove)
   EXPECT_THROW (utils::io::remove (subdir), ZrythmException);
   EXPECT_TRUE (std::filesystem::exists (subdir));
 }
+
+TEST (IoTest, ExecutableOutsideBundleHasNoHostBundle)
+{
+  EXPECT_TRUE (
+    utils::io::get_host_app_bundle_dir (u8"/opt/zrythm/bin/zrythm").empty ());
+}
+
+TEST (IoTest, BundledExecutableBelongsToItsBundle)
+{
+  const std::filesystem::path executable (
+    u8"/Applications/Zrythm.app/Contents/MacOS/zrythm-headless");
+  EXPECT_EQ (
+    utils::io::get_host_app_bundle_dir (executable),
+    std::filesystem::path (u8"/Applications/Zrythm.app"));
+}
+
+TEST (IoTest, NestedHelperBelongsToEnclosingBundle)
+{
+  const std::filesystem::path executable (
+    u8"/Applications/Zrythm.app/Contents/Helpers/plugin-scanner.app/Contents/"
+    u8"MacOS/plugin-scanner");
+  EXPECT_EQ (
+    utils::io::get_host_app_bundle_dir (executable),
+    std::filesystem::path (u8"/Applications/Zrythm.app"));
+}

@@ -15,7 +15,9 @@
 #include "plugins/lv2_world.h"
 #include "plugins/plugin_format_utils.h"
 #include "utils/format_juce.h"
+#include "utils/io_utils.h"
 #include "utils/logger.h"
+#include "utils/utf8_string.h"
 
 namespace zrythm::plugins
 {
@@ -46,30 +48,21 @@ canonical_bundle_path (const juce::String &path)
 std::filesystem::path
 Lv2PluginFormat::get_spec_bundles_dir ()
 {
-#if defined(__APPLE__)
-  // inside a macOS app bundle, currentApplicationFile is the bundle and
-  // the spec bundles live in its Resources directory
-  const auto app_file =
-    juce::File::getSpecialLocation (juce::File::currentApplicationFile);
-  if (app_file.isDirectory ())
+  const auto executable_path = utils::io::get_current_executable_path ();
+  if (
+    const auto host_bundle_dir =
+      utils::io::get_host_app_bundle_dir (executable_path);
+    !host_bundle_dir.empty ())
     {
-      return utils::Utf8String::from_juce_string (
-               app_file.getChildFile ("Contents/Resources/lv2-specs")
-                 .getFullPathName ())
-        .to_path ();
+      // inside a macOS app bundle the spec bundles are shipped in the
+      // host bundle's Resources directory
+      return host_bundle_dir / u8"Contents/Resources/lv2-specs";
     }
-#endif
   // the executable lives in <prefix>/bin (both in the build tree's
   // products/bin and in an installed prefix), so two levels up is the
   // prefix
-  const auto prefix =
-    juce::File::getSpecialLocation (juce::File::currentExecutableFile)
-      .getParentDirectory ()
-      .getParentDirectory ();
-  return utils::Utf8String::from_juce_string (
-           prefix.getChildFile (DATADIR_NAME "/zrythm/lv2-specs")
-             .getFullPathName ())
-    .to_path ();
+  return executable_path.parent_path ().parent_path () / DATADIR_NAME
+         / u8"zrythm/lv2-specs";
 }
 
 Lv2PluginFormat::Lv2PluginFormat (std::shared_ptr<Lv2World> world)

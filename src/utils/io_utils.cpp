@@ -70,11 +70,6 @@ using zrythm::utils::ZrythmException;
 #include <fmt/format.h>
 #include <juce_core/juce_core.h>
 
-#if defined(__APPLE__) && ZRYTHM_IS_INSTALLER_VER
-#  include "CoreFoundation/CoreFoundation.h"
-#  include <libgen.h>
-#endif
-
 namespace zrythm::utils::io
 {
 
@@ -582,26 +577,32 @@ get_registry_string_val (const utils::Utf8String &key)
 }
 #endif
 
-#if defined(__APPLE__) && ZRYTHM_IS_INSTALLER_VER
-/**
- * Gets the bundle path on MacOS.
- *
- * @return Non-zero on fail.
- */
-int
-get_bundle_path (char * bundle_path)
+std::filesystem::path
+get_current_executable_path ()
 {
-  CFBundleRef bundle = CFBundleGetMainBundle ();
-  CFURLRef    bundleURL = CFBundleCopyBundleURL (bundle);
-  Boolean     success = CFURLGetFileSystemRepresentation (
-    bundleURL, TRUE, (UInt8 *) bundle_path, PATH_MAX);
-  z_return_val_if_fail (success, -1);
-  CFRelease (bundleURL);
-  z_info ("bundle path: {}", bundle_path);
-
-  return 0;
+  return Utf8String::from_juce_string (
+           juce::File::getSpecialLocation (juce::File::currentExecutableFile)
+             .getFullPathName ())
+    .to_path ();
 }
-#endif
+
+std::filesystem::path
+get_host_app_bundle_dir (const std::filesystem::path &executable_path)
+{
+  const auto macos_dir = executable_path.parent_path ();
+  if (macos_dir.filename () != u8"MacOS")
+    return {};
+  const auto contents_dir = macos_dir.parent_path ();
+  if (contents_dir.filename () != u8"Contents")
+    return {};
+  auto       bundle_dir = contents_dir.parent_path ();
+  const auto container_dir = bundle_dir.parent_path ();
+  if (
+    container_dir.filename () == u8"Helpers"
+    && container_dir.parent_path ().filename () == u8"Contents")
+    return container_dir.parent_path ().parent_path ();
+  return bundle_dir;
+}
 
 bool
 path_exists (const std::filesystem::path &path)

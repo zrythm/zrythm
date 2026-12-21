@@ -134,7 +134,6 @@ add_dependencies(zrythm plugin-scanner)
 install(
   TARGETS
     zrythm
-    plugin-scanner
     zrythm-headless
   RUNTIME
     COMPONENT Runtime
@@ -152,6 +151,30 @@ install(
   FILE_SET HEADERS
     COMPONENT Development
 )
+
+if(APPLE)
+  # The plugin scanner is an app bundle nested in the app bundle's Helpers
+  # directory.
+  install(
+    TARGETS plugin-scanner
+    RUNTIME
+      COMPONENT Runtime
+      DESTINATION $<TARGET_BUNDLE_DIR_NAME:zrythm>/${ZRYTHM_PLUGIN_SCANNER_BUNDLE_DIR}/Contents/MacOS
+  )
+  install(
+    FILES "${ZRYTHM_PLUGIN_SCANNER_INFO_PLIST}"
+    COMPONENT Runtime
+    DESTINATION $<TARGET_BUNDLE_DIR_NAME:zrythm>/${ZRYTHM_PLUGIN_SCANNER_BUNDLE_DIR}/Contents
+    RENAME Info.plist
+  )
+else()
+  install(
+    TARGETS plugin-scanner
+    RUNTIME
+      COMPONENT Runtime
+      DESTINATION ${CMAKE_INSTALL_BINDIR}
+  )
+endif()
 
 if(MSVC)
   set(_targets_to_install_pdb_for zrythm plugin-scanner zrythm-headless)

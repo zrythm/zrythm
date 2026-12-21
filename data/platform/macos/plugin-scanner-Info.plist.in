@@ -1,0 +1,31 @@
+<!-- SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org> -->
+<!-- SPDX-License-Identifier: FSFAP -->
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>Zrythm Plugin Scanner</string>
+  <key>CFBundleExecutable</key>
+  <string>plugin-scanner</string>
+  <key>CFBundleIdentifier</key>
+  <string>${bundle_identifier}.plugin-scanner</string>
+  <key>CFBundleVersion</key>
+  <string>${ZRYTHM_VERSION_MAJOR}.${ZRYTHM_VERSION_MINOR}.${ZRYTHM_VERSION_PATCH}</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${ZRYTHM_VERSION_MAJOR}.${ZRYTHM_VERSION_MINOR}.${ZRYTHM_VERSION_PATCH}</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>${CMAKE_OSX_DEPLOYMENT_TARGET}</string>
+
+  <!-- The scanner has no UI of its own: it runs in the background without
+       a Dock icon -->
+  <key>LSBackgroundOnly</key>
+  <true/>
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+</dict>
+</plist>

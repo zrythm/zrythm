@@ -40,14 +40,16 @@
 #include "zrythm-config.h"
 
 #include <chrono>
+#include <filesystem>
 #include <string_view>
 
 #include "plugins/out_of_process_scanner.h"
 #include "utils/exceptions.h"
 #include "utils/format_juce.h"
+#include "utils/io_utils.h"
 #include "utils/logger.h"
+#include "utils/utf8_string.h"
 
-#include <QCoreApplication>
 #include <QProcessEnvironment>
 
 using namespace Qt::StringLiterals;
@@ -58,6 +60,20 @@ using zrythm::utils::ZrythmException;
 constexpr auto PLUGIN_SCAN_TIMEOUT = 6s;
 
 using namespace zrythm::plugins::discovery;
+
+std::filesystem::path
+zrythm::plugins::discovery::get_plugin_scanner_executable_path (
+  const std::filesystem::path &executable_path)
+{
+  const auto host_bundle_dir =
+    zrythm::utils::io::get_host_app_bundle_dir (executable_path);
+  if (!host_bundle_dir.empty ())
+    {
+      return host_bundle_dir / ZRYTHM_PLUGIN_SCANNER_BUNDLE_DIR
+             / u8"Contents/MacOS/plugin-scanner";
+    }
+  return executable_path.parent_path () / u8"plugin-scanner";
+}
 
 OutOfProcessPluginScanner::SubprocessCoordinator::SubprocessCoordinator ()
 {
@@ -72,14 +88,16 @@ OutOfProcessPluginScanner::SubprocessCoordinator::SubprocessCoordinator ()
     {
       path =
         utils::Utf8String::from_path (
-          utils::Utf8String::from_qstring (qApp->applicationDirPath ()).to_path ()
-          / u8"plugin-scanner")
+          get_plugin_scanner_executable_path (
+            zrythm::utils::io::get_current_executable_path ()))
           .to_juce_file ();
     }
   z_trace ("Scanning plugins with {}", path.getFullPathName ());
   if (!launchWorkerProcess (path, ZRYTHM_PLUGIN_SCANNER_UUID, 0, 0))
     {
-      z_warning ("Failed to launch plugin scanner worker process");
+      z_warning (
+        "Failed to launch plugin scanner worker process at {}",
+        path.getFullPathName ());
       throw ZrythmException ("Failed to launch plugin scanner");
     }
 

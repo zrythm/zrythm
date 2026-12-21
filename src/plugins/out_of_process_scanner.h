@@ -39,6 +39,8 @@
 
 #pragma once
 
+#include <filesystem>
+
 #include "plugins/plugin_scan_protocol.h"
 
 #include <QObject>
@@ -46,6 +48,21 @@
 
 namespace zrythm::plugins::discovery
 {
+
+/**
+ * @brief Returns the plugin scanner that belongs to the same installation
+ * as @p executable_path.
+ *
+ * Inside a macOS app bundle the scanner is an app bundle nested in the
+ * host bundle's Helpers directory. Elsewhere it is an executable next to
+ * @p executable_path.
+ *
+ * @param executable_path Path of an executable of the installation.
+ * @return Path of the plugin scanner executable.
+ */
+[[nodiscard]] std::filesystem::path
+get_plugin_scanner_executable_path (
+  const std::filesystem::path &executable_path);
 
 /**
  * @brief Scans plugins in a separate scanner process.

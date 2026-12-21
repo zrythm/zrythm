@@ -54,7 +54,13 @@ if(WIN32)
 elseif(APPLE)
   # Copy required executables for debugging
   add_custom_command(TARGET zrythm POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy -t $<TARGET_BUNDLE_CONTENT_DIR:zrythm>/MacOS $<TARGET_FILE:plugin-scanner>
+    # The plugin scanner is an app bundle nested in Helpers
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+      "$<TARGET_BUNDLE_DIR:zrythm>/${ZRYTHM_PLUGIN_SCANNER_BUNDLE_DIR}/Contents/MacOS"
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:plugin-scanner>
+      "$<TARGET_BUNDLE_DIR:zrythm>/${ZRYTHM_PLUGIN_SCANNER_BUNDLE_DIR}/Contents/MacOS"
+    COMMAND ${CMAKE_COMMAND} -E copy "${ZRYTHM_PLUGIN_SCANNER_INFO_PLIST}"
+      "$<TARGET_BUNDLE_DIR:zrythm>/${ZRYTHM_PLUGIN_SCANNER_BUNDLE_DIR}/Contents/Info.plist"
     # The application looks for the LV2 spec bundles in the Resources
     # directory of its bundle, and only the install step puts them
     # there. Copy them into the bundle of the build tree so the tests

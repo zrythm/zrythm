@@ -171,6 +171,10 @@ set_target_properties(zrythm_plugins_lib PROPERTIES
 # lilv include dirs are public: backend headers (lv2_world.h) expose lilv
 # types, like the clap/vst3 SDK headers already do
 target_link_libraries(zrythm_plugins_lib PUBLIC lilv::lilv)
+# The scanner lookup uses the same plugin scanner bundle path as the
+# install rules
+target_compile_definitions(zrythm_plugins_lib PRIVATE
+  ZRYTHM_PLUGIN_SCANNER_BUNDLE_DIR="${ZRYTHM_PLUGIN_SCANNER_BUNDLE_DIR}")
 # Stage the LV2 spec bundles shipped with the conan lv2 package into the
 # build tree, where the runtime looks for them (datadir/zrythm/lv2-specs
 # under the binaries' parent directory), and install them to the same
