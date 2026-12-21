@@ -11636,7 +11636,7 @@ TEST_F (OperationsTest, PluginAddGivesEachKindOfPluginItsTrackAndGroup)
       install_plugin (*plugin_catalog_, kind, key);
       const auto report = dispatch ({ "plugin", "add" }, plugin_add_args (key));
       ASSERT_TRUE (report.applied ()) << report.message;
-      EXPECT_EQ (report.result.at ("group"), group);
+      EXPECT_EQ (report.result.at ("group").get<std::string> (), group);
       auto * track = environment_->find_track (
         *parse_uuid (report.result.at ("track").get<std::string> ()));
       ASSERT_NE (track, nullptr);

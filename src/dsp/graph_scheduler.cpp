@@ -392,9 +392,9 @@ GraphScheduler::prepare_generation (
               it != prepared.end ())
               {
                 assert (
-                  it->second == ProcessingFormat{ sample_rate, max_block_length }
-                  && "a processable of a live generation is prepared for "
-                     "another format");
+                  (it->second == ProcessingFormat{ sample_rate, max_block_length }
+                   && "a processable of a live generation is prepared for "
+                      "another format"));
                 continue;
               }
             processable.prepare_for_processing (sample_rate, max_block_length);

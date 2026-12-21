@@ -405,13 +405,17 @@ check:qmllint:
 # pipeline, so it checks the sources changed since the base of the merge
 # request. GitLab sets CI_COMMIT_BEFORE_SHA to zeros when a push did not
 # cause the pipeline and for the first commit of a new branch. The job
-# then passes with a message.
+# then passes with a message. The job fetches the full history, because
+# the previous tip of the branch can be more commits back than the
+# default clone depth.
 check:clang-tidy:
   extends: .gnu-linux-template
   stage: check
   needs:
     - job: configure-for-tools:gnu/linux
       artifacts: true
+  variables:
+    GIT_DEPTH: 0 # Fetch full history
   script:
     - |
       revision="$CI_COMMIT_BEFORE_SHA"
@@ -547,7 +551,7 @@ check:build-without-pch:
   script:
     - conan install . -pr:h gcc_release -pr:b gcc_release --build=missing --lockfile=conan.lock
     - cmake --preset default -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON -DZRYTHM_UNITY_BUILD=OFF -DZRYTHM_TESTS=OFF
-    - cmake --build conanbuild/Release --parallel
+    - cmake --build conanbuild/Release --parallel -- -k 0
 
 # Full test suite under Valgrind memcheck. Separate from build:gnu/linux so
 # packaging and deployment are not blocked by the long memcheck run. Uses the
