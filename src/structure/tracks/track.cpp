@@ -105,9 +105,15 @@ init_from (Track &obj, const Track &other, utils::ObjectCloneType clone_type)
   if (other.timebase_provider_->hasOverride ())
     obj.timebase_provider_->setOverride (
       *other.timebase_provider_->overrideValue ());
-  init_from (*obj.processor_, *other.processor_, clone_type);
-  init_from (
-    *obj.automation_tracklist_, *other.automation_tracklist_, clone_type);
+  if (obj.processor_.has_value ())
+    {
+      init_from (*obj.processor_, *other.processor_, clone_type);
+    }
+  if (obj.automation_tracklist_ != nullptr)
+    {
+      init_from (
+        *obj.automation_tracklist_, *other.automation_tracklist_, clone_type);
+    }
 }
 
 utils::Utf8String

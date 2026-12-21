@@ -6,8 +6,11 @@
 #include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/timebase.h"
 #include "plugins/plugin_descriptor.h"
+#include "structure/tracks/folder_track.h"
+#include "structure/tracks/marker_track.h"
 #include "structure/tracks/midi_track.h"
 #include "structure/tracks/track.h"
+#include "utils/icloneable.h"
 #include "utils/midi.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
@@ -140,6 +143,55 @@ TEST_F (TrackTest, ProcessorsAreOwnedByTheProcessingRegistry)
   }();
   EXPECT_FALSE (processing_registry.contains (processor_uuid));
   EXPECT_EQ (processing_registry.count_matching<dsp::Fader> (), 0u);
+}
+
+// A clone of a track copies the processor and the automation tracklist
+// only when the track has them. A marker track and a folder track have
+// neither: their clones carry the state of the track under a new
+// identity, and no processor and no automation tracklist
+TEST_F (TrackTest, CloneOfATrackWithoutProcessorAndAutomationTracklist)
+{
+  utils::ObjectRegistry processing_registry;
+  utils::ObjectRegistry project_registry;
+  auto tempo_map = std::make_unique<dsp::TempoMap> (units::sample_rate (48000));
+  dsp::TempoMapWrapper         tempo_map_wrapper (*tempo_map);
+  const FinalTrackDependencies deps{
+    tempo_map_wrapper, project_registry, TrackRecordingCallback{},
+    processing_registry
+  };
+
+  MarkerTrack marker_track (deps);
+  marker_track.setName ("Markers");
+  marker_track.setComment ("the clone source");
+
+  FolderTrack folder_track (deps);
+  folder_track.setName ("Folder");
+
+  // The sources have no processor and no automation tracklist
+  ASSERT_EQ (marker_track.get_track_processor (), nullptr);
+  ASSERT_EQ (marker_track.automationTracklist (), nullptr);
+  ASSERT_EQ (folder_track.get_track_processor (), nullptr);
+  ASSERT_EQ (folder_track.automationTracklist (), nullptr);
+
+  const auto marker_clone = utils::clone_unique (
+    marker_track, utils::ObjectCloneType::NewIdentity, deps);
+  const auto folder_clone = utils::clone_unique (
+    folder_track, utils::ObjectCloneType::NewIdentity, deps);
+
+  // The clone of the marker track
+  EXPECT_EQ (marker_clone->type (), Track::Type::Marker);
+  EXPECT_EQ (marker_clone->name (), QString ("Markers"));
+  EXPECT_EQ (marker_clone->comment (), QString ("the clone source"));
+  EXPECT_NE (marker_clone->get_uuid (), marker_track.get_uuid ());
+  EXPECT_EQ (marker_clone->get_track_processor (), nullptr);
+  EXPECT_EQ (marker_clone->automationTracklist (), nullptr);
+
+  // The clone of the folder track
+  EXPECT_EQ (folder_clone->type (), Track::Type::Folder);
+  EXPECT_EQ (folder_clone->name (), QString ("Folder"));
+  EXPECT_NE (folder_clone->get_uuid (), folder_track.get_uuid ());
+  EXPECT_EQ (folder_clone->get_track_processor (), nullptr);
+  EXPECT_EQ (folder_clone->automationTracklist (), nullptr);
 }
 
 TEST_F (TrackTest, TrackTypeProperties)
