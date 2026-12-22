@@ -363,14 +363,6 @@ public:
    */
   utils::QObjectUniquePtr<structure::tracks::Tracklist> tracklist_;
 
-  /**
-   * @brief Realtime cache of the channel faders of the tracks with an
-   * audio output
-   *
-   * It follows the additions and removals of the tracks.
-   */
-  std::vector<dsp::Fader *> channel_faders_rt_;
-
 private:
   /**
    * @brief Pushes the solo state into every channel fader.

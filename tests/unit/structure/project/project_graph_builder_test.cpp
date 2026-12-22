@@ -15,14 +15,14 @@
 #include "plugins/plugin_configuration.h"
 #include "structure/project/project.h"
 #include "structure/project/project_graph_builder.h"
-#include "structure/tracks/audio_track.h"
-#include "structure/tracks/track.h"
+#include "structure/tracks/track_all.h"
 #include "utils/app_settings.h"
 #include "utils/io_utils.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 #include "utils/typed_uuid_reference.h"
 
+#include "helpers/graph_wiring.h"
 #include "helpers/mock_hardware_audio_interface.h"
 #include "helpers/mock_hardware_midi_interface.h"
 #include "helpers/mock_settings_backend.h"
@@ -237,6 +237,62 @@ TEST_F (ProjectGraphBuilderTest, DefaultTracksGraphIsValid)
 
   EXPECT_TRUE (graph.is_valid ())
     << "Default tracks should produce a valid graph";
+}
+
+// The record of the monitor node lists the channel faders of the tracks
+// with an audio output, in the order of the track list.
+TEST_F (ProjectGraphBuilderTest, MonitorNodeListsTheChannelFadersWithAudioOutput)
+{
+  auto project = create_project ();
+  project->add_default_tracks ();
+  auto *             collection = project->tracklist ()->collection ();
+  const dsp::Fader * master_fader =
+    project->tracklist ()->singletonTracks ()->masterTrack ()->channel ()->fader ();
+
+  const auto listen_candidates = [&] {
+    dsp::graph::Graph   graph;
+    ProjectGraphBuilder builder (*project, *metronome_, *monitor_fader_);
+    builder.build_graph (graph);
+    EXPECT_TRUE (graph.is_valid ());
+    const auto  finalized_graph = std::move (graph).finalize ();
+    const auto &wiring =
+      test_helpers::wiring_of (finalized_graph, *monitor_fader_);
+    return std::vector<const dsp::Fader *>{
+      wiring.listen_candidates ().begin (), wiring.listen_candidates ().end ()
+    };
+  };
+
+  // The chord and marker tracks have no channel
+  EXPECT_THAT (listen_candidates (), ElementsAre (master_fader));
+
+  auto audio_track =
+    project->track_factory_->create_empty_track<tracks::AudioTrack> ();
+  auto instrument_track =
+    project->track_factory_->create_empty_track<tracks::InstrumentTrack> ();
+  auto midi_track =
+    project->track_factory_->create_empty_track<tracks::MidiTrack> ();
+  auto folder_track =
+    project->track_factory_->create_empty_track<tracks::FolderTrack> ();
+  const dsp::Fader * audio_fader =
+    audio_track.get_object_as<tracks::AudioTrack> ()->channel ()->fader ();
+  const dsp::Fader * instrument_fader =
+    instrument_track.get_object_as<tracks::InstrumentTrack> ()
+      ->channel ()
+      ->fader ();
+  collection->add_track (audio_track);
+  collection->add_track (instrument_track);
+  collection->add_track (midi_track);
+  collection->add_track (folder_track);
+
+  // A MIDI track has a MIDI fader and a folder track has no channel
+  EXPECT_THAT (
+    listen_candidates (),
+    ElementsAre (master_fader, audio_fader, instrument_fader));
+
+  collection->remove_track (
+    instrument_track.get_object_as<tracks::InstrumentTrack> ()->get_uuid ());
+
+  EXPECT_THAT (listen_candidates (), ElementsAre (master_fader, audio_fader));
 }
 
 TEST_F (ProjectGraphBuilderTest, GlobalRackModulatorPluginIsPartOfGraph)

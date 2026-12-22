@@ -84,10 +84,9 @@ process_track_connections (
           dsp::ProcessorGraphBuilder::add_connections (graph, *pl);
           for (const auto &pl_port_ref : pl->get_attached_input_ports ())
             {
-              if (pl_port_ref.get ()->type () == dsp::PortType::CV)
+              if (pl_port_ref->type () == dsp::PortType::CV)
                 continue;
-              auto port_node =
-                graph.find_node_for_processable (*pl_port_ref.get ());
+              auto port_node = graph.find_node_for_processable (*pl_port_ref);
               assert (port_node != nullptr);
               graph.connect (*track_processor_node, *port_node);
             }
@@ -145,7 +144,7 @@ ProjectGraphBuilder::build_graph_impl (dsp::graph::Graph &graph)
   /* add the global modulator rack */
   for (const auto &pl_ref : project->modulators ()->get_plugins ())
     {
-      dsp::ProcessorGraphBuilder::add_nodes (graph, *pl_ref.get ());
+      dsp::ProcessorGraphBuilder::add_nodes (graph, *pl_ref);
     }
 
   /* add each track */
@@ -164,7 +163,7 @@ ProjectGraphBuilder::build_graph_impl (dsp::graph::Graph &graph)
         {
           for (const auto &pl_ref : rack->get_plugins ())
             {
-              dsp::ProcessorGraphBuilder::add_nodes (graph, *pl_ref.get ());
+              dsp::ProcessorGraphBuilder::add_nodes (graph, *pl_ref);
             }
         }
 
@@ -207,6 +206,18 @@ ProjectGraphBuilder::build_graph_impl (dsp::graph::Graph &graph)
 
   /* connect the monitor fader */
   dsp::ProcessorGraphBuilder::add_connections (graph, *monitor_fader_);
+
+  /* the monitor fader scans the channel faders of the tracks with an audio
+   * output for Listen state */
+  for (const auto &cur_tr : tracklist->collection ()->tracks ())
+    {
+      auto * channel = cur_tr->channel ();
+      if (channel != nullptr && channel->is_audio ())
+        {
+          z_return_if_fail (
+            graph.add_listen_candidate (*monitor_fader_, *channel->fader ()));
+        }
+    }
 
   /* connect the audio input processor */
   if (auto * aip = engine->audio_input_processor ())

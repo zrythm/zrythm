@@ -556,4 +556,22 @@ TEST_F (AudioPortRoutingTest, EdgeWithoutConnectionUsesUnityDefaults)
   EXPECT_FLOAT_EQ (first_sample (*dest, 1), 2.f);
 }
 
+// A port detached after the graph was built keeps the node of that graph
+// and processes with its wiring.
+TEST_F (AudioPortRoutingTest, DetachedDestinationProcessesWithItsWiring)
+{
+  auto src = make_source (SpeakerArrangement::stereo ());
+  auto dest = make_destination (SpeakerArrangement::stereo ());
+
+  const auto graph = test_helpers::make_graph_with_edge (*src, *dest);
+  dest->set_detached (true);
+
+  dest->process_block (
+    test_helpers::wiring_of (graph, *dest), whole_block (), *mock_transport_,
+    *tempo_map_);
+
+  EXPECT_FLOAT_EQ (first_sample (*dest, 0), 1.f);
+  EXPECT_FLOAT_EQ (first_sample (*dest, 1), 2.f);
+}
+
 } // namespace zrythm::dsp

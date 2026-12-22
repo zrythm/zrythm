@@ -19,6 +19,7 @@
 #include <QStringList>
 #include <QtQmlIntegration/qqmlintegration.h>
 
+#include <farbot/RealtimeObject.hpp>
 #include <nlohmann/json_fwd.hpp>
 
 using namespace std::string_view_literals;
@@ -469,39 +470,35 @@ public:
   take_change (size_t index) noexcept [[clang::nonblocking]];
 
   /**
-   * @brief Sets the automation value provider invoked by process().
+   * @brief Sets the automation value provider that process() invokes.
    *
-   * @pre The audio engine is paused: the provider is read and invoked on
-   * the processing thread without synchronization.
+   * Every process() call that starts after this call returns invokes the
+   * new provider. The call waits until the audio thread ended its
+   * invocation of the previous provider, then destroys that provider
+   * before it returns.
+   *
+   * @pre Called on the thread of this parameter. The call emits
+   * automatedOrModulatedChanged() when the automated-or-modulated state
+   * changes.
    */
-  void set_automation_provider (AutomationValueProvider provider)
-  {
-    const bool was_automated_or_modulated = automatedOrModulated ();
-    automation_value_provider_ = provider;
-    if (was_automated_or_modulated != automatedOrModulated ())
-      {
-        Q_EMIT automatedOrModulatedChanged ();
-      }
-  }
+  void
+  set_automation_provider (AutomationValueProvider provider) [[clang::blocking]];
 
   /**
-   * @brief Unsets the automation value provider.
+   * @brief Removes the automation value provider.
    *
-   * @pre The audio engine is paused (see set_automation_provider()).
+   * Every process() call that starts after this call returns finds no
+   * provider. The call waits until the audio thread ended its invocation
+   * of the provider, then destroys the provider before it returns.
+   *
+   * @pre Called on the thread of this parameter. The call emits
+   * automatedOrModulatedChanged() when the automated-or-modulated state
+   * changes.
    */
-  void unset_automation_provider ()
-  {
-    const bool was_automated_or_modulated = automatedOrModulated ();
-    automation_value_provider_.reset ();
-    if (was_automated_or_modulated != automatedOrModulated ())
-      {
-        Q_EMIT automatedOrModulatedChanged ();
-      }
-  }
-  bool hasAutomationProvider () const
-  {
-    return automation_value_provider_.has_value ();
-  }
+  void unset_automation_provider () [[clang::blocking]];
+
+  /** @brief Whether an automation value provider is set. */
+  bool hasAutomationProvider () const { return has_automation_provider_; }
 
   PortUuidReference get_modulation_input_port_ref () const
   {
@@ -631,11 +628,24 @@ private:
   PortUuidReference modulation_input_uuid_;
 
   /**
-   * @brief Automation value provider.
+   * @brief The automation value provider of the audio thread.
    *
-   * This will normally be an automation track.
+   * The audio thread holds the provider only while process() invokes it.
+   * A setter replaces the provider and waits for that hold to end before
+   * the previous provider is destroyed.
    */
-  std::optional<AutomationValueProvider> automation_value_provider_;
+  farbot::RealtimeObject<
+    std::optional<AutomationValueProvider>,
+    farbot::RealtimeObjectOptions::nonRealtimeMutatable>
+    automation_value_provider_;
+
+  /**
+   * @brief Whether @ref automation_value_provider_ holds a provider.
+   *
+   * Written by the setters and read on the thread of the parameter. The
+   * audio thread does not read it.
+   */
+  bool has_automation_provider_{};
 
   /** Unique symbol. */
   std::optional<utils::Utf8String> symbol_;

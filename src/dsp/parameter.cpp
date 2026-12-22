@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <cassert>
+#include <functional>
 #include <optional>
 #include <utility>
 
@@ -11,6 +12,11 @@
 #include "utils/registry_utils.h"
 #include "utils/serialization.h"
 #include "utils/utf8_string.h"
+
+#include <QThread>
+#include <QtAssert>
+
+#include <farbot/RealtimeObject.hpp>
 
 namespace zrythm::dsp
 {
@@ -160,7 +166,7 @@ ProcessorParameter::setup_modulation_input_port ()
   mod_port->set_attachment_follows_connections (true);
   QObject::disconnect (mod_port, &dsp::Port::detachedChanged, this, nullptr);
   QObject::connect (mod_port, &dsp::Port::detachedChanged, this, [this] () {
-    if (automation_value_provider_.has_value ())
+    if (has_automation_provider_)
       return;
     Q_EMIT automatedOrModulatedChanged ();
   });
@@ -169,7 +175,7 @@ ProcessorParameter::setup_modulation_input_port ()
 bool
 ProcessorParameter::automatedOrModulated () const
 {
-  if (automation_value_provider_.has_value ())
+  if (has_automation_provider_)
     return true;
   const auto * mod_port = modulation_input_uuid_.get_object_as<dsp::CVPort> ();
   return mod_port != nullptr && !mod_port->detached ();
@@ -193,21 +199,26 @@ ProcessorParameter::process (
       return;
     }
 
-  /* calculate value from automation track */
-  if (automation_value_provider_)
-    {
-      const auto val = std::invoke (
-        automation_value_provider_.value (), time_nfo.transport_position_);
-      if (val.has_value ())
-        {
-          current_val = std::clamp (val.value (), 0.f, 1.f);
-          last_automated_value_.store (current_val);
-        }
-    }
-  else
-    {
-      last_automated_value_.store (current_val);
-    }
+  /* value from the automation provider */
+  {
+    const decltype (automation_value_provider_)::ScopedAccess<
+      farbot::ThreadType::realtime>
+      provider_access{ automation_value_provider_ };
+    if (provider_access->has_value ())
+      {
+        const auto val =
+          std::invoke (provider_access->value (), time_nfo.transport_position_);
+        if (val.has_value ())
+          {
+            current_val = std::clamp (val.value (), 0.f, 1.f);
+            last_automated_value_.store (current_val);
+          }
+      }
+    else
+      {
+        last_automated_value_.store (current_val);
+      }
+  }
 
   /* modulation sources */
   if (wiring.modulation_input != nullptr)
@@ -249,6 +260,32 @@ ProcessorParameter::take_change (size_t index) noexcept
   return graph::NodeWiring::ParameterChange{
     .index = index, .modulated_value = modulated, .param = this
   };
+}
+
+void
+ProcessorParameter::set_automation_provider (AutomationValueProvider provider)
+{
+  Q_ASSERT (QThread::currentThread () == thread ());
+  const bool was_automated_or_modulated = automatedOrModulated ();
+  automation_value_provider_.nonRealtimeReplace (std::move (provider));
+  has_automation_provider_ = true;
+  if (was_automated_or_modulated != automatedOrModulated ())
+    {
+      Q_EMIT automatedOrModulatedChanged ();
+    }
+}
+
+void
+ProcessorParameter::unset_automation_provider ()
+{
+  Q_ASSERT (QThread::currentThread () == thread ());
+  const bool was_automated_or_modulated = automatedOrModulated ();
+  automation_value_provider_.nonRealtimeReplace (std::nullopt);
+  has_automation_provider_ = false;
+  if (was_automated_or_modulated != automatedOrModulated ())
+    {
+      Q_EMIT automatedOrModulatedChanged ();
+    }
 }
 
 QStringList

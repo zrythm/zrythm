@@ -62,8 +62,6 @@ class ApplicationCore final : public QObject
 public:
   /**
    * @param request The command line of the host.
-   * @param rt_faders_provider Returns the channel faders the control room
-   *   scans for Listen state during each processing cycle.
    * @param parent Parent object.
    *
    * @throw ZrythmException When the installation is incomplete, the user
@@ -72,9 +70,8 @@ public:
    * @throw std::runtime_error When a metronome sample cannot be read.
    */
   ApplicationCore (
-    const command_line::Request             &request,
-    dsp::ControlRoom::RealtimeFadersProvider rt_faders_provider,
-    QObject *                                parent = nullptr);
+    const command_line::Request &request,
+    QObject *                    parent = nullptr);
   ~ApplicationCore () override;
   Q_DISABLE_COPY_MOVE (ApplicationCore)
 

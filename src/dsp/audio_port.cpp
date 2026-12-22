@@ -216,10 +216,6 @@ AudioPort::process_block (
   const dsp::ITransport       &transport,
   const dsp::TempoMap         &tempo_map) noexcept
 {
-  // detached ports are excluded from the graph and from their owner's
-  // processing, so reaching this is a programmer error
-  assert (!detached ());
-
   /* Input ports: aggregate from sources. */
   if (flow () == PortFlow::Input)
     {

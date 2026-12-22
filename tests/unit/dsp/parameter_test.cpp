@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <atomic>
 #include <numbers>
+#include <ranges>
+#include <thread>
 
 #include "utils/format_qt.h"
 #include <fmt/std.h>
@@ -214,6 +217,50 @@ TEST_F (ProcessorParameterTest, AutomationValueApplication)
 
   EXPECT_FLOAT_EQ (param->currentValue (), auto_value);
   EXPECT_FLOAT_EQ (param->valueAfterAutomationApplied (), auto_value);
+}
+
+// While one thread processes the parameter, another thread replaces the
+// automation provider many times. Every value the processing thread
+// computes comes from a provider that was set, and the last provider set
+// stays in effect.
+TEST_F (ProcessorParameterTest, ProcessSeesTheProvidersSetWhileItProcesses)
+{
+  set_mod_source_config ({ .enabled_ = false });
+
+  constexpr float first_value = 0.25f;
+  constexpr float second_value = 0.75f;
+  constexpr int   kReplacements = 2000;
+  const auto      provider_of = [] (float value) {
+    return [value] (auto) { return std::optional{ value }; };
+  };
+  param->set_automation_provider (provider_of (first_value));
+
+  std::atomic<bool> stop{ false };
+  bool              saw_value_of_no_provider = false;
+  std::jthread      processing_thread ([&] {
+    while (!stop.load (std::memory_order_relaxed))
+      {
+        process_param ();
+        const float value = param->currentValue ();
+        if (value != first_value && value != second_value)
+          {
+            saw_value_of_no_provider = true;
+          }
+      }
+  });
+
+  // The last replacement sets the second provider
+  for (const auto i : std::views::iota (0, kReplacements))
+    {
+      const auto value = i % 2 == 0 ? first_value : second_value;
+      param->set_automation_provider (provider_of (value));
+    }
+  stop.store (true);
+  processing_thread.join ();
+
+  EXPECT_FALSE (saw_value_of_no_provider);
+  process_param ();
+  EXPECT_FLOAT_EQ (param->currentValue (), second_value);
 }
 
 TEST_F (ProcessorParameterTest, ModulationApplication)

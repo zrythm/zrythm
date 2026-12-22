@@ -225,21 +225,8 @@ ZrythmApplication::initialize ()
 
   ZoneScopedN ("App initialization");
 
-  impl_->application_core_ = std::make_unique<bootstrap::ApplicationCore> (
-    request,
-    [this] () -> dsp::ControlRoom::RealtimeFaders {
-      if (!impl_->project_manager_)
-        {
-          return {};
-        }
-      auto * project_session = impl_->project_manager_->activeSession ();
-      if (project_session == nullptr)
-        {
-          return {};
-        }
-      return project_session->project ()->channel_faders_rt_;
-    },
-    nullptr);
+  impl_->application_core_ =
+    std::make_unique<bootstrap::ApplicationCore> (request, nullptr);
   apply_command_line (request);
 
   impl_->chord_preset_manager_ =
@@ -715,9 +702,8 @@ ZrythmApplication::event (QEvent * event)
 {
   // handle file-open requests from the OS (eg, double-clicking a .zpj file
   // on macOS)
-  if (event->type () == QEvent::FileOpen)
+  if (auto * file_open_event = dynamic_cast<QFileOpenEvent *> (event))
     {
-      auto * file_open_event = static_cast<QFileOpenEvent *> (event);
       setPendingProjectFile (file_open_event->file ());
       return true;
     }
@@ -894,7 +880,8 @@ ZrythmApplication::onEngineOutput ()
     zrythm::utils::to_std_string (output));
 }
 
-void
+// The disabled body below uses a member of the application
+void // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
 ZrythmApplication::setup_ipc ()
 {
   return; // skip for now

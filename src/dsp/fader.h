@@ -66,14 +66,17 @@ public:
   using MuteGainCallback = std::function<float ()>;
 
   /**
-   * @brief Callback to pre-process the incoming audio before applying gain,
-   * pan, etc.
+   * @brief Callback that changes the output buffers of the fader before
+   * gain, pan, etc. are applied.
    *
-   * Mainly for use by the monitor fader.
+   * The callback receives the output buffers, the time info of the block,
+   * and the faders in the wiring of the node that are scanned for Listen
+   * state.
    */
   using PreProcessAudioCallback = std::function<void (
     std::pair<std::span<float>, std::span<float>> stereo_bufs,
-    const dsp::graph::ProcessBlockInfo           &time_nfo)>;
+    const dsp::graph::ProcessBlockInfo           &time_nfo,
+    std::span<const dsp::Fader * const>           listen_candidates)>;
 
   /** Settings of a fader that do not change after its creation. */
   struct Options

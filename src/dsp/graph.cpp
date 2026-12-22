@@ -4,6 +4,7 @@
 #include <cassert>
 #include <unordered_map>
 
+#include "dsp/fader.h"
 #include "dsp/graph.h"
 #include "utils/logger.h"
 
@@ -109,6 +110,19 @@ Graph::find_node_for_processable (const IProcessable &processable) const
       return it->second;
     }
   return nullptr;
+}
+
+bool
+Graph::add_listen_candidate (IProcessable &node, const dsp::Fader &candidate)
+{
+  auto * graph_node = find_node_for_processable (node);
+  auto * candidate_node = find_node_for_processable (candidate);
+  if (graph_node == nullptr || candidate_node == nullptr)
+    {
+      return false;
+    }
+  graph_node->add_listen_candidate (&candidate, *candidate_node);
+  return true;
 }
 
 void

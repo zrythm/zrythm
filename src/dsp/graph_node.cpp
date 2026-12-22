@@ -86,7 +86,7 @@ GraphNode::compensate_latency (
   dsp::graph::ProcessBlockInfo &time_nfo,
   const units::sample_t         frames_ahead,
   const dsp::ITransport        &transport,
-  const dsp::TempoMap          &tempo_map) const
+  const dsp::TempoMap          &tempo_map)
 {
   /* if the playhead is before the loop-end point and the
    * latency-compensated position is after the loop-end point it means
@@ -329,6 +329,19 @@ GraphNode::store_config_for_dependency (
 }
 
 void
+GraphNode::add_listen_candidate (const dsp::Fader * fader, GraphNode &node)
+{
+  const auto already_listed =
+    std::ranges::any_of (listen_candidates_, [fader] (const auto &candidate) {
+      return candidate.fader == fader;
+    });
+  if (!already_listed)
+    {
+      listen_candidates_.push_back ({ fader, &node });
+    }
+}
+
+void
 GraphNode::build_wiring (const Graph &graph)
 {
   auto * port = dynamic_cast<dsp::Port *> (&processable_);
@@ -358,6 +371,11 @@ GraphNode::build_wiring (const Graph &graph)
               wiring_.add_source (midi, config);
             }
         }
+    }
+
+  for (const auto &candidate : listen_candidates_)
+    {
+      wiring_.add_listen_candidate (candidate.fader);
     }
 
   processable_.complete_wiring (wiring_, graph);

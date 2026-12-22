@@ -203,21 +203,8 @@ HeadlessHost::initialize (const bootstrap::command_line::Request &request)
 
   ZoneScopedN ("Headless host initialization");
 
-  impl_->application_core_ = std::make_unique<bootstrap::ApplicationCore> (
-    request,
-    [this] () -> dsp::ControlRoom::RealtimeFaders {
-      if (impl_->active_session_manager_ == nullptr)
-        {
-          return {};
-        }
-      auto * session = impl_->active_session_manager_->active_session ();
-      if (session == nullptr)
-        {
-          return {};
-        }
-      return session->project ()->channel_faders_rt_;
-    },
-    nullptr);
+  impl_->application_core_ =
+    std::make_unique<bootstrap::ApplicationCore> (request, nullptr);
 
   // disable denormals on the main thread
   impl_->dsp_context_ = std::make_unique<DspContextRAII> ();

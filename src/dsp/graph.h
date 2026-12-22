@@ -53,7 +53,7 @@ public:
    * @param config Configuration carried by the edge; std::nullopt means the
    * edge carries no configuration and consumers apply their defaults.
    */
-  void connect (
+  static void connect (
     GraphNode                      &from,
     GraphNode                      &to,
     std::optional<ConnectionConfig> config = std::nullopt);
@@ -66,7 +66,7 @@ public:
    *
    * @return Whether an edge was removed.
    */
-  bool disconnect (GraphNode &from, GraphNode &to);
+  static bool disconnect (GraphNode &from, GraphNode &to);
 
   /**
    * @brief Erases the nodes matching @p predicate.
@@ -97,6 +97,19 @@ public:
             depend.get ().remove_feed (*erased);
           }
       }
+    // A fader whose node leaves the graph is no longer scanned by the
+    // nodes that listed it
+    for (const auto &node : nodes_)
+      {
+        if (to_erase.contains (node.get ()))
+          {
+            continue;
+          }
+        std::erase_if (
+          node->listen_candidates_, [&to_erase] (const auto &candidate) {
+            return to_erase.contains (candidate.node);
+          });
+      }
     const auto num_erased =
       std::erase_if (nodes_, [&to_erase] (const auto &node) {
         return to_erase.contains (node.get ());
@@ -122,6 +135,20 @@ public:
    * is none.
    */
   GraphNode * find_node_for_processable (const IProcessable &processable) const;
+
+  /**
+   * @brief Makes @p candidate a fader that the node of @p node scans for
+   * Listen state.
+   *
+   * The wiring record of the node of @p node lists @p candidate from the
+   * finalization on. A fader whose node leaves the graph is dropped from
+   * the lists of the other nodes. A fader that the node lists already stays
+   * listed once.
+   *
+   * @return Whether @p node and @p candidate both have a node in this
+   * graph.
+   */
+  bool add_listen_candidate (IProcessable &node, const dsp::Fader &candidate);
 
   /**
    * @brief All nodes added so far.

@@ -118,9 +118,10 @@ public:
    * read, so this is the single source of truth for the detached state. The
    * signal exists for property bindings and other observers.
    *
-   * Must only be called on the main thread with the engine paused (e.g.
-   * during bus configuration reconciliation), never concurrently with
-   * processing.
+   * Must only be called on the main thread. The call changes the flag and
+   * emits detachedChanged(). The audio thread does not read the flag: a
+   * detached port keeps processing as before until a graph built after
+   * the change is installed, and that graph has no node for the port.
    */
   void set_detached (bool new_detached) [[clang::blocking]];
 
@@ -144,13 +145,13 @@ public:
   /**
    * @brief Whether this port is detached from processing.
    *
-   * Detached ports stay in their owner's port list but are excluded from the
-   * graph and from processing, while keeping their identity (UUID),
+   * Detached ports stay in their owner's port list, and every graph built
+   * from then on leaves them out, while keeping their identity (UUID),
    * connections and serialization. Re-attaching the same port object revives
    * its connections.
    *
-   * Can only be changed via @ref set_detached() on the main thread with the
-   * engine paused, never concurrently with processing.
+   * Changes only through @ref set_detached() on the main thread. The audio
+   * thread does not read it.
    */
   bool          detached () const { return detached_; }
   Q_SIGNAL void detachedChanged (bool detached);

@@ -34,19 +34,29 @@ struct Edge
   std::optional<dsp::graph::ConnectionConfig> config = std::nullopt;
 };
 
+/** A customization of a test graph that changes nothing. */
+struct NoCustomization
+{
+  void operator() (dsp::graph::Graph &) const { }
+};
+
 /**
  * @brief Finalizes a graph with a node for @p processor, its attached ports
  * and its attached modulation inputs, connected as in the processing graph,
  * and with @p extra_edges on top.
  *
+ * @p customize receives the graph before it is finalized.
+ *
  * A processable reads its sources, ports and parameters from the wiring of
  * its node, so a test that calls process_block() without a scheduler keeps
  * the returned graph alive for as long as it uses the wiring.
  */
+template <typename Customize = NoCustomization>
 inline dsp::graph::FinalizedGraph
 make_processor_graph (
   dsp::ProcessorBase   &processor,
-  std::span<const Edge> extra_edges = {})
+  std::span<const Edge> extra_edges = {},
+  Customize             customize = {})
 {
   dsp::graph::Graph graph;
   dsp::ProcessorGraphBuilder::add_nodes (graph, processor);
@@ -58,6 +68,7 @@ make_processor_graph (
         graph.add_node_for_processable (edge.destination);
       graph.connect (*source_node, *destination_node, edge.config);
     }
+  customize (graph);
   return std::move (graph).finalize ();
 }
 

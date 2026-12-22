@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <ranges>
+#include <span>
 
 #include "dsp/control_room.h"
 #include "dsp/fader.h"
@@ -25,7 +26,6 @@ ControlRoom::ControlRoom (
   utils::ObjectRegistry  &registry,
   juce::AudioSampleBuffer metronome_emphasis_sample,
   juce::AudioSampleBuffer metronome_normal_sample,
-  RealtimeFadersProvider  rt_faders_provider,
   QObject *               parent)
     : QObject (parent), registry_ (registry),
       mute_volume_id_ (
@@ -67,8 +67,7 @@ ControlRoom::ControlRoom (
           std::move (metronome_emphasis_sample),
           std::move (metronome_normal_sample),
           true,
-          1.0f)),
-      rt_faders_provider_ (std::move (rt_faders_provider))
+          1.0f))
 {
   mute_volume_ = mute_volume_id_.get ();
   listen_volume_ = listen_volume_id_.get ();
@@ -80,15 +79,16 @@ ControlRoom::ControlRoom (
   monitor_fader_->set_preprocess_audio_callback (
     [this] (
       std::pair<std::span<float>, std::span<float>> stereo_bufs,
-      const dsp::graph::ProcessBlockInfo           &time_nfo) {
+      const dsp::graph::ProcessBlockInfo           &time_nfo,
+      std::span<const dsp::Fader * const>           listen_candidates) {
       const float dim_amp = parameter_amplitude (*dim_volume_);
 
       /* if have listened faders */
-      const auto rt_faders = rt_faders_provider_ ();
       const auto is_listened = [] (const auto * fader) {
         return fader->currently_listened_rt ();
       };
-      const auto have_listened = std::ranges::any_of (rt_faders, is_listened);
+      const auto have_listened =
+        std::ranges::any_of (listen_candidates, is_listened);
       if (have_listened)
         {
           /* dim signal */
@@ -101,7 +101,9 @@ ControlRoom::ControlRoom (
 
           /* add listened signal */
           const float listen_amp = parameter_amplitude (*listen_volume_);
-          for (const auto * f : rt_faders | std::views::filter (is_listened))
+          for (
+            const auto * f :
+            listen_candidates | std::views::filter (is_listened))
             {
               utils::float_ranges::mix_product (
                 stereo_bufs.first.subspan (sub_offset, sub_nframes),

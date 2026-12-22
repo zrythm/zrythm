@@ -353,7 +353,7 @@ Fader::custom_process_block (
             std::make_pair (
               std::span (out_buf->getWritePointer (0), out_buf->getNumSamples ()),
               std::span (out_buf->getWritePointer (1), out_buf->getNumSamples ())),
-            time_nfo);
+            time_nfo, wiring.listen_candidates ());
         }
 
       const auto &balance_param = processing_caches_->balance_param_;

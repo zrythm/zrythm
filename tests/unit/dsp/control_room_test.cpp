@@ -34,12 +34,10 @@ class ControlRoomTest
       public test_helpers::ScopedJuceQApplication
 {
 protected:
-  /// An audio channel fader, the graph it is processed in and the constant
-  /// level on its input.
+  /// An audio channel fader and the constant level on its input.
   struct ChannelFader
   {
     utils::QObjectUniquePtr<dsp::Fader> fader;
-    dsp::graph::FinalizedGraph          graph;
     float                               input_level{};
   };
 
@@ -48,13 +46,12 @@ protected:
     // The metronome samples are empty: the tests below only exercise the
     // monitor fader, which does not process the metronome.
     control_room_ = std::make_unique<ControlRoom> (
-      registry_, juce::AudioSampleBuffer (), juce::AudioSampleBuffer (),
-      [this] () -> ControlRoom::RealtimeFaders { return scanned_faders_; });
+      registry_, juce::AudioSampleBuffer (), juce::AudioSampleBuffer ());
     mock_transport_ = std::make_unique<dsp::graph_test::MockTransport> ();
     tempo_map_ = std::make_unique<dsp::TempoMap> (units::sample_rate (48000.0));
 
     monitor_fader ().prepare_for_processing (sample_rate_, max_block_length_);
-    monitor_graph_ = test_helpers::make_processor_graph (monitor_fader ());
+    monitor_graph_ = make_monitor_graph ();
     monitor_fader ().gain ()->setBaseValue (
       monitor_fader ().gain ()->range ().convertTo0To1 (1.0f));
   }
@@ -79,6 +76,22 @@ protected:
     return test_helpers::wiring_of (monitor_graph_, monitor_fader ());
   }
 
+  /// A graph with the monitor fader and the channel faders. The monitor
+  /// node lists the channel faders.
+  dsp::graph::FinalizedGraph make_monitor_graph () const
+  {
+    return test_helpers::make_processor_graph (
+      monitor_fader (), {}, [&] (dsp::graph::Graph &graph) {
+        for (const auto &channel_fader : channel_faders_)
+          {
+            auto &fader = *channel_fader.fader;
+            dsp::ProcessorGraphBuilder::add_nodes (graph, fader);
+            dsp::ProcessorGraphBuilder::add_connections (graph, fader);
+            EXPECT_TRUE (graph.add_listen_candidate (monitor_fader (), fader));
+          }
+      });
+  }
+
   /// Adds a channel fader that the control room scans, prepared for
   /// processing and with Listen on or off.
   dsp::Fader &add_channel_fader (float input_level, bool listened)
@@ -88,12 +101,10 @@ protected:
     fader->prepare_for_processing (sample_rate_, max_block_length_);
     fader->listen ()->setBaseValue (listened ? 1.0f : 0.0f);
     auto &fader_ref = *fader;
-    auto  fader_graph = test_helpers::make_processor_graph (fader_ref);
-    scanned_faders_.push_back (&fader_ref);
     channel_faders_.push_back (
-      { .fader = std::move (fader),
-        .graph = std::move (fader_graph),
-        .input_level = input_level });
+      { .fader = std::move (fader), .input_level = input_level });
+    // The monitor node of a graph built now lists the new fader
+    monitor_graph_ = make_monitor_graph ();
     return fader_ref;
   }
 
@@ -115,7 +126,7 @@ protected:
               1, sample_index, channel_fader.input_level);
           }
         channel_fader.fader->process_block (
-          test_helpers::wiring_of (channel_fader.graph, *channel_fader.fader),
+          test_helpers::wiring_of (monitor_graph_, *channel_fader.fader),
           time_nfo, *mock_transport_, *tempo_map_);
       }
   }
@@ -148,12 +159,10 @@ protected:
     return stereo_out.buffers ()->getSample (0, 0);
   }
 
-  utils::ObjectRegistry        registry_;
-  std::unique_ptr<ControlRoom> control_room_;
-  dsp::graph::FinalizedGraph   monitor_graph_;
-  std::vector<ChannelFader>    channel_faders_;
-  /// The channel faders the control room scans.
-  std::vector<dsp::Fader *>                       scanned_faders_;
+  utils::ObjectRegistry                           registry_;
+  std::unique_ptr<ControlRoom>                    control_room_;
+  dsp::graph::FinalizedGraph                      monitor_graph_;
+  std::vector<ChannelFader>                       channel_faders_;
   std::unique_ptr<dsp::graph_test::MockTransport> mock_transport_;
   std::unique_ptr<dsp::TempoMap>                  tempo_map_;
   units::sample_rate_t sample_rate_{ units::sample_rate (48000) };
@@ -199,6 +208,25 @@ TEST_F (ControlRoomTest, OutputIsUnchangedWhenNoFaderIsListened)
   add_channel_fader (/*input_level=*/0.9f, /*listened=*/false);
 
   EXPECT_NEAR (settled_output_for_constant_input (1.0f), 1.0f, 0.01f);
+}
+
+// A fader that the monitor node lists already is listed once after a
+// second request
+TEST_F (ControlRoomTest, FaderRequestedTwiceIsListedOnce)
+{
+  add_channel_fader (/*input_level=*/0.5f, /*listened=*/true);
+  auto &channel_fader = *channel_faders_.front ().fader;
+
+  const auto finalized = test_helpers::make_processor_graph (
+    monitor_fader (), {}, [&] (dsp::graph::Graph &graph) {
+      dsp::ProcessorGraphBuilder::add_nodes (graph, channel_fader);
+      EXPECT_TRUE (graph.add_listen_candidate (monitor_fader (), channel_fader));
+      EXPECT_TRUE (graph.add_listen_candidate (monitor_fader (), channel_fader));
+    });
+
+  const auto &wiring = test_helpers::wiring_of (finalized, monitor_fader ());
+  ASSERT_EQ (wiring.listen_candidates ().size (), 1);
+  EXPECT_EQ (wiring.listen_candidates ().front (), &channel_fader);
 }
 
 TEST_F (ControlRoomTest, MonoToggleSumsBothChannels)

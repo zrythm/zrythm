@@ -26,16 +26,6 @@
 
 namespace zrythm::structure::project
 {
-namespace
-{
-/** The channel fader of the track when its output is audio, else nullptr. */
-dsp::Fader *
-audio_channel_fader (const structure::tracks::Track &track)
-{
-  const auto * channel = track.channel ();
-  return channel != nullptr && channel->is_audio () ? channel->fader () : nullptr;
-}
-} // namespace
 
 Project::Project (
   utils::AppSettings           &app_settings,
@@ -261,36 +251,6 @@ Project::Project (
           playback_graph_endpoints_.push_back (observer);
         }
       graph_dispatcher_.rebuild_graph ();
-    });
-
-  // Keep an up-to-date realtime cache of the channel faders of the tracks
-  // with an audio output. Tracks are only added/removed while the graph is
-  // paused.
-  QObject::connect (
-    tracklist_->collection (), &structure::tracks::TrackCollection::rowsInserted,
-    this, [this] (const QModelIndex &, int first, int last) {
-      for (int i = first; i <= last; ++i)
-        {
-          const auto &track = tracklist_->collection ()->tracks ().at (i);
-          if (auto * fader = audio_channel_fader (*track.get ()))
-            {
-              channel_faders_rt_.push_back (fader);
-            }
-        }
-    });
-  QObject::connect (
-    tracklist_->collection (),
-    &structure::tracks::TrackCollection::rowsAboutToBeRemoved, this,
-    [this] (const QModelIndex &, int first, int last) {
-      for (int i = first; i <= last; ++i)
-        {
-          const auto &track = tracklist_->collection ()->tracks ().at (i);
-          auto *      ptr = track.get ();
-          if (auto * fader = audio_channel_fader (*ptr))
-            {
-              std::erase (channel_faders_rt_, fader);
-            }
-        }
     });
 
   // The audio thread reads the solo state from the channel faders, so each

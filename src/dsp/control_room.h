@@ -3,8 +3,6 @@
 
 #pragma once
 
-#include <span>
-
 #include "dsp/fader.h"
 #include "dsp/metronome.h"
 #include "utils/iobject_registry.h"
@@ -39,23 +37,17 @@ class ControlRoom : public QObject
   QML_UNCREATABLE ("")
 
 public:
-  using RealtimeFaders = std::span<const dsp::Fader * const>;
-  using RealtimeFadersProvider = std::function<RealtimeFaders ()>;
-
   /**
    * @param registry The application registry the control room's state
    *   registers in. It also owns the monitor fader and the metronome, and
    *   the ports and parameters of both are in it.
    * @param metronome_emphasis_sample Bar-click sample played by the metronome.
    * @param metronome_normal_sample Beat-click sample played by the metronome.
-   * @param rt_faders_provider Returns the channel faders to scan for Listen
-   *   state during each processing cycle.
    */
   ControlRoom (
     utils::ObjectRegistry  &registry,
     juce::AudioSampleBuffer metronome_emphasis_sample,
     juce::AudioSampleBuffer metronome_normal_sample,
-    RealtimeFadersProvider  rt_faders_provider,
     QObject *               parent = nullptr);
 
   // ========================================================================
@@ -135,8 +127,6 @@ private:
    * @ref registry_, which owns it.
    */
   utils::TypedUuidReference<dsp::Metronome> metronome_;
-
-  RealtimeFadersProvider rt_faders_provider_;
 };
 
 }

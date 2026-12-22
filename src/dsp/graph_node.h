@@ -55,6 +55,7 @@ class Utf8String;
 
 namespace zrythm::dsp
 {
+class Fader;
 class ProcessorBase;
 class ProcessorParameter;
 }
@@ -209,6 +210,18 @@ public:
   }
 
   /**
+   * @brief The faders the processor of this node scans for Listen state.
+   *
+   * Empty unless the builder of the graph listed candidates for this node
+   * (see @ref Graph::add_listen_candidate()).
+   */
+  std::span<const dsp::Fader * const>
+  listen_candidates () const noexcept [[clang::nonblocking]]
+  {
+    return listen_candidates_;
+  }
+
+  /**
    * @brief The sources of the input port @p port.
    *
    * Empty when @p port does not feed this node.
@@ -253,6 +266,12 @@ public:
     parameters_.push_back ({ parameter, modulation_input });
   }
 
+  /** Adds a fader the processor of this node scans for Listen state. */
+  void add_listen_candidate (const dsp::Fader * fader)
+  {
+    listen_candidates_.push_back (fader);
+  }
+
   /**
    * @brief Reserves the parameter changes for @p count parameters.
    *
@@ -270,8 +289,9 @@ public:
    * The ports and the parameters stay the ones of the processables. A
    * record of the graph of @p other becomes the record that @p record_of
    * gives for it: the wiring of an input port and the modulation input of
-   * a parameter then point into the copy. The latencies are copied as they
-   * are. The reference count is left alone: it counts the incoming edges,
+   * a parameter then point into the copy. The latencies and the listen
+   * candidates are copied as they are. The reference count is left alone:
+   * it counts the incoming edges,
    * which GraphNode::connect_to() adds to the copied node. The parameter
    * changes are not copied: the list of the copy is empty and reserved for
    * the same number of parameters.
@@ -303,6 +323,7 @@ public:
         parameters_.push_back (
           { parameter.parameter, record_of (parameter.modulation_input) });
       }
+    listen_candidates_ = other.listen_candidates_;
     parameter_changes_.clear ();
     parameter_changes_.reserve (parameters_.size ());
   }
@@ -371,6 +392,8 @@ private:
   std::vector<Input>                      inputs_;
   std::vector<dsp::PortPtrVariant>        outputs_;
   std::vector<Parameter>                  parameters_;
+
+  std::vector<const dsp::Fader *> listen_candidates_;
 
   /**
    * @brief The parameter changes of the current processing cycle.
@@ -642,7 +665,7 @@ public:
 
   /**
    * @brief The wiring record of this node: its sources, ports, parameters,
-   * latencies, reference count and parameter changes.
+   * listen candidates, latencies, reference count and parameter changes.
    *
    * The record is read-only here. It is built when the graph is finalized.
    * Only the latencies, the reference count and the parameter changes
@@ -744,6 +767,18 @@ private:
   /** Stores or replaces the configuration for the edge from @p parent. */
   void store_config_for_dependency (GraphNode &parent, ConnectionConfig config);
 
+  /** A fader that the wiring record of this node lists as scanned for
+   * Listen state, with the node of the fader. */
+  struct ListenCandidate
+  {
+    const dsp::Fader * fader;
+    GraphNode *        node;
+  };
+
+  /** Adds a listen candidate. A fader that is listed already stays
+   * listed once. */
+  void add_listen_candidate (const dsp::Fader * fader, GraphNode &node);
+
   /**
    * @brief Fills the wiring record from the incoming edges and from the
    * objects the processable owns.
@@ -765,11 +800,11 @@ private:
    * @param frames_ahead How far ahead of the playhead the chunk plays.
    * Not negative.
    */
-  [[gnu::hot]] void compensate_latency (
+  [[gnu::hot]] static void compensate_latency (
     dsp::graph::ProcessBlockInfo &time_nfo,
     units::sample_t               frames_ahead,
     const dsp::ITransport        &transport,
-    const dsp::TempoMap          &tempo_map) const;
+    const dsp::TempoMap          &tempo_map);
 
   /**
    * Processes audio in chunks when loop points are encountered.
@@ -811,6 +846,16 @@ private:
    * finalized; never accessed during processing.
    */
   std::vector<std::pair<GraphNode *, ConnectionConfig>> dependency_configs_;
+
+  /**
+   * @brief The faders that the wiring record of this node lists as scanned
+   * for Listen state.
+   *
+   * Written at graph-build time on the main thread and copied into the
+   * wiring record when the graph is finalized. Erasing the node of a
+   * candidate drops the candidate.
+   */
+  std::vector<ListenCandidate> listen_candidates_;
 
   /**
    * @brief Outgoing nodes.

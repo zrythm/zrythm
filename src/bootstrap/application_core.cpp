@@ -103,9 +103,8 @@ public:
 };
 
 ApplicationCore::ApplicationCore (
-  const command_line::Request             &request,
-  dsp::ControlRoom::RealtimeFadersProvider rt_faders_provider,
-  QObject *                                parent)
+  const command_line::Request &request,
+  QObject *                    parent)
     : QObject (parent), impl_ (std::make_unique<Impl> ())
 {
   if (const auto verification = verify_installation (); !verification)
@@ -164,8 +163,7 @@ ApplicationCore::ApplicationCore (
   impl_->control_room_ = utils::make_qobject_unique<dsp::ControlRoom> (
     impl_->app_scope_->registry (),
     load_metronome_sample (u":/bootstrap/square_emphasis.wav"_s),
-    load_metronome_sample (u":/bootstrap/square_normal.wav"_s),
-    std::move (rt_faders_provider), this);
+    load_metronome_sample (u":/bootstrap/square_normal.wav"_s), this);
   connect_control_room_to_settings ();
 
   // Initialize JUCE

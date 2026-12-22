@@ -782,7 +782,8 @@ TEST_F (FaderTest, PreProcessAudioCallback)
   auto pre_process_cb =
     [&callback_called] (
       std::pair<std::span<float>, std::span<float>> stereo_bufs,
-      const dsp::graph::ProcessBlockInfo           &time_nfo) {
+      const dsp::graph::ProcessBlockInfo           &time_nfo,
+      std::span<const dsp::Fader * const>) {
       callback_called = true;
       // Modify the buffers
       for (auto &sample : stereo_bufs.first)
