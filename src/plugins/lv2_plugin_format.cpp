@@ -86,7 +86,7 @@ Lv2PluginFormat::format_name () const
 
 bool
 Lv2PluginFormat::file_might_contain_this_plugin_type (
-  const utils::Utf8String &identifier) const
+  const utils::Utf8String &identifier)
 {
   return identifier.to_qstring ().endsWith (
     QStringLiteral (".lv2"), Qt::CaseInsensitive);

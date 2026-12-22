@@ -115,7 +115,7 @@ Vst3PluginFormat::format_name () const
 
 bool
 Vst3PluginFormat::file_might_contain_this_plugin_type (
-  const utils::Utf8String &identifier) const
+  const utils::Utf8String &identifier)
 {
   return identifier.to_qstring ().endsWith (
     QStringLiteral (".vst3"), Qt::CaseInsensitive);
@@ -136,7 +136,7 @@ void
 Vst3PluginFormat::recursive_file_search (
   std::vector<utils::Utf8String> &results,
   const std::filesystem::path    &directory,
-  bool                            recursive) const
+  bool                            recursive)
 {
   std::error_code ec;
   for (const auto &entry : std::filesystem::directory_iterator (directory, ec))

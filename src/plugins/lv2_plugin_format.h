@@ -56,8 +56,8 @@ public:
   scan_uses_message_thread (const utils::Utf8String &identifier) const override;
 
 private:
-  [[nodiscard]] bool file_might_contain_this_plugin_type (
-    const utils::Utf8String &identifier) const;
+  [[nodiscard]] static bool
+  file_might_contain_this_plugin_type (const utils::Utf8String &identifier);
 
   std::shared_ptr<Lv2World> world_;
 };

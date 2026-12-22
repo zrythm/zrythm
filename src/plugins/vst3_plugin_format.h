@@ -39,13 +39,13 @@ public:
   scan_uses_message_thread (const utils::Utf8String &identifier) const override;
 
 private:
-  [[nodiscard]] bool file_might_contain_this_plugin_type (
-    const utils::Utf8String &identifier) const;
+  [[nodiscard]] static bool
+  file_might_contain_this_plugin_type (const utils::Utf8String &identifier);
 
-  void recursive_file_search (
+  static void recursive_file_search (
     std::vector<utils::Utf8String> &results,
     const std::filesystem::path    &directory,
-    bool                            recursive) const;
+    bool                            recursive);
 
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Vst3PluginFormat)
 };
