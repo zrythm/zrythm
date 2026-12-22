@@ -123,7 +123,10 @@ TestCase {
     let view = null;
     tryVerify(() => {
       view = firstObjectView(arranger);
-      return view !== null && view.width > 0 && view.height > 0;
+      return view !== null
+        && view.parent?.visible === true
+        && view.width > 0
+        && view.height > 0;
     });
     return view;
   }

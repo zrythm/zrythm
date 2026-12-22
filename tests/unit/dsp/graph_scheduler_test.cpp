@@ -745,6 +745,7 @@ TEST_F (GraphSchedulerTest, ProcessableOfTwoReplacedGenerationsIsReleasedOnce)
 
 TEST_F (GraphSchedulerTest, SharedProcessableCannotBePublishedForAnotherFormat)
 {
+#ifndef NDEBUG
   replace_while_suspended (*processable_, 2);
   EXPECT_DEATH (
     {
@@ -753,6 +754,9 @@ TEST_F (GraphSchedulerTest, SharedProcessableCannotBePublishedForAnotherFormat)
         block_length_);
     },
     "another format");
+#else
+  GTEST_SKIP () << "assertions are disabled in this build";
+#endif
 }
 
 TEST_F (GraphSchedulerTest, PublishThatThrowsKeepsASharedProcessablePrepared)

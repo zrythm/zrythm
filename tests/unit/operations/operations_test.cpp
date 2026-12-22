@@ -171,7 +171,7 @@ protected:
       });
 
     undo_stack_ =
-      std::make_unique<undo::UndoStack> ([this] (auto callback, bool) {
+      std::make_unique<undo::UndoStack> ([this] (auto callback, auto) {
         ++engine_request_count_;
         if (
           drop_push_requests_from_ == 0
@@ -3300,7 +3300,7 @@ register_add_and_bounce (OperationRegistry &registry, QFuture<QString> work)
   registry.register_operation (Operation (TypedOperation (
     OperationKind::Edit, kAddAndBounceId, "Add a track and start a bounce",
     std::array<ParamSpec, 0>{},
-    [work = std::move (work)] (OperationContext &ctx) -> OperationReport {
+    [work_future = std::move (work)] (OperationContext &ctx) -> OperationReport {
       auto &env = ctx.environment ();
       auto  track_ref = env.track_factory ().create_empty_track (
         structure::tracks::Track::Type::Audio);
@@ -3310,7 +3310,7 @@ register_add_and_bounce (OperationRegistry &registry, QFuture<QString> work)
       const auto track_uuid = uuid_to_string (*track_ref.get ());
       ctx.note_affected (track_uuid, "track");
       return ctx.job_started (
-        work,
+        work_future,
         nlohmann::json{
           { "track", track_uuid }
       },

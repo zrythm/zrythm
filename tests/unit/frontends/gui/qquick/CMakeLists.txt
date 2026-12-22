@@ -31,4 +31,14 @@ target_link_libraries(zrythm_frontends_gui_qquick_unit_tests PRIVATE
   zrythm_test_warning_suppressions_link_last
 )
 
-zrythm_discover_tests(zrythm_frontends_gui_qquick_unit_tests)
+if(WIN32)
+  # The test binary runs with the offscreen platform plugin, which is not
+  # deployed next to the executable. Point Qt at the installation so it finds
+  # the plugin and the QML modules, and use the software Quick backend for
+  # headless environments.
+  zrythm_discover_tests(zrythm_frontends_gui_qquick_unit_tests PROPERTIES
+    ENVIRONMENT "QT_PLUGIN_PATH=${QT6_INSTALL_PREFIX}/${QT6_INSTALL_PLUGINS};QML_IMPORT_PATH=${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML};QT_QUICK_BACKEND=software"
+  )
+else()
+  zrythm_discover_tests(zrythm_frontends_gui_qquick_unit_tests)
+endif()

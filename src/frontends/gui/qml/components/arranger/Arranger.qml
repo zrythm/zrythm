@@ -322,7 +322,7 @@ Item {
       currentItem.children.forEach(child => {
         if (child && child.visible && child.width > 0 && child.height > 0) {
           if (child instanceof ArrangerObjectBaseView) {
-            const childRect = child.mapToItem(arrangerMouseArea, Qt.rect(child.x, child.y, child.width, child.height));
+            const childRect = child.mapToItem(arrangerMouseArea, Qt.rect(0, 0, child.width, child.height));
             if (QmlUtils.rectanglesIntersect(rect, childRect)) {
               hitChildren.push(child.parent as ArrangerObjectLoader);
             }
