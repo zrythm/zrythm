@@ -83,7 +83,8 @@ Project::Project (
       main_thread_callbacks_ (
         plugins::PluginHostMainThreadCallbacks{
           .update_latencies_ = [this] { graph_dispatcher_.update_latencies (); },
-          .rebuild_graph_ = [this] { graph_dispatcher_.rebuild_graph (); },
+          .rebuild_graph_ =
+            [this] { graph_dispatcher_.rebuild_graph_while_suspended (); },
           .with_paused_processing_ =
             [this] (std::function<void ()> func) {
               audio_engine_->with_paused_processing (std::move (func), false);
@@ -186,6 +187,10 @@ Project::Project (
           QMetaObject::invokeMethod (context, func);
         },
         dsp::acquire_processable_reference,
+        [context = this] (std::function<void ()> func) {
+          QMetaObject::invokeMethod (
+            context, std::move (func), Qt::QueuedConnection);
+        },
         [&] () -> std::optional<juce::AudioWorkgroup> {
           auto * juce_hw =
             dynamic_cast<dsp::JuceHardwareAudioInterface *> (&hw_interface_);

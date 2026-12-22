@@ -1,7 +1,15 @@
 // SPDX-FileCopyrightText: © 2019-2022, 2024-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #include "dsp/graph.h"
 #include "dsp/graph_dispatcher.h"
@@ -10,9 +18,34 @@
 #include "utils/concurrency.h"
 #include "utils/logger.h"
 #include "utils/tracy.h"
+#include "utils/units.h"
 
 namespace zrythm::dsp
 {
+namespace
+{
+
+/**
+ * @brief The duration of two buffers of @p block_length samples at @p
+ * sample_rate.
+ *
+ * Zero for a sample rate of zero.
+ */
+[[nodiscard]] std::chrono::nanoseconds
+duration_of_two_buffers (
+  units::sample_rate_t sample_rate,
+  units::sample_u32_t  block_length)
+{
+  const auto rate = sample_rate.in<double> (units::sample_rate);
+  const auto length = block_length.in<double> (units::samples);
+  return rate > 0
+           ? std::chrono::duration_cast<std::chrono::nanoseconds> (
+               2 * std::chrono::duration<double> (length / rate))
+           : std::chrono::nanoseconds::zero ();
+}
+
+} // namespace
+
 DspGraphDispatcher::DspGraphDispatcher (
   std::unique_ptr<graph::IGraphBuilder>      graph_builder,
   TerminalProcessablesProvider               terminal_processables_provider,
@@ -20,14 +53,24 @@ DspGraphDispatcher::DspGraphDispatcher (
   RunFunctionWithEngineLock                  run_function_with_engine_lock,
   graph::GraphScheduler::RunOnMainThreadFunc run_on_main_thread,
   graph::GraphScheduler::TakeReferenceFunc   take_reference,
+  PostToMainThreadFunc                       post_to_main_thread,
   std::optional<juce::AudioWorkgroup>        workgroup)
     : graph_builder_ (std::move (graph_builder)), hw_interface_ (hw_interface),
       workgroup_ (std::move (workgroup)),
       run_function_with_engine_lock_ (std::move (run_function_with_engine_lock)),
       terminal_processables_provider_ (std::move (terminal_processables_provider)),
       run_on_main_thread_ (std::move (run_on_main_thread)),
+      post_to_main_thread_ (std::move (post_to_main_thread)),
       take_reference_ (std::move (take_reference))
 {
+}
+
+DspGraphDispatcher::~DspGraphDispatcher ()
+{
+  // The posted drain reads the flag and then the dispatcher, both on the
+  // thread of the dispatcher
+  assert (std::this_thread::get_id () == thread_id_);
+  alive_->store (false, std::memory_order_release);
 }
 
 units::sample_u32_t
@@ -135,23 +178,94 @@ DspGraphDispatcher::start_cycle (
     tempo_map);
 }
 
+graph::FinalizedGraph
+DspGraphDispatcher::build_graph () const
+{
+  graph::Graph graph;
+
+  // Build graph
+  graph_builder_->build_graph (graph);
+  z_debug (
+    "Built graph (before pruning): {}",
+    graph::GraphExport::export_to_dot (graph, true));
+
+  // Prune graph
+  {
+    std::vector<std::reference_wrapper<graph::GraphNode>> terminals;
+    for (const auto &processable : terminal_processables_provider_ ())
+      {
+        auto * node = graph.find_node_for_processable (*processable);
+        // A terminal processable that the builder left out is a bug of
+        // the builder or of the terminal provider
+        assert (node != nullptr);
+        terminals.emplace_back (*node);
+      }
+    graph::GraphPruner::prune_graph_to_terminals (graph, terminals);
+    z_debug (
+      "Built graph (pruned): {}",
+      graph::GraphExport::export_to_dot (graph, true));
+  }
+
+  return std::move (graph).finalize ();
+}
+
 void
 DspGraphDispatcher::rebuild_graph ()
 {
-  // The update in progress covers the requests it can (see the header)
+  rebuild_graph_with (RebuildMode::Published);
+}
+
+void
+DspGraphDispatcher::rebuild_graph_while_suspended ()
+{
+  rebuild_graph_with (RebuildMode::Suspended);
+}
+
+void
+DspGraphDispatcher::rebuild_graph_with (RebuildMode mode)
+{
+  // A request that arrives while an update is in progress is never run
+  // inline
   if (update_in_progress_.load (std::memory_order_acquire))
     {
-      if (latency_update_in_progress_)
+      const auto defer = [&] {
+        // A request that installs while processing is suspended prepares
+        // every node again, so it replaces one that publishes
+        if (rebuild_pending_ != RebuildMode::Suspended)
+          {
+            rebuild_pending_ = mode;
+          }
+      };
+      if (drain_in_progress_)
+        {
+          // The drain releases nodes that the new graph holds too
+          z_debug (
+            "Deferring graph rebuild requested while a drain runs until it "
+            "finishes");
+          defer ();
+        }
+      else if (latency_update_in_progress_)
         {
           // A latency update publishes a copy of the current graph, so it
           // cannot stand in for a rebuild
           z_debug (
             "Deferring re-entrant graph rebuild until the in-progress "
             "latency update finishes");
-          rebuild_pending_ = true;
+          defer ();
+        }
+      else if (mode == RebuildMode::Suspended)
+        {
+          // The rebuild in progress may publish, which prepares only the
+          // processables that are not prepared yet
+          z_warning (
+            "Deferring re-entrant graph rebuild that prepares every node "
+            "again until the rebuild in progress finishes");
+          defer ();
         }
       else
         {
+          // The rebuild in progress reads the project as it is when it
+          // builds, so it includes the change of the request
           z_warning (
             "Ignoring re-entrant graph rebuild request: a rebuild is "
             "already in progress");
@@ -169,55 +283,107 @@ DspGraphDispatcher::rebuild_graph ()
     const auto sample_rate = device_info.sample_rate;
     const auto buffer_size = device_info.block_length;
 
-    const auto build_and_install = [&] () {
-      graph::Graph graph;
-
-      // Build graph
-      graph_builder_->build_graph (graph);
-      z_debug (
-        "Built graph (before pruning): {}",
-        graph::GraphExport::export_to_dot (graph, true));
-
-      // Prune graph
-      {
-        std::vector<std::reference_wrapper<graph::GraphNode>> terminals;
-        for (const auto &processable : terminal_processables_provider_ ())
-          {
-            auto * node = graph.find_node_for_processable (*processable);
-            terminals.emplace_back (*node);
-          }
-        graph::GraphPruner::prune_graph_to_terminals (graph, terminals);
-        z_debug (
-          "Built graph (pruned): {}",
-          graph::GraphExport::export_to_dot (graph, true));
-      }
-
-      scheduler_->replace_generation_while_suspended (
-        std::move (graph).finalize (), sample_rate, buffer_size);
-    };
-
     if (!scheduler_)
       {
         // No cycle can run before the threads start, so no lock is needed
         scheduler_ = std::make_unique<graph::GraphScheduler> (
           take_reference_, run_on_main_thread_, sample_rate, buffer_size, true,
           workgroup_);
-        build_and_install ();
+        scheduler_->replace_generation_while_suspended (
+          build_graph (), sample_rate, buffer_size);
         scheduler_->start_threads ();
       }
-    else
+    else if (mode == RebuildMode::Suspended)
       {
-        run_function_with_engine_lock_ ([&] () { build_and_install (); });
+        run_function_with_engine_lock_ ([&] () {
+          scheduler_->replace_generation_while_suspended (
+            build_graph (), sample_rate, buffer_size);
+        });
 
         z_info ("Processing graph ready");
       }
+    else
+      {
+        // Processing keeps running: the engine installs the new graph
+        // before the cycles of a buffer
+        scheduler_->publish_generation (
+          build_graph (), sample_rate, buffer_size);
+        post_drain (duration_of_two_buffers (sample_rate, buffer_size));
+
+        z_info ("Processing graph published");
+      }
   }
 
-  // A rebuild requested while a latency update was in progress runs now
-  if (std::exchange (rebuild_pending_, false))
+  // A rebuild requested while an update was in progress runs now
+  if (
+    const auto pending = std::exchange (rebuild_pending_, std::nullopt);
+    pending.has_value ())
     {
-      rebuild_graph ();
+      rebuild_graph_with (*pending);
     }
+}
+
+void
+DspGraphDispatcher::post_drain (std::chrono::nanoseconds install_wait)
+{
+  if (drain_posted_)
+    {
+      return;
+    }
+  drain_posted_ = true;
+  // The drain runs on the main thread, where the dispatcher may be
+  // destroyed in the meantime: it reads the flag before it touches the
+  // dispatcher
+  post_to_main_thread_ ([alive = alive_, this, install_wait] () {
+    if (!alive->load (std::memory_order_acquire))
+      {
+        return;
+      }
+    drain_replaced_generations (install_wait);
+  });
+}
+
+void
+DspGraphDispatcher::drain_replaced_generations (
+  std::chrono::nanoseconds install_wait)
+{
+  drain_posted_ = false;
+  drain_in_progress_ = true;
+  {
+    // A rebuild or a latency update requested while the drain runs runs
+    // once it finished
+    const AtomicBoolRAII update_guard (update_in_progress_);
+
+    // The replaced generation exists once a cycle of the engine ran on the
+    // published one. The wait ends after the given time also when no cycle
+    // starts, for example while the engine is paused
+    scheduler_->wait_for_pending_generation_install (install_wait);
+    scheduler_->drain_retired_generations ();
+  }
+  drain_in_progress_ = false;
+
+  // A rebuild reads the latency of every node, so it covers a deferred
+  // latency update
+  if (
+    const auto pending = std::exchange (rebuild_pending_, std::nullopt);
+    pending.has_value ())
+    {
+      rebuild_graph_with (*pending);
+    }
+  else if (std::exchange (latency_update_pending_, false))
+    {
+      update_latencies ();
+    }
+}
+
+void
+DspGraphDispatcher::install_published_graph () noexcept
+{
+  if (scheduler_ == nullptr)
+    {
+      return;
+    }
+  scheduler_->install_pending_generation ();
 }
 
 void
@@ -228,6 +394,12 @@ DspGraphDispatcher::update_latencies ()
   // when it copies the graph
   if (update_in_progress_.load (std::memory_order_acquire))
     {
+      if (drain_in_progress_)
+        {
+          // A drain reads no latency
+          latency_update_pending_ = true;
+          return;
+        }
       z_debug (
         "A latency update requested during a graph update is covered by "
         "the update in progress");
@@ -247,16 +419,19 @@ DspGraphDispatcher::update_latencies ()
 
     z_info ("Updating the latencies of the processing graph...");
 
-    // Processing keeps running: the next cycle installs the copy
+    // Processing keeps running: the engine installs the copy before the
+    // cycles of a buffer
     scheduler_->publish_generation_with_updated_latencies ();
 
     z_info ("Processing graph ready");
   }
 
   // A rebuild requested while this update held the guard runs now
-  if (std::exchange (rebuild_pending_, false))
+  if (
+    const auto pending = std::exchange (rebuild_pending_, std::nullopt);
+    pending.has_value ())
     {
-      rebuild_graph ();
+      rebuild_graph_with (*pending);
     }
 }
 

@@ -152,11 +152,12 @@ AudioEngine::AudioEngine (
                 },
                 info.input_channel_count, local_registry_));
             midi_interface_.set_device_change_callback ([this] () {
-              with_paused_processing (
-                [this] () {
-                  update_midi_processors (midi_interface_.device_buffers ());
-                },
-                true);
+              with_paused_processing ([this] () {
+                update_midi_processors (midi_interface_.device_buffers ());
+                // Builds and installs the graph of the new processor list
+                // while processing is paused
+                graph_dispatcher_.rebuild_graph_while_suspended ();
+              });
             });
             update_midi_processors (midi_interface_.device_buffers ());
             graph_dispatcher_.rebuild_graph ();
@@ -263,6 +264,12 @@ AudioEngine::ProcessingPauseScope::ProcessingPauseScope (
             engine_.transport_.playhead ()->playhead ()
           };
           auto current_transport_state = engine_.transport_.get_snapshot ();
+
+          // The graph published last is installed before the engine reads
+          // from the graph, as in process(): a roll that starts with the
+          // flush cycle prerolls with the latency of the graph the cycle
+          // runs
+          engine_.graph_dispatcher_.install_published_graph ();
           engine_.preprocess (current_transport_state, lock);
 
           auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
@@ -334,10 +341,10 @@ AudioEngine::ProcessingPauseScope::keep_paused () noexcept
 void
 AudioEngine::activate ()
 {
+  // The start callback of the audio device builds the graph: it installs
+  // the graph of the first activation and publishes the next ones, which
+  // the engine installs before its first cycle
   activate_impl (true);
-
-  // Pause, rebuild the graph and resume
-  with_paused_processing ([] () { }, true);
 }
 
 void
@@ -557,6 +564,12 @@ AudioEngine::process (
     {
       return ProcessReturnStatus::ProcessSkipped;
     }
+
+  // The cycles of the buffer run the graph published last. It is installed
+  // before the engine reads from the graph, so the latency preroll of a
+  // roll that starts in this buffer and the splits of the buffer belong to
+  // the graph the cycles run
+  graph_dispatcher_.install_published_graph ();
 
   // The playhead's processing state may only be touched with the processing
   // lock held
@@ -820,7 +833,7 @@ AudioEngine::OfflineRenderSession::finish () noexcept
     {
       // FIXME: the resources of the processables are not per graph: the
       // renderer released them, so the graph is built and prepared again
-      engine_.graph_dispatcher_.rebuild_graph ();
+      engine_.graph_dispatcher_.rebuild_graph_while_suspended ();
     }
   catch (...)
     {

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <functional>
 #include <ranges>
 #include <utility>
 
@@ -111,7 +112,71 @@ protected:
       [this] () { return std::span (terminal_processables_); }, *hw_interface_,
       run_function_with_engine_lock_,
       [this] (std::function<void ()> func) { run_on_main_thread (func); },
-      graph_test::take_no_reference (registry_));
+      graph_test::take_no_reference (registry_),
+      [this] (std::function<void ()> func) {
+        post_to_main_thread (std::move (func));
+      });
+  }
+
+  /** Collects what the dispatcher posts to the main thread. */
+  void post_to_main_thread (std::function<void ()> func)
+  {
+    posted_.push_back (std::move (func));
+  }
+
+  /** Makes the builder create a chain of the three nodes on the first
+   * build, and a graph of the last node alone afterwards. */
+  void build_chain_then_last_node ()
+  {
+    EXPECT_CALL (*mock_graph_builder_, build_graph_impl (_))
+      .WillRepeatedly ([this] (graph::Graph &graph) {
+        if (build_count_++ == 0)
+          {
+            auto * node1 = graph.add_node_for_processable (*processables_[0]);
+            auto * node2 = graph.add_node_for_processable (*processables_[1]);
+            auto * node3 = graph.add_node_for_processable (*processables_[2]);
+            graph.connect (*node1, *node2);
+            graph.connect (*node2, *node3);
+            return;
+          }
+        // The routing changed: only the last node is left
+        graph.add_node_for_processable (*processables_[2]);
+      });
+  }
+
+  /** Counts the releases of every node, and expects that no node is
+   * prepared from here on. */
+  void count_releases_and_expect_no_preparation ()
+  {
+    releases_ = 0;
+    for (auto &processable : processables_)
+      {
+        EXPECT_CALL (*processable, prepare_for_processing_impl (_, _)).Times (0);
+        ON_CALL (*processable, release_resources ()).WillByDefault ([this] {
+          ++releases_;
+        });
+      }
+  }
+
+  /** Runs one cycle on the dispatcher, as the engine does: installs the
+   * graph published last, then starts the cycle. */
+  void run_cycle ()
+  {
+    const auto time_info = dsp::graph::ProcessBlockInfo::
+      from_position_and_nframes (units::samples (0), units::samples (256));
+    dispatcher_->install_published_graph ();
+    dispatcher_->start_cycle (
+      *transport_, time_info, units::samples (0), true, *tempo_map_);
+  }
+
+  /** Runs the functions posted since the last call, in their order. */
+  void run_posted ()
+  {
+    const auto posted = std::exchange (posted_, {});
+    for (const auto &func : posted)
+      {
+        func ();
+      }
   }
 
   std::vector<std::unique_ptr<MockProcessable>> processables_;
@@ -123,14 +188,20 @@ protected:
   int                                           engine_lock_acquisitions_ = 0;
   /** Releases of a node counted by a test. It outlives the dispatcher,
    * which releases the installed nodes when it is destroyed. */
-  int  releases_ = 0;
+  int releases_ = 0;
+  /** Builds of the graph so far. */
+  int  build_count_ = 0;
   bool trigger_reentrant_latency_update_ = false;
   bool trigger_reentrant_rebuild_ = false;
-  std::unique_ptr<dsp::IHardwareAudioInterface> hw_interface_;
+  bool trigger_reentrant_suspended_rebuild_ = false;
+  std::unique_ptr<test_helpers::MockHardwareAudioInterface> hw_interface_;
   /** Outlives the take function the scheduler of the dispatcher holds. */
   utils::ObjectRegistry               registry_;
   std::unique_ptr<DspGraphDispatcher> dispatcher_;
   std::unique_ptr<dsp::TempoMap>      tempo_map_;
+  /** The functions posted to the main thread, most recent last. Declared
+   * after the dispatcher: they refer to it. */
+  std::vector<std::function<void ()>> posted_;
 };
 
 TEST_F (DspGraphDispatcherTest, ConstructorInitializesCorrectly)
@@ -255,7 +326,8 @@ TEST_F (DspGraphDispatcherTest, UpdateLatenciesPublishesACopyWithoutTheEngineLoc
   dispatcher_->update_latencies ();
 
   // Processing was not paused, nothing was released, and the installed
-  // generation is unchanged until the next cycle installs the copy
+  // generation is unchanged until the engine installs the copy before
+  // its next cycles
   EXPECT_EQ (engine_lock_acquisitions_, acquisitions_before);
   EXPECT_EQ (releases_, 0);
   EXPECT_EQ (dispatcher_->get_max_route_playback_latency (), units::samples (0));
@@ -265,6 +337,7 @@ TEST_F (DspGraphDispatcherTest, UpdateLatenciesPublishesACopyWithoutTheEngineLoc
   EXPECT_CALL (*processables_[2], process_block (_, _, _, _)).Times (1);
   const auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
     units::samples (0), units::samples (256));
+  dispatcher_->install_published_graph ();
   dispatcher_->start_cycle (
     *transport_, time_info, units::samples (0), true, *tempo_map_);
 
@@ -322,7 +395,7 @@ TEST_F (DspGraphDispatcherTest, LatencyUpdateRequestedDuringARebuildIsCoveredByI
   // The rebuild in progress reads the latency of every node, so the
   // re-entrant latency update is covered by it: no nested lock
   // acquisition, no extra pass
-  EXPECT_EQ (engine_lock_acquisitions_, 1);
+  EXPECT_EQ (engine_lock_acquisitions_, 0);
   EXPECT_EQ (build_count, 2);
 }
 
@@ -362,7 +435,7 @@ TEST_F (DspGraphDispatcherTest, RebuildRequestedDuringARebuildIsIgnored)
   dispatcher_->rebuild_graph ();
 
   // Re-entrant requests must not nest or trigger a follow-up rebuild
-  EXPECT_EQ (engine_lock_acquisitions_, 1);
+  EXPECT_EQ (engine_lock_acquisitions_, 0);
   EXPECT_EQ (build_count, 2);
 }
 
@@ -401,8 +474,8 @@ TEST_F (DspGraphDispatcherTest, RebuildRequestedDuringALatencyUpdateRunsAfter)
   dispatcher_->update_latencies ();
 
   EXPECT_EQ (build_count, 2) << "the deferred rebuild did not run";
-  // Only the deferred rebuild takes the engine lock
-  EXPECT_EQ (engine_lock_acquisitions_, 1);
+  // The deferred rebuild takes no engine lock
+  EXPECT_EQ (engine_lock_acquisitions_, 0);
 }
 
 TEST_F (DspGraphDispatcherTest, StartCycleInRealtimeContext)
@@ -561,7 +634,9 @@ TEST_F (DspGraphDispatcherTest, ProcessingThreadDetection)
   [[maybe_unused]] bool is_processing = dispatcher_->is_processing_thread ();
 }
 
-TEST_F (DspGraphDispatcherTest, MultipleRebuildsReleaseAndPrepareTheNodes)
+// A rebuild that installs the graph while processing is suspended releases
+// the nodes of the installed graph and prepares the new graph again
+TEST_F (DspGraphDispatcherTest, RebuildWhileSuspendedReleasesAndPreparesTheNodes)
 {
   EXPECT_CALL (*mock_graph_builder_, build_graph_impl (_))
     .Times (2)
@@ -616,12 +691,294 @@ TEST_F (DspGraphDispatcherTest, MultipleRebuildsReleaseAndPrepareTheNodes)
       units::sample_rate (48000), units::samples (256u)))
     .Times (1);
 
-  dispatcher_->rebuild_graph ();
+  dispatcher_->rebuild_graph_while_suspended ();
 
   // These will be called again on destruction
   EXPECT_CALL (*processables_[0], release_resources ()).Times (1);
   EXPECT_CALL (*processables_[1], release_resources ()).Times (1);
   EXPECT_CALL (*processables_[2], release_resources ()).Times (1);
+}
+
+// A rebuild publishes the new graph without the engine lock: nothing is
+// released or prepared again, the next cycle runs the new graph, and the
+// drain the rebuild posted frees the nodes that left the graph
+TEST_F (DspGraphDispatcherTest, RebuildPublishesWithoutTheEngineLock)
+{
+  run_function_with_engine_lock_ = [this] (std::function<void ()> func) {
+    ++engine_lock_acquisitions_;
+    func ();
+  };
+  build_chain_then_last_node ();
+
+  create_dispatcher ();
+  dispatcher_->rebuild_graph ();
+  ASSERT_EQ (engine_lock_acquisitions_, 0);
+
+  count_releases_and_expect_no_preparation ();
+  dispatcher_->rebuild_graph ();
+
+  EXPECT_EQ (engine_lock_acquisitions_, 0);
+  EXPECT_EQ (releases_, 0);
+  EXPECT_EQ (posted_.size (), 1u);
+
+  // The next cycle runs the published graph
+  EXPECT_CALL (*processables_[0], process_block (_, _, _, _)).Times (0);
+  EXPECT_CALL (*processables_[1], process_block (_, _, _, _)).Times (0);
+  EXPECT_CALL (*processables_[2], process_block (_, _, _, _)).Times (1);
+  run_cycle ();
+  EXPECT_EQ (releases_, 0);
+
+  // The drain frees the graph that left: its two nodes are released. The
+  // node that both graphs hold stays prepared
+  run_posted ();
+  EXPECT_EQ (releases_, 2);
+  EXPECT_TRUE (posted_.empty ());
+}
+
+// A drain that runs before the next cycle started frees nothing: the
+// replaced graph exists once the next cycle installed the published one.
+// The next publish frees it
+TEST_F (DspGraphDispatcherTest, PostedDrainBeforeTheNextCycleFreesNothing)
+{
+  build_chain_then_last_node ();
+
+  create_dispatcher ();
+  dispatcher_->rebuild_graph ();
+  count_releases_and_expect_no_preparation ();
+  dispatcher_->rebuild_graph ();
+  ASSERT_EQ (posted_.size (), 1u);
+
+  // No cycle started since the publish
+  run_posted ();
+  EXPECT_EQ (releases_, 0);
+  EXPECT_TRUE (posted_.empty ());
+
+  run_cycle ();
+  EXPECT_EQ (releases_, 0);
+
+  // The publish of the next rebuild frees the replaced graph first
+  dispatcher_->rebuild_graph ();
+  EXPECT_EQ (releases_, 2);
+}
+
+// Rebuilds in a row share one posted drain
+TEST_F (DspGraphDispatcherTest, PostedDrainIsCoalesced)
+{
+  terminal_processables_ = { processables_[0].get () };
+  EXPECT_CALL (*mock_graph_builder_, build_graph_impl (_))
+    .WillRepeatedly ([this] (graph::Graph &graph) {
+      graph.add_node_for_processable (*processables_[0]);
+    });
+
+  create_dispatcher ();
+  for (const auto _ : std::views::iota (0, 3))
+    {
+      dispatcher_->rebuild_graph ();
+    }
+  EXPECT_EQ (posted_.size (), 1u);
+
+  run_posted ();
+  EXPECT_TRUE (posted_.empty ());
+  dispatcher_->rebuild_graph ();
+  EXPECT_EQ (posted_.size (), 1u);
+}
+
+// A drain posted before the graph was cleared runs without effect
+TEST_F (DspGraphDispatcherTest, PostedDrainAfterClearGraphDoesNothing)
+{
+  terminal_processables_ = { processables_[0].get () };
+  EXPECT_CALL (*mock_graph_builder_, build_graph_impl (_))
+    .WillRepeatedly ([this] (graph::Graph &graph) {
+      graph.add_node_for_processable (*processables_[0]);
+    });
+  // Released by clear_graph (); the graph installed then has no node
+  EXPECT_CALL (*processables_[0], release_resources ()).Times (1);
+
+  create_dispatcher ();
+  dispatcher_->rebuild_graph ();
+  dispatcher_->rebuild_graph ();
+  ASSERT_EQ (posted_.size (), 1u);
+
+  dispatcher_->clear_graph ();
+  run_posted ();
+
+  EXPECT_TRUE (posted_.empty ());
+}
+
+// The drain runs on the main thread later, when the device may be closed
+// in the meantime: it takes the bound of its wait from the rebuild and
+// reads nothing from the device
+TEST_F (DspGraphDispatcherTest, PostedDrainRunsAfterTheDeviceClosed)
+{
+  terminal_processables_ = { processables_[0].get () };
+  EXPECT_CALL (*mock_graph_builder_, build_graph_impl (_))
+    .WillRepeatedly ([this] (graph::Graph &graph) {
+      graph.add_node_for_processable (*processables_[0]);
+    });
+
+  create_dispatcher ();
+  dispatcher_->rebuild_graph ();
+  dispatcher_->rebuild_graph ();
+  ASSERT_EQ (posted_.size (), 1u);
+
+  // No cycle started since the publish, so the drain waits for its bound
+  hw_interface_->set_device_open (false);
+  EXPECT_NO_THROW (run_posted ());
+  EXPECT_TRUE (posted_.empty ());
+}
+
+// A drain that runs after the dispatcher was destroyed does nothing. The
+// sanitizers detect a touch of the dispatcher
+TEST_F (DspGraphDispatcherTest, PostedDrainOutlivingTheDispatcherDoesNothing)
+{
+  terminal_processables_ = { processables_[0].get () };
+  EXPECT_CALL (*mock_graph_builder_, build_graph_impl (_))
+    .WillRepeatedly ([this] (graph::Graph &graph) {
+      graph.add_node_for_processable (*processables_[0]);
+    });
+
+  create_dispatcher ();
+  dispatcher_->rebuild_graph ();
+  dispatcher_->rebuild_graph ();
+  ASSERT_EQ (posted_.size (), 1u);
+
+  dispatcher_.reset ();
+  EXPECT_NO_THROW (run_posted ());
+  EXPECT_TRUE (posted_.empty ());
+}
+
+// A rebuild that installs the graph while processing is suspended, and is
+// requested while a rebuild publishes, runs once that rebuild finished: a
+// published rebuild does not prepare every node again
+TEST_F (
+  DspGraphDispatcherTest,
+  SuspendedRebuildRequestedDuringAPublishingRebuildRunsAfter)
+{
+  terminal_processables_ = { processables_[0].get () };
+  run_function_with_engine_lock_ = [this] (std::function<void ()> func) {
+    ++engine_lock_acquisitions_;
+    func ();
+  };
+
+  int build_count = 0;
+  EXPECT_CALL (*mock_graph_builder_, build_graph_impl (_))
+    .WillRepeatedly ([&, this] (graph::Graph &graph) {
+      ++build_count;
+      graph.add_node_for_processable (*processables_[0]);
+      if (trigger_reentrant_suspended_rebuild_)
+        {
+          trigger_reentrant_suspended_rebuild_ = false;
+          dispatcher_->rebuild_graph_while_suspended ();
+        }
+    });
+
+  create_dispatcher ();
+  dispatcher_->rebuild_graph ();
+  ASSERT_EQ (engine_lock_acquisitions_, 0);
+
+  trigger_reentrant_suspended_rebuild_ = true;
+  dispatcher_->rebuild_graph ();
+
+  EXPECT_EQ (build_count, 3);
+  // Only the deferred suspended rebuild took the engine lock
+  EXPECT_EQ (engine_lock_acquisitions_, 1);
+}
+
+// A rebuild requested while the posted drain runs, as a processable it
+// releases may request, runs once the drain finished: the drain releases
+// nodes that the new graph may hold
+TEST_F (DspGraphDispatcherTest, RebuildRequestedDuringAPostedDrainRunsAfter)
+{
+  run_function_with_engine_lock_ = [this] (std::function<void ()> func) {
+    ++engine_lock_acquisitions_;
+    func ();
+  };
+
+  int  build_count = 0;
+  bool in_release = false;
+  bool build_during_release = false;
+  EXPECT_CALL (*mock_graph_builder_, build_graph_impl (_))
+    .WillRepeatedly ([&, this] (graph::Graph &graph) {
+      build_during_release |= in_release;
+      if (build_count++ == 0)
+        {
+          auto * node1 = graph.add_node_for_processable (*processables_[0]);
+          auto * node2 = graph.add_node_for_processable (*processables_[1]);
+          auto * node3 = graph.add_node_for_processable (*processables_[2]);
+          graph.connect (*node1, *node2);
+          graph.connect (*node2, *node3);
+          return;
+        }
+      graph.add_node_for_processable (*processables_[2]);
+    });
+
+  create_dispatcher ();
+  dispatcher_->rebuild_graph ();
+  count_releases_and_expect_no_preparation ();
+  dispatcher_->rebuild_graph ();
+  ASSERT_EQ (posted_.size (), 1u);
+
+  EXPECT_CALL (*processables_[0], process_block (_, _, _, _)).Times (0);
+  EXPECT_CALL (*processables_[1], process_block (_, _, _, _)).Times (0);
+  EXPECT_CALL (*processables_[2], process_block (_, _, _, _)).Times (2);
+  // The next cycle installs the published graph
+  run_cycle ();
+  ASSERT_EQ (engine_lock_acquisitions_, 0);
+
+  // The drain releases the two nodes that left the graph. The release of
+  // the first one requests a rebuild
+  ON_CALL (*processables_[0], release_resources ()).WillByDefault ([&, this] {
+    ++releases_;
+    in_release = true;
+    dispatcher_->rebuild_graph ();
+    in_release = false;
+  });
+  run_posted ();
+
+  // The drain released both nodes, and the rebuild ran after it: it built
+  // the graph once more, outside the release, and posted a drain
+  EXPECT_EQ (releases_, 2);
+  EXPECT_FALSE (build_during_release);
+  EXPECT_EQ (build_count, 3);
+  EXPECT_EQ (posted_.size (), 1u);
+  EXPECT_EQ (engine_lock_acquisitions_, 0);
+
+  // The graph built by the deferred rebuild runs the next cycle
+  run_cycle ();
+}
+
+// A latency update requested while the posted drain runs runs once the
+// drain finished: a drain reads no latency
+TEST_F (DspGraphDispatcherTest, LatencyUpdateRequestedDuringAPostedDrainRunsAfter)
+{
+  build_chain_then_last_node ();
+
+  create_dispatcher ();
+  dispatcher_->rebuild_graph ();
+  count_releases_and_expect_no_preparation ();
+  dispatcher_->rebuild_graph ();
+  ASSERT_EQ (posted_.size (), 1u);
+  EXPECT_CALL (*processables_[2], process_block (_, _, _, _)).Times (2);
+  run_cycle ();
+  ASSERT_EQ (dispatcher_->get_max_route_playback_latency (), units::samples (0));
+
+  // A node reports a latency, and the release of a node the drain frees
+  // requests the latency update
+  ON_CALL (*processables_[2], get_single_playback_latency ())
+    .WillByDefault (Return (units::samples (128)));
+  ON_CALL (*processables_[0], release_resources ()).WillByDefault ([this] {
+    ++releases_;
+    dispatcher_->update_latencies ();
+  });
+  run_posted ();
+
+  // The update ran after the drain: the copy it published has the latency,
+  // and the next cycle installs it
+  EXPECT_EQ (releases_, 2);
+  EXPECT_EQ (dispatcher_->get_max_route_playback_latency (), units::samples (0));
+  run_cycle ();
+  EXPECT_EQ (
+    dispatcher_->get_max_route_playback_latency (), units::samples (128));
 }
 
 TEST_F (DspGraphDispatcherTest, PreprocessAtStartOfCycleNoThrow)
@@ -679,7 +1036,7 @@ TEST_F (DspGraphDispatcherTest, DynamicTerminalProviderAffectsPruning)
   EXPECT_CALL (*processables_[2], release_resources ()).Times (1);
   EXPECT_CALL (*processables_[0], prepare_for_processing_impl (_, _)).Times (1);
   EXPECT_CALL (*processables_[1], prepare_for_processing_impl (_, _)).Times (1);
-  dispatcher_->rebuild_graph ();
+  dispatcher_->rebuild_graph_while_suspended ();
 
   EXPECT_CALL (*processables_[0], process_block (_, _, _, _)).Times (1);
   EXPECT_CALL (*processables_[1], process_block (_, _, _, _)).Times (1);

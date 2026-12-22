@@ -385,9 +385,9 @@ public:
    * @brief Try-acquires the processing lock without blocking.
    *
    * For the audio thread: failure to acquire is a normal outcome (e.g., the
-   * main thread holds the lock during a flush or graph rebuild) and
-   * the caller must skip the cycle. Re-entrant acquisition from the
-   * lock-owning thread fails loudly.
+   * main thread holds the lock during a flush, a suspended graph rebuild or
+   * deactivation) and the caller must skip the cycle. Re-entrant acquisition
+   * from the lock-owning thread fails loudly.
    */
   EngineProcessingLockGuard
   try_get_processing_lock () noexcept [[clang::nonblocking]];
@@ -399,8 +399,10 @@ public:
    * The function is dropped, with a warning, when an offline render owns
    * processing: it must not run until the render finishes.
    *
-   * @param rebuild_graph Whether to also recreate the processing graph
-   * before resuming processing.
+   * @param rebuild_graph Whether to also publish a new processing graph
+   * before resuming processing. The engine installs it before the cycles
+   * of the next buffer, so a roll that starts then prerolls with the
+   * latency of that graph.
    */
   void with_paused_processing (
     utils::InplaceCallback func,
@@ -488,11 +490,13 @@ private:
    * Set externally via set_monitor_out_source(). This is typically the
    * monitor fader's stereo output port.
    *
-   * @note This port's buffers can be re-allocated when the graph is
-   * rebuilt. The copy is safe because the AudioCallback lambda holds
-   * the processing lock across it (a graph rebuild also requires the
-   * lock), and only copies after a completed processing cycle. See the
-   * AudioCallback lambda for details.
+   * @note This port's buffers can be re-allocated when the port is
+   * prepared again, which a rebuild that suspends processing does. A
+   * rebuild that publishes the new graph keeps the processables of the
+   * installed one prepared. The copy is safe because the AudioCallback
+   * lambda holds the processing lock across it, which a rebuild that
+   * suspends processing takes too, and only copies after a completed
+   * processing cycle. See the AudioCallback lambda for details.
    */
   dsp::AudioPort * monitor_out_source_ = nullptr;
 

@@ -58,10 +58,13 @@ struct PluginHostMainThreadCallbacks
   std::function<void ()> update_latencies_;
 
   /**
-   * @brief Requests a rebuild of the processing graph.
+   * @brief Requests a rebuild of the processing graph that prepares
+   * every node again.
    *
    * For ports of the plugin that were created, detached or reconfigured.
-   * Unlike update_latencies_, the rebuild prepares every node again.
+   * The rebuild suspends processing itself: it releases and prepares
+   * every node of the graph and installs it before processing resumes.
+   * It may also run inside a function given to with_paused_processing_.
    */
   std::function<void ()> rebuild_graph_;
 

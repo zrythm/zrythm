@@ -1,0 +1,507 @@
+// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-License-Identifier: LicenseRef-ZrythmLicense
+
+/**
+ * @file
+ * Integration tests for graph rebuilds of a running engine.
+ *
+ * The engine runs a real dispatcher and scheduler over registered
+ * processables, which the generations hold as they do in a project. One
+ * thread drives the cycles through AudioEngine::process(); the test
+ * thread rebuilds the graph meanwhile.
+ */
+
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <semaphore>
+#include <span>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "dsp/engine.h"
+#include "dsp/graph.h"
+#include "dsp/graph_builder.h"
+#include "dsp/graph_dispatcher.h"
+#include "dsp/graph_node.h"
+#include "dsp/itransport.h"
+#include "dsp/processable_reference.h"
+#include "dsp/tempo_map.h"
+#include "dsp/tempo_map_qml_adapter.h"
+#include "dsp/transport.h"
+#include "utils/object_registry.h"
+#include "utils/qt.h"
+#include "utils/registry_utils.h"
+#include "utils/typed_uuid_reference.h"
+#include "utils/units.h"
+#include "utils/utf8_string.h"
+#include "utils/uuid_identifiable_object.h"
+
+#include "helpers/mock_hardware_audio_interface.h"
+#include "helpers/mock_hardware_midi_interface.h"
+#include "helpers/scoped_juce_qapplication.h"
+
+#include <gtest/gtest.h>
+
+namespace zrythm::dsp
+{
+
+namespace rebuild_test
+{
+
+DEFINE_UUID_TYPE (CountingProcessableUuid)
+
+/**
+ * @brief A registered processable that counts its calls and can hold the
+ * cycle that processes it.
+ */
+class CountingProcessable final
+    : public utils::UuidIdentifiableObject,
+      public graph::IProcessable
+{
+public:
+  DEFINE_UUID_IDENTITY (CountingProcessableUuid)
+
+  explicit CountingProcessable (std::shared_ptr<std::atomic<bool>> destroyed)
+      : destroyed_ (std::move (destroyed))
+  {
+  }
+
+  CountingProcessable (const CountingProcessable &) = delete;
+  CountingProcessable &operator= (const CountingProcessable &) = delete;
+  CountingProcessable (CountingProcessable &&) = delete;
+  CountingProcessable &operator= (CountingProcessable &&) = delete;
+
+  ~CountingProcessable () override
+  {
+    destroyed_->store (true, std::memory_order_release);
+  }
+
+  utils::Utf8String get_node_name () const override { return u8"counting"; }
+
+  void
+  prepare_for_processing_impl (units::sample_rate_t, units::sample_u32_t) override
+  {
+    ++prepare_count_;
+  }
+
+  void release_resources () override { ++release_count_; }
+
+  void process_block (
+    const graph::NodeWiring &,
+    graph::ProcessBlockInfo,
+    const ITransport &,
+    const TempoMap &) noexcept override
+  {
+    process_count_.fetch_add (1, std::memory_order_relaxed);
+    if (block_once_.exchange (false, std::memory_order_acq_rel))
+      {
+        blocked_.release ();
+        proceed_.acquire ();
+      }
+  }
+
+  /** Process calls so far. */
+  std::atomic<unsigned int> process_count_{ 0 };
+  /** Preparations and releases so far (main thread only). */
+  unsigned int prepare_count_{};
+  unsigned int release_count_{};
+
+  /** Set by the test: the next process call holds its cycle until
+   * @ref proceed_ is released. The semaphore counts: the test and the
+   * guard of the test may both release it. */
+  std::atomic<bool>         block_once_{ false };
+  std::binary_semaphore     blocked_{ 0 };
+  std::counting_semaphore<> proceed_{ 0 };
+
+  /** Holds no cycle any more and lets a cycle that is held return. */
+  void unblock ()
+  {
+    block_once_.store (false, std::memory_order_relaxed);
+    proceed_.release ();
+  }
+
+private:
+  std::shared_ptr<std::atomic<bool>> destroyed_;
+};
+
+} // namespace rebuild_test
+
+namespace
+{
+
+using rebuild_test::CountingProcessable;
+using namespace std::chrono_literals;
+
+/** A graph with one node for each processable of a list, and no edges. */
+class NodesGraphBuilder final : public graph::IGraphBuilder
+{
+public:
+  explicit NodesGraphBuilder (std::vector<graph::IProcessable *> &nodes)
+      : nodes_ (&nodes)
+  {
+  }
+
+  void build_graph_impl (graph::Graph &graph) override
+  {
+    for (auto * node : *nodes_)
+      {
+        graph.add_node_for_processable (*node);
+      }
+  }
+
+private:
+  std::vector<graph::IProcessable *> * nodes_{};
+};
+
+/** Waits until @p condition holds. The bound only decides when a failure
+ * is reported. */
+bool
+wait_until (const std::function<bool ()> &condition)
+{
+  const auto deadline = std::chrono::steady_clock::now () + 5s;
+  while (!condition ())
+    {
+      if (std::chrono::steady_clock::now () >= deadline)
+        {
+          return false;
+        }
+      std::this_thread::yield ();
+    }
+  return true;
+}
+
+/** Lets a cycle that the processable holds return when the scope ends,
+ * also when an assertion ended the test. */
+class UnblockOnExit
+{
+public:
+  explicit UnblockOnExit (CountingProcessable &processable)
+      : processable_ (processable)
+  {
+  }
+
+  UnblockOnExit (const UnblockOnExit &) = delete;
+  UnblockOnExit &operator= (const UnblockOnExit &) = delete;
+
+  ~UnblockOnExit () { processable_.unblock (); }
+
+private:
+  CountingProcessable &processable_;
+};
+
+class EngineRebuildTest
+    : public ::testing::Test,
+      protected test_helpers::ScopedJuceQApplication
+{
+protected:
+  /** A processable of the test, with the reference of the test on it. */
+  struct Node
+  {
+    std::optional<utils::TypedUuidReference<CountingProcessable>> reference;
+    CountingProcessable *                                         processable{};
+    std::shared_ptr<std::atomic<bool>>                            destroyed;
+  };
+
+  /** A new registered processable. The reference of the test is the only
+   * one on it until a generation holds it. */
+  Node new_node ()
+  {
+    Node node;
+    node.destroyed = std::make_shared<std::atomic<bool>> (false);
+    node.reference.emplace (
+      utils::create_object<CountingProcessable> (registry_, node.destroyed));
+    // No Q_OBJECT: the target has no moc, so the object is cast
+    node.processable =
+      dynamic_cast<CountingProcessable *> (node.reference->get_object_base ());
+    assert (node.processable != nullptr);
+    return node;
+  }
+
+  void SetUp () override
+  {
+    tempo_map_ = std::make_unique<TempoMap> (units::sample_rate (48000));
+    tempo_map_wrapper_ = std::make_unique<TempoMapWrapper> (*tempo_map_);
+    transport_ =
+      std::make_unique<Transport> (*tempo_map_wrapper_, config_provider_);
+
+    // The engine-lock function of the dispatcher reaches the engine: it
+    // is constructed after the dispatcher
+    graph_dispatcher_ = std::make_unique<DspGraphDispatcher> (
+      std::make_unique<NodesGraphBuilder> (graph_nodes_),
+      [this] () { return std::span<graph::IProcessable *> (graph_nodes_); },
+      hw_interface_,
+      [this] (const std::function<void ()> &func) {
+        ++engine_lock_calls_;
+        engine_->run_with_processing_suspended (func);
+      },
+      [] (std::function<void ()> func) { func (); },
+      dsp::acquire_processable_reference,
+      [this] (std::function<void ()> func) {
+        posted_.push_back (std::move (func));
+      });
+    engine_ = utils::make_qobject_unique<AudioEngine> (
+      *transport_, hw_interface_, midi_interface_, *graph_dispatcher_,
+      *tempo_map_);
+  }
+
+  void TearDown () override
+  {
+    stop_processing ();
+    // The posted functions refer to the dispatcher
+    posted_.clear ();
+  }
+
+  /** Processes blocks on a thread until @ref stop_processing(). Every
+   * block that does not complete is counted. */
+  void start_processing ()
+  {
+    stop_.store (false);
+    processing_ = std::jthread ([this] {
+      while (!stop_.load (std::memory_order_relaxed))
+        {
+          auto lock = engine_->get_processing_lock ();
+          if (
+            engine_->process (lock, block_length_)
+            != AudioEngine::ProcessReturnStatus::ProcessCompleted)
+            {
+              ++failed_blocks_;
+            }
+        }
+    });
+  }
+
+  void stop_processing ()
+  {
+    stop_.store (true);
+    if (processing_.joinable ())
+      {
+        processing_.join ();
+      }
+  }
+
+  /** Processes one block on the test thread. */
+  void process_block ()
+  {
+    auto lock = engine_->get_processing_lock ();
+    ASSERT_EQ (
+      engine_->process (lock, block_length_),
+      AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  }
+
+  /** Runs the functions the dispatcher posted to the main thread. */
+  void run_posted ()
+  {
+    const auto posted = std::exchange (posted_, {});
+    for (const auto &func : posted)
+      {
+        func ();
+      }
+  }
+
+  Transport::ConfigProvider config_provider_{
+    .return_to_cue_on_pause_ = [] () { return false; },
+    .metronome_countin_bars_ = [] () { return 0; },
+    .recording_preroll_bars_ = [] () { return 0; }
+  };
+
+  units::sample_u32_t block_length_{ units::samples (256u) };
+  test_helpers::MockHardwareAudioInterface hw_interface_;
+  test_helpers::MockHardwareMidiInterface  midi_interface_;
+  std::unique_ptr<TempoMap>                tempo_map_;
+  std::unique_ptr<TempoMapWrapper>         tempo_map_wrapper_;
+  std::unique_ptr<Transport>               transport_;
+
+  /** The processables of the next build. Changed between rebuilds only. */
+  std::vector<graph::IProcessable *> graph_nodes_;
+
+  /** Outlives the references of the generations and of the test. */
+  utils::ObjectRegistry               registry_;
+  std::unique_ptr<DspGraphDispatcher> graph_dispatcher_;
+  /**
+   * @brief Constructed last of the engine's dependencies: it is destroyed
+   * before the dispatcher, whose engine-lock function reaches it while the
+   * engine's stop callback clears the graph.
+   */
+  utils::QObjectUniquePtr<AudioEngine> engine_;
+
+  /** The functions posted to the main thread, most recent last. Declared
+   * after the dispatcher: they refer to it. */
+  std::vector<std::function<void ()>> posted_;
+
+  std::jthread              processing_;
+  std::atomic<bool>         stop_{ false };
+  std::atomic<unsigned int> failed_blocks_{ 0 };
+
+  /** How many times the dispatcher asked for the engine lock. */
+  unsigned int engine_lock_calls_{};
+};
+
+// A rebuild while cycles run takes no engine lock and every cycle completes.
+// The node that left the graph is released by the drain the rebuild posted,
+// and it is deleted with the reference of the test
+TEST_F (EngineRebuildTest, RebuildWhileCyclesRunTakesNoEngineLock)
+{
+  const auto a = new_node ();
+  auto       b = new_node ();
+  const auto c = new_node ();
+  graph_nodes_ = { a.processable, b.processable };
+
+  engine_->activate ();
+  engine_->set_running (true);
+
+  // The activation built the graph: each node is prepared once
+  EXPECT_EQ (a.processable->prepare_count_, 1u);
+  EXPECT_EQ (b.processable->prepare_count_, 1u);
+  EXPECT_EQ (engine_lock_calls_, 0u);
+
+  start_processing ();
+  ASSERT_TRUE (wait_until ([&] {
+    return a.processable->process_count_ >= 10u;
+  }));
+
+  // b leaves the graph, c enters it
+  graph_nodes_ = { a.processable, c.processable };
+  engine_->graph_dispatcher ().rebuild_graph ();
+
+  // From the first cycle that starts after the publish on, c processes
+  // and b does not
+  ASSERT_TRUE (wait_until ([&] {
+    return c.processable->process_count_ >= 10u;
+  }));
+  const auto processes_of_b = b.processable->process_count_.load ();
+  ASSERT_TRUE (wait_until ([&] {
+    return a.processable->process_count_ >= 200u;
+  }));
+  EXPECT_EQ (b.processable->process_count_, processes_of_b);
+
+  stop_processing ();
+  EXPECT_EQ (failed_blocks_, 0u);
+
+  // The drain of the rebuild did not run yet: b is still prepared
+  EXPECT_EQ (b.processable->release_count_, 0u);
+  run_posted ();
+  EXPECT_EQ (b.processable->release_count_, 1u);
+  EXPECT_EQ (a.processable->release_count_, 0u);
+  EXPECT_EQ (c.processable->release_count_, 0u);
+  EXPECT_EQ (engine_lock_calls_, 0u);
+
+  // b lives as long as the test holds its reference
+  EXPECT_FALSE (b.destroyed->load ());
+  b.reference.reset ();
+  EXPECT_TRUE (wait_until ([&] { return b.destroyed->load (); }));
+}
+
+// A cycle that runs when a rebuild publishes finishes on the graph it
+// started with, and the next cycle runs the published graph
+TEST_F (EngineRebuildTest, CycleInProgressFinishesOnItsGeneration)
+{
+  const auto a = new_node ();
+  const auto b = new_node ();
+  const auto c = new_node ();
+  graph_nodes_ = { a.processable, b.processable };
+
+  engine_->activate ();
+  engine_->set_running (true);
+  start_processing ();
+  ASSERT_TRUE (wait_until ([&] {
+    return a.processable->process_count_ >= 10u;
+  }));
+
+  // A cycle is held inside its process call of a. The guard ends the
+  // hold also when an assertion ends the test
+  const UnblockOnExit unblock_on_exit (*a.processable);
+  a.processable->block_once_ = true;
+  ASSERT_TRUE (a.processable->blocked_.try_acquire_for (5s))
+    << "no cycle processed a";
+  const auto processes_of_a = a.processable->process_count_.load ();
+  const auto processes_of_b = b.processable->process_count_.load ();
+
+  // b leaves the graph and c enters it while the cycle is held
+  graph_nodes_ = { a.processable, c.processable };
+  engine_->graph_dispatcher ().rebuild_graph ();
+  EXPECT_EQ (c.processable->prepare_count_, 1u);
+
+  a.processable->proceed_.release ();
+
+  // The held cycle ends: b processes in it at most once more, then never
+  ASSERT_TRUE (wait_until ([&] {
+    return a.processable->process_count_ >= processes_of_a + 20u;
+  }));
+  const auto processes_of_b_after = b.processable->process_count_.load ();
+  EXPECT_LE (processes_of_b_after, processes_of_b + 1);
+  ASSERT_TRUE (wait_until ([&] {
+    return a.processable->process_count_ >= processes_of_a + 200u;
+  }));
+  EXPECT_EQ (b.processable->process_count_, processes_of_b_after);
+  EXPECT_GT (c.processable->process_count_, 0u);
+
+  stop_processing ();
+  EXPECT_EQ (failed_blocks_, 0u);
+}
+
+// A drain that runs before a cycle installed the published graph frees
+// nothing. The next rebuild frees the replaced graph
+TEST_F (EngineRebuildTest, DrainBeforeTheNextCycleFreesNothing)
+{
+  const auto a = new_node ();
+  const auto b = new_node ();
+  graph_nodes_ = { a.processable, b.processable };
+
+  engine_->activate ();
+  engine_->set_running (true);
+  process_block ();
+
+  graph_nodes_ = { a.processable };
+  engine_->graph_dispatcher ().rebuild_graph ();
+  ASSERT_EQ (posted_.size (), 1u);
+
+  // No cycle ran since the publish
+  run_posted ();
+  EXPECT_EQ (b.processable->release_count_, 0u);
+
+  process_block ();
+  EXPECT_EQ (b.processable->release_count_, 0u);
+
+  engine_->graph_dispatcher ().rebuild_graph ();
+  EXPECT_EQ (b.processable->release_count_, 1u);
+  EXPECT_EQ (a.processable->release_count_, 0u);
+}
+
+// A rebuild that installs the graph while processing is suspended takes
+// the engine lock once and prepares every node again. The new graph is
+// installed when the rebuild returns
+TEST_F (EngineRebuildTest, RebuildWhileSuspendedPreparesEveryNodeAgain)
+{
+  const auto a = new_node ();
+  const auto b = new_node ();
+  const auto c = new_node ();
+  graph_nodes_ = { a.processable, b.processable };
+
+  engine_->activate ();
+  engine_->set_running (true);
+  ASSERT_EQ (engine_lock_calls_, 0u);
+
+  graph_nodes_ = { a.processable, c.processable };
+  engine_->graph_dispatcher ().rebuild_graph_while_suspended ();
+
+  EXPECT_EQ (engine_lock_calls_, 1u);
+  EXPECT_EQ (a.processable->release_count_, 1u);
+  EXPECT_EQ (a.processable->prepare_count_, 2u);
+  EXPECT_EQ (b.processable->release_count_, 1u);
+  EXPECT_EQ (c.processable->prepare_count_, 1u);
+  EXPECT_EQ (posted_.size (), 0u);
+
+  const auto processes_of_b = b.processable->process_count_.load ();
+  process_block ();
+  EXPECT_EQ (b.processable->process_count_, processes_of_b);
+  EXPECT_GT (c.processable->process_count_, 0u);
+}
+
+} // namespace
+
+} // namespace zrythm::dsp

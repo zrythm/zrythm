@@ -131,10 +131,10 @@ GraphScheduler::GraphScheduler (
       take_reference_func_ (std::move (take_reference)),
       run_on_main_thread_func_ (std::move (run_on_main_thread_func))
 {
-  installed_.exchange (
-    std::make_unique<GraphGeneration> (
-      FinalizedGraph{}, sample_rate, max_block_length)
-      .release ());
+  auto initial = std::make_unique<GraphGeneration> (
+    FinalizedGraph{}, sample_rate, max_block_length);
+  latest_generation_ = initial.get ();
+  installed_.exchange (initial.release ());
 
   if (realtime_threads)
     {
@@ -203,9 +203,6 @@ GraphScheduler::wake_workers_for (int queued_nodes) noexcept
 bool
 GraphScheduler::start_cycle (GraphThread &thread) noexcept
 {
-  /* The cycle runs on the latest published generation */
-  install_pending_generation ();
-
   auto &generation = installed_generation_for (thread);
   generation.terminal_refcnt_.store (
     static_cast<int> (generation.graph_.terminal_nodes ().size ()));
@@ -351,27 +348,22 @@ GraphScheduler::prepared_processables (
   std::span<const GraphGeneration * const> being_released) const
 {
   std::unordered_map<const IProcessable *, ProcessingFormat> prepared;
-  const auto add_list = [&] (const GraphGeneration * generation) {
-    for (; generation != nullptr; generation = generation->next_retired_)
-      {
-        if (
-          generation->nodes_released_
-          || std::ranges::contains (being_released, generation))
-          {
-            continue;
-          }
-        const ProcessingFormat format{
-          generation->sample_rate_, generation->max_block_length_
-        };
-        for (const auto &node : generation->graph_.nodes ())
-          {
-            prepared.try_emplace (&node->get_processable (), format);
-          }
-      }
-  };
-  add_list (installed_.load ());
-  add_list (pending_.load (std::memory_order_acquire));
-  add_list (retired_head_.load (std::memory_order_acquire));
+  for (const auto * generation : live_generations_)
+    {
+      if (
+        generation->nodes_released_
+        || std::ranges::contains (being_released, generation))
+        {
+          continue;
+        }
+      const ProcessingFormat format{
+        generation->sample_rate_, generation->max_block_length_
+      };
+      for (const auto &node : generation->graph_.nodes ())
+        {
+          prepared.try_emplace (&node->get_processable (), format);
+        }
+    }
   return prepared;
 }
 
@@ -487,6 +479,7 @@ GraphScheduler::free_generation (std::unique_ptr<GraphGeneration> generation)
     }
   const std::array generations{ generation.get () };
   release_references (generations);
+  std::erase (live_generations_, generation.get ());
 }
 
 void
@@ -503,6 +496,7 @@ GraphScheduler::free_retired_list (GraphGeneration * list)
   release_references (generations);
   for (auto * generation : generations)
     {
+      std::erase (live_generations_, generation);
       delete generation;
     }
 }
@@ -548,11 +542,16 @@ GraphScheduler::publish_generation (
 {
   z_debug ("publishing graph generation...");
 
+  /* The generations that were replaced earlier are not needed any more */
+  drain_retired_generations ();
+
   /* The generation becomes visible only when it is complete: the
    * allocation and the preparation can fail */
   auto generation = std::make_unique<GraphGeneration> (
     std::move (graph), sample_rate, max_block_length);
   prepare_generation (*generation, sample_rate, max_block_length);
+  live_generations_.push_back (generation.get ());
+  latest_generation_ = generation.get ();
 
   /* A generation that waited here was never installed, so no graph thread
    * touches it */
@@ -570,17 +569,8 @@ GraphScheduler::publish_generation (
 void
 GraphScheduler::publish_generation_with_updated_latencies ()
 {
-  /* The latest generation is the pending one, if any: it replaces the
-   * installed one at the next cycle start */
-  const auto * source = pending_.load (std::memory_order_acquire);
-  if (source == nullptr)
-    {
-      source = &installed_generation ();
-    }
+  const auto * source = latest_generation_;
   assert (!source->nodes_released_);
-
-  /* The generations that were replaced earlier are not needed any more */
-  drain_retired_generations ();
 
   /* Only the copy is written: cycles may run on the source, whose nodes
    * and wiring records do not change */
@@ -611,6 +601,7 @@ GraphScheduler::replace_generation_while_suspended (
   /* A processable can be in both generations: its resources are released
    * before it is prepared again */
   auto &installed = installed_generation ();
+  latest_generation_ = &installed;
   release_generation_nodes (installed);
 
   try
@@ -638,6 +629,7 @@ GraphScheduler::replace_generation_while_suspended (
           auto empty = std::make_unique<GraphGeneration> (
             FinalizedGraph{}, installed.sample_rate_,
             installed.max_block_length_);
+          latest_generation_ = empty.get ();
           pending_.store (empty.release (), std::memory_order_release);
           install_pending_generation ();
           drain_retired_generations ();
@@ -687,6 +679,24 @@ GraphScheduler::drain_retired_generations ()
     }
 
   free_retired_list (list);
+}
+
+bool
+GraphScheduler::wait_for_pending_generation_install (
+  std::chrono::nanoseconds timeout)
+{
+  const auto deadline = std::chrono::steady_clock::now () + timeout;
+  /* Poll as drain_retired_generations() does: a realtime thread installs
+   * the generation and cannot signal a waiter */
+  while (pending_.load (std::memory_order_acquire) != nullptr)
+    {
+      if (std::chrono::steady_clock::now () >= deadline)
+        {
+          return false;
+        }
+      std::this_thread::sleep_for (10us);
+    }
+  return true;
 }
 
 void

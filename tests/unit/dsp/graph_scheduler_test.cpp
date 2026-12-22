@@ -245,13 +245,22 @@ protected:
       create_chain (processable, num_nodes), sample_rate_, block_length_);
   }
 
-  /** Runs one cycle of the full block length. */
-  void run_cycle ()
+  /** Runs one cycle of the full block length on the installed
+   * generation. */
+  void run_cycle_on_the_installed_graph ()
   {
     scheduler_->run_cycle (
       dsp::graph::ProcessBlockInfo::from_position_and_nframes (
         units::samples (0), block_length_),
       units::samples (0), *transport_, *tempo_map_);
+  }
+
+  /** Runs one cycle as the engine does: installs the generation
+   * published last, then runs the cycle. */
+  void run_cycle ()
+  {
+    scheduler_->install_pending_generation ();
+    run_cycle_on_the_installed_graph ();
   }
 
   /** Names of the prepare and release calls on @ref processable_, in
@@ -480,6 +489,46 @@ TEST_F (GraphSchedulerTest, PublishDiscardsGenerationThatWasNotInstalled)
   scheduler_->terminate_threads ();
 }
 
+// A cycle runs on the installed generation. A published generation runs
+// from the cycles that start after the install, which the engine does
+// once before the cycles of a buffer
+TEST_F (GraphSchedulerTest, ACycleRunsTheInstalledGenerationUntilTheInstall)
+{
+  std::atomic<int> installed_processes{ 0 };
+  std::atomic<int> published_processes{ 0 };
+  ON_CALL (*processable_, process_block (_, _, _, _))
+    .WillByDefault ([&] (const auto &, auto, auto &, auto &) {
+      ++installed_processes;
+    });
+  ON_CALL (*other_processable_, process_block (_, _, _, _))
+    .WillByDefault ([&] (const auto &, auto, auto &, auto &) {
+      ++published_processes;
+    });
+
+  publish (*processable_, 3);
+  scheduler_->start_threads (2);
+  scheduler_->install_pending_generation ();
+  run_cycle_on_the_installed_graph ();
+  ASSERT_EQ (installed_processes.load (), 3);
+
+  // Published between two cycles: the next cycle still runs the
+  // installed generation
+  publish (*other_processable_, 1);
+  run_cycle_on_the_installed_graph ();
+  EXPECT_EQ (installed_processes.load (), 6);
+  EXPECT_EQ (published_processes.load (), 0);
+  EXPECT_EQ (scheduler_->get_installed_graph ().nodes ().size (), 3u);
+
+  // The install before the next cycle makes it run the published one
+  scheduler_->install_pending_generation ();
+  run_cycle_on_the_installed_graph ();
+  EXPECT_EQ (published_processes.load (), 1);
+  EXPECT_EQ (installed_processes.load (), 6);
+  EXPECT_EQ (scheduler_->get_installed_graph ().nodes ().size (), 1u);
+
+  scheduler_->terminate_threads ();
+}
+
 TEST_F (GraphSchedulerTest, DrainReleasesTheReplacedGeneration)
 {
   std::atomic<bool> installed_released{ false };
@@ -496,7 +545,7 @@ TEST_F (GraphSchedulerTest, DrainReleasesTheReplacedGeneration)
   scheduler_->start_threads (2);
   run_cycle ();
 
-  // The next cycle installs the published generation and retires the
+  // The next cycle runs on the published generation and retires the
   // installed one
   publish (*other_processable_, 1);
   run_cycle ();
@@ -504,6 +553,46 @@ TEST_F (GraphSchedulerTest, DrainReleasesTheReplacedGeneration)
 
   scheduler_->drain_retired_generations ();
   EXPECT_TRUE (installed_released.load ());
+
+  scheduler_->terminate_threads ();
+}
+
+// The publish of a generation frees the generations that were replaced
+// before it
+TEST_F (GraphSchedulerTest, PublishFreesTheGenerationsReplacedBefore)
+{
+  std::atomic<bool> installed_released{ false };
+  ON_CALL (*processable_, release_resources ()).WillByDefault ([&] {
+    installed_released.store (true);
+  });
+
+  publish (*processable_, 3);
+  scheduler_->start_threads (2);
+  run_cycle ();
+
+  // The next cycle runs on the published generation and retires the
+  // installed one
+  publish (*other_processable_, 1);
+  run_cycle ();
+  ASSERT_FALSE (installed_released.load ());
+
+  publish (*other_processable_, 1);
+  EXPECT_TRUE (installed_released.load ());
+
+  scheduler_->terminate_threads ();
+}
+
+// Without a cycle the published generation stays pending: the wait for
+// its installation ends at the timeout
+TEST_F (GraphSchedulerTest, WaitForPendingGenerationInstallEndsAtTheTimeout)
+{
+  scheduler_->start_threads (2);
+
+  publish (*other_processable_, 1);
+  EXPECT_FALSE (scheduler_->wait_for_pending_generation_install (10ms));
+
+  run_cycle ();
+  EXPECT_TRUE (scheduler_->wait_for_pending_generation_install (1s));
 
   scheduler_->terminate_threads ();
 }
@@ -572,7 +661,7 @@ TEST_F (GraphSchedulerTest, ProcessableOfALiveGenerationIsNotPreparedAgain)
   publish (*processable_, 2);
   scheduler_->start_threads (2);
 
-  // The next cycle installs the published generation and retires the
+  // The next cycle runs on the published generation and retires the
   // installed one
   run_cycle ();
   scheduler_->drain_retired_generations ();
@@ -836,7 +925,7 @@ TEST_F (
   scheduler_->start_threads (2);
   run_cycle ();
 
-  // The next cycle installs the published generation and retires the one
+  // The next cycle runs on the published generation and retires the one
   // with processable_, which stays alive until it is drained
   publish (*other_processable_, 1);
   run_cycle ();
@@ -927,7 +1016,7 @@ TEST_F (GraphSchedulerTest, ProcessableDroppedByItsOwnersLivesUntilTheDrain)
   held.reference.reset ();
   EXPECT_EQ (registry_.ref_count (uuid), 1);
 
-  // The next cycle installs a generation without the processable and
+  // The next cycle runs on a generation without the processable and
   // retires the one that holds it
   auto other = new_registered_processable ();
   publish (*other.processable, 1);

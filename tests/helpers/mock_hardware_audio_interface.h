@@ -7,6 +7,7 @@
 
 #include "dsp/hardware_audio_interface.h"
 #include "dsp/iaudio_callback.h"
+#include "utils/exceptions.h"
 
 namespace zrythm::test_helpers
 {
@@ -36,8 +37,20 @@ public:
 
   [[nodiscard]] dsp::AudioDeviceInfo get_device_info () const override
   {
+    if (!device_open_)
+      {
+        throw utils::ZrythmException ("no audio device is open");
+      }
     return device_info_;
   }
+
+  /**
+   * @brief Sets whether a device is open.
+   *
+   * get_device_info() throws while no device is open, as the JUCE
+   * interface does.
+   */
+  void set_device_open (bool open) { device_open_ = open; }
 
   /**
    * @brief Updates the device info.
@@ -77,6 +90,7 @@ private:
   dsp::AudioDeviceInfo  device_info_;
   dsp::IAudioCallback * callback_ = nullptr;
   bool                  processing_active_ = false;
+  bool                  device_open_{ true };
 };
 
 } // namespace zrythm::test_helpers

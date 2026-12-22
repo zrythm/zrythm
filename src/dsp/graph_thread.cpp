@@ -105,8 +105,8 @@ void
 GraphThread::on_reached_terminal_node () noexcept
 {
   /* The installed generation does not change while a thread processes a
-   * node of it: the next one is installed by the thread that starts the
-   * next cycle, after every other thread became idle */
+   * node of it: the next one is installed between cycles, while no graph
+   * thread runs (see GraphScheduler::install_pending_generation()) */
   if (scheduler_.count_terminal_node (*this))
     {
       /* all terminal nodes have completed, we're done with this cycle. */

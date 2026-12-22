@@ -27,12 +27,14 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "dsp/fork_join_executor.h"
 #include "dsp/graph_node.h"
@@ -61,18 +63,21 @@ struct GraphGeneration;
  * @brief Runs processing cycles of a graph on a set of threads.
  *
  * The threads process one generation at a time. A new generation is
- * published with publish_generation() and installed by the thread that
- * starts the next cycle, so a running cycle finishes on the generation it
+ * published with publish_generation() and installed by
+ * install_pending_generation(), which the thread that starts cycles
+ * calls between cycles, so a running cycle finishes on the generation it
  * started with. A replaced generation is retired, and
  * drain_retired_generations() frees it once no thread touches it.
  *
- * A live generation is one that was not freed yet: the installed one,
- * the pending one, or a retired one that waits for
- * @ref drain_retired_generations(). A processable is prepared once per
- * format (a sample rate and a block length): a generation published
- * while a live one holds the processable prepared for the same format
- * does not prepare it again. The processable is released when the last
- * live generation that holds it is freed.
+ * A generation is live from its preparation until it is freed. The
+ * scheduler keeps the live generations in a list that only the control
+ * threads access: an installation, which moves a generation from the
+ * pending slot to the installed slot, does not change which processables
+ * are prepared. A processable is prepared once per format (a sample rate
+ * and a block length): a generation published while a live one holds the
+ * processable prepared for the same format does not prepare it again.
+ * The processable is released when the last live generation that holds
+ * it is freed.
  *
  * A generation holds a reference on each of its processables, from its
  * preparation until it is freed. A processable that its owners drop
@@ -152,10 +157,13 @@ public:
    * A processable that a live generation holds prepared for the same
    * format stays as it is. Every other processable of @p graph is prepared
    * through the function given to the constructor, and the latencies of
-   * the graph are updated. The thread that starts the next cycle installs
-   * the generation, whether or not a cycle is running when this function
-   * is called. A generation published earlier that was not installed yet
-   * is discarded and freed.
+   * the graph are updated. Cycles may run while this function runs; the
+   * generation is installed by @ref install_pending_generation(). A
+   * generation published earlier that was not installed yet is discarded
+   * and freed.
+   *
+   * The generations that were replaced before this call are freed first,
+   * as in @ref drain_retired_generations().
    *
    * @pre A processable of @p graph that a live generation holds prepared
    * is prepared for @p sample_rate and @p max_block_length. A processable
@@ -187,8 +195,9 @@ public:
    * installed one. The copy has its nodes, edges and wiring records, is
    * prepared for the same format, and prepares nothing again. Its
    * latencies are those of a graph finalized with the latencies the
-   * processables report now. The thread that starts the next cycle
-   * installs the copy. The installed generation is not modified.
+   * processables report now. The copy is installed by @ref
+   * install_pending_generation(). The installed generation is not
+   * modified.
    *
    * The generations that were replaced before this call are freed first,
    * as in @ref drain_retired_generations().
@@ -246,6 +255,18 @@ public:
   void drain_retired_generations () [[clang::blocking]];
 
   /**
+   * @brief Waits until the generation published last is installed, or
+   * until @p timeout passed.
+   *
+   * It is installed by @ref install_pending_generation(). The wait
+   * polls and sleeps, so it must not run on a graph thread.
+   *
+   * @return Whether no generation is pending when the function returns.
+   */
+  bool wait_for_pending_generation_install (std::chrono::nanoseconds timeout)
+    [[clang::blocking]];
+
+  /**
    * Starts the threads that will be processing the graph.
    *
    * The worker threads are started one at a time, each one after the
@@ -275,7 +296,7 @@ public:
    * @brief The graph of the installed generation.
    *
    * A reference into it becomes invalid when the generation is freed: by a
-   * cycle that installs another generation followed by @ref
+   * call to @ref install_pending_generation() followed by @ref
    * drain_retired_generations(), or by @ref
    * replace_generation_while_suspended(), @ref terminate_threads() or the
    * destructor. It must not be kept across a call that may install another
@@ -284,10 +305,24 @@ public:
   FinalizedGraph &get_installed_graph () noexcept [[clang::nonblocking]];
 
   /**
+   * @brief Installs the generation published last, if any.
+   *
+   * The thread that starts cycles calls it before it reads from the
+   * installed graph and before it starts a cycle, with no cycle running:
+   * the cycles that start next run the installed generation. A cycle
+   * that starts without this call runs the generation installed before.
+   * The replaced generation is put on the list of retired generations.
+   *
+   * @pre No cycle runs and none starts during this call.
+   */
+  void install_pending_generation () noexcept [[clang::nonblocking]];
+
+  /**
    * @brief To be called repeatedly by a system audio callback thread.
    *
-   * The cycle runs on the generation installed when it starts, which is
-   * the latest published one. Returns when the cycle is complete.
+   * The cycle runs on the generation installed when it starts. A
+   * published generation runs from the cycles that start after @ref
+   * install_pending_generation(). Returns when the cycle is complete.
    *
    * @param time_nfo The chunk to process. Its buffer offset places it in
    * a buffer that can hold several cycles, one per chunk
@@ -425,7 +460,7 @@ private:
   count_terminal_node (GraphThread &thread) noexcept [[clang::nonblocking]];
 
   /**
-   * @brief Installs the pending generation, if any, and starts a cycle.
+   * @brief Starts a cycle on the installed generation.
    *
    * Queues every trigger node and wakes up to one idle worker for each
    * trigger node beyond the first. The calling thread runs one trigger
@@ -436,13 +471,6 @@ private:
    * without trigger nodes is complete when the function returns.
    */
   bool start_cycle (GraphThread &thread) noexcept [[clang::nonblocking]];
-
-  /**
-   * @brief Moves the pending generation into the installed slot.
-   *
-   * The replaced generation is put on the list of retired generations.
-   */
-  void install_pending_generation () noexcept [[clang::nonblocking]];
 
   /**
    * @brief Puts @p generation on the list of retired generations.
@@ -532,10 +560,10 @@ private:
    * @brief The processables that the live generations hold prepared, with
    * the format of each.
    *
-   * The live generations are the installed one, the pending one and those
-   * of the list of retired generations. A generation that released its
-   * nodes holds nothing prepared, and neither does one that is being
-   * released (@p being_released).
+   * The live generations are the prepared ones that were not freed yet
+   * (see @ref live_generations_). A generation that released its nodes
+   * holds nothing prepared, and neither does one that is being released
+   * (@p being_released).
    */
   std::unordered_map<const IProcessable *, ProcessingFormat>
   prepared_processables (
@@ -594,11 +622,27 @@ private:
    */
   utils::HazardSlot<GraphGeneration> installed_;
 
-  /** The generation that the next cycle installs. */
+  /** The generation that @ref install_pending_generation() installs. */
   std::atomic<GraphGeneration *> pending_{ nullptr };
 
   /** First of the generations that were replaced and not freed yet. */
   std::atomic<GraphGeneration *> retired_head_{ nullptr };
+
+  /**
+   * @brief The generations that were prepared and are not freed yet.
+   *
+   * A generation is added when its preparation ends and is removed before
+   * it is freed. Only the control threads access the list, one at a time.
+   */
+  std::vector<GraphGeneration *> live_generations_{};
+
+  /**
+   * @brief The generation published last.
+   *
+   * It is the pending one, or else the installed one. Only the control
+   * threads access it, one at a time.
+   */
+  GraphGeneration * latest_generation_{ nullptr };
 
   /**
    * @brief If this contains a value, realtime threads will be created with

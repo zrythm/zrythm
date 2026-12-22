@@ -78,7 +78,9 @@ protected:
       std::move (graph_builder_),
       [this] () { return std::span (terminal_processables_); }, *hw_interface_,
       run_function_with_engine_lock, run_function_with_engine_lock,
-      graph_test::take_no_reference (registry_));
+      graph_test::take_no_reference (registry_),
+      // The drains of these tests may stay posted
+      [] (std::function<void ()>) { });
   }
 
   /** A dispatcher whose scheduler holds its processables in their
@@ -93,7 +95,7 @@ protected:
       std::move (graph_builder),
       [this] () { return std::span (terminal_processables_); }, *hw_interface_,
       run_function_with_engine_lock, run_function_with_engine_lock,
-      dsp::acquire_processable_reference);
+      dsp::acquire_processable_reference, [] (std::function<void ()>) { });
   }
 
   // Mock implementation of IGraphBuilder for testing

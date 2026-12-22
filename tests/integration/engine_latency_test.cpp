@@ -33,6 +33,8 @@
 #include "utils/units.h"
 #include "utils/utf8_string.h"
 
+#include <QTest>
+
 #include "helpers/mock_hardware_audio_interface.h"
 #include "helpers/mock_hardware_midi_interface.h"
 #include "helpers/scoped_juce_qapplication.h"
@@ -203,8 +205,8 @@ protected:
         route_ptrs_.push_back (&route);
       }
 
-    // The dispatcher pauses the engine for a rebuild. The engine is
-    // constructed after it.
+    // The engine-lock function of the dispatcher reaches the engine: it
+    // is constructed after the dispatcher.
     graph_dispatcher_ = std::make_unique<DspGraphDispatcher> (
       std::make_unique<RoutesGraphBuilder> (route_ptrs_),
       [this] () { return std::span<graph::IProcessable *> (route_ptrs_); },
@@ -214,10 +216,23 @@ protected:
         engine_->run_with_processing_suspended (func);
       },
       [] (std::function<void ()> func) { func (); },
-      graph_test::take_no_reference (registry_));
+      graph_test::take_no_reference (registry_),
+      [this] (std::function<void ()> func) {
+        posted_.push_back (std::move (func));
+      });
     engine_ = utils::make_qobject_unique<AudioEngine> (
       *transport_, hw_interface_, midi_interface_, *graph_dispatcher_,
       *tempo_map_);
+  }
+
+  /** Runs the functions the dispatcher posted to the main thread. */
+  void run_posted ()
+  {
+    const auto posted = std::exchange (posted_, {});
+    for (const auto &func : posted)
+      {
+        func ();
+      }
   }
 
   /** Processes one block and returns the status of the cycle. */
@@ -257,6 +272,10 @@ protected:
    * then. QObjectUniquePtr clears the pointer after the deletion.
    */
   utils::QObjectUniquePtr<AudioEngine> engine_;
+
+  /** The functions posted to the main thread, most recent last. Declared
+   * after the dispatcher: they refer to it. */
+  std::vector<std::function<void ()>> posted_;
 
   /** How many times the dispatcher asked for the engine lock. */
   unsigned int engine_lock_calls_{};
@@ -398,6 +417,223 @@ TEST_F (EngineLatencyTest, PrerollKeepsTheTimelineOfEachRouteContinuous)
             processed.route_latency, route.get_single_playback_latency ());
         }
     }
+}
+
+// A roll that starts after a rebuild in a pause prerolls with the latency
+// of the new graph: the cycle that starts the roll runs that graph, and
+// the engine reads the latency of the graph that runs the cycle
+TEST_F (
+  EngineLatencyTest,
+  RollStartedAfterAPausedRebuildPrerollsTheLatencyOfTheNewGraph)
+{
+  engine_->activate ();
+  engine_->set_running (true);
+  transport_->request_roll ();
+
+  // Playback without a preroll: no route has a latency
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (256));
+  // The pause reads the play state of the main thread, which its property
+  // timer updates from the audio thread
+  EXPECT_TRUE (QTest::qWaitFor ([this] () {
+    return transport_->isRolling ();
+  }));
+
+  // A route reports a latency of 300 samples and the graph is rebuilt in
+  // a pause. The pause is hard: no cycle runs that settles a pause
+  // request, which a soft pause waits for
+  routes_[0].set_latency (units::samples (300u));
+  {
+    AudioEngine::ProcessingPauseScope pause (
+      *engine_, { .hard_transport_pause = true });
+    engine_->graph_dispatcher ().rebuild_graph ();
+  }
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (256));
+
+  // The flush cycle of the pause processed one frame of each route
+  std::array<std::size_t, kRouteCount> chunks_before{};
+  for (const auto i : std::views::iota (0uz, routes_.size ()))
+    {
+      chunks_before[i] = routes_[i].chunks ().size ();
+    }
+
+  // First block after the pause: 300 frames of preroll, so the playhead
+  // stays where the pause left it
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (256));
+
+  // Second block: the last 44 frames of the preroll, then 212 frames of
+  // playback
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (468));
+
+  // Third block: playback
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (724));
+
+  // The drain of the rebuild frees the replaced graph
+  run_posted ();
+
+  for (const auto &route : routes_)
+    {
+      EXPECT_EQ (route.dropped_chunk_count (), 0u);
+    }
+
+  // The route with latency plays from where playback resumes, as far
+  // ahead of the playhead as its latency is long. The other routes play
+  // once it prerolled
+  constexpr ExpectedChunk kRouteOf300[] = {
+    chunk (0, 256, 256),
+    chunk (0, 44, 512),
+    chunk (44, 212, 556),
+    chunk (0, 256, 768),
+  };
+  constexpr ExpectedChunk kRouteOf0[] = {
+    chunk (44, 212, 256),
+    chunk (0, 256, 468),
+  };
+  const auto chunks_of_300 = routes_[0].chunks ();
+  const auto chunks_of_0 = routes_[1].chunks ();
+  expect_chunks (
+    "route of 300 samples",
+    std::span (chunks_of_300).subspan (chunks_before[0]), kRouteOf300);
+  expect_chunks (
+    "route of 0 samples", std::span (chunks_of_0).subspan (chunks_before[1]),
+    kRouteOf0);
+}
+
+// A roll that starts with the flush cycle of a pause prerolls with the
+// latency of the graph published before the pause: the flush installs that
+// graph before the engine reads the latency
+TEST_F (
+  EngineLatencyTest,
+  RollStartedByTheFlushCyclePrerollsTheLatencyOfThePublishedGraph)
+{
+  engine_->activate ();
+  engine_->set_running (true);
+  transport_->request_roll ();
+
+  // Playback without a preroll: no route has a latency
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (256));
+  EXPECT_TRUE (QTest::qWaitFor ([this] () {
+    return transport_->isRolling ();
+  }));
+
+  // A route reports a latency of 300 samples and the graph is published in
+  // a pause. The pause is hard: no cycle runs that settles a pause
+  // request, which a soft pause waits for
+  routes_[0].set_latency (units::samples (300u));
+  {
+    AudioEngine::ProcessingPauseScope pause (
+      *engine_, { .hard_transport_pause = true });
+    engine_->graph_dispatcher ().rebuild_graph ();
+  }
+  // The pause resumed with a roll request. No cycle applied it, and the
+  // play state of the main thread is still the request, which the next
+  // pause reads as not rolling
+  EXPECT_FALSE (transport_->isRolling ());
+
+  std::array<std::size_t, kRouteCount> chunks_before{};
+  for (const auto i : std::views::iota (0uz, routes_.size ()))
+    {
+      chunks_before[i] = routes_[i].chunks ().size ();
+    }
+
+  // A second pause before a cycle ran: its flush cycle applies the roll
+  // request on the published graph
+  {
+    AudioEngine::ProcessingPauseScope pause (
+      *engine_, { .hard_transport_pause = true });
+  }
+
+  // First block after the pause: 256 frames of the preroll of 300, so
+  // the playhead stays where it was
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (256));
+
+  // Second block: the last 44 frames of the preroll, then 212 frames of
+  // playback
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (468));
+
+  // Third block: playback
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (724));
+
+  // The drains of the rebuilds free the replaced graphs
+  run_posted ();
+
+  for (const auto &route : routes_)
+    {
+      EXPECT_EQ (route.dropped_chunk_count (), 0u);
+    }
+
+  // The flush cycle ran one frame of the route with latency, which plays
+  // as far ahead of the playhead as its latency is long. The other
+  // routes play once it prerolled
+  constexpr ExpectedChunk kRouteOf300[] = {
+    chunk (0, 1, 256),    chunk (0, 256, 256), chunk (0, 44, 512),
+    chunk (44, 212, 556), chunk (0, 256, 768),
+  };
+  constexpr ExpectedChunk kRouteOf0[] = {
+    chunk (44, 212, 256),
+    chunk (0, 256, 468),
+  };
+  const auto chunks_of_300 = routes_[0].chunks ();
+  const auto chunks_of_0 = routes_[1].chunks ();
+  expect_chunks (
+    "route of 300 samples",
+    std::span (chunks_of_300).subspan (chunks_before[0]), kRouteOf300);
+  expect_chunks (
+    "route of 0 samples", std::span (chunks_of_0).subspan (chunks_before[1]),
+    kRouteOf0);
+}
+
+// A rebuild that suspends processing, requested inside a pause scope,
+// takes the engine lock once: the scope releases the lock before it runs
+// the function of its caller. The engine processing lock is not recursive,
+// so a second acquisition aborts the process
+TEST_F (EngineLatencyTest, SuspendedRebuildInsideAPauseAcquiresTheEngineLockOnce)
+{
+  engine_->activate ();
+  engine_->set_running (true);
+  const auto                            lock_calls_before = engine_lock_calls_;
+  std::array<unsigned int, kRouteCount> prepare_counts{};
+  for (const auto i : std::views::iota (0uz, routes_.size ()))
+    {
+      prepare_counts[i] = routes_[i].prepare_count ();
+    }
+
+  engine_->with_paused_processing (
+    [this] () { engine_->graph_dispatcher ().rebuild_graph_while_suspended (); },
+    false);
+
+  // The rebuild took the engine lock once and prepared every node again,
+  // and the engine runs again
+  EXPECT_EQ (engine_lock_calls_, lock_calls_before + 1);
+  for (const auto i : std::views::iota (0uz, routes_.size ()))
+    {
+      EXPECT_EQ (routes_[i].prepare_count (), prepare_counts[i] + 1);
+    }
+  EXPECT_TRUE (engine_->running ());
 }
 
 } // namespace
