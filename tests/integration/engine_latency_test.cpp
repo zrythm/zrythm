@@ -29,6 +29,7 @@
 #include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/transport.h"
+#include "utils/qt.h"
 #include "utils/units.h"
 #include "utils/utf8_string.h"
 
@@ -214,7 +215,7 @@ protected:
       },
       [] (std::function<void ()> func) { func (); },
       graph_test::take_no_reference (registry_));
-    engine_ = std::make_unique<AudioEngine> (
+    engine_ = utils::make_qobject_unique<AudioEngine> (
       *transport_, hw_interface_, midi_interface_, *graph_dispatcher_,
       *tempo_map_);
   }
@@ -247,8 +248,15 @@ protected:
   /** Outlives the take function the scheduler of the dispatcher holds. */
   utils::ObjectRegistry               registry_;
   std::unique_ptr<DspGraphDispatcher> graph_dispatcher_;
-  /** Constructed last: it is destroyed before everything it uses. */
-  std::unique_ptr<AudioEngine> engine_;
+  /**
+   * @brief Constructed last: it is destroyed before everything it uses.
+   *
+   * The stop callback of the engine asks the dispatcher to clear the
+   * graph while the engine is destroyed, and the dispatcher asks this
+   * fixture for the engine lock: the pointer must still name the engine
+   * then. QObjectUniquePtr clears the pointer after the deletion.
+   */
+  utils::QObjectUniquePtr<AudioEngine> engine_;
 
   /** How many times the dispatcher asked for the engine lock. */
   unsigned int engine_lock_calls_{};
