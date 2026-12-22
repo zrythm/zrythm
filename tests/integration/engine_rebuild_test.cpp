@@ -23,6 +23,10 @@
 #include <utility>
 #include <vector>
 
+#if defined(__has_feature) && __has_feature(realtime_sanitizer)
+#  include <sanitizer/rtsan_interface.h>
+#endif
+
 #include "dsp/engine.h"
 #include "dsp/graph.h"
 #include "dsp/graph_builder.h"
@@ -101,6 +105,11 @@ public:
     if (block_once_.exchange (false, std::memory_order_acq_rel))
       {
         blocked_.release ();
+        // Holding a cycle is a test device: the wait blocks the graph
+        // thread on purpose until the test proceeds
+#if defined(__has_feature) && __has_feature(realtime_sanitizer)
+        __rtsan::ScopedDisabler disabler;
+#endif
         proceed_.acquire ();
       }
   }

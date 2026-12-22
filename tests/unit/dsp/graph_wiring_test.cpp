@@ -90,7 +90,7 @@ protected:
 
 /**
  * @brief A processor that stores the parameter changes of its last
- * process_block().
+ * process_block() in a fixed storage: a process call allocates nothing.
  */
 class ChangeCapturingProcessor : public dsp::ProcessorBase
 {
@@ -100,7 +100,7 @@ public:
   std::span<const dsp::graph::NodeWiring::ParameterChange>
   changes_seen () const noexcept
   {
-    return changes_seen_;
+    return std::span (changes_).first (change_count_);
   }
 
 protected:
@@ -110,11 +110,16 @@ protected:
     const dsp::ITransport &,
     const dsp::TempoMap &) noexcept override
   {
-    changes_seen_ = std::ranges::to<std::vector> (wiring.parameter_changes ());
+    const auto changes = wiring.parameter_changes ();
+    change_count_ = (std::min) (changes.size (), changes_.size ());
+    std::ranges::copy (changes.first (change_count_), changes_.begin ());
   }
 
 private:
-  std::vector<dsp::graph::NodeWiring::ParameterChange> changes_seen_;
+  /** The parameter changes a node of these tests gets, at most. */
+  static constexpr std::size_t kMaxChanges = 16;
+  std::array<dsp::graph::NodeWiring::ParameterChange, kMaxChanges> changes_{};
+  std::size_t change_count_{};
 };
 
 TEST_F (GraphWiringTest, SourcesKeepTheirEdgeConfigurations)
