@@ -647,9 +647,9 @@ TEST_F (GraphRendererTest, RenderHoldsRegisteredProcessablesWhileItRenders)
   auto      run_on_main_thread = [&] (std::function<void ()> func) {
     QMetaObject::invokeMethod (
       QCoreApplication::instance (),
-      [func = std::move (func), &thread_of_requests] {
+      [function = std::move (func), &thread_of_requests] {
         thread_of_requests = QThread::currentThread ();
-        func ();
+        function ();
       },
       Qt::BlockingQueuedConnection);
   };
