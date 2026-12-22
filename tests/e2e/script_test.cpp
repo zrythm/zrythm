@@ -205,6 +205,42 @@ zrythm.app.log ({
     << result.describe ();
 }
 
+// A script that starts playback and then edits the structure runs its
+// edits through the undo stack of the session while the engine
+// processes: every edit applies, and the run ends with success
+TEST_F (ScriptTest, EditsTheStructureWhileTheEngineRuns)
+{
+  const auto parent_dir = launcher_.make_directory (QStringLiteral ("projects"));
+  const auto script = write_script (
+    launcher_, QStringLiteral ("structure_edits.js"), QStringLiteral (R"js(
+const before = zrythm.track.list ();
+const played = zrythm.transport.play (before.revision_after);
+const first = zrythm.track.add ({ type: "Audio" }, played.revision_after);
+const second = zrythm.track.add ({ type: "Audio" }, first.revision_after);
+const removed = zrythm.track.remove (
+  { tracks: [first.result.track] }, second.revision_after);
+const after = zrythm.track.list ();
+zrythm.app.log ({
+  message: "edits while playing: " + played.status + ", " + first.status
+           + ", " + second.status + ", " + removed.status
+           + "; tracks added: "
+           + (after.result.items.length - before.result.items.length)
+});
+)js"));
+
+  const auto result =
+    launcher_.run (script_arguments (parent_dir, script), kQuitAfterStartup);
+
+  expect_exit_code (result, EXIT_SUCCESS);
+  EXPECT_EQ (
+    count_lines_holding (
+      result.standard_output,
+      QStringLiteral (
+        "edits while playing: applied, applied, applied, applied; tracks added: 1")),
+    1)
+    << result.describe ();
+}
+
 // --script without a project to open or create is refused before the
 // event loop starts
 TEST_F (ScriptTest, ScriptOptionNeedsAProject)

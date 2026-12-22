@@ -14,6 +14,7 @@
 #include "services/project_serialization.h"
 #include "structure/project/project.h"
 #include "structure/project/project_ui_state.h"
+#include "undo/engine_cooperation.h"
 #include "undo/undo_stack.h"
 #include "utils/app_settings.h"
 #include "utils/io_utils.h"
@@ -249,11 +250,7 @@ protected:
     auto new_ui_state = utils::make_qobject_unique<
       structure::project::ProjectUiState> (project, *app_settings);
     auto new_undo_stack = utils::make_qobject_unique<undo::UndoStack> (
-      [&project] (auto action, bool rebuild_graph) {
-        project.engine ()->with_paused_processing (
-          std::move (action), rebuild_graph);
-      },
-      nullptr);
+      undo::make_engine_cooperation_requester (*project.engine ()), nullptr);
     return { std::move (new_ui_state), std::move (new_undo_stack) };
   }
 

@@ -17,6 +17,7 @@
 #include "dsp/midi_event.h"
 #include "plugins/plugin.h"
 #include "plugins/plugin_descriptor.h"
+#include "undo/engine_cooperation.h"
 #include "undo/undo_stack.h"
 #include "utils/audio.h"
 #include "utils/icloneable.h"
@@ -180,11 +181,7 @@ protected:
     project->add_default_tracks ();
 
     auto undo_stack = utils::make_qobject_unique<undo::UndoStack> (
-      [proj = project.get ()] (auto action, bool rebuild_graph) {
-        proj->engine ()->with_paused_processing (
-          std::move (action), rebuild_graph);
-      },
-      nullptr);
+      undo::make_engine_cooperation_requester (*project->engine ()), nullptr);
 
     auto project_operations =
       std::make_unique<test_helpers::TestProjectOperations> (
@@ -305,11 +302,7 @@ TEST_P (PluginInstrumentTest, SaveLoadRoundtripProducesSound)
   project2->add_default_tracks ();
 
   auto undo_stack2 = utils::make_qobject_unique<undo::UndoStack> (
-    [proj = project2.get ()] (auto action, bool rebuild_graph) {
-      proj->engine ()->with_paused_processing (
-        std::move (action), rebuild_graph);
-    },
-    nullptr);
+    undo::make_engine_cooperation_requester (*project2->engine ()), nullptr);
 
   std::unique_ptr<plugins::PluginDescriptor> descriptor;
   if (GetParam ().format == PluginTestParam::Format::CLAP)

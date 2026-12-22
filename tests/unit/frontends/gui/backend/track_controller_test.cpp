@@ -86,7 +86,7 @@ protected:
     channel_send_routing_ = std::make_unique<
       structure::tracks::ChannelSendRouting> (*track_collection_);
 
-    undo_stack_ = std::make_unique<undo::UndoStack> ([] (auto callback, bool) {
+    undo_stack_ = std::make_unique<undo::UndoStack> ([] (auto callback, auto) {
       callback ();
     });
 

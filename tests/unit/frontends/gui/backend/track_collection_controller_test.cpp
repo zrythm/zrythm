@@ -2094,7 +2094,7 @@ protected:
       {
         project_->add_default_tracks ();
       }
-    undo_stack_ = std::make_unique<undo::UndoStack> ([] (auto action, bool) {
+    undo_stack_ = std::make_unique<undo::UndoStack> ([] (auto action, auto) {
       action ();
     });
     operations_ = std::make_unique<test_helpers::TestProjectOperations> (

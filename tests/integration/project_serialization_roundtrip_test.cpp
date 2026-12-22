@@ -19,6 +19,7 @@
 #include "services/project_serialization.h"
 #include "structure/project/project_path_provider.h"
 #include "structure/project/project_ui_state.h"
+#include "undo/engine_cooperation.h"
 #include "utils/icloneable.h"
 #include "utils/qt.h"
 
@@ -236,10 +237,8 @@ protected:
       utils::make_qobject_unique<structure::project::ProjectUiState> (
         *original_bundle->project, *app_settings_);
     original_bundle->undo_stack = utils::make_qobject_unique<undo::UndoStack> (
-      [proj = original_bundle->project.get ()] (auto action, bool rebuild_graph) {
-        proj->engine ()->with_paused_processing (
-          std::move (action), rebuild_graph);
-      },
+      undo::make_engine_cooperation_requester (
+        *original_bundle->project->engine ()),
       nullptr);
 
     original_bundle
@@ -421,10 +420,8 @@ protected:
       utils::make_qobject_unique<structure::project::ProjectUiState> (
         *loaded_bundle->project, *app_settings_);
     loaded_bundle->undo_stack = utils::make_qobject_unique<undo::UndoStack> (
-      [proj = loaded_bundle->project.get ()] (auto action, bool rebuild_graph) {
-        proj->engine ()->with_paused_processing (
-          std::move (action), rebuild_graph);
-      },
+      undo::make_engine_cooperation_requester (
+        *loaded_bundle->project->engine ()),
       nullptr);
 
     // Deserialization triggers async JUCE plugin instantiation
@@ -762,10 +759,7 @@ TEST_F (
   bundle->ui_state = utils::make_qobject_unique<
     structure::project::ProjectUiState> (*bundle->project, *app_settings_);
   bundle->undo_stack = utils::make_qobject_unique<undo::UndoStack> (
-    [proj = bundle->project.get ()] (auto action, bool rebuild_graph) {
-      proj->engine ()->with_paused_processing (
-        std::move (action), rebuild_graph);
-    },
+    undo::make_engine_cooperation_requester (*bundle->project->engine ()),
     nullptr);
 
   bundle->operations = std::make_unique<test_helpers::TestProjectOperations> (
@@ -889,10 +883,7 @@ TEST_F (
     utils::make_qobject_unique<structure::project::ProjectUiState> (
       *reload_bundle->project, *app_settings_);
   reload_bundle->undo_stack = utils::make_qobject_unique<undo::UndoStack> (
-    [proj = reload_bundle->project.get ()] (auto action, bool rebuild_graph) {
-      proj->engine ()->with_paused_processing (
-        std::move (action), rebuild_graph);
-    },
+    undo::make_engine_cooperation_requester (*reload_bundle->project->engine ()),
     nullptr);
 
   ProjectLoader::deserialize (
@@ -994,10 +985,7 @@ TEST_P (ProjectPluginUiRestoreTest, LoadWithVisibleUiRestoresEditorDeferred)
   bundle->ui_state = utils::make_qobject_unique<
     structure::project::ProjectUiState> (*bundle->project, *app_settings_);
   bundle->undo_stack = utils::make_qobject_unique<undo::UndoStack> (
-    [proj = bundle->project.get ()] (auto action, bool rebuild_graph) {
-      proj->engine ()->with_paused_processing (
-        std::move (action), rebuild_graph);
-    },
+    undo::make_engine_cooperation_requester (*bundle->project->engine ()),
     nullptr);
 
   bundle->operations = std::make_unique<test_helpers::TestProjectOperations> (
@@ -1038,10 +1026,7 @@ TEST_P (ProjectPluginUiRestoreTest, LoadWithVisibleUiRestoresEditorDeferred)
     utils::make_qobject_unique<structure::project::ProjectUiState> (
       *loaded_bundle->project, *app_settings_);
   loaded_bundle->undo_stack = utils::make_qobject_unique<undo::UndoStack> (
-    [proj = loaded_bundle->project.get ()] (auto action, bool rebuild_graph) {
-      proj->engine ()->with_paused_processing (
-        std::move (action), rebuild_graph);
-    },
+    undo::make_engine_cooperation_requester (*loaded_bundle->project->engine ()),
     nullptr);
 
   ProjectLoader::deserialize (

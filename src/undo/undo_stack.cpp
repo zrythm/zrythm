@@ -39,11 +39,10 @@ to_utf8 (const QString &text)
 } // namespace
 
 UndoStack::UndoStack (
-  CallbackWithPausedEngineRequester callback_with_paused_engine_requester,
-  QObject *                         parent)
+  EngineCooperationRequester engine_cooperation_requester,
+  QObject *                  parent)
     : QObject (parent),
-      callback_with_paused_engine_requester_ (
-        std::move (callback_with_paused_engine_requester))
+      engine_cooperation_requester_ (std::move (engine_cooperation_requester))
 {
 }
 
@@ -58,14 +57,12 @@ UndoStack::dispatch_with_engine_cooperation (
     }
   else
     {
-      callback_with_paused_engine_requester_ (
-        std::move (action),
-        requirement == commands::Command::EngineRequirement::RebuildGraph);
+      engine_cooperation_requester_ (std::move (action), requirement);
     }
 }
 
 void
-UndoStack::execute_with_engine_pause_if_needed (
+UndoStack::execute_with_engine_cooperation (
   const commands::Command &cmd,
   utils::InplaceCallback   action)
 {
@@ -184,7 +181,7 @@ UndoStack::push (std::unique_ptr<commands::Command> cmd)
   // Read the requirement before the command moves into the callback
   const auto requirement = cmd->engine_requirement ();
   bool       invoked = false;
-  // The callback owns the command: a pause requester that drops it without
+  // The callback owns the command: a requester that drops it without
   // invoking it destroys the command instead of leaking it. Pending macros
   // are realized inside the callback, so a dropped callback also leaves the
   // history untouched.
@@ -202,7 +199,7 @@ UndoStack::push (std::unique_ptr<commands::Command> cmd)
   if (!invoked)
     {
       z_warning (
-        "The engine refused to run with processing paused; edit '{}' was discarded",
+        "The engine refused the cooperation the edit '{}' needs; the edit was discarded",
         cmd_text);
       return false;
     }
@@ -273,7 +270,7 @@ UndoStack::revert_top_entry ()
   const auto &entry = entries_[index_ - 1];
   const auto  undone_text = to_utf8 (entry.command->text ());
   bool        invoked = false;
-  execute_with_engine_pause_if_needed (
+  execute_with_engine_cooperation (
     *entry.command, [this, &undone_text, &invoked] () {
       invoked = true;
       ScopedExecution executing (executing_depth_);
@@ -308,7 +305,7 @@ UndoStack::undo ()
   if (!revert_top_entry ())
     {
       z_warning (
-        "The engine refused to run with processing paused; the undo did not run");
+        "The engine refused the cooperation the undo needs; the undo did not run");
       return false;
     }
   return true;
@@ -320,7 +317,7 @@ UndoStack::apply_next_entry ()
   const auto &entry = entries_[index_];
   const auto  redone_text = to_utf8 (entry.command->text ());
   bool        invoked = false;
-  execute_with_engine_pause_if_needed (
+  execute_with_engine_cooperation (
     *entry.command, [this, &redone_text, &invoked] () {
       invoked = true;
       ScopedExecution executing (executing_depth_);
@@ -355,7 +352,7 @@ UndoStack::redo ()
   if (!apply_next_entry ())
     {
       z_warning (
-        "The engine refused to run with processing paused; the redo did not run");
+        "The engine refused the cooperation the redo needs; the redo did not run");
       return false;
     }
   return true;
@@ -496,7 +493,7 @@ UndoStack::setIndex (int idx)
       if (!step_towards ())
         {
           z_warning (
-            "setIndex({}) stopped at index {}: the engine refused to run with processing paused",
+            "setIndex({}) stopped at index {}: the engine refused the cooperation a step needs",
             idx, index_);
           return;
         }
@@ -579,7 +576,7 @@ UndoStack::discard_from (std::uint64_t from_revision)
       if (!revert_top_entry ())
         {
           z_warning (
-            "discard_from() stopped: the engine refused an undo; the reverted entries stay undone and redoable");
+            "discard_from() stopped: the engine refused the cooperation an undo needs; the reverted entries stay undone and redoable");
           return false;
         }
     }
@@ -718,14 +715,14 @@ UndoStack::Transaction::abort ()
   // splice the transaction's macro tree out of the history
   auto * tx_macro = stack_.macro_stack_[open_macro_count_at_begin_];
   bool   invoked = false;
-  stack_.execute_with_engine_pause_if_needed (*tx_macro, [tx_macro, &invoked] () {
+  stack_.execute_with_engine_cooperation (*tx_macro, [tx_macro, &invoked] () {
     invoked = true;
     tx_macro->undo ();
   });
   if (!invoked)
     {
       z_warning (
-        "The engine refused to run with processing paused; transaction '{}' stays open and can be aborted again",
+        "The engine refused the cooperation the revert of transaction '{}' needs; the transaction stays open and can be aborted again",
         label_);
       return false;
     }

@@ -5,11 +5,13 @@ qt_add_library(zrythm_undo_lib STATIC)
 
 target_sources(zrythm_undo_lib
   PRIVATE
+    engine_cooperation.cpp
     undo_stack.cpp
   PUBLIC
     FILE_SET HEADERS
     BASE_DIRS ".."
     FILES
+    engine_cooperation.h
     journal.h
     undo_stack.h
 )
@@ -25,6 +27,7 @@ target_link_libraries(zrythm_undo_lib
   PUBLIC
     ${zrythm_link_libs}
     zrythm_commands_lib
+    zrythm_dsp_lib
     zrythm::include_dirs
     zrythm::all_compile_options
     Qt6::Core

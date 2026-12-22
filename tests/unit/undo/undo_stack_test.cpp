@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <optional>
+
 #include "commands/command.h"
 #include "undo/undo_stack.h"
 
@@ -23,9 +25,9 @@ protected:
     app_ = std::make_unique<test_helpers::ScopedQCoreApplication> ();
 
     undo_stack_ =
-      std::make_unique<UndoStack> ([this] (auto callback, bool rebuild_graph) {
-        ++pause_request_count_;
-        last_requested_graph_rebuild_ = rebuild_graph;
+      std::make_unique<UndoStack> ([this] (auto callback, auto requirement) {
+        ++cooperation_request_count_;
+        last_requested_requirement_ = requirement;
         callback ();
       });
     undo_stack_->set_journal_callback ([this] (const JournalEntry &entry) {
@@ -126,9 +128,9 @@ protected:
   std::unique_ptr<test_helpers::ScopedQCoreApplication> app_;
   std::unique_ptr<UndoStack>                            undo_stack_;
 
-  // Engine cooperation requested by the stack so far
-  int  pause_request_count_ = 0;
-  bool last_requested_graph_rebuild_ = false;
+  // Engine cooperation the stack requested so far
+  int cooperation_request_count_ = 0;
+  std::optional<commands::Command::EngineRequirement> last_requested_requirement_;
 
   // Journal entries received so far
   std::vector<JournalEntry> journal_entries_;
@@ -456,7 +458,7 @@ TEST_F (UndoStackTest, UndoAndRedoReportWhetherTheStepRan)
 
   // an engine that drops the request leaves the step undone
   bool            drop = false;
-  undo::UndoStack stack ([&drop] (auto &&callback, bool) {
+  undo::UndoStack stack ([&drop] (auto &&callback, auto) {
     if (!drop)
       callback ();
   });
@@ -543,83 +545,110 @@ TEST_F (UndoStackTest, NoneRequirementRunsCommandWithoutEngineCooperation)
   undo_stack_->push (
     std::make_unique<RequirementCommand> (
       commands::Command::EngineRequirement::None));
-  EXPECT_EQ (pause_request_count_, 0);
+  EXPECT_EQ (cooperation_request_count_, 0);
 }
 
-TEST_F (UndoStackTest, PauseProcessingCommandRequestsPauseWithoutGraphRebuild)
+TEST_F (UndoStackTest, PauseProcessingCommandRequestsAPauseWithoutGraphRebuild)
 {
   using commands::Command;
+  using Requirement = Command::EngineRequirement;
 
   undo_stack_->push (
-    std::make_unique<RequirementCommand> (
-      Command::EngineRequirement::PauseProcessing));
-  EXPECT_EQ (pause_request_count_, 1);
-  EXPECT_FALSE (last_requested_graph_rebuild_);
+    std::make_unique<RequirementCommand> (Requirement::PauseProcessing));
+  EXPECT_EQ (cooperation_request_count_, 1);
+  EXPECT_EQ (last_requested_requirement_, Requirement::PauseProcessing);
 
   undo_stack_->undo ();
-  EXPECT_EQ (pause_request_count_, 2);
-  EXPECT_FALSE (last_requested_graph_rebuild_);
+  EXPECT_EQ (cooperation_request_count_, 2);
+  EXPECT_EQ (last_requested_requirement_, Requirement::PauseProcessing);
 
   undo_stack_->redo ();
-  EXPECT_EQ (pause_request_count_, 3);
-  EXPECT_FALSE (last_requested_graph_rebuild_);
+  EXPECT_EQ (cooperation_request_count_, 3);
+  EXPECT_EQ (last_requested_requirement_, Requirement::PauseProcessing);
 }
 
-TEST_F (UndoStackTest, RebuildGraphCommandRequestsPauseWithGraphRebuild)
+// A command whose routing changed asks for a graph rebuild alone: the
+// engine keeps processing while the command runs
+TEST_F (UndoStackTest, RebuildGraphCommandRequestsAGraphRebuildWithoutAPause)
 {
   using commands::Command;
+  using Requirement = Command::EngineRequirement;
 
   undo_stack_->push (
-    std::make_unique<RequirementCommand> (
-      Command::EngineRequirement::RebuildGraph));
-  EXPECT_EQ (pause_request_count_, 1);
-  EXPECT_TRUE (last_requested_graph_rebuild_);
+    std::make_unique<RequirementCommand> (Requirement::RebuildGraph));
+  EXPECT_EQ (cooperation_request_count_, 1);
+  EXPECT_EQ (last_requested_requirement_, Requirement::RebuildGraph);
 
   undo_stack_->undo ();
-  EXPECT_EQ (pause_request_count_, 2);
-  EXPECT_TRUE (last_requested_graph_rebuild_);
+  EXPECT_EQ (cooperation_request_count_, 2);
+  EXPECT_EQ (last_requested_requirement_, Requirement::RebuildGraph);
 
   undo_stack_->redo ();
-  EXPECT_EQ (pause_request_count_, 3);
-  EXPECT_TRUE (last_requested_graph_rebuild_);
+  EXPECT_EQ (cooperation_request_count_, 3);
+  EXPECT_EQ (last_requested_requirement_, Requirement::RebuildGraph);
 }
 
-// A macro runs with the strongest requirement any of its children declares
-TEST_F (UndoStackTest, MacroAggregatesStrongestChildRequirement)
+// A macro with a child that needs a pause and a child whose routing
+// changed needs both
+TEST_F (
+  UndoStackTest,
+  MacroWithAPausingAndARoutingChildRequestsPauseAndGraphRebuild)
 {
   using commands::Command;
+  using Requirement = Command::EngineRequirement;
 
-  // Pause-only children: undo/redo of the macro requests a pause without
-  // graph rebuild
+  undo_stack_->beginMacro (QStringLiteral ("Mixed Macro"));
+  undo_stack_->push (
+    std::make_unique<RequirementCommand> (Requirement::PauseProcessing));
+  undo_stack_->push (
+    std::make_unique<RequirementCommand> (Requirement::RebuildGraph));
+  undo_stack_->endMacro ();
+  // Each push reached the requester with the requirement of its command
+  EXPECT_EQ (cooperation_request_count_, 2);
+  EXPECT_EQ (last_requested_requirement_, Requirement::RebuildGraph);
+
+  undo_stack_->undo ();
+  EXPECT_EQ (cooperation_request_count_, 3);
+  EXPECT_EQ (
+    last_requested_requirement_, Requirement::PauseProcessingAndRebuildGraph);
+
+  undo_stack_->redo ();
+  EXPECT_EQ (cooperation_request_count_, 4);
+  EXPECT_EQ (
+    last_requested_requirement_, Requirement::PauseProcessingAndRebuildGraph);
+}
+
+// A macro needs everything its children need, and nothing more
+TEST_F (UndoStackTest, MacroCombinesTheRequirementsOfItsChildren)
+{
+  using commands::Command;
+  using Requirement = Command::EngineRequirement;
+
+  // Pause-only children: undo/redo of the macro asks for a pause alone
   undo_stack_->beginMacro (QStringLiteral ("Pause Macro"));
+  undo_stack_->push (std::make_unique<RequirementCommand> (Requirement::None));
   undo_stack_->push (
-    std::make_unique<RequirementCommand> (Command::EngineRequirement::None));
-  undo_stack_->push (
-    std::make_unique<RequirementCommand> (
-      Command::EngineRequirement::PauseProcessing));
+    std::make_unique<RequirementCommand> (Requirement::PauseProcessing));
   undo_stack_->endMacro ();
   // only the PauseProcessing push cooperated with the engine
-  EXPECT_EQ (pause_request_count_, 1);
+  EXPECT_EQ (cooperation_request_count_, 1);
 
   undo_stack_->undo ();
-  EXPECT_EQ (pause_request_count_, 2);
-  EXPECT_FALSE (last_requested_graph_rebuild_);
+  EXPECT_EQ (cooperation_request_count_, 2);
+  EXPECT_EQ (last_requested_requirement_, Requirement::PauseProcessing);
 
-  // One graph-rebuilding child upgrades the whole macro to a graph
-  // rebuild
+  // Routing-only children: the macro asks for a graph rebuild alone
   undo_stack_->beginMacro (QStringLiteral ("Graph Macro"));
+  undo_stack_->push (std::make_unique<RequirementCommand> (Requirement::None));
   undo_stack_->push (
-    std::make_unique<RequirementCommand> (
-      Command::EngineRequirement::PauseProcessing));
-  undo_stack_->push (
-    std::make_unique<RequirementCommand> (
-      Command::EngineRequirement::RebuildGraph));
+    std::make_unique<RequirementCommand> (Requirement::RebuildGraph));
   undo_stack_->endMacro ();
-  EXPECT_EQ (pause_request_count_, 4);
+  // only the RebuildGraph push cooperated with the engine
+  EXPECT_EQ (cooperation_request_count_, 3);
 
   undo_stack_->undo ();
-  EXPECT_EQ (pause_request_count_, 5);
-  EXPECT_TRUE (last_requested_graph_rebuild_);
+  EXPECT_EQ (cooperation_request_count_, 4);
+  EXPECT_EQ (last_requested_requirement_, Requirement::RebuildGraph);
 }
 
 TEST_F (UndoStackTest, UndoLimitTrimsOldestCommandsOnPush)
@@ -741,7 +770,7 @@ TEST_F (UndoStackTest, CommandDestroyedWhenEngineDropsCallback)
 {
   // a requester that never invokes the callback, like an engine refusing
   // to pause during an offline render
-  undo::UndoStack stack ([] (auto &&callback, bool) { (void) callback; });
+  undo::UndoStack stack ([] (auto &&callback, auto) { (void) callback; });
 
   class DropTrackingCommand : public commands::Command
   {
@@ -773,7 +802,7 @@ TEST_F (UndoStackTest, CommandDestroyedWhenEngineDropsCallback)
 TEST_F (UndoStackTest, PushReportsEngineRefusal)
 {
   bool            drop = true;
-  undo::UndoStack stack ([&drop] (auto &&callback, bool) {
+  undo::UndoStack stack ([&drop] (auto &&callback, auto) {
     if (!drop)
       callback ();
   });
@@ -813,7 +842,7 @@ TEST_F (UndoStackTest, EngineRefusedPushInsideMacroLeavesHistoryUntouched)
 {
   // a requester that never invokes the callback, like an engine refusing
   // to pause during an offline render
-  undo::UndoStack stack ([] (auto &&callback, bool) { (void) callback; });
+  undo::UndoStack stack ([] (auto &&callback, auto) { (void) callback; });
 
   bool flag = false;
   stack.push (std::make_unique<ToggleCommand> (flag, QStringLiteral ("Cmd 1")));
@@ -914,7 +943,7 @@ TEST_F (TransactionTest, RefusedMutationLeavesRevisionAndJournalUntouched)
 {
   // a requester that never invokes the callback, like an engine refusing
   // to pause during an offline render
-  undo::UndoStack stack ([] (auto &&callback, bool) { (void) callback; });
+  undo::UndoStack stack ([] (auto &&callback, auto) { (void) callback; });
   std::vector<JournalEntry> entries;
   stack.set_journal_callback ([&entries] (const JournalEntry &entry) {
     entries.push_back (entry);
@@ -1166,7 +1195,7 @@ TEST_F (TransactionTest, OuterCommitAndAbortRefusedWhileInnerOpen)
 TEST_F (TransactionTest, EngineRefusedAbortKeepsTransactionOpen)
 {
   bool                      drop = false;
-  undo::UndoStack           stack ([&drop] (auto &&callback, bool) {
+  undo::UndoStack           stack ([&drop] (auto &&callback, auto) {
     if (!drop)
       callback ();
   });
@@ -1500,7 +1529,7 @@ TEST_F (TransactionTest, ReentrantPushDuringDiscardEmissionIsRefused)
 TEST_F (TransactionTest, DiscardFromStopsWhenEngineRefuses)
 {
   bool                      drop = false;
-  undo::UndoStack           stack ([&drop] (auto &&callback, bool) {
+  undo::UndoStack           stack ([&drop] (auto &&callback, auto) {
     if (!drop)
       callback ();
   });
@@ -1536,7 +1565,7 @@ TEST_F (TransactionTest, DiscardFromStopsWhenEngineRefuses)
 TEST_F (TransactionTest, SetIndexStopsWhenEngineRefuses)
 {
   bool            drop = false;
-  undo::UndoStack stack ([&drop] (auto &&callback, bool) {
+  undo::UndoStack stack ([&drop] (auto &&callback, auto) {
     if (!drop)
       callback ();
   });

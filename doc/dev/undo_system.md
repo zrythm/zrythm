@@ -68,7 +68,7 @@ sequenceDiagram
     D->>D: check the expected revision and the open group
     D->>H: run the handler
     H->>S: push_command(RenameTrackCommand)
-    S->>E: run with processing paused when the command asks for it
+    S->>E: run with the engine cooperation the command asks for
     S->>M: redo()
     S->>S: append the command, raise the revision, add a journal entry
     S-->>H: true
@@ -150,7 +150,7 @@ entries from it on can be redone.
 1. A push that arrives while the stack runs another command is refused
    with an error in the log. The stack returns `false`.
 2. The stack asks the engine for the cooperation that the command
-   declares. When the engine cannot pause, the stack destroys the
+   declares. When the engine cannot cooperate, the stack destroys the
    command and returns `false`.
 3. The stack runs `redo()`.
 4. The stack offers the command to the command that ran last (see
@@ -169,7 +169,7 @@ error report.
   applies the next entry and raises `index`.
 - Both return `false` and change nothing when there is no such entry,
   when a macro or a transaction is open, and when the engine refused
-  the pause.
+  the cooperation.
 - Setting `index` moves the position one entry at a time, with undo and
   redo steps. It stops at the first step the engine refuses.
 - `undoActions` lists the texts of the done entries, the most recent
@@ -228,7 +228,7 @@ refuses while a plain macro is open or a command is running.
 - Both refuse while an inner transaction is open, and while a macro
   begun inside the transaction is open. The transaction then stays
   open.
-- `abort()` also refuses when the engine declines the pause that the
+- `abort()` also refuses when the engine declines the cooperation the
   revert needs. The commands stay applied, and `abort()` can be called
   again.
 - The destructor aborts a transaction that is still open. A macro that
@@ -332,8 +332,9 @@ touched at that revision or later. No code in `src/` calls it.
 
 The audio thread reads the data of the model. Some commands change data
 that the audio thread reads, and some change the routing. The engine
-must pause its processing while such a command runs, and it must
-rebuild the processing graph after a change of the routing.
+pauses its processing while a command runs that changes data the audio
+thread reads, and it builds the processing graph again after a change of
+the routing.
 
 Each command states its `EngineRequirement` at construction. The base
 class has no default, so every command states one of:
@@ -341,22 +342,37 @@ class has no default, so every command states one of:
 | Value | The engine |
 |---|---|
 | `None` | keeps processing while the command runs |
-| `PauseProcessing` | pauses processing, because the change touches data that the audio thread reads, for example the tempo map |
-| `RebuildGraph` | pauses processing and rebuilds the processing graph, because the routing changed |
-
-`RebuildGraph` implies `PauseProcessing`.
+| `PauseProcessing` | pauses processing while the command runs, because the change touches data that the audio thread reads, for example the tempo map |
+| `RebuildGraph` | keeps processing and builds the processing graph again after the command ran, because the routing changed |
+| `PauseProcessingAndRebuildGraph` | pauses processing while the command runs and builds the processing graph again before the pause ends |
 
 A command with a fixed requirement passes it in its constructor, for
 example `AddEmptyTrackCommand` with `RebuildGraph`. A command whose
 requirement depends on the change takes it as a constructor argument,
-for example `ChangeQObjectPropertyCommand`.
+for example `ChangeQObjectPropertyCommand`. A command that changes data
+the audio thread reads and also changes the routing declares
+`PauseProcessingAndRebuildGraph`.
 
-The stack takes the strongest requirement of a command and of the
-children of a macro. It passes the action to the requester that it got
-at construction. `Session` passes `AudioEngine::with_paused_processing`,
-which runs the action and returns.
+The requirement of a macro is the combination of what its children need.
+The stack passes the action to the requester that it got at
+construction, with the requirement. `Session` passes the requester that
+`make_engine_cooperation_requester()` in `src/undo/` makes:
+`PauseProcessing` runs the action with
+`AudioEngine::with_paused_processing()`, `RebuildGraph` runs it with
+`AudioEngine::run_then_rebuild_graph()`, `PauseProcessingAndRebuildGraph`
+runs it inside a pause and publishes the new graph before the pause
+ends, and `None` runs the action as it is. The requester runs the action
+synchronously.
 
-When the engine cannot pause, because an offline render owns
+A graph that a rebuild publishes while processing runs is installed
+before the cycles of the next buffer. A route whose latency changed
+reads as far ahead of the playhead as its new latency from then on, so
+its output is aligned again once that latency passed. A graph that a
+rebuild publishes inside a pause is installed before the first cycle
+after the resume, so a roll that starts then prerolls with the latency
+of that graph.
+
+When the engine cannot cooperate, because an offline render owns
 processing, it drops the action. The push then returns `false` and the
 command is destroyed. An undo or a redo does not run. A transaction
 stays open, and its abort can be called again.
@@ -371,9 +387,10 @@ sequenceDiagram
     H->>S: push_command(AddEmptyTrackCommand)
     S->>C: engine_requirement()
     C-->>S: RebuildGraph
-    S->>E: with_paused_processing(action, rebuild)
+    S->>E: run_then_rebuild_graph(action)
     E->>C: redo()
-    E-->>S: processing resumed
+    E->>E: rebuild_graph(): publish the new graph
+    E-->>S: done
 ```
 
 ## 9. The QML Surface and the History Operations
@@ -399,7 +416,7 @@ Scripts and MCP clients use the operations `history.undo` and
 revision, because they act on the history that the caller last saw. They
 refuse with `invalid_state` when a group is open or when there is no
 such step. They refuse with `unavailable` when the engine declined the
-pause. The result names the text of the command under `undone` or
+cooperation. The result names the text of the command under `undone` or
 `redone`.
 
 ## 10. What Stays Outside the History
@@ -496,6 +513,9 @@ project refers to it.
 - `tests/unit/undo/undo_stack_test.cpp` holds `UndoStackTest` for the
   stack and `TransactionTest` for the transactions, the revisions, the
   journal and `discard_from()`.
+- `tests/integration/project_graph_change_test.cpp` runs the engine of a
+  real project on the dummy audio interface while structural commands
+  run through the undo stack.
 - `tests/unit/commands/` holds one file per command: apply, revert and
   merge.
 - `tests/unit/operations/` holds the tests of the operations, of the

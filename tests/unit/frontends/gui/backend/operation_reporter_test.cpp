@@ -24,7 +24,7 @@ class OperationReporterTest
 protected:
   void SetUp () override
   {
-    undo_stack_ = std::make_unique<undo::UndoStack> ([] (auto action, bool) {
+    undo_stack_ = std::make_unique<undo::UndoStack> ([] (auto action, auto) {
       action ();
     });
     harness_ = std::make_unique<OperationReporterHarness> (*undo_stack_);

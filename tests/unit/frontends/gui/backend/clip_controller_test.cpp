@@ -36,7 +36,7 @@ protected:
     ProjectTestFixture::SetUp ();
     project_ = create_minimal_project ();
     project_->add_default_tracks ();
-    undo_stack = std::make_unique<undo::UndoStack> ([] (auto action, bool) {
+    undo_stack = std::make_unique<undo::UndoStack> ([] (auto action, auto) {
       action ();
     });
     operations::register_builtin_operations (operation_registry_);

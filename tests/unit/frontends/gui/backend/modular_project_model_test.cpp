@@ -18,6 +18,7 @@
 #include "structure/tracks/track_collection.h"
 #include "structure/tracks/track_factory.h"
 #include "structure/tracks/tracklist.h"
+#include "undo/engine_cooperation.h"
 #include "undo/undo_stack.h"
 #include "utils/composite_object_registry.h"
 #include "utils/object_registry.h"
@@ -1082,10 +1083,8 @@ TEST_F (ModularProjectModelTest, ConnectPortsControllerRoundTripProducesEdge)
   utils::ObjectRegistry          app_registry;
   utils::CompositeObjectRegistry composite_registry (
     project->get_registry (), app_registry);
-  undo::UndoStack undo_stack ([&project] (auto action, bool rebuild_graph) {
-    project->engine ()->with_paused_processing (
-      std::move (action), rebuild_graph);
-  });
+  undo::UndoStack undo_stack (
+    undo::make_engine_cooperation_requester (*project->engine ()));
   operations::OperationRegistry op_registry;
   operations::register_builtin_operations (op_registry);
   operations::OperationEnvironment environment (

@@ -87,7 +87,7 @@ Project::Project (
             [this] { graph_dispatcher_.rebuild_graph_while_suspended (); },
           .with_paused_processing_ =
             [this] (std::function<void ()> func) {
-              audio_engine_->with_paused_processing (std::move (func), false);
+              audio_engine_->with_paused_processing (std::move (func));
             } }),
       tracklist_ (
         utils::make_qobject_unique<

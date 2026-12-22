@@ -121,7 +121,7 @@ protected:
     arranger_parts_ = std::make_unique<test_helpers::ArrangerObjectParts> (
       *tempo_map_wrapper_, registry_, *track_collection_);
 
-    undo_stack_ = std::make_unique<undo::UndoStack> ([] (auto action, bool) {
+    undo_stack_ = std::make_unique<undo::UndoStack> ([] (auto action, auto) {
       action ();
     });
 

@@ -30,7 +30,7 @@ protected:
     ProjectTestFixture::SetUp ();
     project_ = create_minimal_project ();
     bank_ = std::make_unique<structure::project::ChordPadBank> ();
-    undo_stack_ = std::make_unique<undo::UndoStack> ([] (auto action, bool) {
+    undo_stack_ = std::make_unique<undo::UndoStack> ([] (auto action, auto) {
       action ();
     });
     operations_ = std::make_unique<TestProjectOperations> (

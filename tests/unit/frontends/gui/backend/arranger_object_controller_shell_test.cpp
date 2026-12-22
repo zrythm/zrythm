@@ -83,7 +83,7 @@ protected:
     project_ = create_minimal_project ();
     // gives the project its chord track, marker track and master track
     project_->add_default_tracks ();
-    undo_stack_ = std::make_unique<undo::UndoStack> ([] (auto action, bool) {
+    undo_stack_ = std::make_unique<undo::UndoStack> ([] (auto action, auto) {
       action ();
     });
     operations::register_builtin_operations (operation_registry_);
@@ -1046,7 +1046,7 @@ TEST_F (
   ASSERT_TRUE (controller_->copyObjects (&mixed_timeline.selection));
   auto other_project = create_minimal_project ();
   other_project->add_default_tracks ();
-  undo::UndoStack       other_undo ([] (auto action, bool) { action (); });
+  undo::UndoStack       other_undo ([] (auto action, auto) { action (); });
   utils::ObjectRegistry other_app_reg;
   utils::CompositeObjectRegistry other_comp (
     other_project->get_registry (), other_app_reg);

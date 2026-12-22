@@ -130,7 +130,7 @@ protected:
       });
 
     undo_stack_ = std::make_unique<undo::UndoStack> (
-      [] (utils::InplaceCallback callback, bool) { callback (); });
+      [] (utils::InplaceCallback callback, auto) { callback (); });
     undo_stack_->set_journal_callback ([this] (const undo::JournalEntry &entry) {
       journal_entries_.push_back (entry);
     });

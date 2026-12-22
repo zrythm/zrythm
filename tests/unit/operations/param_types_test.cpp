@@ -68,7 +68,7 @@ protected:
       return factory_deps_;
     }
   };
-  undo::UndoStack undo_stack_{ [] (auto callback, bool) { callback (); } };
+  undo::UndoStack undo_stack_{ [] (auto callback, auto) { callback (); } };
   structure::project::PortConnectionsManager port_connections_manager_;
   test_helpers::ArrangerObjectParts          arranger_parts_{
     tempo_map_wrapper_, registry_, track_collection_

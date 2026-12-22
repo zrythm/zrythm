@@ -148,7 +148,7 @@ struct ClipboardProjectHost
       { *track_factory_, arranger_parts_.arranger_object_factory (),
         *plugin_factory_, tempo_map_wrapper_ });
 
-    undo_stack_ = std::make_unique<undo::UndoStack> ([this] (auto action, bool) {
+    undo_stack_ = std::make_unique<undo::UndoStack> ([this] (auto action, auto) {
       ++engine_request_count_;
       if (
         drop_push_requests_from_ == 0

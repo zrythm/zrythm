@@ -10,7 +10,7 @@ namespace zrythm::test_helpers
 inline std::unique_ptr<undo::UndoStack>
 create_mock_undo_stack ()
 {
-  return std::make_unique<undo::UndoStack> ([] (auto callback, bool) {
+  return std::make_unique<undo::UndoStack> ([] (auto callback, auto) {
     callback ();
   });
 } // namespace zrythm::test_helpers

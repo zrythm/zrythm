@@ -162,7 +162,7 @@ protected:
     // Create undo stack with a recording callback so tests can assert whether
     // an engine pause was requested for a pushed command.
     engine_pause_requested_ = false;
-    undo_stack_ = std::make_unique<undo::UndoStack> ([this] (auto action, bool) {
+    undo_stack_ = std::make_unique<undo::UndoStack> ([this] (auto action, auto) {
       engine_pause_requested_ = true;
       action ();
     });
@@ -335,7 +335,7 @@ TEST_F (ArrangerObjectControllerTest, DeleteObjectNotInOwnerReturnsFalse)
 TEST_F (ArrangerObjectControllerTest, RemoveTempoObjectRequestsEnginePause)
 {
   bool            engine_pause_requested = false;
-  undo::UndoStack stack ([&engine_pause_requested] (auto action, bool) {
+  undo::UndoStack stack ([&engine_pause_requested] (auto action, auto) {
     engine_pause_requested = true;
     action ();
   });
@@ -354,7 +354,7 @@ TEST_F (
   RemoveNonTempoObjectDoesNotRequestEnginePause)
 {
   bool            engine_pause_requested = false;
-  undo::UndoStack stack ([&engine_pause_requested] (auto action, bool) {
+  undo::UndoStack stack ([&engine_pause_requested] (auto action, auto) {
     engine_pause_requested = true;
     action ();
   });

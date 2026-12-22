@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -397,16 +398,29 @@ public:
    * resumes processing.
    *
    * The function is dropped, with a warning, when an offline render owns
-   * processing: it must not run until the render finishes.
+   * processing: it must not run until the render finishes. A function
+   * that publishes a new processing graph inside the pause, with
+   * DspGraphDispatcher::rebuild_graph(), has it installed before the
+   * cycles of the first buffer after the resume: a roll that starts then
+   * prerolls with the latency of that graph.
    *
-   * @param rebuild_graph Whether to also publish a new processing graph
-   * before resuming processing. The engine installs it before the cycles
-   * of the next buffer, so a roll that starts then prerolls with the
-   * latency of that graph.
+   * @param func The function. It runs on the thread of the engine.
    */
-  void with_paused_processing (
-    utils::InplaceCallback func,
-    bool                   rebuild_graph = false);
+  void with_paused_processing (utils::InplaceCallback func);
+
+  /**
+   * @brief Executes the given function while processing keeps running,
+   * then builds the processing graph again.
+   *
+   * The new graph is published: the engine installs it before the cycles
+   * of a buffer, and a cycle that runs meanwhile finishes on the graph it
+   * started with. Nothing is built again when @p func throws; the
+   * exception propagates. The function is dropped, with a warning, when
+   * an offline render owns processing.
+   *
+   * @param func The function. It runs on the thread of the engine.
+   */
+  void run_then_rebuild_graph (utils::InplaceCallback func);
 
   /**
    * @brief Runs @p func with processing suspended: the run flag is
@@ -420,6 +434,14 @@ public:
   void run_with_processing_suspended (const std::function<void ()> &func);
 
 private:
+  /**
+   * @brief Whether an offline render owns processing.
+   *
+   * Logs a warning that names @p request when it does: the request is
+   * then refused until the render finishes.
+   */
+  bool offline_render_owns_processing (std::string_view request) const;
+
   /**
    * Activates the audio engine to start processing and receiving events.
    *

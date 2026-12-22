@@ -842,33 +842,55 @@ AudioEngine::OfflineRenderSession::finish () noexcept
   pause_scope_.reset ();
 }
 
-void
-AudioEngine::with_paused_processing (
-  utils::InplaceCallback func,
-  bool                   rebuild_graph)
+bool
+AudioEngine::offline_render_owns_processing (std::string_view request) const
 {
-  if (offline_render_active_.load ())
+  // This check and the offline-render ownership transitions both run on
+  // the engine's thread, so a session cannot begin between the check and
+  // the work of the caller
+  if (!offline_render_active_.load ())
     {
-      // This check and the offline-render ownership transitions both run
-      // on the engine's thread, so a session cannot begin between the
-      // check and the work below
-      // The pause this function relies on is already in effect for the
-      // render, but the render thread is processing the same instances:
-      // the function must not run until the render finishes
-      z_warning (
-        "an offline render owns processing; refusing the "
-        "paused-processing function call");
+      return false;
+    }
+  // The render thread processes the same instances as the engine: a
+  // request must not run until the render finishes
+  z_warning (
+    "an offline render owns processing; refusing the {} until the render "
+    "finishes",
+    request);
+  return true;
+}
+
+void
+AudioEngine::with_paused_processing (utils::InplaceCallback func)
+{
+  if (
+    offline_render_owns_processing ("call of a function with processing paused"))
+    {
       return;
     }
 
   // The scope restores the engine while the exception unwinds when the
-  // function or the graph rebuild throws
+  // function throws
   ProcessingPauseScope pause (*this);
   func ();
-  if (rebuild_graph)
+}
+
+void
+AudioEngine::run_then_rebuild_graph (utils::InplaceCallback func)
+{
+  Q_ASSERT (QThread::currentThread () == thread ());
+
+  if (
+    offline_render_owns_processing (
+      "call of a function followed by a graph rebuild"))
     {
-      graph_dispatcher_.rebuild_graph ();
+      return;
     }
+
+  // Nothing is built again when the function throws
+  func ();
+  graph_dispatcher_.rebuild_graph ();
 }
 
 void

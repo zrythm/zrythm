@@ -3,7 +3,6 @@
 
 #pragma once
 
-#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -32,19 +31,24 @@ public:
   /**
    * @brief Cooperation the audio engine needs when this command runs.
    *
-   * The values are ordered by strength: RebuildGraph implies
-   * PauseProcessing.
+   * The values combine with a bitwise OR: a macro needs everything its
+   * children need. A command that changes data the audio thread reads
+   * and also changes the routing declares
+   * PauseProcessingAndRebuildGraph.
    */
   enum class EngineRequirement : std::uint8_t
   {
     /** The engine can keep processing while this command runs. */
-    None,
+    None = 0,
     /** The engine must pause processing: the change touches data the audio
      * thread reads (e.g. the tempo map) and must not race with it. */
-    PauseProcessing,
-    /** Routing changed: the engine must pause processing and rebuild the
-     * processing graph before resuming. */
-    RebuildGraph,
+    PauseProcessing = 1,
+    /** Routing changed: the engine builds the processing graph again after
+     * the command ran. Processing keeps running. */
+    RebuildGraph = 2,
+    /** The engine must pause processing, and the routing changed: the
+     * engine builds the processing graph again before the pause ends. */
+    PauseProcessingAndRebuildGraph = PauseProcessing | RebuildGraph,
   };
 
   virtual ~Command () = default;
@@ -94,12 +98,6 @@ private:
   QString           text_;
   EngineRequirement engine_requirement_;
 };
-
-constexpr std::strong_ordering
-operator<=> (Command::EngineRequirement lhs, Command::EngineRequirement rhs)
-{
-  return std::to_underlying (lhs) <=> std::to_underlying (rhs);
-}
 
 /**
  * @brief A command that groups child commands into a single undo/redo step.

@@ -14,6 +14,7 @@
 #include <fmt/std.h>
 
 #include "bootstrap/session.h"
+#include "dsp/engine.h"
 #include "frontends/mcp/mcp_service.h"
 #include "services/project_file.h"
 #include "structure/project/project.h"
@@ -22,6 +23,7 @@
 #include "structure/project/project_ui_state.h"
 #include "structure/tracks/channel_send.h"
 #include "structure/tracks/track_processor.h"
+#include "undo/engine_cooperation.h"
 #include "undo/undo_stack.h"
 #include "utils/app_settings.h"
 #include "utils/composite_object_registry.h"
@@ -256,10 +258,7 @@ public:
             structure::project::ProjectUiState> (*project_, app_settings_)),
         undo_stack_ (
           utils::make_qobject_unique<undo::UndoStack> (
-            [this] (auto action, bool rebuild_graph) {
-              project_->engine ()->with_paused_processing (
-                std::move (action), rebuild_graph);
-            },
+            undo::make_engine_cooperation_requester (*project_->engine ()),
             &session)),
         load_request_ (std::move (hooks.load_request)),
         operation_environment_ (

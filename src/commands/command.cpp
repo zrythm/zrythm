@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include <algorithm>
 #include <cassert>
 #include <ranges>
+#include <utility>
 
 #include "commands/command.h"
 
@@ -31,12 +31,12 @@ MacroCommand::redo ()
 Command::EngineRequirement
 MacroCommand::engine_requirement () const noexcept
 {
-  auto result = EngineRequirement::None;
+  auto result = std::to_underlying (EngineRequirement::None);
   for (const auto &child : children_)
     {
-      result = (std::max) (result, child->engine_requirement ());
+      result |= std::to_underlying (child->engine_requirement ());
     }
-  return result;
+  return static_cast<EngineRequirement> (result);
 }
 
 void

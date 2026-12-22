@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <ranges>
 #include <span>
@@ -26,6 +27,7 @@
 #include "dsp/graph_builder.h"
 #include "dsp/graph_dispatcher.h"
 #include "dsp/graph_node.h"
+#include "dsp/midi_device_buffer.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/transport.h"
@@ -622,9 +624,9 @@ TEST_F (EngineLatencyTest, SuspendedRebuildInsideAPauseAcquiresTheEngineLockOnce
       prepare_counts[i] = routes_[i].prepare_count ();
     }
 
-  engine_->with_paused_processing (
-    [this] () { engine_->graph_dispatcher ().rebuild_graph_while_suspended (); },
-    false);
+  engine_->with_paused_processing ([this] () {
+    engine_->graph_dispatcher ().rebuild_graph_while_suspended ();
+  });
 
   // The rebuild took the engine lock once and prepared every node again,
   // and the engine runs again
@@ -634,6 +636,159 @@ TEST_F (EngineLatencyTest, SuspendedRebuildInsideAPauseAcquiresTheEngineLockOnce
       EXPECT_EQ (routes_[i].prepare_count (), prepare_counts[i] + 1);
     }
   EXPECT_TRUE (engine_->running ());
+}
+
+// A route that reports a latency while the transport rolls, with the
+// graph published without a pause, reads as far ahead of the playhead as
+// its latency from the next buffer on: its output stays aligned with the
+// routes whose latency did not change
+TEST_F (EngineLatencyTest, LatencyReportedWhileRollingKeepsTheRoutesAligned)
+{
+  engine_->activate ();
+  engine_->set_running (true);
+  transport_->request_roll ();
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  ASSERT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (256));
+
+  // A route reports a latency of 300 samples; the graph is published
+  // while the transport rolls
+  routes_[0].set_latency (units::samples (300u));
+  engine_->graph_dispatcher ().rebuild_graph ();
+
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (512));
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (768));
+
+  // The drain frees the replaced graph
+  run_posted ();
+
+  for (const auto &route : routes_)
+    {
+      EXPECT_EQ (route.dropped_chunk_count (), 0u);
+    }
+
+  // The route with latency reads 300 samples ahead of the playhead from
+  // the first buffer on the new graph; the other routes read at the
+  // playhead
+  constexpr ExpectedChunk kRouteOf300[] = {
+    chunk (0, 256, 556),
+    chunk (0, 256, 812),
+  };
+  constexpr ExpectedChunk kRouteOf0[] = {
+    chunk (0, 256, 256),
+    chunk (0, 256, 512),
+  };
+  const auto chunks_of_300 = routes_[0].chunks ();
+  const auto chunks_of_0 = routes_[1].chunks ();
+  expect_chunks (
+    "route of 300 samples", std::span (chunks_of_300).subspan (1u), kRouteOf300);
+  expect_chunks (
+    "route of 0 samples", std::span (chunks_of_0).subspan (1u), kRouteOf0);
+}
+
+// A route that reports a latency that exceeds the preroll while the
+// preroll of the roll runs, with the graph published without a pause,
+// reads as far ahead as its latency allows once the preroll ends
+TEST_F (EngineLatencyTest, LatencyReportedDuringThePrerollKeepsTheRoutesAligned)
+{
+  routes_[0].set_latency (units::samples (300u));
+
+  engine_->activate ();
+  engine_->set_running (true);
+  transport_->request_roll ();
+
+  // First block: 256 frames of the preroll of 300. Only the route with
+  // latency reads
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (0));
+
+  // Another route reports a latency of 500 samples, more than the
+  // preroll; the graph is published during the preroll
+  routes_[1].set_latency (units::samples (500u));
+  engine_->graph_dispatcher ().rebuild_graph ();
+
+  // Second block: the last 44 frames of the preroll, then 212 frames of
+  // playback
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (212));
+  // Third block: playback
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
+  EXPECT_EQ (
+    transport_->playhead_position_in_audio_thread (), units::samples (468));
+
+  // The drain frees the replaced graph
+  run_posted ();
+
+  for (const auto &route : routes_)
+    {
+      EXPECT_EQ (route.dropped_chunk_count (), 0u);
+    }
+
+  // During the preroll a route reads as far ahead as its latency exceeds
+  // the preroll left; afterwards as far as its latency. The third route
+  // reads at the playhead once the preroll ended
+  constexpr ExpectedChunk kRouteOf300[] = {
+    chunk (0, 256, 0),
+    chunk (0, 44, 256),
+    chunk (44, 212, 300),
+    chunk (0, 256, 512),
+  };
+  constexpr ExpectedChunk kRouteOf500[] = {
+    chunk (0, 44, 456),
+    chunk (44, 212, 500),
+    chunk (0, 256, 712),
+  };
+  constexpr ExpectedChunk kRouteOf0[] = {
+    chunk (44, 212, 0),
+    chunk (0, 256, 212),
+  };
+  expect_chunks ("route of 300 samples", routes_[0].chunks (), kRouteOf300);
+  expect_chunks ("route of 500 samples", routes_[1].chunks (), kRouteOf500);
+  expect_chunks ("route of 0 samples", routes_[2].chunks (), kRouteOf0);
+}
+
+// A change of the MIDI devices runs in a pause: the handler of the
+// change takes the engine lock once and prepares every node again
+TEST_F (EngineLatencyTest, MidiDeviceChangeRebuildsTheGraphInsideAPause)
+{
+  engine_->activate ();
+  engine_->set_running (true);
+  const auto                            lock_calls_before = engine_lock_calls_;
+  std::array<unsigned int, kRouteCount> prepare_counts{};
+  for (const auto i : std::views::iota (0uz, routes_.size ()))
+    {
+      prepare_counts[i] = routes_[i].prepare_count ();
+    }
+
+  midi_interface_.simulate_device_change (
+    {
+      { u8"Test device", std::make_shared<dsp::MidiDeviceBuffer> () }
+  });
+
+  // The engine runs again, the rebuild of the handler took the engine
+  // lock once and prepared every node again
+  EXPECT_TRUE (engine_->running ());
+  EXPECT_EQ (engine_lock_calls_, lock_calls_before + 1);
+  for (const auto i : std::views::iota (0uz, routes_.size ()))
+    {
+      EXPECT_EQ (routes_[i].prepare_count (), prepare_counts[i] + 1);
+    }
+
+  // The cycles run on the rebuilt graph
+  ASSERT_EQ (
+    process_block (), AudioEngine::ProcessReturnStatus::ProcessCompleted);
 }
 
 } // namespace

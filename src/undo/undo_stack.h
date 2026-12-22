@@ -48,20 +48,24 @@ class UndoStack : public QObject
   QML_UNCREATABLE ("")
 public:
   /**
-   * @brief A function for requesting a callback with the engine paused.
+   * @brief A function that runs a callback with the engine cooperation a
+   * command needs.
    *
-   * Implementations invoke @p callback synchronously, before returning.
-   * When the pause cannot be honored (e.g. an offline render owns
-   * processing), they drop the callback instead.
+   * Implementations invoke @p callback synchronously, before returning,
+   * with the engine cooperating as @p requirement says: with processing
+   * paused, with a processing graph rebuild after the callback, or with
+   * both. When the cooperation cannot be honored (e.g. an offline render
+   * owns processing), they drop the callback instead.
    *
-   * @see AudioEngine.with_paused_processing().
+   * @see AudioEngine::with_paused_processing() and
+   * AudioEngine::run_then_rebuild_graph().
    */
-  using CallbackWithPausedEngineRequester =
-    std::function<void (utils::InplaceCallback, bool)>;
+  using EngineCooperationRequester = std::function<
+    void (utils::InplaceCallback, commands::Command::EngineRequirement)>;
 
   explicit UndoStack (
-    CallbackWithPausedEngineRequester callback_with_paused_engine_requester,
-    QObject *                         parent = nullptr);
+    EngineCooperationRequester engine_cooperation_requester,
+    QObject *                  parent = nullptr);
 
   /**
    * @brief Executes @p cmd and adds it to the history.
@@ -70,9 +74,9 @@ public:
    * is done with it, including when the push is refused.
    *
    * @return false when the push was refused: the stack was executing
-   * another command, or the engine would not run the command with
-   * processing paused. The command is then destroyed and the history is
-   * unchanged.
+   * another command, or the engine would not run the command with the
+   * cooperation it needs. The command is then destroyed and the history
+   * is unchanged.
    */
   bool push (std::unique_ptr<commands::Command> cmd);
 
@@ -80,8 +84,8 @@ public:
    * @brief Undoes the last applied history entry.
    *
    * @return false when the step did not run: there is nothing to undo,
-   * a macro or transaction is open, or the engine refused to run it
-   * with processing paused. The history is then unchanged.
+   * a macro or transaction is open, or the engine refused to run it with
+   * the cooperation it needs. The history is then unchanged.
    */
   Q_INVOKABLE bool undo ();
 
@@ -192,7 +196,7 @@ public:
      *
      * @return false when the transaction already ended, an inner
      * transaction is still open, a plain macro begun inside it is still
-     * open, or the engine refused the pause needed to revert; in the
+     * open, or the engine refused the cooperation the revert needs; in the
      * last two cases the transaction stays open, with its commands
      * applied, and abort() can be called again.
      */
@@ -271,7 +275,7 @@ public:
    *
    * @return false when @p from_revision is not a known revision (0 or
    * above the current one), a macro or transaction is open, or the
-   * engine refused a pause needed for a revert; in the last case the
+   * engine refused the cooperation a revert needs; in the last case the
    * already-reverted entries stay undone and redoable, and nothing is
    * erased.
    */
@@ -325,18 +329,18 @@ private:
    * for.
    *
    * Actions needing no cooperation run directly; every other action is
-   * handed to the pause requester, which either runs it or drops it.
+   * handed to the engine cooperation requester with its requirement,
+   * which either runs it or drops it.
    */
   void dispatch_with_engine_cooperation (
     commands::Command::EngineRequirement requirement,
     utils::InplaceCallback               action);
 
   /**
-   * @brief Runs @p action with the engine cooperation the command (or any
-   * of its macro children) declares via
+   * @brief Runs @p action with the engine cooperation @p cmd declares via
    * commands::Command::engine_requirement().
    */
-  void execute_with_engine_pause_if_needed (
+  void execute_with_engine_cooperation (
     const commands::Command &cmd,
     utils::InplaceCallback   action);
 
@@ -373,7 +377,7 @@ private:
    * @brief Reverts the most recently applied entry with engine
    * cooperation and journals an Undo entry.
    *
-   * @return false when the engine refused the pause; the history is
+   * @return false when the engine refused the cooperation; the history is
    * unchanged then.
    */
   bool revert_top_entry ();
@@ -382,7 +386,7 @@ private:
    * @brief Applies the next redoable entry with engine cooperation and
    * journals a Redo entry.
    *
-   * @return false when the engine refused the pause; the history is
+   * @return false when the engine refused the cooperation; the history is
    * unchanged then.
    */
   bool apply_next_entry ();
@@ -454,8 +458,8 @@ private:
   // Number of macros begun but not yet ended (pending + realized)
   int open_macro_count_ = 0;
 
-  // Engine operations
-  CallbackWithPausedEngineRequester callback_with_paused_engine_requester_;
+  /** Runs an action with the engine cooperation a command needs. */
+  EngineCooperationRequester engine_cooperation_requester_;
 
   /**
    * @brief Depth of in-progress history activity.

@@ -837,7 +837,7 @@ TEST_F (AudioEngineTest, EnginePauseDoesNotMovePlayheadToCue)
   transport_->set_play_state (dsp::ITransport::PlayState::Paused);
   transport_->move_playhead (TimelineTick{ units::ticks (1920.0) }, false);
 
-  engine->with_paused_processing ([] () { }, false);
+  engine->with_paused_processing ([] () { });
 
   EXPECT_EQ (
     transport_->playhead ()->playhead ().position_ticks ().asDouble (), 1920.0);
@@ -1065,8 +1065,9 @@ TEST_F (AudioEngineTest, WithPausedProcessingResumesOnThrow)
 
   // The exception propagates to the caller...
   EXPECT_THROW (
-    engine->with_paused_processing (
-      [] () { throw std::runtime_error ("boom"); }, false),
+    engine->with_paused_processing ([] () {
+      throw std::runtime_error ("boom");
+    }),
     std::runtime_error);
 
   // ...but the engine must be resumed regardless
@@ -1083,10 +1084,68 @@ TEST_F (AudioEngineTest, OfflineRenderSessionBlocksStateEditsWhileActive)
   EXPECT_TRUE (engine->offline_render_active ());
 
   auto func_ran = false;
-  engine->with_paused_processing ([&func_ran] () { func_ran = true; }, false);
+  engine->with_paused_processing ([&func_ran] () { func_ran = true; });
   EXPECT_FALSE (func_ran);
 
   render_session.lock ()->finish ();
+}
+
+// A function that must run before a graph rebuild is dropped while an
+// offline render owns processing, and nothing is rebuilt
+TEST_F (AudioEngineTest, RunThenRebuildGraphIsRefusedDuringAnOfflineRender)
+{
+  auto engine = std::make_unique<AudioEngine> (
+    *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
+    *tempo_map_);
+
+  const auto render_session = engine->create_offline_render_session ();
+  EXPECT_TRUE (engine->offline_render_active ());
+
+  EXPECT_CALL (*mock_graph_builder_, build_graph_impl (_)).Times (0);
+  auto func_ran = false;
+  engine->run_then_rebuild_graph ([&func_ran] () { func_ran = true; });
+  EXPECT_FALSE (func_ran);
+  // Checked before the session ends: its end builds the graph again
+  ASSERT_TRUE (testing::Mock::VerifyAndClearExpectations (mock_graph_builder_));
+
+  render_session.lock ()->finish ();
+}
+
+// A function that must run before a graph rebuild runs while processing
+// keeps running, then the graph is published once, and nothing is
+// prepared again
+TEST_F (AudioEngineTest, RunThenRebuildGraphPublishesWithoutPreparingAgain)
+{
+  auto engine = std::make_unique<AudioEngine> (
+    *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
+    *tempo_map_);
+  engine->activate ();
+  engine->set_running (true);
+
+  EXPECT_CALL (*processable_, prepare_for_processing_impl (_, _)).Times (0);
+  EXPECT_CALL (*mock_graph_builder_, build_graph_impl (_)).Times (1);
+  auto func_ran = false;
+  engine->run_then_rebuild_graph ([&func_ran] () { func_ran = true; });
+  EXPECT_TRUE (func_ran);
+  EXPECT_TRUE (engine->running ());
+}
+
+// A function that throws ends the call with the graph unchanged
+TEST_F (AudioEngineTest, RunThenRebuildGraphBuildsNothingWhenTheFunctionThrows)
+{
+  auto engine = std::make_unique<AudioEngine> (
+    *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
+    *tempo_map_);
+  engine->activate ();
+  engine->set_running (true);
+
+  EXPECT_CALL (*mock_graph_builder_, build_graph_impl (_)).Times (0);
+  EXPECT_THROW (
+    engine->run_then_rebuild_graph ([] () {
+      throw std::runtime_error ("boom");
+    }),
+    std::runtime_error);
+  EXPECT_TRUE (engine->running ());
 }
 
 // Deactivation would tear the engine down under the render thread's
@@ -1122,7 +1181,7 @@ TEST_F (AudioEngineTest, OfflineRenderSessionFinishAllowsStateEditsAgain)
   EXPECT_FALSE (engine->offline_render_active ());
 
   auto func_ran = false;
-  engine->with_paused_processing ([&func_ran] () { func_ran = true; }, false);
+  engine->with_paused_processing ([&func_ran] () { func_ran = true; });
   EXPECT_TRUE (func_ran);
 }
 
@@ -1254,8 +1313,9 @@ TEST_F (AudioEngineTest, WithPausedProcessingThrowingBodyRestoresTransport)
   transport_->set_play_state (dsp::ITransport::PlayState::Rolling);
 
   EXPECT_THROW (
-    engine->with_paused_processing (
-      [] () { throw std::runtime_error ("boom"); }, false),
+    engine->with_paused_processing ([] () {
+      throw std::runtime_error ("boom");
+    }),
     std::runtime_error);
 
   EXPECT_TRUE (engine->running ());
