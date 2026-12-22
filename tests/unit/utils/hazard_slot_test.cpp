@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <ranges>
 #include <thread>
@@ -111,6 +112,7 @@ TEST (HazardSlotTest, UnregisteredHazardPointerIsNotSeen)
  *
  * A reader touches only the object its hazard pointer holds, and the
  * control thread frees an object only after no hazard pointer holds it.
+ * At the end the last object a reader read is a replacement.
  */
 TEST (HazardSlotTest, ReplacedObjectIsFreedAfterTheLastReaderLeftIt)
 {
@@ -127,16 +129,17 @@ TEST (HazardSlotTest, ReplacedObjectIsFreedAfterTheLastReaderLeftIt)
   slot.exchange (new Value (0));
 
   std::atomic<bool> stop{ false };
-  std::atomic<bool> read_started{ false };
-  std::atomic<int>  sum{ 0 };
-  const auto        read = [&] (HazardPointer<Value> &hazard_pointer) {
+  // The number of objects the readers read, and the value of the last one
+  std::atomic<std::uint64_t> reads{};
+  std::atomic<int>           last_value{};
+  const auto                 read = [&] (HazardPointer<Value> &hazard_pointer) {
     while (!stop.load (std::memory_order_relaxed))
       {
         const Value * object = slot.acquire (hazard_pointer);
         if (object != nullptr)
           {
-            sum.fetch_add (object->value, std::memory_order_relaxed);
-            read_started.store (true, std::memory_order_relaxed);
+            last_value.store (object->value, std::memory_order_relaxed);
+            reads.fetch_add (1, std::memory_order_relaxed);
           }
       }
   };
@@ -148,7 +151,7 @@ TEST (HazardSlotTest, ReplacedObjectIsFreedAfterTheLastReaderLeftIt)
     }
 
   // The replacements start once a reader has read an object
-  while (!read_started.load (std::memory_order_relaxed))
+  while (reads.load (std::memory_order_relaxed) == 0)
     {
       std::this_thread::yield ();
     }
@@ -171,7 +174,9 @@ TEST (HazardSlotTest, ReplacedObjectIsFreedAfterTheLastReaderLeftIt)
   readers.clear ();
   delete slot.load ();
 
-  EXPECT_GT (sum.load (), 0);
+  // The control thread frees a replacement only after every reader that
+  // held it took the object installed since
+  EXPECT_GT (last_value.load (), 0);
 }
 
 } // namespace zrythm::utils
