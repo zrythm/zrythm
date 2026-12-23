@@ -45,6 +45,9 @@ public:
    * The project file is replaced only by a document that passes the
    * validation against the project schema.
    *
+   * The engine keeps processing during the save. The audio pool write
+   * and the serialization run as one event on the engine's thread.
+   *
    * @param project The core project data to save.
    * @param ui_state The UI state to save.
    * @param undo_stack The undo history to save.

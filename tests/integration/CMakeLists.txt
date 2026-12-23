@@ -8,6 +8,7 @@ add_executable(zrythm_integration_tests
   plugin_integration_test.cpp
   port_observer_graph_test.cpp
   project_graph_change_test.cpp
+  project_save_test.cpp
   project_serialization_roundtrip_test.cpp
   recording_pipeline_test.cpp
   schema_enum_lists_test.cpp

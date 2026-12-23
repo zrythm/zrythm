@@ -1,15 +1,22 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
 #include <filesystem>
 #include <iterator>
 #include <memory>
+#include <vector>
 
+#include "dsp/engine.h"
+#include "dsp/itransport.h"
+#include "dsp/transport.h"
 #include "project_json_serializer_test.h"
 #include "services/project_file.h"
 #include "structure/project/project_path_provider.h"
 #include "utils/exceptions.h"
 #include "utils/qt.h"
+
+#include <QObject>
 
 #include "helpers/qt_helpers.h"
 
@@ -201,9 +208,6 @@ TEST_F (ProjectSaverTest, SaveCreatesProjectFile)
   auto save_dir = project_dir / "save_test";
   std::filesystem::create_directories (save_dir);
 
-  // Start the engine (required for save to work)
-  project->engine ()->set_running (true);
-
   auto future = ProjectSaver::save (
     *project, *ui_state, *undo_stack, TEST_APP_VERSION, save_dir, false);
 
@@ -247,8 +251,6 @@ TEST_F (ProjectSaverTest, SaveReturnsProjectPath)
   auto save_dir = project_dir / "path_test_project";
   std::filesystem::create_directories (save_dir);
 
-  project->engine ()->set_running (true);
-
   auto future = ProjectSaver::save (
     *project, *ui_state, *undo_stack, TEST_APP_VERSION, save_dir, false);
 
@@ -272,8 +274,6 @@ TEST_F (ProjectSaverTest, SaveTwiceToSameDirectory)
 
   auto save_dir = project_dir / "save_twice_test";
   std::filesystem::create_directories (save_dir);
-
-  project->engine ()->set_running (true);
 
   // First save
   {
@@ -304,6 +304,45 @@ TEST_F (ProjectSaverTest, SaveTwiceToSameDirectory)
       ProjectSaver::get_existing_uncompressed_text (save_dir));
     EXPECT_EQ (json["documentType"].get<std::string> (), "ZrythmProject");
   });
+}
+
+// A save with a running engine requests no pause of the transport
+TEST_F (ProjectSaverTest, SaveRequestsNoTransportPause)
+{
+  auto project = create_minimal_project ();
+  create_ui_state_and_undo_stack (*project);
+
+  auto save_dir = project_dir / "save_while_rolling";
+  std::filesystem::create_directories (save_dir);
+
+  auto * engine = project->engine ();
+  engine->activate ();
+  engine->set_running (true);
+
+  auto * transport = project->getTransport ();
+  transport->set_play_state (dsp::ITransport::PlayState::Rolling);
+  // The slot also runs while the project is destroyed, after this scope
+  // ends
+  const auto reported_states =
+    std::make_shared<std::vector<dsp::ITransport::PlayState>> ();
+  QObject::connect (
+    transport, &dsp::Transport::playStateChanged, transport,
+    [reported_states] (dsp::ITransport::PlayState state) {
+      reported_states->push_back (state);
+    });
+
+  auto future = ProjectSaver::save (
+    *project, *ui_state, *undo_stack, TEST_APP_VERSION, save_dir, false);
+  test_helpers::waitForFutureWithEvents (future);
+  ASSERT_TRUE (future.isFinished ()) << "Save operation timed out";
+  ASSERT_FALSE (future.result ().isEmpty ());
+
+  EXPECT_EQ (transport->playState (), dsp::ITransport::PlayState::Rolling);
+  EXPECT_FALSE (
+    std::ranges::contains (
+      *reported_states, dsp::ITransport::PlayState::PauseRequested));
+  EXPECT_FALSE (
+    std::ranges::contains (*reported_states, dsp::ITransport::PlayState::Paused));
 }
 
 } // namespace zrythm::services

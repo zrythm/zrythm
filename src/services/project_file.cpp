@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <exception>
 #include <filesystem>
-#include <memory>
 #include <new>
 #include <string>
 #include <utility>
@@ -236,14 +235,7 @@ ProjectSaver::save (
     / structure::project::ProjectPathProvider::get_path (
       structure::project::ProjectPathProvider::ProjectPath::ProjectFile);
 
-  /* pause engine */
   auto * engine = project.engine ();
-  std::unique_ptr<dsp::AudioEngine::ProcessingPauseScope> processing_pause_scope;
-  if (engine->activated ())
-    {
-      processing_pause_scope =
-        std::make_unique<dsp::AudioEngine::ProcessingPauseScope> (*engine);
-    }
 
   /* Subtask lambdas */
   const auto create_dirs_task = [path] () {
@@ -298,9 +290,8 @@ ProjectSaver::save (
   constexpr int kStageDone = 100;
 
   return QtConcurrent::run (
-    [engine, pause_scope = std::move (processing_pause_scope), create_dirs_task,
-     write_pool_task, build_json_task, project_file_path, path, is_backup,
-     &project] (QPromise<QString> &promise) mutable {
+    [engine, create_dirs_task, write_pool_task, build_json_task,
+     project_file_path, path, is_backup, &project] (QPromise<QString> &promise) {
       // The pool write and serialization access live project data, so they
       // must run on the engine's thread. The engine lives on the main
       // thread: each posted task runs as a single main-thread event, so
@@ -325,19 +316,13 @@ ProjectSaver::save (
         if (eptr != nullptr)
           std::rethrow_exception (eptr);
       };
-      // Destroys the pause scope on the engine's thread, which resumes the
-      // engine. The reference stays valid: each call blocks until the
-      // engine thread has finished running the posted function.
-      const auto resume_engine = [&pause_scope] () { pause_scope.reset (); };
-      // Resumes the engine and reports whether cancellation was requested
-      const auto cancel_if_requested =
-        [&run_on_engine_thread, &promise, &resume_engine] () {
-          if (!promise.isCanceled ())
-            return false;
-          z_debug ("Project save canceled");
-          run_on_engine_thread (resume_engine);
-          return true;
-        };
+      // Reports whether cancellation was requested
+      const auto cancel_if_requested = [&promise] () {
+        if (!promise.isCanceled ())
+          return false;
+        z_debug ("Project save canceled");
+        return true;
+      };
 
       promise.setProgressRange (0, kStageDone);
 
@@ -370,13 +355,8 @@ ProjectSaver::save (
 
           promise.setProgressValueAndText (
             kStageWriteFile, QObject::tr ("Finalizing save..."));
-
-          run_on_engine_thread ([path, is_backup, resume_engine] {
-            z_info (
-              "Successfully saved project at {}, is backup: {}", path,
-              is_backup);
-            resume_engine ();
-          });
+          z_info (
+            "Successfully saved project at {}, is backup: {}", path, is_backup);
 
           // The main pool's garbage collection runs after the save
           // completes, on the main thread where all source mutations
@@ -409,15 +389,11 @@ ProjectSaver::save (
       catch (const std::exception &e)
         {
           utils::log_exception (e, "Project save failed");
-          run_on_engine_thread (resume_engine);
           promise.setException (std::current_exception ());
         }
-      // The pause scope lives in this closure, which dies on the pool
-      // thread: no exception of any type may escape it
       catch (...)
         {
           z_warning ("Project save failed with a non-standard exception");
-          run_on_engine_thread (resume_engine);
           promise.setException (std::current_exception ());
         }
     });
