@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
@@ -69,13 +69,17 @@ class ClipPlaybackDataProvider final
   };
 
 public:
-  ClipPlaybackDataProvider (const dsp::TempoMap &tempo_map);
+  ClipPlaybackDataProvider () = default;
 
   /**
    * @brief Generate the MIDI event sequence to be used during realtime
    * processing.
    *
    * To be called as needed from the UI thread when a new cache is requested.
+   *
+   * @param midi_clip The clip, whose tempo map turns the ticks of its
+   * events into samples.
+   * @param quantize_option When playback starts.
    */
   void generate_midi_events (
     const arrangement::MidiClip          &midi_clip,
@@ -85,6 +89,9 @@ public:
    * @brief Generate the audio buffer to be used during realtime processing.
    *
    * To be called as needed from the UI thread when a new cache is requested.
+   *
+   * @param audio_clip The clip to render.
+   * @param quantize_option When playback starts.
    */
   void generate_audio_events (
     const arrangement::AudioClip         &audio_clip,
@@ -98,16 +105,29 @@ public:
   void
   queue_stop_playback (structure::tracks::ClipQuantizeOption quantize_option);
 
-  // TrackEventProvider interface
+  /**
+   * @brief Fills @p output_buffer with the MIDI events of the cycle.
+   *
+   * @param time_nfo The block of the cycle.
+   * @param tempo_map The tempo map version of the cycle.
+   * @param output_buffer The buffer to fill.
+   */
   void process_midi_events (
     const dsp::graph::ProcessBlockInfo &time_nfo,
+    const dsp::TempoMap                &tempo_map,
     dsp::MidiEventBuffer &output_buffer) noexcept [[clang::nonblocking]];
 
   /**
    * @brief Process audio events for clip launcher playback.
+   *
+   * @param time_nfo The block of the cycle.
+   * @param tempo_map The tempo map version of the cycle.
+   * @param left_buffer The left channel buffer to fill.
+   * @param right_buffer The right channel buffer to fill.
    */
   void process_audio_events (
     const dsp::graph::ProcessBlockInfo &time_nfo,
+    const dsp::TempoMap                &tempo_map,
     std::span<float>                    left_buffer,
     std::span<float> right_buffer) noexcept [[clang::nonblocking]];
 
@@ -135,6 +155,7 @@ private:
    */
   std::pair<units::sample_t, units::sample_t> handle_quantization_and_start (
     const dsp::graph::ProcessBlockInfo   &time_nfo,
+    const dsp::TempoMap                  &tempo_map,
     units::sample_t                       clip_loop_end_samples,
     structure::tracks::ClipQuantizeOption quantize_opt);
 
@@ -169,8 +190,6 @@ private:
     farbot::RealtimeObjectOptions::nonRealtimeMutatable>
     active_audio_playback_buffer_;
 
-  const dsp::TempoMap &tempo_map_;
-
   /**
    * @brief Whether currently playing.
    *
@@ -196,7 +215,9 @@ private:
    * This is atomic because it may be accessed from the UI thread to update
    * the clip launcher visuals (e.g., to show playback progress within the clip).
    */
-  std::atomic<units::sample_t> internal_clip_buffer_position_;
+  std::atomic<units::sample_t> internal_clip_buffer_position_{
+    units::samples (0)
+  };
 
   /**
    * @brief Last timeline position we've seen
@@ -204,7 +225,9 @@ private:
    * Accessed from both the RT audio thread and the non-RT thread
    * (via queue_stop_playback), so must be atomic.
    */
-  std::atomic<units::sample_t> last_seen_timeline_position_;
+  std::atomic<units::sample_t> last_seen_timeline_position_{
+    units::samples (0)
+  };
 
   /**
    * @brief Timeline position where the clip was launched
@@ -212,7 +235,9 @@ private:
    * Accessed from both the RT audio thread and the non-RT thread
    * (via queue_stop_playback), so must be atomic.
    */
-  std::atomic<units::sample_t> clip_launch_timeline_position_;
+  std::atomic<units::sample_t> clip_launch_timeline_position_{
+    units::samples (0)
+  };
 
   static_assert (decltype (internal_clip_buffer_position_)::is_always_lock_free);
   static_assert (decltype (last_seen_timeline_position_)::is_always_lock_free);

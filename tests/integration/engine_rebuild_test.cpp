@@ -3,12 +3,13 @@
 
 /**
  * @file
- * Integration tests for graph rebuilds of a running engine.
+ * Integration tests for graph rebuilds and tempo map publications of a
+ * running engine.
  *
  * The engine runs a real dispatcher and scheduler over registered
  * processables, which the generations hold as they do in a project. One
  * thread drives the cycles through AudioEngine::process(); the test
- * thread rebuilds the graph meanwhile.
+ * thread rebuilds the graph or changes the tempo map meanwhile.
  */
 
 #include <atomic>
@@ -99,8 +100,10 @@ public:
     const graph::NodeWiring &,
     graph::ProcessBlockInfo,
     const ITransport &,
-    const TempoMap &) noexcept override
+    const TempoMap &tempo_map) noexcept override
   {
+    last_base_bpm_.store (
+      tempo_map.base_bpm ().in (units::bpm), std::memory_order_relaxed);
     process_count_.fetch_add (1, std::memory_order_relaxed);
     if (block_once_.exchange (false, std::memory_order_acq_rel))
       {
@@ -111,11 +114,20 @@ public:
         __rtsan::ScopedDisabler disabler;
 #endif
         proceed_.acquire ();
+        base_bpm_after_hold_.store (
+          tempo_map.base_bpm ().in (units::bpm), std::memory_order_relaxed);
+        held_cycle_ended_.store (true, std::memory_order_release);
       }
   }
 
   /** Process calls so far. */
   std::atomic<unsigned int> process_count_{ 0 };
+  /** The base tempo of the tempo map of the last process call. */
+  std::atomic<double> last_base_bpm_{ 120.0 };
+  /** The base tempo that the held cycle reads once its hold ended. */
+  std::atomic<double> base_bpm_after_hold_{ 0.0 };
+  /** Whether the cycle that the processable held ended. */
+  std::atomic<bool> held_cycle_ended_{ false };
   /** Preparations and releases so far (main thread only). */
   unsigned int prepare_count_{};
   unsigned int release_count_{};
@@ -255,7 +267,7 @@ protected:
       });
     engine_ = utils::make_qobject_unique<AudioEngine> (
       *transport_, hw_interface_, midi_interface_, *graph_dispatcher_,
-      *tempo_map_);
+      *tempo_map_wrapper_);
   }
 
   void TearDown () override
@@ -449,6 +461,135 @@ TEST_F (EngineRebuildTest, CycleInProgressFinishesOnItsGeneration)
   EXPECT_EQ (b.processable->process_count_, processes_of_b_after);
   EXPECT_GT (c.processable->process_count_, 0u);
 
+  stop_processing ();
+  EXPECT_EQ (failed_blocks_, 0u);
+}
+
+// A change of the tempo map while the cycles run reaches the nodes from
+// the next buffer on. Every block completes and the engine keeps running
+TEST_F (EngineRebuildTest, CyclesReadTheTempoMapPublishedLast)
+{
+  const auto a = new_node ();
+  graph_nodes_ = { a.processable };
+
+  engine_->activate ();
+  engine_->set_running (true);
+  start_processing ();
+  ASSERT_TRUE (wait_until ([&] {
+    return a.processable->process_count_ >= 10u;
+  }));
+  EXPECT_DOUBLE_EQ (a.processable->last_base_bpm_.load (), 120.0);
+
+  tempo_map_wrapper_->setBaseBpm (150.0);
+
+  ASSERT_TRUE (wait_until ([&] {
+    return a.processable->last_base_bpm_.load () == 150.0;
+  }));
+  stop_processing ();
+  EXPECT_EQ (failed_blocks_, 0u);
+  EXPECT_EQ (engine_lock_calls_, 0u);
+  EXPECT_TRUE (engine_->running ());
+}
+
+// A cycle that runs when the map of the project changes finishes on the
+// tempo map version it started with
+TEST_F (EngineRebuildTest, CycleInProgressKeepsTheTempoMapVersionItStartedWith)
+{
+  const auto a = new_node ();
+  graph_nodes_ = { a.processable };
+
+  engine_->activate ();
+  engine_->set_running (true);
+  start_processing ();
+  ASSERT_TRUE (wait_until ([&] {
+    return a.processable->process_count_ >= 10u;
+  }));
+
+  // A cycle is held inside its process call of a. The guard ends the
+  // hold also when an assertion ends the test
+  const UnblockOnExit unblock_on_exit (*a.processable);
+  a.processable->block_once_ = true;
+  ASSERT_TRUE (a.processable->blocked_.try_acquire_for (5s))
+    << "no cycle processed a";
+  // The held cycle read the version before the change
+  EXPECT_DOUBLE_EQ (a.processable->last_base_bpm_.load (), 120.0);
+
+  // The map of the project changes while the cycle is held, and the
+  // wrapper reports the change: its publication waits for the cycle. A
+  // thread ends the hold once the map changed, so the node reads the
+  // map again after the change
+  std::atomic<bool> map_changed{ false };
+  std::jthread      releaser ([&] {
+    wait_until ([&] { return map_changed.load (); });
+    a.processable->proceed_.release ();
+  });
+  tempo_map_->set_base_bpm (units::bpm (150.0));
+  map_changed.store (true);
+  tempo_map_wrapper_->rebuildWrappers ();
+  releaser.join ();
+
+  // The held cycle ended
+  ASSERT_TRUE (wait_until ([&] {
+    return a.processable->held_cycle_ended_.load ();
+  }));
+  // The held cycle still read the version it started with once its hold
+  // ended, although the map of the project changed before that
+  EXPECT_DOUBLE_EQ (a.processable->base_bpm_after_hold_.load (), 120.0);
+  EXPECT_EQ (engine_lock_calls_, 0u);
+
+  // The cycles that follow read the new version
+  ASSERT_TRUE (wait_until ([&] {
+    return a.processable->last_base_bpm_.load () == 150.0;
+  }));
+  stop_processing ();
+  EXPECT_EQ (failed_blocks_, 0u);
+}
+
+// A publication of the tempo map returns once the buffer in progress
+// ended
+TEST_F (EngineRebuildTest, TempoMapPublicationWaitsForTheBufferInProgress)
+{
+  const auto a = new_node ();
+  graph_nodes_ = { a.processable };
+
+  engine_->activate ();
+  engine_->set_running (true);
+  start_processing ();
+  ASSERT_TRUE (wait_until ([&] {
+    return a.processable->process_count_ >= 10u;
+  }));
+
+  // A cycle is held inside its process call of a. The guard ends the
+  // hold also when an assertion ends the test
+  const UnblockOnExit unblock_on_exit (*a.processable);
+  a.processable->block_once_ = true;
+  ASSERT_TRUE (a.processable->blocked_.try_acquire_for (5s))
+    << "no cycle processed a";
+
+  // A thread ends the hold after it noted whether the publication
+  // returned meanwhile. The publication cannot return while the cycle is
+  // held: the bound only decides when a returned publication is reported
+  std::atomic<bool>     publication_calling{ false };
+  std::binary_semaphore publication_finished{ 0 };
+  bool                  returned_while_held = false;
+  std::jthread          releaser ([&] {
+    wait_until ([&] { return publication_calling.load (); });
+    returned_while_held = publication_finished.try_acquire_for (200ms);
+    a.processable->proceed_.release ();
+  });
+  publication_calling.store (true);
+  tempo_map_wrapper_->setBaseBpm (150.0);
+  publication_finished.release ();
+  releaser.join ();
+
+  EXPECT_FALSE (returned_while_held);
+  EXPECT_TRUE (a.processable->held_cycle_ended_.load ());
+  EXPECT_EQ (engine_lock_calls_, 0u);
+
+  // The cycles that follow read the new version
+  ASSERT_TRUE (wait_until ([&] {
+    return a.processable->last_base_bpm_.load () == 150.0;
+  }));
   stop_processing ();
   EXPECT_EQ (failed_blocks_, 0u);
 }

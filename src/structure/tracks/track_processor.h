@@ -124,7 +124,6 @@ public:
    * transport rolls and recording is armed.
    */
   TrackProcessor (
-    const dsp::TempoMap    &tempo_map,
     dsp::PortType           signal_type,
     Capabilities            capabilities,
     utils::IObjectRegistry &registry,
@@ -347,11 +346,15 @@ public:
    * @note The engine splits the cycle so transport loop related logic is not
    * needed.
    *
+   * @param time_nfo The block of the cycle.
+   * @param transport The transport state of the cycle.
+   * @param tempo_map The tempo map version of the cycle.
    * @param midi_events MidiEvents to fill.
    */
   void fill_midi_events (
     const dsp::graph::ProcessBlockInfo &time_nfo,
     const dsp::ITransport              &transport,
+    const dsp::TempoMap                &tempo_map,
     dsp::MidiEventBuffer               &midi_events);
 
   /**
@@ -361,11 +364,15 @@ public:
    * @note The engine splits the cycle so transport loop related logic is not
    * needed.
    *
+   * @param time_nfo The block of the cycle.
+   * @param transport The transport state of the cycle.
+   * @param tempo_map The tempo map version of the cycle.
    * @param stereo_ports Left/right channel buffers to fill.
    */
   void fill_audio_events (
     const dsp::graph::ProcessBlockInfo &time_nfo,
     const dsp::ITransport              &transport,
+    const dsp::TempoMap                &tempo_map,
     StereoPortPair                      stereo_ports);
 
 private:

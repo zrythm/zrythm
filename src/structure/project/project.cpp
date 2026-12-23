@@ -67,7 +67,7 @@ Project::Project (
           hw_interface,
           midi_interface,
           graph_dispatcher_,
-          tempo_map_,
+          *tempo_map_wrapper_,
           this)),
       pool_ (
         std::make_unique<dsp::AudioPool> (
@@ -627,5 +627,10 @@ from_json (const nlohmann::json &j, Project &project)
   // restore the setup of parameter modulation inputs that is not
   // serialized
   project.restore_modulation_input_port_setups ();
+
+  // The map was loaded directly into the project: report it through the
+  // wrapper, which rebuilds its event wrappers and has the audio engine
+  // publish the loaded map
+  project.tempo_map_wrapper_->rebuildWrappers ();
 }
 }

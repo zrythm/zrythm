@@ -35,6 +35,7 @@
 
 #include "dsp/engine.h"
 #include "dsp/midi_device_buffer.h"
+#include "dsp/tempo_map_qml_adapter.h"
 #include "utils/enum_utils.h"
 #include "utils/float_ranges.h"
 #include "utils/logger.h"
@@ -78,13 +79,15 @@ AudioEngine::device_name () const
 }
 
 AudioEngine::AudioEngine (
-  dsp::Transport          &transport,
-  IHardwareAudioInterface &hw_interface,
-  IHardwareMidiInterface  &midi_interface,
-  dsp::DspGraphDispatcher &graph_dispatcher,
-  const dsp::TempoMap     &tempo_map,
-  QObject *                parent)
-    : QObject (parent), transport_ (transport), tempo_map_ (tempo_map),
+  dsp::Transport             &transport,
+  IHardwareAudioInterface    &hw_interface,
+  IHardwareMidiInterface     &midi_interface,
+  dsp::DspGraphDispatcher    &graph_dispatcher,
+  const dsp::TempoMapWrapper &tempo_map_wrapper,
+  QObject *                   parent)
+    : QObject (parent), transport_ (transport),
+      tempo_map_wrapper_ (tempo_map_wrapper),
+      published_tempo_map_ (tempo_map_wrapper.get_tempo_map ()),
       graph_dispatcher_ (graph_dispatcher), hw_interface_ (hw_interface),
       midi_interface_ (midi_interface),
       midi_in_ (
@@ -175,6 +178,11 @@ AudioEngine::AudioEngine (
             audio_callback_active_ = false;
           }))
 {
+  // Each change of the tempo map is published as the version that the
+  // cycles of the next buffer read
+  QObject::connect (
+    &tempo_map_wrapper_, &dsp::TempoMapWrapper::contentsChanged, this,
+    [this] () { publish_tempo_map (tempo_map_wrapper_.get_tempo_map ()); });
   midi_in_->set_symbol (u8"midi_in");
   z_debug ("Audio engine created");
 }
@@ -270,6 +278,12 @@ AudioEngine::ProcessingPauseScope::ProcessingPauseScope (
           // flush cycle prerolls with the latency of the graph the cycle
           // runs
           engine_.graph_dispatcher_.install_published_graph ();
+
+          // The flush cycle reads the tempo map version published last, as
+          // the cycles of process() do. The audio thread does not hold the
+          // version: this code runs with the processing lock taken
+          auto tempo_map_access = engine_.access_published_tempo_map ();
+
           engine_.preprocess (current_transport_state, lock);
 
           auto time_nfo = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
@@ -278,7 +292,7 @@ AudioEngine::ProcessingPauseScope::ProcessingPauseScope (
 
           engine_.graph_dispatcher_.start_cycle (
             current_transport_state, time_nfo,
-            engine_.remaining_latency_preroll_, false, engine_.tempo_map_);
+            engine_.remaining_latency_preroll_, false, *tempo_map_access);
           engine_.advance_playhead_after_processing (
             current_transport_state, playhead_processing_guard,
             units::samples (0), units::samples (1));
@@ -460,14 +474,14 @@ AudioEngine::release_offline_render ()
 
 EngineProcessingLockGuard::EngineProcessingLockGuard (
   moodycamel::LightweightSemaphore &sem,
-  std::atomic<std::thread::id>     &owner,
+  std::atomic<RTThreadId::IdType>  &owner,
   bool                              try_acquire)
     : owner_ (owner)
 {
   // Check before acquiring: re-entrancy is a bug in both modes (in blocking
   // mode the offending thread could never make progress, so check before
   // blocking)
-  if (owner_.load (std::memory_order_acquire) == std::this_thread::get_id ())
+  if (held_by_current_thread (owner_))
     {
       static constexpr auto message =
         "re-entrant acquisition of the non-recursive engine processing lock";
@@ -482,7 +496,7 @@ EngineProcessingLockGuard::EngineProcessingLockGuard (
   lock_.emplace (sem, !try_acquire);
   if (lock_->is_acquired ())
     {
-      owner_.store (std::this_thread::get_id (), std::memory_order_release);
+      owner_.store (current_thread_id.get (), std::memory_order_release);
     }
 }
 
@@ -490,7 +504,7 @@ EngineProcessingLockGuard::~EngineProcessingLockGuard ()
 {
   if (lock_->is_acquired ())
     {
-      owner_.store (std::thread::id{}, std::memory_order_release);
+      owner_.store (RTThreadId::IdType{}, std::memory_order_release);
     }
 }
 
@@ -570,6 +584,13 @@ AudioEngine::process (
   // roll that starts in this buffer and the splits of the buffer belong to
   // the graph the cycles run
   graph_dispatcher_.install_published_graph ();
+
+  // The cycles of the buffer read the tempo map version published last.
+  // The access holds the version until the buffer ended, so a version
+  // published meanwhile takes effect with the next buffer, and its
+  // publication waits for this buffer (see publish_tempo_map())
+  auto        tempo_map_access = access_published_tempo_map ();
+  const auto &tempo_map = *tempo_map_access;
 
   // The playhead's processing state may only be touched with the processing
   // lock held
@@ -664,7 +685,7 @@ AudioEngine::process (
       split_time_nfo.nframes_ = num_preroll_frames;
       graph_dispatcher_.start_cycle (
         current_transport_state, split_time_nfo,
-        latency_preroll_frames_at_buffer_start, true, tempo_map_);
+        latency_preroll_frames_at_buffer_start, true, tempo_map);
 
       remaining_latency_preroll_ -= num_preroll_frames;
       total_frames_remaining -= num_preroll_frames;
@@ -696,7 +717,7 @@ AudioEngine::process (
             split_time_nfo.nframes_ = countin_frames;
             graph_dispatcher_.start_cycle (
               current_transport_state, split_time_nfo,
-              latency_preroll_frames_at_buffer_start, true, tempo_map_);
+              latency_preroll_frames_at_buffer_start, true, tempo_map);
             consume_metronome_countin_samples (countin_frames);
 
             /* adjust total frames remaining to process and current offset */
@@ -722,7 +743,7 @@ AudioEngine::process (
             split_time_nfo.nframes_ = preroll_frames;
             graph_dispatcher_.start_cycle (
               current_transport_state, split_time_nfo,
-              latency_preroll_frames_at_buffer_start, true, tempo_map_);
+              latency_preroll_frames_at_buffer_start, true, tempo_map);
             consume_recording_preroll_samples (preroll_frames);
 
             /* process for remaining frames */
@@ -735,7 +756,7 @@ AudioEngine::process (
                 split_time_nfo.nframes_ = remaining_frames;
                 graph_dispatcher_.start_cycle (
                   current_transport_state, split_time_nfo,
-                  latency_preroll_frames_at_buffer_start, true, tempo_map_);
+                  latency_preroll_frames_at_buffer_start, true, tempo_map);
               }
           }
         else
@@ -746,7 +767,7 @@ AudioEngine::process (
             split_time_nfo.nframes_ = total_frames_remaining;
             graph_dispatcher_.start_cycle (
               current_transport_state, split_time_nfo,
-              latency_preroll_frames_at_buffer_start, true, tempo_map_);
+              latency_preroll_frames_at_buffer_start, true, tempo_map);
           }
       }();
     }
@@ -910,6 +931,22 @@ AudioEngine::run_with_processing_suspended (const std::function<void ()> &func)
       run_.store (engine_was_running);
       throw;
     }
+}
+
+void
+AudioEngine::publish_tempo_map (const dsp::TempoMap &tempo_map)
+{
+  Q_ASSERT (QThread::currentThread () == thread ());
+  published_tempo_map_.nonRealtimeReplace (tempo_map);
+}
+
+AudioEngine::PublishedTempoMap::ScopedAccess<farbot::ThreadType::realtime>
+AudioEngine::access_published_tempo_map () noexcept
+{
+  Q_ASSERT (
+    EngineProcessingLockGuard::held_by_current_thread (process_lock_owner_));
+  return AudioEngine::PublishedTempoMap::ScopedAccess<
+    farbot::ThreadType::realtime>{ published_tempo_map_ };
 }
 
 void

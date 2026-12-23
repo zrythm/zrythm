@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <vector>
+
 #include "dsp/tempo_map_qml_adapter.h"
 #include "utils/qt.h"
 
@@ -119,6 +121,88 @@ TEST_F (TempoMapWrapperTest, BaseTimeSignatureSetters)
   wrapper_->setBaseTimeSignatureDenominator (8);
   EXPECT_EQ (base_spy.count (), 2);
   EXPECT_EQ (events_spy.count (), 2);
+}
+
+// Each change of the map emits contentsChanged once, after the event
+// wrappers were rebuilt and before the property signals
+TEST_F (TempoMapWrapperTest, EachChangeEmitsContentsChangedOnceAfterTheWrappers)
+{
+  QSignalSpy changed_spy (wrapper_.get (), &TempoMapWrapper::contentsChanged);
+  QSignalSpy events_spy (wrapper_.get (), &TempoMapWrapper::tempoEventsChanged);
+
+  // The number of changes when each tempoEventsChanged was emitted
+  int              changes{};
+  std::vector<int> changes_at_events_changed;
+  // The number of tempo events each contentsChanged saw
+  std::vector<int> tempo_events_when_changed;
+  QObject::connect (
+    wrapper_.get (), &TempoMapWrapper::contentsChanged, wrapper_.get (),
+    [&] () { ++changes; });
+  QObject::connect (
+    wrapper_.get (), &TempoMapWrapper::contentsChanged, wrapper_.get (), [&] () {
+      tempo_events_when_changed.push_back (
+        static_cast<int> (wrapper_->tempoEvents ().size ()));
+    });
+  QObject::connect (
+    wrapper_.get (), &TempoMapWrapper::tempoEventsChanged, wrapper_.get (),
+    [&] () { changes_at_events_changed.push_back (changes); });
+
+  wrapper_->setBaseBpm (150.0);
+  wrapper_->addTempoEvent (1920, 140.0, TempoEventWrapper::CurveType::Constant);
+  wrapper_->clearTempoEvents ();
+  wrapper_->addTimeSignatureEvent (1920, 3, 4);
+  wrapper_->setBaseTimeSignatureNumerator (5);
+  wrapper_->setBaseTimeSignatureDenominator (8);
+  wrapper_->clearTimeSignatureEvents ();
+  wrapper_->setSampleRate (48000.0);
+
+  // Every kind of change emits the signal once
+  EXPECT_EQ (changed_spy.count (), 8);
+  EXPECT_EQ (events_spy.count (), 3);
+
+  // The event wrappers were rebuilt when the signal was emitted
+  ASSERT_EQ (tempo_events_when_changed.size (), 8u);
+  EXPECT_EQ (tempo_events_when_changed[0], 0);
+  EXPECT_EQ (tempo_events_when_changed[1], 1);
+  EXPECT_EQ (tempo_events_when_changed[2], 0);
+
+  // Each tempoEventsChanged saw its own change already
+  ASSERT_EQ (changes_at_events_changed.size (), 3u);
+  EXPECT_EQ (changes_at_events_changed[0], 1);
+  EXPECT_EQ (changes_at_events_changed[1], 2);
+  EXPECT_EQ (changes_at_events_changed[2], 3);
+}
+
+// rebuildWrappers reports a map that was changed without the wrapper: it
+// emits contentsChanged and every property signal once
+TEST_F (TempoMapWrapperTest, RebuildWrappersReportsADirectChange)
+{
+  QSignalSpy changed_spy (wrapper_.get (), &TempoMapWrapper::contentsChanged);
+  QSignalSpy sample_rate_spy (
+    wrapper_.get (), &TempoMapWrapper::sampleRateChanged);
+  QSignalSpy base_bpm_spy (wrapper_.get (), &TempoMapWrapper::baseBpmChanged);
+  QSignalSpy base_signature_spy (
+    wrapper_.get (), &TempoMapWrapper::baseTimeSignatureChanged);
+  QSignalSpy tempo_events_spy (
+    wrapper_.get (), &TempoMapWrapper::tempoEventsChanged);
+  QSignalSpy time_signature_events_spy (
+    wrapper_.get (), &TempoMapWrapper::timeSignatureEventsChanged);
+
+  // A load of a project writes the map without the wrapper
+  tempo_map_->set_base_bpm (units::bpm (150.0));
+  tempo_map_->add_tempo_event (
+    units::ticks (1920), units::bpm (140.0), TempoMap::CurveType::Constant);
+
+  wrapper_->rebuildWrappers ();
+
+  EXPECT_EQ (changed_spy.count (), 1);
+  EXPECT_EQ (sample_rate_spy.count (), 1);
+  EXPECT_EQ (base_bpm_spy.count (), 1);
+  EXPECT_EQ (base_signature_spy.count (), 1);
+  EXPECT_EQ (tempo_events_spy.count (), 1);
+  EXPECT_EQ (time_signature_events_spy.count (), 1);
+  EXPECT_DOUBLE_EQ (wrapper_->baseBpm (), 150.0);
+  EXPECT_EQ (wrapper_->tempoEvents ().size (), 1);
 }
 
 // Test tempo event signals and wrappers

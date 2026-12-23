@@ -190,9 +190,8 @@ Track::make_track_processor ()
     }
 
   auto tp = utils::create_object<TrackProcessor> (
-    base_dependencies_.processing_registry_,
-    base_dependencies_.tempo_map_.get_tempo_map (), in_signal_type_.value (),
-    caps, base_dependencies_.registry_, internal_recording_cb, nullptr);
+    base_dependencies_.processing_registry_, in_signal_type_.value (), caps,
+    base_dependencies_.registry_, internal_recording_cb, nullptr);
 
   tp->set_track_name (name_);
   tp->set_enabled (enabled_);

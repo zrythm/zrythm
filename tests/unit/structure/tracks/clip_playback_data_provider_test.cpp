@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "dsp/midi_event.h"
@@ -31,7 +31,7 @@ protected:
     tempo_map_wrapper_ = std::make_unique<dsp::TempoMapWrapper> (*tempo_map_);
 
     // Create the provider
-    provider_ = std::make_unique<ClipPlaybackDataProvider> (*tempo_map_);
+    provider_ = std::make_unique<ClipPlaybackDataProvider> ();
 
     // Create an object registry
     registry_ = std::make_unique<utils::ObjectRegistry> ();
@@ -303,7 +303,7 @@ TEST_F (ClipPlaybackDataProviderTest, InitialState)
   auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
 
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
   EXPECT_EQ (output_buffer.size (), 0);
 }
 
@@ -320,7 +320,7 @@ TEST_F (ClipPlaybackDataProviderTest, GenerateEventsWithMidiClip)
   auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
 
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
 
   // Should have at least one event (the note on)
   EXPECT_GE (output_buffer.size (), 1);
@@ -351,7 +351,7 @@ TEST_F (ClipPlaybackDataProviderTest, ClearEvents)
   auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
 
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
   EXPECT_GT (output_buffer.size (), 0);
 
   // Stop playback
@@ -360,7 +360,7 @@ TEST_F (ClipPlaybackDataProviderTest, ClearEvents)
 
   // Test processing events again - should have no events other than all notes off
   output_buffer.clear ();
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
   EXPECT_EQ (output_buffer.size (), 16);
 }
 
@@ -389,7 +389,7 @@ TEST_F (ClipPlaybackDataProviderTest, QuantizeOptions)
       auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
       dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
 
-      provider_->process_midi_events (time_info, output_buffer);
+      provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
 
       // Should have events (quantize option doesn't affect the presence of
       // events, just when they start playing)
@@ -418,7 +418,7 @@ TEST_F (ClipPlaybackDataProviderTest, MultipleNotesInRegion)
   auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
 
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
 
   // Should have at least 3 events (the note ons)
   EXPECT_GE (output_buffer.size (), 3);
@@ -457,21 +457,21 @@ TEST_F (ClipPlaybackDataProviderTest, PreciseLoopingBehavior)
 
   // Process first buffer
   dsp::graph::ProcessBlockInfo time_info1 = create_time_info (0, 0, 1024);
-  provider_->process_midi_events (time_info1, output_buffer);
+  provider_->process_midi_events (time_info1, *tempo_map_, output_buffer);
   auto first_loop_events = find_event_timestamps (output_buffer, 60);
   loop_events.push_back (first_loop_events);
 
   // Process second buffer that should include the loop
   dsp::graph::ProcessBlockInfo time_info2 = create_time_info (1024, 0, 2048);
   output_buffer.clear ();
-  provider_->process_midi_events (time_info2, output_buffer);
+  provider_->process_midi_events (time_info2, *tempo_map_, output_buffer);
   auto second_loop_events = find_event_timestamps (output_buffer, 60);
   loop_events.push_back (second_loop_events);
 
   // Process third buffer that should include another loop
   dsp::graph::ProcessBlockInfo time_info3 = create_time_info (3072, 0, 2048);
   output_buffer.clear ();
-  provider_->process_midi_events (time_info3, output_buffer);
+  provider_->process_midi_events (time_info3, *tempo_map_, output_buffer);
   auto third_loop_events = find_event_timestamps (output_buffer, 60);
   loop_events.push_back (third_loop_events);
 
@@ -518,7 +518,7 @@ TEST_F (ClipPlaybackDataProviderTest, PreciseEventTiming)
   auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 4096);
 
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
 
   // Find events for each pitch
   auto pitch_60_events = find_event_timestamps (output_buffer, 60);
@@ -565,7 +565,7 @@ TEST_F (ClipPlaybackDataProviderTest, BarBoundaryQuantization)
   auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info = create_time_info (64, 0, 256);
 
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
 
   // Should have no events initially because we're waiting for the next bar
   EXPECT_EQ (output_buffer.size (), 0);
@@ -576,7 +576,7 @@ TEST_F (ClipPlaybackDataProviderTest, BarBoundaryQuantization)
   dsp::graph::ProcessBlockInfo bar_time_info = create_time_info (
     static_cast<uint64_t> (bar_start_samples.in (units::sample)), 0, 256);
 
-  provider_->process_midi_events (bar_time_info, output_buffer);
+  provider_->process_midi_events (bar_time_info, *tempo_map_, output_buffer);
 
   // Should now have events because we're at the next bar
   EXPECT_GT (output_buffer.size (), 0);
@@ -596,7 +596,7 @@ TEST_F (ClipPlaybackDataProviderTest, BeatBoundaryQuantization)
   auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info = create_time_info (64, 0, 256);
 
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
 
   // Should have no events initially because we're waiting for the next beat
   EXPECT_EQ (output_buffer.size (), 0);
@@ -607,7 +607,7 @@ TEST_F (ClipPlaybackDataProviderTest, BeatBoundaryQuantization)
   dsp::graph::ProcessBlockInfo beat_time_info = create_time_info (
     static_cast<uint64_t> (beat_start_samples.in (units::sample)), 0, 256);
 
-  provider_->process_midi_events (beat_time_info, output_buffer);
+  provider_->process_midi_events (beat_time_info, *tempo_map_, output_buffer);
 
   // Should now have events because we're at the next beat
   EXPECT_GT (output_buffer.size (), 0);
@@ -641,7 +641,7 @@ TEST_P (
   auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, buffer_size);
 
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
 
   // Should have events regardless of buffer size
   EXPECT_GT (output_buffer.size (), 0);
@@ -687,7 +687,7 @@ TEST_F (ClipPlaybackDataProviderTest, ProcessEventsWithOffset)
   auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info = create_time_info (10000, 100, 256);
 
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
 
   // Should have events since we're using immediate quantization
   EXPECT_GT (output_buffer.size (), 0);
@@ -716,7 +716,7 @@ TEST_F (ClipPlaybackDataProviderTest, QuantizationTimingAccuracy)
   auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info = create_time_info (64, 0, 256);
 
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
 
   // Should have no events initially because we're quantizing to the next beat
   EXPECT_EQ (output_buffer.size (), 0);
@@ -728,7 +728,7 @@ TEST_F (ClipPlaybackDataProviderTest, QuantizationTimingAccuracy)
     static_cast<uint64_t> (beat_start_samples.in (units::sample)), 0, 256);
 
   output_buffer.clear ();
-  provider_->process_midi_events (beat_time_info, output_buffer);
+  provider_->process_midi_events (beat_time_info, *tempo_map_, output_buffer);
 
   // Should now have events because we're at the next beat
   EXPECT_GT (output_buffer.size (), 0);
@@ -762,7 +762,7 @@ TEST_F (ClipPlaybackDataProviderTest, StateManagementAcrossBuffers)
   auto output_buffer1 = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info1 = create_time_info (0, 0, 128);
 
-  provider_->process_midi_events (time_info1, output_buffer1);
+  provider_->process_midi_events (time_info1, *tempo_map_, output_buffer1);
 
   // Should have the first note but not the second
   auto pitch_60_events1 = find_event_timestamps (output_buffer1, 60);
@@ -774,7 +774,7 @@ TEST_F (ClipPlaybackDataProviderTest, StateManagementAcrossBuffers)
   auto output_buffer2 = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info2 = create_time_info (128, 0, 2048);
 
-  provider_->process_midi_events (time_info2, output_buffer2);
+  provider_->process_midi_events (time_info2, *tempo_map_, output_buffer2);
 
   // Should have the second note
   auto pitch_62_events2 = find_event_timestamps (output_buffer2, 62);
@@ -796,7 +796,7 @@ TEST_F (ClipPlaybackDataProviderTest, BasicFunctionality)
   auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
 
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
   EXPECT_EQ (output_buffer.size (), 0);
 
   // Test that generate_midi_events can be called without crashing
@@ -805,7 +805,7 @@ TEST_F (ClipPlaybackDataProviderTest, BasicFunctionality)
     *clip, structure::tracks::ClipQuantizeOption::Immediate);
 
   // Process again to ensure no crash
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
   EXPECT_GT (output_buffer.size (), 0);
 }
 
@@ -830,7 +830,7 @@ TEST_F (ClipPlaybackDataProviderTest, GenerateEventsWithMutedNote)
   auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
 
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
 
   // Should have no events since the only note is muted
   EXPECT_EQ (output_buffer.size (), 0);
@@ -859,7 +859,7 @@ TEST_F (ClipPlaybackDataProviderTest, LoopingEdgeCases)
         create_time_info (i * 256, 0, 256);
 
       output_buffer.clear ();
-      provider_->process_midi_events (time_info, output_buffer);
+      provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
       auto events = find_event_timestamps (output_buffer, 60);
       loop_events.push_back (events);
     }
@@ -902,7 +902,7 @@ TEST_F (ClipPlaybackDataProviderTest, EventsOnBufferBoundaries)
   auto output_buffer1 = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info1 = create_time_info (0, 0, 128);
 
-  provider_->process_midi_events (time_info1, output_buffer1);
+  provider_->process_midi_events (time_info1, *tempo_map_, output_buffer1);
 
   // Should have no events in the first buffer since the note is at the boundary
   auto pitch_60_events1 = find_event_timestamps (output_buffer1, 60);
@@ -912,7 +912,7 @@ TEST_F (ClipPlaybackDataProviderTest, EventsOnBufferBoundaries)
   auto output_buffer2 = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info2 = create_time_info (128, 0, 128);
 
-  provider_->process_midi_events (time_info2, output_buffer2);
+  provider_->process_midi_events (time_info2, *tempo_map_, output_buffer2);
 
   // Should have the event in the second buffer at position 0
   auto pitch_60_events2 = find_event_timestamps (output_buffer2, 60);
@@ -940,7 +940,7 @@ TEST_F (ClipPlaybackDataProviderTest, BackwardPlayheadMovement)
   auto output_buffer1 = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info1 = create_time_info (0, 0, 256);
 
-  provider_->process_midi_events (time_info1, output_buffer1);
+  provider_->process_midi_events (time_info1, *tempo_map_, output_buffer1);
 
   // Should have the first note
   auto pitch_60_events1 = find_event_timestamps (output_buffer1, 60);
@@ -950,7 +950,7 @@ TEST_F (ClipPlaybackDataProviderTest, BackwardPlayheadMovement)
   auto output_buffer2 = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info2 = create_time_info (256, 0, 256);
 
-  provider_->process_midi_events (time_info2, output_buffer2);
+  provider_->process_midi_events (time_info2, *tempo_map_, output_buffer2);
 
   // Should NOT have the second note yet because it's at position 1150
   // and this buffer only covers positions 256-511
@@ -962,7 +962,7 @@ TEST_F (ClipPlaybackDataProviderTest, BackwardPlayheadMovement)
   auto output_buffer3 = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info3 = create_time_info (0, 0, 256);
 
-  provider_->process_midi_events (time_info3, output_buffer3);
+  provider_->process_midi_events (time_info3, *tempo_map_, output_buffer3);
 
   // Should have the first note again since we looped back
   auto pitch_60_events3 = find_event_timestamps (output_buffer3, 60);
@@ -993,7 +993,7 @@ TEST_F (ClipPlaybackDataProviderTest, BackwardPlayheadMovementWithLoop)
       auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
       dsp::graph::ProcessBlockInfo time_info =
         create_time_info (i * 256, 0, 256);
-      provider_->process_midi_events (time_info, output_buffer);
+      provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
 
       // Should have events in each buffer
       auto events = find_event_timestamps (output_buffer, 60);
@@ -1004,7 +1004,7 @@ TEST_F (ClipPlaybackDataProviderTest, BackwardPlayheadMovementWithLoop)
   auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
 
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
 
   // Should have events even after the backward jump
   auto events = find_event_timestamps (output_buffer, 60);
@@ -1026,7 +1026,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioInitialState)
   std::vector<float>           output_right (256, 0.0f);
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
 
-  provider_->process_audio_events (time_info, output_left, output_right);
+  provider_->process_audio_events (
+    time_info, *tempo_map_, output_left, output_right);
 
   // Output should be all zeros
   for (size_t i = 0; i < output_left.size (); ++i)
@@ -1050,7 +1051,8 @@ TEST_F (ClipPlaybackDataProviderTest, GenerateAudioEventsWithAudioClip)
   std::vector<float>           output_right (256, 0.0f);
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
 
-  provider_->process_audio_events (time_info, output_left, output_right);
+  provider_->process_audio_events (
+    time_info, *tempo_map_, output_left, output_right);
 
   // Should have some audio output (not all zeros)
   bool has_audio = false;
@@ -1081,7 +1083,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioClearEvents)
   std::vector<float>           output_right (256, 0.0f);
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
 
-  provider_->process_audio_events (time_info, output_left, output_right);
+  provider_->process_audio_events (
+    time_info, *tempo_map_, output_left, output_right);
 
   bool has_audio_before = false;
   for (size_t i = 0; i < output_left.size (); ++i)
@@ -1103,7 +1106,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioClearEvents)
   // Test processing audio again - should have no audio
   std::ranges::fill (output_left, 0.0f);
   std::ranges::fill (output_right, 0.0f);
-  provider_->process_audio_events (time_info, output_left, output_right);
+  provider_->process_audio_events (
+    time_info, *tempo_map_, output_left, output_right);
 
   for (size_t i = 0; i < output_left.size (); ++i)
     {
@@ -1138,7 +1142,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioQuantizeOptions)
       std::vector<float>           output_right (256, 0.0f);
       dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
 
-      provider_->process_audio_events (time_info, output_left, output_right);
+      provider_->process_audio_events (
+        time_info, *tempo_map_, output_left, output_right);
 
       // Should have audio for immediate quantization
       if (quantize_option == structure::tracks::ClipQuantizeOption::Immediate)
@@ -1176,7 +1181,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioPreciseLoopingBehavior)
 
   // Process first buffer
   dsp::graph::ProcessBlockInfo time_info1 = create_time_info (0, 0, 1024);
-  provider_->process_audio_events (time_info1, output_left, output_right);
+  provider_->process_audio_events (
+    time_info1, *tempo_map_, output_left, output_right);
   loop_audio_left.push_back (output_left);
   loop_audio_right.push_back (output_right);
 
@@ -1184,7 +1190,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioPreciseLoopingBehavior)
   output_left.assign (256, 0.0f);
   output_right.assign (256, 0.0f);
   dsp::graph::ProcessBlockInfo time_info2 = create_time_info (1024, 0, 2048);
-  provider_->process_audio_events (time_info2, output_left, output_right);
+  provider_->process_audio_events (
+    time_info2, *tempo_map_, output_left, output_right);
   loop_audio_left.push_back (output_left);
   loop_audio_right.push_back (output_right);
 
@@ -1192,7 +1199,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioPreciseLoopingBehavior)
   output_left.assign (256, 0.0f);
   output_right.assign (256, 0.0f);
   dsp::graph::ProcessBlockInfo time_info3 = create_time_info (3072, 0, 2048);
-  provider_->process_audio_events (time_info3, output_left, output_right);
+  provider_->process_audio_events (
+    time_info3, *tempo_map_, output_left, output_right);
   loop_audio_left.push_back (output_left);
   loop_audio_right.push_back (output_right);
 
@@ -1226,7 +1234,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioPreciseEventTiming)
   std::vector<float>           output_right (4096, 0.0f);
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 4096);
 
-  provider_->process_audio_events (time_info, output_left, output_right);
+  provider_->process_audio_events (
+    time_info, *tempo_map_, output_left, output_right);
 
   // Should have audio output
   bool has_audio = false;
@@ -1269,7 +1278,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioBarBoundaryQuantization)
   std::vector<float>           output_right (256, 0.0f);
   dsp::graph::ProcessBlockInfo time_info = create_time_info (64, 0, 256);
 
-  provider_->process_audio_events (time_info, output_left, output_right);
+  provider_->process_audio_events (
+    time_info, *tempo_map_, output_left, output_right);
 
   // Should have no audio initially because we're waiting for the next bar
   for (size_t i = 0; i < output_left.size (); ++i)
@@ -1286,7 +1296,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioBarBoundaryQuantization)
 
   std::ranges::fill (output_left, 0.0f);
   std::ranges::fill (output_right, 0.0f);
-  provider_->process_audio_events (bar_time_info, output_left, output_right);
+  provider_->process_audio_events (
+    bar_time_info, *tempo_map_, output_left, output_right);
 
   // Should now have audio because we're at the next bar
   bool has_audio = false;
@@ -1318,7 +1329,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioBeatBoundaryQuantization)
   std::vector<float>           output_right (256, 0.0f);
   dsp::graph::ProcessBlockInfo time_info = create_time_info (64, 0, 256);
 
-  provider_->process_audio_events (time_info, output_left, output_right);
+  provider_->process_audio_events (
+    time_info, *tempo_map_, output_left, output_right);
 
   // Should have no audio initially because we're waiting for the next beat
   for (size_t i = 0; i < output_left.size (); ++i)
@@ -1335,7 +1347,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioBeatBoundaryQuantization)
 
   std::ranges::fill (output_left, 0.0f);
   std::ranges::fill (output_right, 0.0f);
-  provider_->process_audio_events (beat_time_info, output_left, output_right);
+  provider_->process_audio_events (
+    beat_time_info, *tempo_map_, output_left, output_right);
 
   // Should now have audio because we're at the next beat
   bool has_audio = false;
@@ -1376,7 +1389,8 @@ TEST_P (
   std::vector<float>           output_right (buffer_size, 0.0f);
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, buffer_size);
 
-  provider_->process_audio_events (time_info, output_left, output_right);
+  provider_->process_audio_events (
+    time_info, *tempo_map_, output_left, output_right);
 
   // Should have audio regardless of buffer size
   bool has_audio = false;
@@ -1413,7 +1427,8 @@ TEST_F (ClipPlaybackDataProviderTest, ProcessAudioEventsWithOffset)
   dsp::graph::ProcessBlockInfo time_info =
     create_time_info (10000, 100, 256 - 100);
 
-  provider_->process_audio_events (time_info, output_left, output_right);
+  provider_->process_audio_events (
+    time_info, *tempo_map_, output_left, output_right);
 
   // Should have audio since we're using immediate quantization
   bool has_audio = false;
@@ -1465,7 +1480,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioStateManagementAcrossBuffers)
   std::vector<float>           output_right1 (128, 0.0f);
   dsp::graph::ProcessBlockInfo time_info1 = create_time_info (0, 0, 128);
 
-  provider_->process_audio_events (time_info1, output_left1, output_right1);
+  provider_->process_audio_events (
+    time_info1, *tempo_map_, output_left1, output_right1);
 
   // Should have audio in the first buffer
   bool has_audio1 = false;
@@ -1486,7 +1502,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioStateManagementAcrossBuffers)
   std::vector<float>           output_right2 (2048, 0.0f);
   dsp::graph::ProcessBlockInfo time_info2 = create_time_info (128, 0, 2048);
 
-  provider_->process_audio_events (time_info2, output_left2, output_right2);
+  provider_->process_audio_events (
+    time_info2, *tempo_map_, output_left2, output_right2);
 
   // Should have audio in the second buffer due to looping
   bool has_audio2 = false;
@@ -1513,7 +1530,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioBasicFunctionality)
   std::vector<float>           output_right (256, 0.0f);
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
 
-  provider_->process_audio_events (time_info, output_left, output_right);
+  provider_->process_audio_events (
+    time_info, *tempo_map_, output_left, output_right);
 
   // Should be all zeros initially
   for (size_t i = 0; i < output_left.size (); ++i)
@@ -1528,7 +1546,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioBasicFunctionality)
     *clip, structure::tracks::ClipQuantizeOption::Immediate);
 
   // Process again to ensure no crash
-  provider_->process_audio_events (time_info, output_left, output_right);
+  provider_->process_audio_events (
+    time_info, *tempo_map_, output_left, output_right);
 
   // Should now have audio
   bool has_audio = false;
@@ -1560,7 +1579,7 @@ TEST_F (ClipPlaybackDataProviderTest, MidiAllNotesOffWhenClipStops)
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
 
   // First, process events to establish playing state
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
   EXPECT_GT (output_buffer.size (), 0);
   EXPECT_TRUE (provider_->playing ());
 
@@ -1572,7 +1591,7 @@ TEST_F (ClipPlaybackDataProviderTest, MidiAllNotesOffWhenClipStops)
     structure::tracks::ClipQuantizeOption::Immediate);
 
   // Process events again - should send all-notes-off due to transition
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
   EXPECT_FALSE (provider_->playing ());
 
   // Should have exactly 16 events: all-notes-off on each channel
@@ -1591,7 +1610,7 @@ TEST_F (ClipPlaybackDataProviderTest, MidiAllNotesOffWhenClipStops)
 
   // Process events a third time - should have no events (transition already
   // handled)
-  provider_->process_midi_events (time_info, output_buffer);
+  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
   EXPECT_EQ (output_buffer.size (), 0);
 }
 
@@ -1609,7 +1628,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioDoesNotGetStuckAfterClear)
   dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
 
   // First, process audio to establish playing state
-  provider_->process_audio_events (time_info, output_left, output_right);
+  provider_->process_audio_events (
+    time_info, *tempo_map_, output_left, output_right);
 
   // Should have some audio output
   bool has_audio_before = false;
@@ -1636,7 +1656,8 @@ TEST_F (ClipPlaybackDataProviderTest, AudioDoesNotGetStuckAfterClear)
 
   // Process audio again - should have no new audio (provider doesn't clear
   // buffers)
-  provider_->process_audio_events (time_info, output_left, output_right);
+  provider_->process_audio_events (
+    time_info, *tempo_map_, output_left, output_right);
   EXPECT_FALSE (provider_->playing ());
 
   // Buffers should remain unchanged (provider adds to existing content)

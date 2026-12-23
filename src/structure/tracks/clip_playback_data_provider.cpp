@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "structure/arrangement/clip_renderer.h"
@@ -10,15 +10,6 @@ namespace zrythm::structure::tracks
 
 // Define to enable debug logging for clip launcher event provider
 static constexpr bool CLIP_LAUNCHER_EVENT_PROVIDER_DEBUG = false;
-
-ClipPlaybackDataProvider::ClipPlaybackDataProvider (
-  const dsp::TempoMap &tempo_map)
-    : tempo_map_ (tempo_map)
-{
-  internal_clip_buffer_position_.store (units::samples (0));
-  last_seen_timeline_position_.store (units::samples (0));
-  clip_launch_timeline_position_.store (units::samples (0));
-}
 
 void
 ClipPlaybackDataProvider::clear_active_buffers ()
@@ -39,6 +30,7 @@ ClipPlaybackDataProvider::generate_midi_events (
   const arrangement::MidiClip          &midi_clip,
   structure::tracks::ClipQuantizeOption quantize_option)
 {
+  const auto               &tempo_map = midi_clip.get_tempo_map ();
   juce::MidiMessageSequence clip_seq;
 
   // Serialize clip (timings in ticks)
@@ -49,7 +41,7 @@ ClipPlaybackDataProvider::generate_midi_events (
   native_events.reserve (clip_seq.getNumEvents ());
   for (const auto &event : clip_seq)
     {
-      const auto sample_time = tempo_map_.tick_to_samples_rounded (
+      const auto sample_time = tempo_map.tick_to_samples_rounded (
         dsp::TimelineTick{ units::ticks (event->message.getTimeStamp ()) });
       const auto * raw = event->message.getRawData ();
       const auto   raw_size =
@@ -102,6 +94,7 @@ ClipPlaybackDataProvider::queue_stop_playback (
 void
 ClipPlaybackDataProvider::process_midi_events (
   const dsp::graph::ProcessBlockInfo &time_nfo,
+  const dsp::TempoMap                &tempo_map,
   dsp::MidiEventBuffer               &output_buffer) noexcept
 {
   [&] () {
@@ -115,7 +108,7 @@ ClipPlaybackDataProvider::process_midi_events (
       }
     const auto &cache = cache_opt->value ();
     const auto &midi_events = cache.midi_events_;
-    const auto  clip_loop_end_samples = tempo_map_.tick_to_samples_rounded (
+    const auto  clip_loop_end_samples = tempo_map.tick_to_samples_rounded (
       dsp::TimelineTick{ cache.end_position_ });
 
     if constexpr (CLIP_LAUNCHER_EVENT_PROVIDER_DEBUG)
@@ -128,7 +121,7 @@ ClipPlaybackDataProvider::process_midi_events (
     // Handle quantization and get start position and samples to process
     auto [internal_buffer_start_offset, samples_to_process] =
       handle_quantization_and_start (
-        time_nfo, clip_loop_end_samples, cache.quantize_opt_);
+        time_nfo, tempo_map, clip_loop_end_samples, cache.quantize_opt_);
 
     if (samples_to_process == units::samples (0))
       {
@@ -271,15 +264,16 @@ ClipPlaybackDataProvider::update_playback_position (
 std::pair<units::sample_t, units::sample_t>
 ClipPlaybackDataProvider::handle_quantization_and_start (
   const dsp::graph::ProcessBlockInfo   &time_nfo,
+  const dsp::TempoMap                  &tempo_map,
   units::sample_t                       clip_loop_end_samples,
   structure::tracks::ClipQuantizeOption quantize_opt)
 {
   const auto current_timeline_position = time_nfo.transport_position_;
   const auto timeline_end_position = time_nfo.end_position ();
   const auto current_timeline_tick_position =
-    tempo_map_.samples_to_tick (current_timeline_position);
+    tempo_map.samples_to_tick (current_timeline_position);
   const auto timeline_end_tick_position =
-    tempo_map_.samples_to_tick (timeline_end_position);
+    tempo_map.samples_to_tick (timeline_end_position);
 
   // Position we started playing from in our own buffer
   auto internal_buffer_start_offset = internal_clip_buffer_position_.load ();
@@ -311,10 +305,10 @@ ClipPlaybackDataProvider::handle_quantization_and_start (
         {
           // For other quantize options, do musical position calculations
           // Check if it's time to play yet based on quantize option
-          const auto musical_pos_at_start = tempo_map_.tick_to_musical_position (
+          const auto musical_pos_at_start = tempo_map.tick_to_musical_position (
             au::round_as<int64_t> (
               units::ticks, current_timeline_tick_position.asQuantity ()));
-          const auto musical_pos_at_end = tempo_map_.tick_to_musical_position (
+          const auto musical_pos_at_end = tempo_map.tick_to_musical_position (
             au::round_as<int64_t> (
               units::ticks, timeline_end_tick_position.asQuantity ()));
 
@@ -401,9 +395,8 @@ ClipPlaybackDataProvider::handle_quantization_and_start (
           playing_.store (true);
 
           const auto quantized_timeline_position =
-            tempo_map_.tick_to_samples_rounded (
-              tempo_map_.musical_position_to_tick (
-                musical_pos_to_start_playing_at));
+            tempo_map.tick_to_samples_rounded (tempo_map.musical_position_to_tick (
+              musical_pos_to_start_playing_at));
 
           clip_launch_timeline_position_.store (quantized_timeline_position);
 
@@ -493,6 +486,7 @@ ClipPlaybackDataProvider::process_chunks_with_looping (
 void
 ClipPlaybackDataProvider::process_audio_events (
   const dsp::graph::ProcessBlockInfo &time_nfo,
+  const dsp::TempoMap                &tempo_map,
   std::span<float>                    left_buffer,
   std::span<float>                    right_buffer) noexcept
 {
@@ -513,7 +507,7 @@ ClipPlaybackDataProvider::process_audio_events (
         return;
       }
 
-    const auto clip_loop_end_samples = tempo_map_.tick_to_samples_rounded (
+    const auto clip_loop_end_samples = tempo_map.tick_to_samples_rounded (
       dsp::TimelineTick{ cache.end_position_ });
 
     if constexpr (CLIP_LAUNCHER_EVENT_PROVIDER_DEBUG)
@@ -527,7 +521,7 @@ ClipPlaybackDataProvider::process_audio_events (
     // Handle quantization and get start position and samples to process
     auto [internal_buffer_start_offset, samples_to_process] =
       handle_quantization_and_start (
-        time_nfo, clip_loop_end_samples, cache.quantize_opt_);
+        time_nfo, tempo_map, clip_loop_end_samples, cache.quantize_opt_);
 
     if (samples_to_process == units::samples (0))
       {

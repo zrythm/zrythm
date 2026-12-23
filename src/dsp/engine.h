@@ -9,7 +9,6 @@
 #include <memory>
 #include <optional>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 #include "dsp/audio_callback.h"
@@ -21,11 +20,15 @@
 #include "dsp/midi_input_processor.h"
 #include "dsp/midi_panic_processor.h"
 #include "dsp/midi_port.h"
+#include "dsp/tempo_map.h"
 #include "dsp/transport.h"
 #include "utils/concurrency.h"
 #include "utils/inplace_function.h"
 #include "utils/object_registry.h"
+#include "utils/rt_thread_id.h"
 #include "utils/typed_uuid_reference.h"
+
+#include <farbot/RealtimeObject.hpp>
 
 namespace zrythm::dsp
 {
@@ -51,7 +54,7 @@ public:
    */
   EngineProcessingLockGuard (
     moodycamel::LightweightSemaphore &sem,
-    std::atomic<std::thread::id>     &owner,
+    std::atomic<RTThreadId::IdType>  &owner,
     bool                              try_acquire = false);
   ~EngineProcessingLockGuard ();
 
@@ -61,10 +64,17 @@ public:
   EngineProcessingLockGuard (EngineProcessingLockGuard &&) = delete;
   EngineProcessingLockGuard &operator= (EngineProcessingLockGuard &&) = delete;
 
+  /** Whether the calling thread holds the lock that @p owner belongs to. */
+  [[nodiscard]] static bool
+  held_by_current_thread (const std::atomic<RTThreadId::IdType> &owner) noexcept
+  {
+    return owner.load (std::memory_order_acquire) == current_thread_id.get ();
+  }
+
   bool is_acquired () const noexcept { return lock_->is_acquired (); }
 
 private:
-  std::atomic<std::thread::id> &owner_;
+  std::atomic<RTThreadId::IdType> &owner_;
 
   /**
    * Always engaged: the constructor emplaces unconditionally after the
@@ -73,6 +83,8 @@ private:
    */
   std::optional<SemaphoreRAII<moodycamel::LightweightSemaphore>> lock_;
 };
+
+class TempoMapWrapper;
 
 /**
  * The audio engine.
@@ -159,14 +171,18 @@ public:
    * Create a new audio engine.
    *
    * This only initializes the engine and does not connect to any backend.
+   *
+   * @param tempo_map_wrapper The tempo map of the project. The engine
+   * publishes a copy of the map for the audio thread each time the
+   * wrapper reports a change.
    */
   AudioEngine (
-    dsp::Transport          &transport,
-    IHardwareAudioInterface &hw_interface,
-    IHardwareMidiInterface  &midi_interface,
-    dsp::DspGraphDispatcher &graph_dispatcher,
-    const dsp::TempoMap     &tempo_map,
-    QObject *                parent = nullptr);
+    dsp::Transport             &transport,
+    IHardwareAudioInterface    &hw_interface,
+    IHardwareMidiInterface     &midi_interface,
+    dsp::DspGraphDispatcher    &graph_dispatcher,
+    const dsp::TempoMapWrapper &tempo_map_wrapper,
+    QObject *                   parent = nullptr);
 
   /**
    * Closes any connections and free's data.
@@ -434,6 +450,41 @@ public:
   void run_with_processing_suspended (const std::function<void ()> &func);
 
 private:
+  /** A published tempo map version: replaced on the thread of the
+   * engine and read by the audio thread. */
+  using PublishedTempoMap = farbot::RealtimeObject<
+    dsp::TempoMap,
+    farbot::RealtimeObjectOptions::nonRealtimeMutatable>;
+
+  /**
+   * @brief Publishes a copy of @p tempo_map as the version that the
+   * cycles of the next buffer read.
+   *
+   * Returns when the audio thread released the previous version: while
+   * the engine processes, at the earliest when the buffer in progress
+   * ended. The thread of the engine waits busily for that release. An
+   * audio callback that stopped making progress holds the publication
+   * back until it proceeds. The previous version is freed on the thread
+   * of the engine.
+   *
+   * @param tempo_map The tempo map to publish.
+   *
+   * @pre Runs on the thread of the engine.
+   */
+  void publish_tempo_map (const dsp::TempoMap &tempo_map) [[clang::blocking]];
+
+  /**
+   * @brief Access to the tempo map version published last.
+   *
+   * The access ends when it goes out of scope. Only the thread that
+   * holds the processing lock may take it: the audio thread takes it
+   * for a buffer, and the flush cycle of a pause takes it for its cycle.
+   *
+   * @pre The calling thread holds the processing lock.
+   */
+  PublishedTempoMap::ScopedAccess<farbot::ThreadType::realtime>
+  access_published_tempo_map () noexcept;
+
   /**
    * @brief Whether an offline render owns processing.
    *
@@ -489,8 +540,19 @@ private:
 
   dsp::Transport &transport_;
 
-  /** The tempo map for timing calculations. */
-  const dsp::TempoMap &tempo_map_;
+  /** The tempo map of the project: the engine publishes its changes. */
+  const dsp::TempoMapWrapper &tempo_map_wrapper_;
+
+  /**
+   * @brief The tempo map version that the cycles of a buffer read.
+   *
+   * Replaced on the thread of the engine by publish_tempo_map(). The
+   * audio thread takes it once per buffer, before it reads from the
+   * graph, and holds it until the buffer ended: a cycle that runs when
+   * a version is published finishes on the version it started with, and
+   * the previous version is freed once no buffer reads it.
+   */
+  PublishedTempoMap published_tempo_map_;
 
   /** The processing graph router. */
   dsp::DspGraphDispatcher &graph_dispatcher_;
@@ -535,8 +597,9 @@ private:
    */
   moodycamel::LightweightSemaphore process_lock_{ 1 };
 
-  /** Thread currently holding @ref process_lock_ (default ID when free). */
-  std::atomic<std::thread::id> process_lock_owner_{};
+  /** Id of the thread holding @ref process_lock_, 0 when it is free (see
+   * RTThreadId). */
+  std::atomic<RTThreadId::IdType> process_lock_owner_{};
 
   /** Ok to process or not. */
   std::atomic_bool run_{ false };

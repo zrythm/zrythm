@@ -124,7 +124,7 @@ TEST_F (AudioEngineTest, ConstructorInitializesCorrectly)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   EXPECT_FALSE (engine->activated ());
   EXPECT_FALSE (engine->running ());
@@ -136,7 +136,7 @@ TEST_F (AudioEngineTest, BlockLengthReturnsCorrectValue)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   EXPECT_EQ (engine->blockLength (), 256);
 }
@@ -145,7 +145,7 @@ TEST_F (AudioEngineTest, SampleRateReturnsCorrectValue)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   EXPECT_EQ (engine->sampleRate (), 48000);
 }
@@ -154,7 +154,7 @@ TEST_F (AudioEngineTest, ActivateWithTrueSetsStateToActive)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->activate ();
 
@@ -165,7 +165,7 @@ TEST_F (AudioEngineTest, ActivateWithFalseSetsStateToInitialized)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   // First activate
   engine->activate ();
@@ -180,7 +180,7 @@ TEST_F (AudioEngineTest, ActivateWithSameStateDoesNothing)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   // Activate once
   engine->activate ();
@@ -195,7 +195,7 @@ TEST_F (AudioEngineTest, DeactivateBeforeActivateDoesNothing)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->set_running (true);
 
@@ -211,7 +211,7 @@ TEST_F (AudioEngineTest, SetAndGetRunning)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   EXPECT_FALSE (engine->running ());
 
@@ -226,7 +226,7 @@ TEST_F (AudioEngineTest, PanicAllCallsMidiPanicProcessor)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->panic_all ();
 
@@ -238,7 +238,7 @@ TEST_F (AudioEngineTest, PreprocessWithPauseRequestedUpdatesPlayState)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   // Activate and start device to initialize monitor out port buffer
   engine->activate ();
@@ -263,7 +263,7 @@ TEST_F (AudioEngineTest, PreprocessWithRollRequestedAndNoCountinUpdatesPlayState
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   // Activate and start device to initialize monitor out port buffer
   engine->activate ();
@@ -297,7 +297,7 @@ TEST_F (AudioEngineTest, PreprocessWithRollRequestedAndCountinKeepsRequestPendin
 
   auto engine = std::make_unique<AudioEngine> (
     countin_transport, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
   engine->activate ();
 
   countin_transport.request_roll ();
@@ -319,7 +319,7 @@ TEST_F (AudioEngineTest, ProcessWhenNotRunningReturnsSkipped)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   // Activate and start device to initialize monitor out port buffer
   engine->activate ();
@@ -335,7 +335,7 @@ TEST_F (AudioEngineTest, ProcessWithZeroFramesReturnsFailed)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   // Activate and start device to initialize monitor out port buffer
   engine->activate ();
@@ -351,7 +351,7 @@ TEST_F (AudioEngineTest, ProcessWhenRunningReturnsCompleted)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   // Activate and start device to initialize monitor out port buffer
   engine->activate ();
@@ -371,7 +371,7 @@ TEST_F (AudioEngineTest, MidiDeviceChangeBeforeActivateDoesNothing)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   auto buffer = std::make_shared<dsp::MidiDeviceBuffer> ();
   midi_interface_.simulate_device_change (
@@ -388,7 +388,7 @@ TEST_F (AudioEngineTest, MidiDeviceChangeAfterActivateCreatesProcessor)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->activate ();
 
@@ -409,7 +409,7 @@ TEST_F (AudioEngineTest, MidiDeviceRemovalRemovesProcessor)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->activate ();
 
@@ -443,7 +443,8 @@ TEST_F (AudioEngineTest, MidiDeviceRemovalFreesProcessorOnlyAfterGraphRechained)
   auto * mock_builder = builder.get ();
   auto dispatcher = create_dispatcher_holding_references (std::move (builder));
   auto engine = std::make_unique<AudioEngine> (
-    *transport_, *hw_interface_, midi_interface_, *dispatcher, *tempo_map_);
+    *transport_, *hw_interface_, midi_interface_, *dispatcher,
+    *tempo_map_wrapper_);
 
   ON_CALL (*mock_builder, build_graph_impl (_))
     .WillByDefault ([&] (graph::Graph &graph) {
@@ -478,7 +479,7 @@ TEST_F (AudioEngineTest, MidiDeviceChangeAfterDeactivateDoesNothing)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->activate ();
 
@@ -508,7 +509,7 @@ TEST_F (AudioEngineTest, MultipleMidiDevicesCreateMultipleProcessors)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->activate ();
 
@@ -534,7 +535,7 @@ TEST_F (AudioEngineTest, MidiDeviceSwapRemovesOldAndCreatesNew)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->activate ();
 
@@ -566,7 +567,7 @@ TEST_F (AudioEngineTest, MidiDeviceReplugCreatesNewProcessor)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->activate ();
 
@@ -604,7 +605,7 @@ TEST_F (AudioEngineTest, MidiSameDevicesKeepsExistingProcessors)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->activate ();
 
@@ -635,7 +636,7 @@ TEST_F (AudioEngineTest, MidiActivateDeactivateActivateRestoresCallback)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   auto       buffer = std::make_shared<dsp::MidiDeviceBuffer> ();
   const auto dev_id = utils::Utf8String::from_utf8_encoded_string ("dev1");
@@ -665,7 +666,7 @@ TEST_F (AudioEngineTest, PostProcessWithRollingStateUpdatesPlayhead)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   // Activate and start device to initialize monitor out port buffer
   engine->activate ();
@@ -698,7 +699,7 @@ TEST_F (AudioEngineTest, PostProcessWithNonRollingStateDoesNotUpdatePlayhead)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   // Activate and start device to initialize monitor out port buffer
   engine->activate ();
@@ -730,7 +731,7 @@ TEST_F (AudioEngineTest, PauseScopeOnNonRunningEnginePausesAndRestoresNothing)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->set_running (false);
 
@@ -750,7 +751,7 @@ TEST_F (AudioEngineTest, HardPauseScopeWhilePlayingStopsProcessing)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->set_running (true);
 
@@ -777,7 +778,7 @@ TEST_F (AudioEngineTest, PauseScopeDestructionRestoresStateCapturedAtPause)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->set_running (true);
 
@@ -802,7 +803,7 @@ TEST_F (AudioEngineTest, PauseScopeWhileNotPlayingLeavesTransportUntouched)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->set_running (true);
 
@@ -829,7 +830,7 @@ TEST_F (AudioEngineTest, EnginePauseDoesNotMovePlayheadToCue)
 
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->set_running (true);
 
@@ -851,7 +852,7 @@ TEST_F (AudioEngineTest, HardPauseWhilePlayingDoesNotMovePlayheadToCue)
 
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->set_running (true);
 
@@ -900,7 +901,7 @@ TEST_F (AudioEngineTest, GetProcessingLockReturnsValidLock)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   auto lock = engine->get_processing_lock ();
 
@@ -912,7 +913,7 @@ TEST_F (AudioEngineTest, ReentrantProcessingLockAcquisitionFails)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   auto lock = engine->get_processing_lock ();
   ASSERT_TRUE (lock.is_acquired ());
@@ -927,7 +928,7 @@ TEST_F (AudioEngineTest, ProcessingLockIsReacquirableAfterRelease)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   {
     auto lock = engine->get_processing_lock ();
@@ -941,7 +942,7 @@ TEST_F (AudioEngineTest, TryProcessingLockSucceedsWhenFree)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->activate ();
   engine->set_running (true);
@@ -957,7 +958,7 @@ TEST_F (AudioEngineTest, TryProcessingLockFailsWhileHeldByAnotherThread)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->activate ();
   engine->set_running (true);
@@ -992,7 +993,7 @@ TEST_F (AudioEngineTest, ReentrantTryProcessingLockAcquisitionFails)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   auto lock = engine->get_processing_lock ();
   ASSERT_TRUE (lock.is_acquired ());
@@ -1006,7 +1007,7 @@ TEST_F (AudioEngineTest, LoadPercentageReturnsValidValue)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   // Should return a valid percentage (initially 0.0)
   double load = engine->loadPercentage ();
@@ -1018,7 +1019,7 @@ TEST_F (AudioEngineTest, XRunCountReturnsValidValue)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   // Should return a valid count (initially 0)
   int xruns = engine->xRunCount ();
@@ -1029,7 +1030,7 @@ TEST_F (AudioEngineTest, GetGraphDispatcherReturnsValidDispatcher)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   auto &dispatcher = engine->graph_dispatcher ();
 
@@ -1042,7 +1043,7 @@ TEST_F (AudioEngineTest, DestructorDeactivatesIfActive)
   {
     auto engine = std::make_unique<AudioEngine> (
       *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-      *tempo_map_);
+      *tempo_map_wrapper_);
 
     // Activate the engine first
     engine->activate ();
@@ -1058,7 +1059,7 @@ TEST_F (AudioEngineTest, WithPausedProcessingResumesOnThrow)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->activate ();
   engine->set_running (true);
@@ -1078,7 +1079,7 @@ TEST_F (AudioEngineTest, OfflineRenderSessionBlocksStateEditsWhileActive)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   const auto render_session = engine->create_offline_render_session ();
   EXPECT_TRUE (engine->offline_render_active ());
@@ -1096,7 +1097,7 @@ TEST_F (AudioEngineTest, RunThenRebuildGraphIsRefusedDuringAnOfflineRender)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   const auto render_session = engine->create_offline_render_session ();
   EXPECT_TRUE (engine->offline_render_active ());
@@ -1118,7 +1119,7 @@ TEST_F (AudioEngineTest, RunThenRebuildGraphPublishesWithoutPreparingAgain)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
   engine->activate ();
   engine->set_running (true);
 
@@ -1135,7 +1136,7 @@ TEST_F (AudioEngineTest, RunThenRebuildGraphBuildsNothingWhenTheFunctionThrows)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
   engine->activate ();
   engine->set_running (true);
 
@@ -1154,7 +1155,7 @@ TEST_F (AudioEngineTest, OfflineRenderSessionRefusesEngineDeactivation)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->activate ();
   EXPECT_TRUE (engine->activated ());
@@ -1172,7 +1173,7 @@ TEST_F (AudioEngineTest, OfflineRenderSessionFinishAllowsStateEditsAgain)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   const auto render_session = engine->create_offline_render_session ().lock ();
   render_session->finish ();
@@ -1191,7 +1192,7 @@ TEST_F (AudioEngineTest, AudioEngineDestructorFinishesAbandonedRenderSession)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   const auto render_session = engine->create_offline_render_session ();
   EXPECT_TRUE (engine->offline_render_active ());
@@ -1209,7 +1210,7 @@ TEST_F (AudioEngineTest, OfflineRenderSessionHandleExpiresWhenReplaced)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   auto first_session = engine->create_offline_render_session ();
   first_session.lock ()->finish ();
@@ -1227,7 +1228,7 @@ TEST_F (AudioEngineTest, OfflineRenderSessionRefusesSecondRenderWhileActive)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   const auto first_session = engine->create_offline_render_session ();
   EXPECT_TRUE (engine->offline_render_active ());
@@ -1244,7 +1245,7 @@ TEST_F (AudioEngineTest, NestedPauseScopesResumeOnlyOnOutermostDestruction)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->set_running (true);
   transport_->set_play_state (dsp::ITransport::PlayState::Rolling);
@@ -1278,7 +1279,7 @@ TEST_F (
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->set_running (true);
   transport_->set_play_state (dsp::ITransport::PlayState::Rolling);
@@ -1307,7 +1308,7 @@ TEST_F (AudioEngineTest, WithPausedProcessingThrowingBodyRestoresTransport)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->set_running (true);
   transport_->set_play_state (dsp::ITransport::PlayState::Rolling);
@@ -1327,7 +1328,7 @@ TEST_F (AudioEngineTest, KeepPausedLeavesEnginePausedAfterScopeDestruction)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->set_running (true);
 
@@ -1343,7 +1344,7 @@ TEST_F (AudioEngineTest, DeactivateKeepsEnginePausedAndReactivateIsIdempotent)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->activate ();
   engine->set_running (true);
@@ -1361,7 +1362,7 @@ TEST_F (AudioEngineTest, OfflineRenderSessionFinishResumesEngineExactlyOnce)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->set_running (true);
 
@@ -1381,7 +1382,7 @@ TEST_F (AudioEngineTest, RunWithProcessingSuspendedRestoresRunningOnReturn)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->set_running (true);
 
@@ -1398,7 +1399,7 @@ TEST_F (AudioEngineTest, RunWithProcessingSuspendedRestoresRunningOnThrow)
 {
   auto engine = std::make_unique<AudioEngine> (
     *transport_, *hw_interface_, midi_interface_, *graph_dispatcher_,
-    *tempo_map_);
+    *tempo_map_wrapper_);
 
   engine->set_running (true);
 

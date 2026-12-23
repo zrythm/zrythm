@@ -99,6 +99,16 @@ private:
   TempoMap::MusicalPosition pos_;
 };
 
+/**
+ * @brief The changes of the tempo map of a project, for the model and
+ * QML.
+ *
+ * The map changes through the methods of this class. Each change emits
+ * contentsChanged() after the event wrappers of the changed kind were
+ * rebuilt and before the property signals of the properties that
+ * changed. Call rebuildWrappers() after a change made without this
+ * class.
+ */
 class TempoMapWrapper : public QObject
 {
   Q_OBJECT
@@ -125,7 +135,8 @@ public:
   explicit TempoMapWrapper (TempoMap &tempo_map, QObject * parent = nullptr)
       : QObject (parent), tempo_map_ (tempo_map)
   {
-    rebuildWrappers ();
+    rebuildTempoWrappers ();
+    rebuildTimeSigWrappers ();
   }
 
   QList<TempoEventWrapper *> tempoEvents () const
@@ -163,6 +174,7 @@ public:
         sampleRate, tempo_map_.get_sample_rate ().in (units::sample_rate)))
       return;
     tempo_map_.set_sample_rate (units::sample_rate (sampleRate));
+    Q_EMIT contentsChanged ();
     Q_EMIT sampleRateChanged ();
   }
 
@@ -175,6 +187,7 @@ public:
       return;
     tempo_map_.set_base_bpm (units::bpm (bpm));
     rebuildTempoWrappers ();
+    Q_EMIT contentsChanged ();
     Q_EMIT baseBpmChanged ();
     Q_EMIT tempoEventsChanged ();
   }
@@ -194,6 +207,7 @@ public:
     tempo_map_.set_base_time_signature (
       TimeSignature{ numerator, baseTimeSignatureDenominator () });
     rebuildTimeSigWrappers ();
+    Q_EMIT contentsChanged ();
     Q_EMIT baseTimeSignatureChanged ();
     Q_EMIT timeSignatureEventsChanged ();
   }
@@ -204,6 +218,7 @@ public:
     tempo_map_.set_base_time_signature (
       TimeSignature{ baseTimeSignatureNumerator (), denominator });
     rebuildTimeSigWrappers ();
+    Q_EMIT contentsChanged ();
     Q_EMIT baseTimeSignatureChanged ();
     Q_EMIT timeSignatureEventsChanged ();
   }
@@ -215,6 +230,7 @@ public:
       units::ticks (tick), units::bpm (bpm),
       static_cast<TempoMap::CurveType> (curveType));
     rebuildTempoWrappers ();
+    Q_EMIT contentsChanged ();
     Q_EMIT tempoEventsChanged ();
   }
 
@@ -224,6 +240,7 @@ public:
     tempo_map_.add_time_signature_event (
       units::ticks (tick), TimeSignature{ numerator, denominator });
     rebuildTimeSigWrappers ();
+    Q_EMIT contentsChanged ();
     Q_EMIT timeSignatureEventsChanged ();
   }
 
@@ -231,6 +248,7 @@ public:
   {
     tempo_map_.clear_tempo_events ();
     rebuildTempoWrappers ();
+    Q_EMIT contentsChanged ();
     Q_EMIT tempoEventsChanged ();
   }
 
@@ -238,6 +256,7 @@ public:
   {
     tempo_map_.clear_time_signature_events ();
     rebuildTimeSigWrappers ();
+    Q_EMIT contentsChanged ();
     Q_EMIT timeSignatureEventsChanged ();
   }
 
@@ -280,18 +299,36 @@ public:
   }
 
   /**
-   * @brief To be called when the tempo map has been modified directly.
+   * @brief Reports a change of the tempo map that was made without this
+   * class.
+   *
+   * Rebuilds the event wrappers and emits contentsChanged() and every
+   * property signal, whether or not a property changed.
    */
   void rebuildWrappers ()
   {
     rebuildTempoWrappers ();
     rebuildTimeSigWrappers ();
+    Q_EMIT contentsChanged ();
+    Q_EMIT sampleRateChanged ();
+    Q_EMIT baseBpmChanged ();
+    Q_EMIT baseTimeSignatureChanged ();
+    Q_EMIT tempoEventsChanged ();
+    Q_EMIT timeSignatureEventsChanged ();
   }
 
   /// Read-only access to tempo map
   const TempoMap &get_tempo_map () const { return tempo_map_; }
 
 Q_SIGNALS:
+  /**
+   * @brief The contents of the tempo map changed.
+   *
+   * Emitted by each method of this class that sets or removes events or
+   * properties, after the event wrappers of the changed kind were
+   * rebuilt and before the property signals.
+   */
+  void contentsChanged ();
   void tempoEventsChanged ();
   void timeSignatureEventsChanged ();
   void sampleRateChanged ();

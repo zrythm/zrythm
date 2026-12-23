@@ -224,7 +224,7 @@ protected:
       });
     engine_ = utils::make_qobject_unique<AudioEngine> (
       *transport_, hw_interface_, midi_interface_, *graph_dispatcher_,
-      *tempo_map_);
+      *tempo_map_wrapper_);
   }
 
   /** Runs the functions the dispatcher posted to the main thread. */

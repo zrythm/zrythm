@@ -184,7 +184,6 @@ struct TrackProcessor::Impl
 TrackProcessor::~TrackProcessor () = default;
 
 TrackProcessor::TrackProcessor (
-  const dsp::TempoMap    &tempo_map,
   dsp::PortType           signal_type,
   Capabilities            capabilities,
   utils::IObjectRegistry &object_registry,
@@ -203,7 +202,7 @@ TrackProcessor::TrackProcessor (
     }
 
   impl_->clip_playback_data_provider_ =
-    std::make_unique<ClipPlaybackDataProvider> (tempo_map);
+    std::make_unique<ClipPlaybackDataProvider> ();
 
   if (is_midi ())
     {
@@ -728,6 +727,7 @@ void
 TrackProcessor::fill_midi_events (
   const dsp::graph::ProcessBlockInfo &time_nfo,
   const dsp::ITransport              &transport,
+  const dsp::TempoMap                &tempo_map,
   dsp::MidiEventBuffer               &midi_events)
 {
   const auto active_providers = impl_->active_midi_event_providers_.load ();
@@ -741,7 +741,7 @@ TrackProcessor::fill_midi_events (
     ENUM_BITSET_TEST (active_providers, ActiveMidiEventProviders::ClipLauncher))
     {
       impl_->clip_playback_data_provider_->process_midi_events (
-        time_nfo, midi_events);
+        time_nfo, tempo_map, midi_events);
     }
   if (ENUM_BITSET_TEST (active_providers, ActiveMidiEventProviders::Custom))
     {
@@ -759,6 +759,7 @@ void
 TrackProcessor::fill_audio_events (
   const dsp::graph::ProcessBlockInfo &time_nfo,
   const dsp::ITransport              &transport,
+  const dsp::TempoMap                &tempo_map,
   StereoPortPair                      stereo_ports)
 {
   const auto active_providers = impl_->active_audio_providers_.load ();
@@ -772,7 +773,7 @@ TrackProcessor::fill_audio_events (
   if (ENUM_BITSET_TEST (active_providers, ActiveAudioProviders::ClipLauncher))
     {
       impl_->clip_playback_data_provider_->process_audio_events (
-        time_nfo, stereo_ports.first, stereo_ports.second);
+        time_nfo, tempo_map, stereo_ports.first, stereo_ports.second);
     }
 }
 
@@ -855,7 +856,7 @@ TrackProcessor::custom_process_block (
         impl_->processing_caches_->audio_outs_rt_.front ()->buffers ();
       assert (out_buf->getNumChannels () >= 2);
       fill_audio_events (
-        time_nfo, transport,
+        time_nfo, transport, tempo_map,
         std::make_pair (
           std::span (out_buf->getWritePointer (0), out_buf->getNumSamples ()),
           std::span (out_buf->getWritePointer (1), out_buf->getNumSamples ())));
@@ -864,7 +865,8 @@ TrackProcessor::custom_process_block (
   else if (ENUM_BITSET_TEST (capabilities_, Capabilities::PianoRoll))
     {
       fill_midi_events (
-        time_nfo, transport, impl_->processing_caches_->piano_roll_rt_->buffer_);
+        time_nfo, transport, tempo_map,
+        impl_->processing_caches_->piano_roll_rt_->buffer_);
     }
 
   // dequeue piano roll contents into MIDI output port
