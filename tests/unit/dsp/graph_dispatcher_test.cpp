@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <chrono>
 #include <functional>
 #include <ranges>
 #include <utility>
@@ -113,7 +114,8 @@ protected:
       run_function_with_engine_lock_,
       [this] (std::function<void ()> func) { run_on_main_thread (func); },
       graph_test::take_no_reference (registry_),
-      [this] (std::function<void ()> func) {
+      [this] (std::function<void ()> func, std::chrono::nanoseconds delay) {
+        posted_delays_.push_back (delay);
         post_to_main_thread (std::move (func));
       });
   }
@@ -173,6 +175,7 @@ protected:
   void run_posted ()
   {
     const auto posted = std::exchange (posted_, {});
+    posted_delays_.clear ();
     for (const auto &func : posted)
       {
         func ();
@@ -202,6 +205,8 @@ protected:
   /** The functions posted to the main thread, most recent last. Declared
    * after the dispatcher: they refer to it. */
   std::vector<std::function<void ()>> posted_;
+  /** The delay of each posted function, in the order of @ref posted_. */
+  std::vector<std::chrono::nanoseconds> posted_delays_;
 };
 
 TEST_F (DspGraphDispatcherTest, ConstructorInitializesCorrectly)
@@ -735,10 +740,10 @@ TEST_F (DspGraphDispatcherTest, RebuildPublishesWithoutTheEngineLock)
   EXPECT_TRUE (posted_.empty ());
 }
 
-// A drain that runs before the next cycle started frees nothing: the
-// replaced graph exists once the next cycle installed the published one.
-// The next publish frees it
-TEST_F (DspGraphDispatcherTest, PostedDrainBeforeTheNextCycleFreesNothing)
+// A drain that runs before the next cycle started frees nothing and
+// posts itself again: the replaced graph exists once a cycle installed
+// the published one. The drain after that cycle frees it
+TEST_F (DspGraphDispatcherTest, PostedDrainBeforeTheNextCycleIsPostedAgain)
 {
   build_chain_then_last_node ();
 
@@ -747,21 +752,27 @@ TEST_F (DspGraphDispatcherTest, PostedDrainBeforeTheNextCycleFreesNothing)
   count_releases_and_expect_no_preparation ();
   dispatcher_->rebuild_graph ();
   ASSERT_EQ (posted_.size (), 1u);
+  // The rebuild posts the drain for the next pass of the event loop
+  EXPECT_EQ (posted_delays_[0], std::chrono::nanoseconds::zero ());
 
-  // No cycle started since the publish
+  // No cycle started since the publish: the drain frees nothing and
+  // posts itself again after the recheck interval
   run_posted ();
   EXPECT_EQ (releases_, 0);
-  EXPECT_TRUE (posted_.empty ());
+  ASSERT_EQ (posted_.size (), 1u);
+  EXPECT_EQ (posted_delays_[0], kDrainRecheckInterval);
 
   run_cycle ();
   EXPECT_EQ (releases_, 0);
 
-  // The publish of the next rebuild frees the replaced graph first
-  dispatcher_->rebuild_graph ();
+  // The drain frees the graph that left: its two nodes are released
+  run_posted ();
   EXPECT_EQ (releases_, 2);
+  EXPECT_TRUE (posted_.empty ());
 }
 
-// Rebuilds in a row share one posted drain
+// Rebuilds in a row share one posted drain, and so does the check that
+// the drain posts again
 TEST_F (DspGraphDispatcherTest, PostedDrainIsCoalesced)
 {
   terminal_processables_ = { processables_[0].get () };
@@ -777,10 +788,18 @@ TEST_F (DspGraphDispatcherTest, PostedDrainIsCoalesced)
     }
   EXPECT_EQ (posted_.size (), 1u);
 
+  // No cycle ran, so the drain posted itself again
   run_posted ();
-  EXPECT_TRUE (posted_.empty ());
+  EXPECT_EQ (posted_.size (), 1u);
+
+  // The post of the next rebuild is coalesced with it
   dispatcher_->rebuild_graph ();
   EXPECT_EQ (posted_.size (), 1u);
+
+  // The cycle installs the published graph, and the drain stops
+  run_cycle ();
+  run_posted ();
+  EXPECT_TRUE (posted_.empty ());
 }
 
 // A drain posted before the graph was cleared runs without effect
@@ -806,8 +825,8 @@ TEST_F (DspGraphDispatcherTest, PostedDrainAfterClearGraphDoesNothing)
 }
 
 // The drain runs on the main thread later, when the device may be closed
-// in the meantime: it takes the bound of its wait from the rebuild and
-// reads nothing from the device
+// in the meantime: it reads nothing from the device, waits for nothing
+// and, as a generation is still pending, posts itself again
 TEST_F (DspGraphDispatcherTest, PostedDrainRunsAfterTheDeviceClosed)
 {
   terminal_processables_ = { processables_[0].get () };
@@ -821,10 +840,10 @@ TEST_F (DspGraphDispatcherTest, PostedDrainRunsAfterTheDeviceClosed)
   dispatcher_->rebuild_graph ();
   ASSERT_EQ (posted_.size (), 1u);
 
-  // No cycle started since the publish, so the drain waits for its bound
+  // No cycle started since the publish
   hw_interface_->set_device_open (false);
   EXPECT_NO_THROW (run_posted ());
-  EXPECT_TRUE (posted_.empty ());
+  EXPECT_EQ (posted_.size (), 1u);
 }
 
 // A drain that runs after the dispatcher was destroyed does nothing. The

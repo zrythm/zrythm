@@ -27,7 +27,6 @@
 #pragma once
 
 #include <atomic>
-#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -255,16 +254,28 @@ public:
   void drain_retired_generations () [[clang::blocking]];
 
   /**
-   * @brief Waits until the generation published last is installed, or
-   * until @p timeout passed.
+   * @brief Returns whether a generation waits for its installation.
    *
-   * It is installed by @ref install_pending_generation(). The wait
-   * polls and sleeps, so it must not run on a graph thread.
-   *
-   * @return Whether no generation is pending when the function returns.
+   * True after @ref publish_generation() until @ref
+   * install_pending_generation() installs it.
    */
-  bool wait_for_pending_generation_install (std::chrono::nanoseconds timeout)
-    [[clang::blocking]];
+  [[nodiscard]] bool
+  has_pending_generation () const noexcept [[clang::nonblocking]]
+  {
+    return pending_.load (std::memory_order_acquire) != nullptr;
+  }
+
+  /**
+   * @brief Returns whether a replaced generation waits to be freed.
+   *
+   * True after @ref install_pending_generation() replaced a generation
+   * until @ref drain_retired_generations() freed it.
+   */
+  [[nodiscard]] bool
+  has_retired_generations () const noexcept [[clang::nonblocking]]
+  {
+    return retired_head_.load (std::memory_order_acquire) != nullptr;
+  }
 
   /**
    * Starts the threads that will be processing the graph.

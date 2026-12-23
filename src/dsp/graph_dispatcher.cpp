@@ -22,29 +22,6 @@
 
 namespace zrythm::dsp
 {
-namespace
-{
-
-/**
- * @brief The duration of two buffers of @p block_length samples at @p
- * sample_rate.
- *
- * Zero for a sample rate of zero.
- */
-[[nodiscard]] std::chrono::nanoseconds
-duration_of_two_buffers (
-  units::sample_rate_t sample_rate,
-  units::sample_u32_t  block_length)
-{
-  const auto rate = sample_rate.in<double> (units::sample_rate);
-  const auto length = block_length.in<double> (units::samples);
-  return rate > 0
-           ? std::chrono::duration_cast<std::chrono::nanoseconds> (
-               2 * std::chrono::duration<double> (length / rate))
-           : std::chrono::nanoseconds::zero ();
-}
-
-} // namespace
 
 DspGraphDispatcher::DspGraphDispatcher (
   std::unique_ptr<graph::IGraphBuilder>      graph_builder,
@@ -308,7 +285,7 @@ DspGraphDispatcher::rebuild_graph_with (RebuildMode mode)
         // before the cycles of a buffer
         scheduler_->publish_generation (
           build_graph (), sample_rate, buffer_size);
-        post_drain (duration_of_two_buffers (sample_rate, buffer_size));
+        post_drain (std::chrono::nanoseconds::zero ());
 
         z_info ("Processing graph published");
       }
@@ -324,7 +301,7 @@ DspGraphDispatcher::rebuild_graph_with (RebuildMode mode)
 }
 
 void
-DspGraphDispatcher::post_drain (std::chrono::nanoseconds install_wait)
+DspGraphDispatcher::post_drain (std::chrono::nanoseconds delay)
 {
   if (drain_posted_)
     {
@@ -334,18 +311,19 @@ DspGraphDispatcher::post_drain (std::chrono::nanoseconds install_wait)
   // The drain runs on the main thread, where the dispatcher may be
   // destroyed in the meantime: it reads the flag before it touches the
   // dispatcher
-  post_to_main_thread_ ([alive = alive_, this, install_wait] () {
-    if (!alive->load (std::memory_order_acquire))
-      {
-        return;
-      }
-    drain_replaced_generations (install_wait);
-  });
+  post_to_main_thread_ (
+    [alive = alive_, this] () {
+      if (!alive->load (std::memory_order_acquire))
+        {
+          return;
+        }
+      drain_replaced_generations ();
+    },
+    delay);
 }
 
 void
-DspGraphDispatcher::drain_replaced_generations (
-  std::chrono::nanoseconds install_wait)
+DspGraphDispatcher::drain_replaced_generations ()
 {
   drain_posted_ = false;
   drain_in_progress_ = true;
@@ -354,11 +332,11 @@ DspGraphDispatcher::drain_replaced_generations (
     // once it finished
     const AtomicBoolRAII update_guard (update_in_progress_);
 
-    // The replaced generation exists once a cycle of the engine ran on the
-    // published one. The wait ends after the given time also when no cycle
-    // starts, for example while the engine is paused
-    scheduler_->wait_for_pending_generation_install (install_wait);
-    scheduler_->drain_retired_generations ();
+    // The generations that a cycle replaced before the drain started
+    if (scheduler_->has_retired_generations ())
+      {
+        scheduler_->drain_retired_generations ();
+      }
   }
   drain_in_progress_ = false;
 
@@ -373,6 +351,14 @@ DspGraphDispatcher::drain_replaced_generations (
   else if (std::exchange (latency_update_pending_, false))
     {
       update_latencies ();
+    }
+
+  // A cycle installs the pending generation later: check again then.
+  // After a deferred update, so that this post is coalesced with the
+  // post of a rebuild that ran
+  if (scheduler_->has_pending_generation ())
+    {
+      post_drain (kDrainRecheckInterval);
     }
 }
 

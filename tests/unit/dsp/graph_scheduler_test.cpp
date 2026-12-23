@@ -582,17 +582,25 @@ TEST_F (GraphSchedulerTest, PublishFreesTheGenerationsReplacedBefore)
   scheduler_->terminate_threads ();
 }
 
-// Without a cycle the published generation stays pending: the wait for
-// its installation ends at the timeout
-TEST_F (GraphSchedulerTest, WaitForPendingGenerationInstallEndsAtTheTimeout)
+// A published generation is pending until a cycle installs it, and the
+// generation that cycle replaces is retired until the drain frees it
+TEST_F (GraphSchedulerTest, AGenerationIsPendingUntilACycleInstallsIt)
 {
   scheduler_->start_threads (2);
 
-  publish (*other_processable_, 1);
-  EXPECT_FALSE (scheduler_->wait_for_pending_generation_install (10ms));
+  EXPECT_FALSE (scheduler_->has_pending_generation ());
+  EXPECT_FALSE (scheduler_->has_retired_generations ());
 
+  publish (*other_processable_, 1);
+  EXPECT_TRUE (scheduler_->has_pending_generation ());
+
+  // The cycle installs the generation and retires the one it replaces
   run_cycle ();
-  EXPECT_TRUE (scheduler_->wait_for_pending_generation_install (1s));
+  EXPECT_FALSE (scheduler_->has_pending_generation ());
+  EXPECT_TRUE (scheduler_->has_retired_generations ());
+
+  scheduler_->drain_retired_generations ();
+  EXPECT_FALSE (scheduler_->has_retired_generations ());
 
   scheduler_->terminate_threads ();
 }

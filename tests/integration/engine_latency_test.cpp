@@ -12,6 +12,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -219,7 +220,7 @@ protected:
       },
       [] (std::function<void ()> func) { func (); },
       graph_test::take_no_reference (registry_),
-      [this] (std::function<void ()> func) {
+      [this] (std::function<void ()> func, std::chrono::nanoseconds /*delay*/) {
         posted_.push_back (std::move (func));
       });
     engine_ = utils::make_qobject_unique<AudioEngine> (

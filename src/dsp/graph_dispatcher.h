@@ -22,6 +22,15 @@ namespace zrythm::dsp
 {
 
 /**
+ * @brief How long the main thread waits before it checks again whether
+ * a published graph was installed, so that the graph it replaced can be
+ * freed.
+ */
+inline constexpr std::chrono::nanoseconds kDrainRecheckInterval{
+  std::chrono::milliseconds (16)
+};
+
+/**
  * @brief The DspGraphDispatcher class manages the processing graph for the
  * audio engine.
  *
@@ -43,9 +52,12 @@ public:
    * @brief Posts a function to the main thread and returns at once.
    *
    * The function runs later on the main thread, the thread the
-   * dispatcher is constructed, used and destroyed on.
+   * dispatcher is constructed, used and destroyed on. With a delay of
+   * zero it runs on the next pass of the event loop. With a delay it
+   * runs once the delay passed.
    */
-  using PostToMainThreadFunc = std::function<void (std::function<void ()>)>;
+  using PostToMainThreadFunc =
+    std::function<void (std::function<void ()>, std::chrono::nanoseconds delay)>;
 
   /**
    * @param take_reference Returns a reference on a processable of the
@@ -84,10 +96,10 @@ public:
    * and starts the cycles of a buffer (see @ref
    * install_published_graph()). A cycle that runs when this function
    * returns finishes on the graph it started with. This function posts a
-   * drain to the main thread, which frees the replaced graph once a
-   * cycle ran on the new graph. When no cycle starts within two buffers,
-   * for example while the engine is paused, the next publish, latency
-   * update, clear or shutdown frees the graph.
+   * drain to the main thread. The drain frees the replaced graph after
+   * the first cycle that installs the new graph, whenever that cycle
+   * runs. While no cycle runs, the main thread checks again every
+   * @ref kDrainRecheckInterval.
    *
    * Non-reentrant (main thread only): a request arriving while a rebuild,
    * a latency update or a drain of the replaced graphs is in progress is
@@ -294,25 +306,24 @@ private:
 
   /**
    * @brief Posts @ref drain_replaced_generations() to the main thread
-   * with @p install_wait, unless a drain is posted already.
+   * after @p delay, unless a drain is posted already.
    */
-  void post_drain (std::chrono::nanoseconds install_wait);
+  void post_drain (std::chrono::nanoseconds delay);
 
   /**
-   * @brief Waits for the installation of the generation published last
-   * for at most @p install_wait, then frees the generations that were
-   * replaced.
+   * @brief Frees the generations that were replaced, and posts itself
+   * again while a generation waits for its installation.
    *
-   * A generation that is not installed when the wait ends stays pending:
-   * the next publish, latency update, clear or shutdown frees it. One
-   * that is retired after the list of replaced generations was taken is
-   * freed by the next drain.
+   * The drain waits for nothing. It frees the generations that a cycle
+   * replaced before it started. When the generation published last is
+   * still pending, it posts itself again after @ref
+   * kDrainRecheckInterval: the cycle that installs it runs later.
    *
    * The drain is an update in progress: a rebuild or a latency update
    * requested while it runs, for example by a processable it releases,
    * runs once it finished (see @ref rebuild_graph()).
    */
-  void drain_replaced_generations (std::chrono::nanoseconds install_wait);
+  void drain_replaced_generations ();
 
 private:
   std::unique_ptr<graph::IGraphBuilder> graph_builder_;

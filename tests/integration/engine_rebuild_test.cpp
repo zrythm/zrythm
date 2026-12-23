@@ -262,7 +262,7 @@ protected:
       },
       [] (std::function<void ()> func) { func (); },
       dsp::acquire_processable_reference,
-      [this] (std::function<void ()> func) {
+      [this] (std::function<void ()> func, std::chrono::nanoseconds /*delay*/) {
         posted_.push_back (std::move (func));
       });
     engine_ = utils::make_qobject_unique<AudioEngine> (
@@ -595,8 +595,9 @@ TEST_F (EngineRebuildTest, TempoMapPublicationWaitsForTheBufferInProgress)
 }
 
 // A drain that runs before a cycle installed the published graph frees
-// nothing. The next rebuild frees the replaced graph
-TEST_F (EngineRebuildTest, DrainBeforeTheNextCycleFreesNothing)
+// nothing and posts itself again. After the cycle, the drain frees the
+// replaced graph and posts nothing
+TEST_F (EngineRebuildTest, DrainRunsAgainAfterACycleInstallsThePublishedGraph)
 {
   const auto a = new_node ();
   const auto b = new_node ();
@@ -613,13 +614,16 @@ TEST_F (EngineRebuildTest, DrainBeforeTheNextCycleFreesNothing)
   // No cycle ran since the publish
   run_posted ();
   EXPECT_EQ (b.processable->release_count_, 0u);
+  EXPECT_EQ (posted_.size (), 1u);
 
   process_block ();
   EXPECT_EQ (b.processable->release_count_, 0u);
 
-  engine_->graph_dispatcher ().rebuild_graph ();
+  // The drain frees the replaced graph
+  run_posted ();
   EXPECT_EQ (b.processable->release_count_, 1u);
   EXPECT_EQ (a.processable->release_count_, 0u);
+  EXPECT_TRUE (posted_.empty ());
 }
 
 // A rebuild that installs the graph while processing is suspended takes

@@ -681,24 +681,6 @@ GraphScheduler::drain_retired_generations ()
   free_retired_list (list);
 }
 
-bool
-GraphScheduler::wait_for_pending_generation_install (
-  std::chrono::nanoseconds timeout)
-{
-  const auto deadline = std::chrono::steady_clock::now () + timeout;
-  /* Poll as drain_retired_generations() does: a realtime thread installs
-   * the generation and cannot signal a waiter */
-  while (pending_.load (std::memory_order_acquire) != nullptr)
-    {
-      if (std::chrono::steady_clock::now () >= deadline)
-        {
-          return false;
-        }
-      std::this_thread::sleep_for (10us);
-    }
-  return true;
-}
-
 void
 GraphScheduler::start_threads (std::optional<int> num_threads)
 {

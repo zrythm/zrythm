@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2018-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <chrono>
+#include <functional>
 #include <utility>
 
 #include "utils/format_qt.h"
@@ -21,6 +23,8 @@
 #include "utils/app_settings.h"
 #include "utils/logger.h"
 #include "utils/registry_utils.h"
+
+#include <QTimer>
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -187,9 +191,10 @@ Project::Project (
           QMetaObject::invokeMethod (context, func);
         },
         dsp::acquire_processable_reference,
-        [context = this] (std::function<void ()> func) {
-          QMetaObject::invokeMethod (
-            context, std::move (func), Qt::QueuedConnection);
+        [context =
+           this] (std::function<void ()> func, std::chrono::nanoseconds delay) {
+          QTimer::singleShot (
+            delay, Qt::PreciseTimer, context, std::move (func));
         },
         [&] () -> std::optional<juce::AudioWorkgroup> {
           auto * juce_hw =
