@@ -821,9 +821,9 @@ build:windows-arm64ec:
     - *unix-activate-venv
   script:
     # configure-for-tools enables the manual and configures it for the
-    # next slot
+    # next slot. The build directory keeps its toolchain and generator.
     - >-
-      cmake --preset default
+      cmake -S . -B conanbuild/Debug
       -DZRYTHM_MANUAL_SLOT="$ZRYTHM_MANUAL_SLOT"
       -DZRYTHM_MANUAL_VERSION="$ZRYTHM_MANUAL_VERSION"
     - cmake --build conanbuild/Debug --target manual_bundle &> manual_bundle_results.txt || (cat manual_bundle_results.txt && exit 1)
