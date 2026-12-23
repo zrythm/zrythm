@@ -13,6 +13,7 @@ compiler:
     march:
       - null
       - AVX
+      - AVX2
   clang:
     sanitizer:
       - null
@@ -25,6 +26,7 @@ compiler:
     march:
       - null
       - AVX
+      - AVX2
   msvc:
     sanitizer:
       - null
@@ -32,6 +34,7 @@ compiler:
     march:
       - null
       - AVX
+      - AVX2
   apple-clang:
     sanitizer:
       - null

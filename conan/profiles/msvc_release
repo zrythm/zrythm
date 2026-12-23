@@ -7,8 +7,8 @@ include(_qt_windows)
 arch=x86_64
 build_type=Release
 compiler.runtime_type=Release
-compiler.march=AVX
+compiler.march=AVX2
 
 [conf]
-tools.build:cflags+=["/arch:AVX"]
-tools.build:cxxflags+=["/arch:AVX"]
+tools.build:cflags+=["/arch:AVX2"]
+tools.build:cxxflags+=["/arch:AVX2"]

@@ -131,6 +131,8 @@ All dependencies are fetched and built automatically: most (including Qt) by [Co
    | Windows (x64) | `msvc_debug` / `msvc_release` | — |
    | Windows (ARM64EC) | `msvc_arm64ec_debug` / `msvc_arm64ec_release` | `msvc_arm64ec_build` |
 
+   The x86_64 release profiles target CPUs with AVX2 support (Intel Haswell 2013 or newer, AMD Excavator 2015 or newer): `gcc_release` and `clang_release` pass `-march=x86-64-v3`, and `msvc_release` passes `/arch:AVX2`. The debug profiles do not set these flags. To build for a CPU without AVX2, edit the installed profile in `~/.conan2/profiles/`: replace `-march=x86-64-v3` with `-march=x86-64-v2 -mavx` on GNU/Linux, or `/arch:AVX2` with `/arch:AVX` on Windows, and change `compiler.march=AVX2` to `compiler.march=AVX`. The `compiler.march` setting is part of the package ID, so Conan rebuilds the dependencies after the change.
+
    > [!NOTE]
    > macOS uses `appleclang_build` (Release) as the build profile because the host profile builds sanitizer-instrumented Qt, which requires cross-building (sanitizer profiles set `cross_build=True` to skip running test executables that would otherwise fail under the sanitizer runtime).
 

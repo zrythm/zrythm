@@ -6,11 +6,30 @@
 # binary) and are useless inside a portable image anyway.
 # Also fix AppRun — the generator picks the wrong file named "zrythm"
 # in the install tree (e.g., share/zrythm directory) instead of bin/zrythm.
+# Release x86_64 AppImages also check for AVX2 in AppRun, because their
+# libraries are built for x86-64-v3 and crash with SIGILL on older CPUs.
 if(CPACK_GENERATOR STREQUAL "AppImage")
   file(REMOVE_RECURSE "${CPACK_TEMPORARY_DIRECTORY}/share/bash-completion")
   file(REMOVE_RECURSE "${CPACK_TEMPORARY_DIRECTORY}/share/fish")
-  file(WRITE "${CPACK_TEMPORARY_DIRECTORY}/AppRun"
-    "#!/usr/bin/env bash\nset -e\nthis_dir=\"$(readlink -f \"$(dirname \"$0\")\")\"\nexec \"$this_dir/bin/zrythm\" \"$@\"\n")
+
+  set(apprun [[
+#!/usr/bin/env bash
+set -e
+this_dir="$(readlink -f "$(dirname "$0")")"
+]])
+  if(CPACK_SYSTEM_NAME STREQUAL "Linux-x86_64" AND CPACK_BUILD_CONFIG STREQUAL "Release")
+    string(APPEND apprun [[
+if ! grep -qw avx2 /proc/cpuinfo; then
+  echo "Zrythm requires a CPU with AVX2 support (Intel Haswell 2013 or newer, AMD Excavator 2015 or newer)." >&2
+  exit 1
+fi
+]])
+  endif()
+  string(APPEND apprun [[
+exec "$this_dir/bin/zrythm" "$@"
+]])
+  file(WRITE "${CPACK_TEMPORARY_DIRECTORY}/AppRun" "${apprun}")
+
   # appimagetool requires the execute permission for every user of a
   # program in the AppDir
   file(CHMOD "${CPACK_TEMPORARY_DIRECTORY}/AppRun" PERMISSIONS

@@ -7,7 +7,7 @@ include(_qt_common)
 arch=x86_64
 os=Linux
 build_type=Release
-compiler.march=AVX
+compiler.march=AVX2
 
 [conf]
 tools.build:cflags+=["-march=x86-64-v3", "-mtune=generic"]

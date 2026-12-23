@@ -10,7 +10,7 @@
 # family during compiler identification, adding /MACHINE:ARM64EC and the
 # _ARM64EC_ defines automatically.
 #
-# compiler.march is deliberately not set here: /arch:AVX is only valid for
+# compiler.march is deliberately not set here: /arch:AVX2 is only valid for
 # the x64-targeted compiler.
 include(_msvc)
 include(_qt_windows)
