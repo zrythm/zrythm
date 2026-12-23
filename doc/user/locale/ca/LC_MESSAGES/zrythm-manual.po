@@ -1282,7 +1282,7 @@ msgid ""
 "In this case, please report the issue on our `issue tracker "
 "<issue_tracker_>`_ with enough details to help us reproduce the problem."
 msgstr ""
-"En aquest cas informa del problema al nostre`issue tracker "
+"En aquest cas informa del problema al nostre `issue tracker "
 "<issue_tracker_>`_ amb prou detalls per ajudar-nos a reproduir el problema."
 
 #: ../../contributing/reporting-bugs.rst:22

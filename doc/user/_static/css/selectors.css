@@ -1,0 +1,97 @@
+/*
+ * SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+ * SPDX-License-Identifier: LicenseRef-ZrythmLicense
+ */
+
+.manual-selectors {
+  border-top: 1px solid var(--color-sidebar-background-border);
+  flex-shrink: 0;
+  font-size: var(--sidebar-item-font-size);
+  padding-bottom: var(--sidebar-item-spacing-vertical);
+}
+
+.manual-selector-title {
+  color: var(--color-sidebar-caption-text);
+  display: block;
+  font-size: var(--sidebar-caption-font-size);
+  font-weight: 700;
+  padding: var(--sidebar-item-spacing-vertical) var(--sidebar-item-spacing-horizontal) 0;
+  text-transform: uppercase;
+}
+
+.manual-selector-list {
+  list-style: none;
+  margin: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+  padding: 0;
+  scrollbar-color: var(--color-foreground-border) transparent;
+  scrollbar-width: thin;
+}
+
+.manual-selector-list a,
+.manual-selector-list .manual-selector-current,
+.manual-selector summary .manual-selector-current {
+  color: var(--color-sidebar-link-text);
+  display: block;
+  line-height: var(--sidebar-item-line-height);
+  overflow-wrap: anywhere;
+  padding: var(--sidebar-item-spacing-vertical) var(--sidebar-item-spacing-horizontal);
+  text-decoration: none;
+}
+
+.manual-selector-list a:hover {
+  background: var(--color-sidebar-item-background--hover);
+  color: var(--color-sidebar-link-text);
+}
+
+.manual-selector-current {
+  color: var(--color-sidebar-link-text--top-level);
+  font-weight: 700;
+}
+
+.manual-selector-version {
+  color: var(--color-sidebar-caption-text);
+  font-size: var(--sidebar-caption-font-size);
+  font-weight: 400;
+  margin-left: 0.4em;
+  overflow-wrap: anywhere;
+}
+
+.manual-selector-version-detail {
+  white-space: nowrap;
+}
+
+.manual-selector summary {
+  cursor: pointer;
+  list-style: none;
+  position: relative;
+}
+
+.manual-selector summary::-webkit-details-marker {
+  display: none;
+}
+
+/* The open list shows the current language among the others */
+.manual-selector[open] summary .manual-selector-current {
+  display: none;
+}
+
+.manual-selector summary:hover {
+  background: var(--color-sidebar-item-background--hover);
+}
+
+/* The disclosure arrow sits at the right edge, level with the title */
+.manual-selector summary::after {
+  border: 0.3rem solid transparent;
+  border-top-color: var(--color-sidebar-caption-text);
+  content: "";
+  position: absolute;
+  right: var(--sidebar-item-spacing-horizontal);
+  top: 0.7rem;
+}
+
+.manual-selector[open] summary::after {
+  border-bottom-color: var(--color-sidebar-caption-text);
+  border-top-color: transparent;
+}

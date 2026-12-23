@@ -23,6 +23,7 @@ Sphinx
 furo
 sphinx-copybutton
 sphinx-intl
+sphinx-notfound-page
 sphinx-prompt
 sphinxcontrib-svg2pdfconverter
 

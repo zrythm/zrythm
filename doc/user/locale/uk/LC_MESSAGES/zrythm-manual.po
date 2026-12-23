@@ -1262,8 +1262,8 @@ msgid ""
 "In this case, please report the issue on our `issue tracker "
 "<issue_tracker_>`_ with enough details to help us reproduce the problem."
 msgstr ""
-"У цьому випадку, будь ласка, повідомте про проблему на нашому `трекері "
-"проблем <issue_tracker_>`_ з достатньою інформацією, щоб допомогти нам "
+"У цьому випадку, будь ласка, повідомте про проблему на нашому "
+"`issue tracker <issue_tracker_>`_ з достатньою інформацією, щоб допомогти нам "
 "відтворити проблему."
 
 #: ../../contributing/reporting-bugs.rst:22
@@ -1449,7 +1449,7 @@ msgid ""
 "First, go to our `issue tracker <issue_tracker_>`_. You will see the "
 "following page."
 msgstr ""
-"Спочатку перейдіть до нашого `відстеження проблем <issue_tracker_>`_. Ви "
+"Спочатку перейдіть до нашого `issue tracker <issue_tracker_>`_. Ви "
 "побачите наступну сторінку."
 
 #: ../../contributing/reporting-bugs.rst:109
@@ -3617,7 +3617,7 @@ msgid ""
 "click an drag it to move it."
 msgstr ""
 "Клацання та перетягування верхньої половини лінійки створить "
-"виділення :term:`range <Діапазон>`. Якщо наявний діапазон існує, ви можете "
+"виділення :term:`Діапазон <Range>`. Якщо наявний діапазон існує, ви можете "
 "клацнути та перетягнути його, щоб перемістити."
 
 #: ../../editing/timeline.rst:75
@@ -5336,7 +5336,7 @@ msgstr "Моно"
 
 #: ../../glossary/intro.rst:113
 msgid "A single-channel audio signal (see also :term:`Stereo`)."
-msgstr "Одноканальний звуковий сигнал (див. також :term:`Стерео`)."
+msgstr "Одноканальний звуковий сигнал (див. також :term:`Стерео <Stereo>`)."
 
 #: ../../glossary/intro.rst:115
 msgid "Pan law"
@@ -5351,7 +5351,7 @@ msgid ""
 "Panning is the distribution of a :term:`Mono` signal into a new stereo or "
 "multi-channel sound field."
 msgstr ""
-"Панорамування — це розподіл :term:`моно` сигналу в нове стерео або "
+"Панорамування — це розподіл :term:`моно <Mono>` сигналу в нове стерео або "
 "багатоканальне звукове поле."
 
 #: ../../glossary/intro.rst:123
@@ -5427,7 +5427,7 @@ msgstr "Стерео"
 #: ../../glossary/intro.rst:158
 msgid "A two-channel audio signal (left and right) (see also :term:`Mono`)."
 msgstr ""
-"Двоканальний звуковий сигнал (лівий і правий) (див. також :term:`Моно`)."
+"Двоканальний звуковий сигнал (лівий і правий) (див. також :term:`Моно <Mono>`)."
 
 #: ../../glossary/intro.rst:160
 msgid "VST2"

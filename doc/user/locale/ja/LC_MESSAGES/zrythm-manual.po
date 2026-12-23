@@ -5085,7 +5085,7 @@ msgid ""
 "Panning is the distribution of a :term:`Mono` signal into a new stereo or "
 "multi-channel sound field."
 msgstr ""
-"パンニングとは、 :term:`mono` 信号を新しいステレオやマルチチャンネルの音場に"
+"パンニングとは、 :term:`mono <Mono>` 信号を新しいステレオやマルチチャンネルの音場に"
 "分配することです。"
 
 #: ../../glossary/intro.rst:123
@@ -5160,7 +5160,7 @@ msgstr "ステレオ"
 
 #: ../../glossary/intro.rst:158
 msgid "A two-channel audio signal (left and right) (see also :term:`Mono`)."
-msgstr "2 チャンネルのオーディオ信号(左と右) ( :term:`mono` も参照)。"
+msgstr "2 チャンネルのオーディオ信号(左と右) ( :term:`mono <Mono>` も参照)。"
 
 #: ../../glossary/intro.rst:160
 msgid "VST2"

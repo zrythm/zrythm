@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: © 2019-2020, 2024 Alexandros Theodotou <alex@zrythm.org>
+# SPDX-FileCopyrightText: © 2019-2020, 2024, 2026 Alexandros Theodotou <alex@zrythm.org>
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 if(NOT ZRYTHM_USER_MANUAL)
@@ -30,8 +30,27 @@ if(ZRYTHM_STRICT_SPHINX_OPTS)
   set(SPHINX_BUILD_OPTS -E -W -T)
 endif()
 
-set(HTML_TEMPLATES
-  ${CMAKE_CURRENT_SOURCE_DIR}/_templates/page.html
+# Directory under each language that this build is published to
+set(ZRYTHM_MANUAL_SLOT "next" CACHE STRING
+  "Directory under each language that the built manual is published to")
+
+# Base URL that the built manual is published at
+set(ZRYTHM_MANUAL_BASE_URL "https://manual.zrythm.org/" CACHE STRING
+  "Base URL that the built manual is published at")
+
+# Language codes and names as a Python list for conf.py
+set(manual_languages)
+foreach(lang_pair ${language_mappings})
+  string(REPLACE "/" ";" lang_list ${lang_pair})
+  list(GET lang_list 0 lang_code)
+  list(GET lang_list 1 lang_name)
+  list(APPEND manual_languages "('${lang_code}', '${lang_name}')")
+endforeach()
+string(JOIN ", " manual_languages ${manual_languages})
+
+set(html_templates
+  partials/selectors.html
+  notfound/404.html
 )
 
 add_subdirectory(locale)
@@ -132,6 +151,16 @@ foreach(src_rst_file ${src_rst_files})
   list(APPEND built_rst_files ${CMAKE_CURRENT_BINARY_DIR}/${src_rst_file})
 endforeach()
 
+set(built_html_templates)
+foreach(html_template ${html_templates})
+  configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/_templates/${html_template}
+    ${CMAKE_CURRENT_BINARY_DIR}/_templates/${html_template}
+    COPYONLY
+  )
+  list(APPEND built_html_templates ${CMAKE_CURRENT_BINARY_DIR}/_templates/${html_template})
+endforeach()
+
 add_subdirectory(_static)
 
 configure_file(
@@ -157,7 +186,7 @@ foreach(LANG ${locales_list})
         -b "${FORMAT}" "${CMAKE_CURRENT_BINARY_DIR}"
         "${OUTPUT_DIR}"
       DEPENDS custom_css_target copy_locales_targets
-      SOURCES ${built_rst_files} ${HTML_TEMPLATES} ${CMAKE_CURRENT_BINARY_DIR}/conf.py
+      SOURCES ${built_rst_files} ${built_html_templates} ${CMAKE_CURRENT_BINARY_DIR}/conf.py
     )
 
     if(FORMAT STREQUAL "html")

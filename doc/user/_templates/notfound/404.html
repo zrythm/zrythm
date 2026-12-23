@@ -1,0 +1,15 @@
+{#
+SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+SPDX-License-Identifier: LicenseRef-ZrythmLicense
+#}
+{% extends "page.html" %}
+
+{% block htmltitle %}
+<title>{{ _("Page not found") }} - {{ docstitle|striptags|e }}</title>
+{% endblock %}
+
+{% block content %}
+<h1>{{ _("Page not found") }}</h1>
+<p>{{ _("This page does not exist in this version of the manual.") }}</p>
+<p><a href="{{ manual_url(manual_lang, manual_slot, 'index.html') }}">{{ _("Go to the home page of this version") }}</a></p>
+{% endblock %}

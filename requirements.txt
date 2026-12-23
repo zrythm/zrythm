@@ -69,6 +69,7 @@ Sphinx==9.1.1
 sphinx-basic-ng==1.0.0b2
 sphinx-copybutton==0.5.2
 sphinx-intl==2.4.0
+sphinx-notfound-page==1.1.0
 sphinx-prompt==1.10.2
 sphinxcontrib-applehelp==2.0.0
 sphinxcontrib-devhelp==2.0.0

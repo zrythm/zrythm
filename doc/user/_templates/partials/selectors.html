@@ -1,0 +1,43 @@
+{#
+SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+SPDX-License-Identifier: LicenseRef-ZrythmLicense
+#}
+{% macro slot_title(name) -%}
+  {%- if name == 'stable' %}{% trans %}Stable{% endtrans %}
+  {%- elif name == 'next' %}{% trans %}Next (unreleased){% endtrans %}
+  {%- else %}{{ name }}
+  {%- endif %}
+{%- endmacro %}
+<div class="manual-selectors">
+  <div class="manual-selector">
+    <span class="manual-selector-title" id="manual-version-title">{{ _("Version") }}</span>
+    <ul class="manual-selector-list" aria-labelledby="manual-version-title">
+      {%- for slot_name in manual_slots %}
+      <li>
+        {%- if slot_name == manual_slot %}
+        <span class="manual-selector-current" aria-current="true">{{ slot_title(slot_name) }}<span class="manual-selector-version">{{ manual_version_base }}{% if manual_version_detail %} <span class="manual-selector-version-detail">{{ manual_version_detail }}</span>{% endif %}</span></span>
+        {%- else %}
+        <a href="{{ manual_url(manual_lang, slot_name, manual_page) }}">{{ slot_title(slot_name) }}</a>
+        {%- endif %}
+      </li>
+      {%- endfor %}
+    </ul>
+  </div>
+  <details class="manual-selector">
+    <summary>
+      <span class="manual-selector-title" id="manual-language-title">{{ _("Language") }}</span>
+      <span class="manual-selector-current" lang="{{ manual_lang_tag }}">{{ manual_lang_name }}</span>
+    </summary>
+    <ul class="manual-selector-list" aria-labelledby="manual-language-title">
+      {%- for lang_code, lang_name, lang_tag in manual_languages %}
+      <li>
+        {%- if lang_code == manual_lang %}
+        <span class="manual-selector-current" aria-current="true" lang="{{ lang_tag }}">{{ lang_name }}</span>
+        {%- else %}
+        <a href="{{ manual_url(lang_code, manual_slot, manual_page) }}" hreflang="{{ lang_tag }}" lang="{{ lang_tag }}">{{ lang_name }}</a>
+        {%- endif %}
+      </li>
+      {%- endfor %}
+    </ul>
+  </details>
+</div>
