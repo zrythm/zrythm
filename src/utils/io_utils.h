@@ -288,20 +288,6 @@ copy_file (
   const std::filesystem::path &srcfile);
 
 /**
- * @brief Moves (renames) a file from a source path to a destination path.
- *
- * @param destfile The destination file path.
- * @param srcfile The source file path.
- * @param force If true, overwrites the destination file if it exists.
- * @throw ZrythmException If the file rename operation fails.
- */
-void
-move_file (
-  const std::filesystem::path &destfile,
-  const std::filesystem::path &srcfile,
-  bool                         force = false);
-
-/**
  * Returns a newly allocated path that is either
  * a copy of the original path if the path does
  * not exist, or the original path appended with
@@ -387,11 +373,19 @@ reflink_file (
 read_file_contents (const std::filesystem::path &path);
 
 /**
- * @brief Write arbitrary data to a file atomically (all at once).
+ * @brief Replaces the file at @p path with @p size bytes from @p
+ * contents.
  *
- * @param path
- * @param contents
- * @param size
+ * The bytes go to a temporary file in the directory of @p path, which
+ * is written to the disk and then moved onto @p path. An existing file
+ * at @p path keeps its permissions. When the bytes cannot be written or
+ * the file cannot be replaced, the call throws and a file at @p path
+ * keeps its contents.
+ *
+ * @param path The file to write to.
+ * @param contents The bytes to write.
+ * @param size The number of bytes in @p contents.
+ * @throw ZrythmException When the file cannot be written.
  */
 void
 set_file_contents (
@@ -402,9 +396,11 @@ set_file_contents (
 /**
  * @brief Writes the string to the file.
  *
- * @param file_path
- * @param data
- * @throw ZrythmException On error.
+ * @param file_path The file to write to.
+ * @param data The string to write.
+ * @throw ZrythmException When the file cannot be written.
+ *
+ * @see set_file_contents (const std::filesystem::path &, const char *, size_t)
  */
 void
 set_file_contents (

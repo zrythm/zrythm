@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: © 2024-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 
 #include "utils/exceptions.h"
 #include "utils/io_utils.h"
@@ -57,6 +59,95 @@ TEST (IoTest, FileOperations)
     utils::Utf8String::from_qstring (tmp_file->fileName ()).to_path ());
   EXPECT_EQ (read_data, QByteArray::fromStdString (test_data.str ()));
 }
+
+// /dev/full exists and is not a regular file
+TEST (IoTest, SetFileContentsRefusesATargetThatIsNotARegularFile)
+{
+  if (!std::filesystem::exists ("/dev/full"))
+    {
+      GTEST_SKIP () << "This system has no /dev/full";
+    }
+
+  EXPECT_THROW (
+    utils::io::set_file_contents ("/dev/full", "data", 4), ZrythmException);
+  EXPECT_THROW (
+    utils::io::set_file_contents ("/dev/full", utils::Utf8String (u8"data")),
+    ZrythmException);
+}
+
+TEST (IoTest, SetFileContentsReplacesAnExistingFile)
+{
+  auto       tmp_dir = utils::io::make_tmp_dir ();
+  const auto file_path =
+    utils::Utf8String::from_qstring (tmp_dir->path ()).to_path () / "target.txt";
+  utils::io::set_file_contents (file_path, u8"first");
+  utils::io::set_file_contents (file_path, u8"second, and longer");
+
+  EXPECT_EQ (
+    utils::io::read_file_contents (file_path),
+    QByteArray ("second, and longer"));
+}
+
+TEST (IoTest, SetFileContentsLeavesOnlyTheTargetFile)
+{
+  auto       tmp_dir = utils::io::make_tmp_dir ();
+  const auto dir_path =
+    utils::Utf8String::from_qstring (tmp_dir->path ()).to_path ();
+  utils::io::set_file_contents (dir_path / "target.txt", u8"data");
+
+  EXPECT_EQ (
+    std::ranges::distance (std::filesystem::directory_iterator (dir_path)), 1);
+}
+
+TEST (IoTest, SetFileContentsThrowsForAMissingDirectory)
+{
+  auto       tmp_dir = utils::io::make_tmp_dir ();
+  const auto missing_dir_path =
+    utils::Utf8String::from_qstring (tmp_dir->path ()).to_path () / "missing";
+
+  EXPECT_THROW (
+    utils::io::set_file_contents (missing_dir_path / "target.txt", u8"data"),
+    ZrythmException);
+  EXPECT_FALSE (std::filesystem::exists (missing_dir_path));
+}
+
+TEST (IoTest, SetFileContentsKeepsADirectoryThatIsTheTarget)
+{
+  auto       tmp_dir = utils::io::make_tmp_dir ();
+  const auto dir_path =
+    utils::Utf8String::from_qstring (tmp_dir->path ()).to_path () / "target";
+  utils::io::mkdir (dir_path);
+  utils::io::set_file_contents (dir_path / "kept.txt", u8"data");
+
+  EXPECT_THROW (
+    utils::io::set_file_contents (dir_path, u8"data"), ZrythmException);
+
+  EXPECT_TRUE (std::filesystem::is_directory (dir_path));
+  EXPECT_EQ (
+    utils::io::read_file_contents (dir_path / "kept.txt"), QByteArray ("data"));
+}
+
+#ifndef _WIN32
+TEST (IoTest, SetFileContentsKeepsThePermissionsOfTheFile)
+{
+  auto       tmp_dir = utils::io::make_tmp_dir ();
+  const auto file_path =
+    utils::Utf8String::from_qstring (tmp_dir->path ()).to_path () / "target.txt";
+  utils::io::set_file_contents (file_path, u8"first");
+  const auto restricted_perms =
+    std::filesystem::perms::owner_read | std::filesystem::perms::owner_write;
+  std::filesystem::permissions (
+    file_path, restricted_perms, std::filesystem::perm_options::replace);
+
+  utils::io::set_file_contents (file_path, u8"second");
+
+  const auto written_perms = std::filesystem::status (file_path).permissions ();
+  const auto all_bits =
+    std::filesystem::perms::owner_all | std::filesystem::perms::group_all
+    | std::filesystem::perms::others_all;
+  EXPECT_EQ (written_perms & all_bits, restricted_perms);
+}
+#endif
 
 TEST (IoTest, AcceptsOrdinaryFileNames)
 {
@@ -264,143 +355,6 @@ TEST (IoTest, QStringConversions)
     std::filesystem::path path = std::filesystem::path (u"C:/テスト");
     QString qstr = utils::Utf8String::from_path (path).to_qstring ();
     EXPECT_EQ (qstr, "C:/テスト");
-  }
-}
-
-TEST (IoTest, MoveFile)
-{
-  // Test successful file move
-  {
-    auto tmp_dir = zrythm::utils::io::make_tmp_dir ();
-    auto dir_path =
-      utils::Utf8String::from_qstring (tmp_dir->path ()).to_path ();
-
-    auto src_file = dir_path / "source.txt";
-    auto dest_file = dir_path / "destination.txt";
-
-    // Create source file with content
-    utils::Utf8String test_data = u8"Test content for move";
-    EXPECT_NO_THROW (utils::io::set_file_contents (src_file, test_data));
-    EXPECT_TRUE (std::filesystem::exists (src_file));
-
-    // Move file
-    EXPECT_NO_THROW (utils::io::move_file (dest_file, src_file));
-
-    // Verify source is removed and destination exists
-    EXPECT_FALSE (std::filesystem::exists (src_file));
-    EXPECT_TRUE (std::filesystem::exists (dest_file));
-
-    // Verify content is preserved
-    auto read_data = utils::io::read_file_contents (dest_file);
-    EXPECT_EQ (read_data, QByteArray::fromStdString (test_data.str ()));
-  }
-
-  // Test moving to non-existent directory (should fail)
-  {
-    auto tmp_dir = zrythm::utils::io::make_tmp_dir ();
-    auto dir_path =
-      utils::Utf8String::from_qstring (tmp_dir->path ()).to_path ();
-
-    auto src_file = dir_path / "source.txt";
-    auto dest_file = dir_path / "nonexistent" / "destination.txt";
-
-    // Create source file
-    utils::io::set_file_contents (src_file, u8"test");
-    EXPECT_TRUE (std::filesystem::exists (src_file));
-
-    // Attempt to move to non-existent directory
-    EXPECT_THROW (utils::io::move_file (dest_file, src_file), ZrythmException);
-
-    // Source file should still exist
-    EXPECT_TRUE (std::filesystem::exists (src_file));
-  }
-
-  // Test moving non-existent source file (should fail)
-  {
-    auto tmp_dir = zrythm::utils::io::make_tmp_dir ();
-    auto dir_path =
-      utils::Utf8String::from_qstring (tmp_dir->path ()).to_path ();
-
-    auto src_file = dir_path / "nonexistent.txt";
-    auto dest_file = dir_path / "destination.txt";
-
-    EXPECT_THROW (utils::io::move_file (dest_file, src_file), ZrythmException);
-  }
-
-  // Test moving file with UTF-8 content
-  {
-    auto tmp_dir = zrythm::utils::io::make_tmp_dir ();
-    auto dir_path =
-      utils::Utf8String::from_qstring (tmp_dir->path ()).to_path ();
-
-    auto src_file = dir_path / "source_utf8.txt";
-    auto dest_file = dir_path / "dest_utf8.txt";
-
-    // Create source file with UTF-8 content
-    utils::Utf8String test_data = u8"Hello, 世界! Γεια σας! Привет!";
-    EXPECT_NO_THROW (utils::io::set_file_contents (src_file, test_data));
-
-    // Move file
-    EXPECT_NO_THROW (utils::io::move_file (dest_file, src_file));
-
-    // Verify content is preserved
-    auto read_data = utils::io::read_file_contents (dest_file);
-    EXPECT_EQ (read_data, QByteArray::fromStdString (test_data.str ()));
-  }
-
-  // Test moving to existing destination without force (should fail)
-  {
-    auto tmp_dir = zrythm::utils::io::make_tmp_dir ();
-    auto dir_path =
-      utils::Utf8String::from_qstring (tmp_dir->path ()).to_path ();
-
-    auto src_file = dir_path / "source.txt";
-    auto dest_file = dir_path / "destination.txt";
-
-    // Create both source and destination files
-    utils::io::set_file_contents (src_file, u8"source content");
-    utils::io::set_file_contents (dest_file, u8"dest content");
-    EXPECT_TRUE (std::filesystem::exists (src_file));
-    EXPECT_TRUE (std::filesystem::exists (dest_file));
-
-    // Attempt to move without force - should fail
-    EXPECT_THROW (utils::io::move_file (dest_file, src_file), ZrythmException);
-
-    // Both files should still exist
-    EXPECT_TRUE (std::filesystem::exists (src_file));
-    EXPECT_TRUE (std::filesystem::exists (dest_file));
-
-    // Destination should have original content
-    auto read_data = utils::io::read_file_contents (dest_file);
-    EXPECT_EQ (utils::to_std_string (read_data), "dest content");
-  }
-
-  // Test moving to existing destination with force (should succeed)
-  {
-    auto tmp_dir = zrythm::utils::io::make_tmp_dir ();
-    auto dir_path =
-      utils::Utf8String::from_qstring (tmp_dir->path ()).to_path ();
-
-    auto src_file = dir_path / "source.txt";
-    auto dest_file = dir_path / "destination.txt";
-
-    // Create both source and destination files
-    utils::Utf8String src_content = u8"new content from source";
-    utils::io::set_file_contents (src_file, src_content);
-    utils::io::set_file_contents (dest_file, u8"old dest content");
-    EXPECT_TRUE (std::filesystem::exists (src_file));
-    EXPECT_TRUE (std::filesystem::exists (dest_file));
-
-    // Move with force - should succeed
-    EXPECT_NO_THROW (utils::io::move_file (dest_file, src_file, true));
-
-    // Source should be removed, destination should exist
-    EXPECT_FALSE (std::filesystem::exists (src_file));
-    EXPECT_TRUE (std::filesystem::exists (dest_file));
-
-    // Destination should have source content
-    auto read_data = utils::io::read_file_contents (dest_file);
-    EXPECT_EQ (read_data, QByteArray::fromStdString (src_content.str ()));
   }
 }
 

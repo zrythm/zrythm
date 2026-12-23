@@ -33,7 +33,6 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 
 #include "utils/format_qt.h"
 
@@ -65,6 +64,7 @@ using zrythm::utils::ZrythmException;
 #include "utils/io_utils.h"
 #include "utils/utf8_string.h"
 
+#include <QSaveFile>
 #include <QUrl>
 
 #include <fmt/format.h>
@@ -399,30 +399,6 @@ copy_file (
     }
 }
 
-void
-move_file (
-  const std::filesystem::path &destfile,
-  const std::filesystem::path &srcfile,
-  bool                         force)
-{
-  if (force && path_exists (destfile))
-    {
-      z_debug (
-        "Removing existing destination file: {}",
-        Utf8String::from_path (destfile));
-      utils::io::remove (destfile);
-    }
-
-  auto src_file = QFile (srcfile);
-  if (!src_file.rename (destfile))
-    {
-      throw ZrythmException (
-        fmt::format (
-          "Failed to rename '{}' to '{}': {}", Utf8String::from_path (srcfile),
-          Utf8String::from_path (destfile), src_file.errorString ()));
-    }
-}
-
 std::vector<std::filesystem::path>
 get_files_in_dir_as_basenames (const std::filesystem::path &_dir)
 {
@@ -687,16 +663,38 @@ set_file_contents (
   const char *                 contents,
   size_t                       size)
 {
-  QFile file (path);
-  if (file.open (QIODevice::WriteOnly))
-    {
-      file.write (contents, static_cast<qint64> (size));
-    }
-  else
+  QSaveFile file (path);
+  if (!file.open (QIODevice::WriteOnly))
     {
       throw ZrythmException (
         fmt::format (
           "Failed to open file for writing: '{}' ({})", path,
+          file.errorString ()));
+    }
+
+  const auto written = file.write (contents, static_cast<qint64> (size));
+  if (written < 0)
+    {
+      // cancelWriting () replaces the error text of the device
+      const auto cause = file.errorString ();
+      file.cancelWriting ();
+      throw ZrythmException (
+        fmt::format ("Failed to write to '{}': {}", path, cause));
+    }
+  if (written != static_cast<qint64> (size))
+    {
+      file.cancelWriting ();
+      throw ZrythmException (
+        fmt::format (
+          "Failed to write to '{}': {} of {} bytes were written", path, written,
+          size));
+    }
+
+  if (!file.commit ())
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Failed to replace the contents of '{}': {}", path,
           file.errorString ()));
     }
 }
@@ -704,12 +702,7 @@ set_file_contents (
 void
 set_file_contents (const std::filesystem::path &file_path, const Utf8String &data)
 {
-  std::ofstream file (file_path);
-  if (!file.is_open ())
-    {
-      throw ZrythmException (fmt::format ("Failed to open file: {}", file_path));
-    }
-  file << data;
+  set_file_contents (file_path, data.view ().data (), data.view ().size ());
 }
 
 QStringList

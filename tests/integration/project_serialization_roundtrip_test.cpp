@@ -858,18 +858,15 @@ TEST_F (
   {
     const auto       json_str = saved_json.dump (2);
     std::string_view json_sv (json_str);
-    QByteArray       src_data (
-      json_sv.data (), static_cast<qsizetype> (json_sv.size ()));
-    char * compressed_json{};
-    size_t compressed_size{};
-    ProjectSaver::compress (&compressed_json, &compressed_size, src_data);
+    const auto       compressed = ProjectSaver::compress (
+      QByteArray (json_sv.data (), static_cast<qsizetype> (json_sv.size ())));
     auto tampered_path =
       project_dir_
       / structure::project::ProjectPathProvider::get_path (
         structure::project::ProjectPathProvider::ProjectPath::ProjectFile);
     utils::io::set_file_contents (
-      tampered_path, compressed_json, compressed_size);
-    free (compressed_json);
+      tampered_path, compressed.constData (),
+      static_cast<size_t> (compressed.size ()));
   }
 
   // === Step 4: Reload from tampered JSON ===

@@ -84,22 +84,19 @@ TEST_F (ProjectLoaderTest, DecompressAndParseRoundTrip)
 
   // Write compressed project file
   std::string json_str = j.dump ();
-  char *      compressed_data = nullptr;
-  size_t      compressed_size = 0;
-  QByteArray  src_data = QByteArray::fromRawData (
-    json_str.c_str (), static_cast<qsizetype> (json_str.length ()));
-  ProjectSaver::compress (&compressed_data, &compressed_size, src_data);
+  const auto  compressed = ProjectSaver::compress (
+    QByteArray::fromRawData (
+      json_str.c_str (), static_cast<qsizetype> (json_str.size ())));
 
   auto project_file_path =
     project_dir
     / structure::project::ProjectPathProvider::get_path (
       structure::project::ProjectPathProvider::ProjectPath::ProjectFile);
   utils::io::set_file_contents (
-    project_file_path, compressed_data, compressed_size);
-  free (compressed_data);
+    project_file_path, compressed.constData (),
+    static_cast<size_t> (compressed.size ()));
 
-  // Test decompression and parsing (bypassing schema validation which has
-  // pre-existing issues with track serialization format)
+  // Decompress and parse the file directly
   auto decompressed = ProjectLoader::get_uncompressed_project_text (project_dir);
   auto parsed = nlohmann::json::parse (decompressed);
 
@@ -139,19 +136,17 @@ TEST_F (ProjectLoaderTest, LoadFromDirectoryAsync)
   ProjectSaver::make_project_dirs (project_dir);
 
   std::string json_str = j.dump ();
-  char *      compressed_data = nullptr;
-  size_t      compressed_size = 0;
-  QByteArray  src_data = QByteArray::fromRawData (
-    json_str.c_str (), static_cast<qsizetype> (json_str.length ()));
-  ProjectSaver::compress (&compressed_data, &compressed_size, src_data);
+  const auto  compressed = ProjectSaver::compress (
+    QByteArray::fromRawData (
+      json_str.c_str (), static_cast<qsizetype> (json_str.size ())));
 
   auto project_file_path =
     project_dir
     / structure::project::ProjectPathProvider::get_path (
       structure::project::ProjectPathProvider::ProjectPath::ProjectFile);
   utils::io::set_file_contents (
-    project_file_path, compressed_data, compressed_size);
-  free (compressed_data);
+    project_file_path, compressed.constData (),
+    static_cast<size_t> (compressed.size ()));
 
   // Load asynchronously
   auto future = ProjectLoader::load_from_directory (project_dir);

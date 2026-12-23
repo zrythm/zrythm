@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <filesystem>
+#include <iterator>
+#include <memory>
+
 #include "project_json_serializer_test.h"
 #include "services/project_file.h"
 #include "structure/project/project_path_provider.h"
@@ -8,6 +12,8 @@
 #include "utils/qt.h"
 
 #include "helpers/qt_helpers.h"
+
+#include <zstd.h>
 
 using zrythm::utils::ZrythmException;
 
@@ -20,54 +26,22 @@ class ProjectSaverTest : public ProjectSerializationTest
 
 TEST_F (ProjectSaverTest, CompressAndDecompress)
 {
-  const std::string test_data = "This is test data for compression";
+  const QByteArray src_data = "This is test data for compression";
 
-  QByteArray src_data = QByteArray::fromRawData (
-    test_data.c_str (), static_cast<qsizetype> (test_data.length ()));
+  const auto compressed = ProjectSaver::compress (src_data);
 
-  char * compressed_data = nullptr;
-  size_t compressed_size = 0;
+  EXPECT_FALSE (compressed.isEmpty ());
+  EXPECT_NE (compressed, src_data);
 
-  EXPECT_NO_THROW ({
-    ProjectSaver::compress (&compressed_data, &compressed_size, src_data);
-  });
-
-  EXPECT_NE (compressed_data, nullptr);
-  EXPECT_GT (compressed_size, 0);
-
-  // Now decompress
-  QByteArray compressed_ba (
-    compressed_data, static_cast<qsizetype> (compressed_size));
-  char * decompressed_data = nullptr;
-  size_t decompressed_size = 0;
-
-  EXPECT_NO_THROW ({
-    ProjectSaver::decompress (
-      &decompressed_data, &decompressed_size, compressed_ba);
-  });
-
-  EXPECT_NE (decompressed_data, nullptr);
-  EXPECT_EQ (decompressed_size, test_data.length ());
-
-  std::string result (decompressed_data, decompressed_size);
-  EXPECT_EQ (result, test_data);
-
-  free (compressed_data);
-  free (decompressed_data);
+  EXPECT_EQ (ProjectSaver::decompress (compressed), src_data);
 }
 
 TEST_F (ProjectSaverTest, CompressEmptyData)
 {
-  QByteArray empty_data;
+  const auto compressed = ProjectSaver::compress (QByteArray ());
 
-  char * compressed_data = nullptr;
-  size_t compressed_size = 0;
-
-  EXPECT_NO_THROW ({
-    ProjectSaver::compress (&compressed_data, &compressed_size, empty_data);
-  });
-
-  free (compressed_data);
+  EXPECT_FALSE (compressed.isEmpty ());
+  EXPECT_EQ (ProjectSaver::decompress (compressed), QByteArray ());
 }
 
 TEST_F (ProjectSaverTest, DecompressInvalidData)
@@ -76,15 +50,32 @@ TEST_F (ProjectSaverTest, DecompressInvalidData)
   char       invalid_data[] = "not valid compressed data";
   QByteArray invalid_ba (invalid_data, sizeof (invalid_data));
 
-  char * decompressed_data = nullptr;
-  size_t decompressed_size = 0;
+  EXPECT_THROW (
+    static_cast<void> (ProjectSaver::decompress (invalid_ba)), ZrythmException);
+}
+
+TEST_F (ProjectSaverTest, DecompressRejectsAFrameWithoutADataSize)
+{
+  const std::unique_ptr<ZSTD_CCtx, decltype (&ZSTD_freeCCtx)> cctx (
+    ZSTD_createCCtx (), &ZSTD_freeCCtx);
+  ASSERT_NE (cctx, nullptr);
+  // The header of the frame then omits the size of the data
+  ASSERT_FALSE (ZSTD_isError (
+    ZSTD_CCtx_setParameter (cctx.get (), ZSTD_c_contentSizeFlag, 0)));
+
+  const QByteArray src_data = "data of a frame without a size in its header";
+  QByteArray       compressed (
+    static_cast<qsizetype> (
+      ZSTD_compressBound (static_cast<size_t> (src_data.size ()))),
+    '\0');
+  const auto compressed_size = ZSTD_compress2 (
+    cctx.get (), compressed.data (), static_cast<size_t> (compressed.size ()),
+    src_data.constData (), static_cast<size_t> (src_data.size ()));
+  ASSERT_FALSE (ZSTD_isError (compressed_size));
+  compressed.resize (static_cast<qsizetype> (compressed_size));
 
   EXPECT_THROW (
-    {
-      ProjectSaver::decompress (
-        &decompressed_data, &decompressed_size, invalid_ba);
-    },
-    ZrythmException);
+    static_cast<void> (ProjectSaver::decompress (compressed)), ZrythmException);
 }
 
 TEST_F (ProjectSaverTest, MakeProjectDirs)
@@ -129,14 +120,9 @@ TEST_F (ProjectSaverTest, CompressDecompressRoundTrip)
   std::string json_str = json.dump (2);
 
   // Compress
-  QByteArray src_data = QByteArray::fromRawData (
-    json_str.c_str (), static_cast<qsizetype> (json_str.length ()));
-  char * compressed_data = nullptr;
-  size_t compressed_size = 0;
-
-  EXPECT_NO_THROW ({
-    ProjectSaver::compress (&compressed_data, &compressed_size, src_data);
-  });
+  const auto compressed = ProjectSaver::compress (
+    QByteArray::fromRawData (
+      json_str.c_str (), static_cast<qsizetype> (json_str.size ())));
 
   // Write to file
   auto test_dir = project_dir / "roundtrip_test";
@@ -147,8 +133,8 @@ TEST_F (ProjectSaverTest, CompressDecompressRoundTrip)
     / structure::project::ProjectPathProvider::get_path (
       structure::project::ProjectPathProvider::ProjectPath::ProjectFile);
   utils::io::set_file_contents (
-    project_file_path, compressed_data, compressed_size);
-  free (compressed_data);
+    project_file_path, compressed.constData (),
+    static_cast<size_t> (compressed.size ()));
 
   // Read back and decompress
   EXPECT_NO_THROW ({
@@ -160,6 +146,51 @@ TEST_F (ProjectSaverTest, CompressDecompressRoundTrip)
     EXPECT_EQ (parsed["documentType"].get<std::string> (), "ZrythmProject");
     EXPECT_EQ (parsed["title"].get<std::string> (), "Test Project");
   });
+}
+
+TEST_F (ProjectSaverTest, WriteProjectFileReplacesTheFileWithTheDocument)
+{
+  auto test_dir = project_dir / "write_test";
+  std::filesystem::create_directories (test_dir);
+  const auto project_file_path =
+    test_dir
+    / structure::project::ProjectPathProvider::get_path (
+      structure::project::ProjectPathProvider::ProjectPath::ProjectFile);
+
+  auto json = create_minimal_valid_project_json ();
+  ProjectSaver::write_project_file (project_file_path, json);
+
+  json["title"] = "Second Title";
+  ProjectSaver::write_project_file (project_file_path, json);
+
+  const auto saved = ProjectLoader::parse_and_validate (
+    ProjectSaver::get_existing_uncompressed_text (test_dir));
+  EXPECT_EQ (saved["title"].get<std::string> (), "Second Title");
+}
+
+TEST_F (ProjectSaverTest, WriteProjectFileKeepsTheFileWhenTheDocumentIsInvalid)
+{
+  auto test_dir = project_dir / "write_invalid_test";
+  std::filesystem::create_directories (test_dir);
+  const auto project_file_path =
+    test_dir
+    / structure::project::ProjectPathProvider::get_path (
+      structure::project::ProjectPathProvider::ProjectPath::ProjectFile);
+
+  auto json = create_minimal_valid_project_json ();
+  ProjectSaver::write_project_file (project_file_path, json);
+  const auto contents_before = utils::io::read_file_contents (project_file_path);
+  ASSERT_FALSE (contents_before.isEmpty ());
+
+  // The schema requires a string title
+  json["title"] = 5;
+  EXPECT_THROW (
+    ProjectSaver::write_project_file (project_file_path, json), ZrythmException);
+
+  EXPECT_EQ (utils::io::read_file_contents (project_file_path), contents_before);
+  // The directory holds the project file and nothing else
+  EXPECT_EQ (
+    std::ranges::distance (std::filesystem::directory_iterator (test_dir)), 1);
 }
 
 TEST_F (ProjectSaverTest, SaveCreatesProjectFile)
@@ -262,12 +293,17 @@ TEST_F (ProjectSaverTest, SaveTwiceToSameDirectory)
     EXPECT_FALSE (future.result ().isEmpty ());
   }
 
-  // Verify project file still exists and is valid
-  auto project_file_path =
+  // The file of the second save decompresses and validates
+  const auto project_file_path =
     save_dir
     / structure::project::ProjectPathProvider::get_path (
       structure::project::ProjectPathProvider::ProjectPath::ProjectFile);
-  EXPECT_TRUE (std::filesystem::exists (project_file_path));
+  ASSERT_TRUE (std::filesystem::exists (project_file_path));
+  EXPECT_NO_THROW ({
+    const auto json = ProjectLoader::parse_and_validate (
+      ProjectSaver::get_existing_uncompressed_text (save_dir));
+    EXPECT_EQ (json["documentType"].get<std::string> (), "ZrythmProject");
+  });
 }
 
 } // namespace zrythm::services

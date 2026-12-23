@@ -32,13 +32,18 @@ namespace zrythm::services
  * @brief Writes a project to its directory.
  *
  * The project file is the JSON document of the project, compressed with
- * zstd. The class offers static methods only.
+ * zstd. A save replaces the file with the new document in one step, so
+ * the file holds either the previous or the new document at any time.
+ * The class offers static methods only.
  */
 class ProjectSaver
 {
 public:
   /**
    * Saves the project asynchronously to the specified directory.
+   *
+   * The project file is replaced only by a document that passes the
+   * validation against the project schema.
    *
    * @param project The core project data to save.
    * @param ui_state The UI state to save.
@@ -80,33 +85,38 @@ public:
   make_project_dirs (const std::filesystem::path &project_directory);
 
   /**
-   * Compresses or decompresses project data using zstd.
+   * Validates @p json against the project schema and replaces the file
+   * at @p project_file_path with its compressed form.
    *
-   * @param compress True to compress, false to decompress.
-   * @param[out] _dest Pointer to a location to allocate memory.
-   * @param[out] _dest_size Pointer to a location to store the size of the
-   *                        allocated memory.
-   * @param src Input bytes to compress/decompress.
-   *
-   * @throw ZrythmException If the compression/decompression fails.
+   * @param project_file_path The project file to write.
+   * @param json The document of the project.
+   * @throw ZrythmException When @p json fails the validation or when the
+   *        file cannot be written. The file keeps its contents then.
    */
-  static void compress_or_decompress (
-    bool              compress,
-    char **           _dest,
-    size_t *          _dest_size,
-    const QByteArray &src);
+  static void write_project_file (
+    const std::filesystem::path &project_file_path,
+    const nlohmann::json        &json);
 
-  static void
-  compress (char ** _dest, size_t * _dest_size, const QByteArray &src)
-  {
-    compress_or_decompress (true, _dest, _dest_size, src);
-  }
+  /**
+   * Compresses @p src with zstd.
+   *
+   * @param src The bytes to compress.
+   * @return The compressed frame.
+   * @throw ZrythmException When the compression fails.
+   */
+  [[nodiscard]] static QByteArray compress (const QByteArray &src);
 
-  static void
-  decompress (char ** _dest, size_t * _dest_size, const QByteArray &src)
-  {
-    compress_or_decompress (false, _dest, _dest_size, src);
-  }
+  /**
+   * Decompresses the zstd frame @p src.
+   *
+   * @param src The bytes to decompress.
+   * @return The decompressed bytes.
+   * @throw ZrythmException When @p src is not a zstd frame that stores
+   *        the size of its data, when that size exceeds
+   *        utils::compression::kDefaultMaxDecompressedSize, or when the
+   *        decompression fails.
+   */
+  [[nodiscard]] static QByteArray decompress (const QByteArray &src);
 
   /**
    * Returns the uncompressed text representation of the saved project file.

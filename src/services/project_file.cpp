@@ -3,10 +3,10 @@
 
 #include <cassert>
 #include <cstddef>
-#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <memory>
+#include <new>
 #include <string>
 #include <utility>
 
@@ -22,6 +22,7 @@
 #include "structure/project/project_path_provider.h"
 #include "structure/project/project_ui_state.h"
 #include "undo/undo_stack.h"
+#include "utils/compression.h"
 #include "utils/exceptions.h"
 #include "utils/format.h"
 #include "utils/io_utils.h"
@@ -45,6 +46,11 @@ using zrythm::utils::ZrythmException;
 
 namespace zrythm::services
 {
+
+namespace
+{
+constexpr int kZstdCompressionLevel = 1;
+}
 
 void
 ProjectSaver::make_project_dirs (const std::filesystem::path &project_directory)
@@ -72,72 +78,106 @@ ProjectSaver::make_project_dirs (const std::filesystem::path &project_directory)
     }
 }
 
-void
-ProjectSaver::compress_or_decompress (
-  bool              compress,
-  char **           _dest,
-  size_t *          _dest_size,
-  const QByteArray &src)
+QByteArray
+ProjectSaver::compress (const QByteArray &src)
 {
   z_info (
     "using zstd v{}.{}.{}", ZSTD_VERSION_MAJOR, ZSTD_VERSION_MINOR,
     ZSTD_VERSION_RELEASE);
+  z_info ("compressing project...");
 
-  char * dest = nullptr;
-  size_t dest_size = 0;
-  if (compress)
+  QByteArray dest;
+  dest.resize (
+    static_cast<qsizetype> (
+      ZSTD_compressBound (static_cast<size_t> (src.size ()))));
+  const auto compressed_size = ZSTD_compress (
+    dest.data (), static_cast<size_t> (dest.size ()), src.constData (),
+    static_cast<size_t> (src.size ()), kZstdCompressionLevel);
+  if (ZSTD_isError (compressed_size) != 0U)
     {
-      z_info ("compressing project...");
-      size_t compress_bound = ZSTD_compressBound (src.size ());
-      dest = (char *) malloc (compress_bound);
-      dest_size =
-        ZSTD_compress (dest, compress_bound, src.constData (), src.size (), 1);
-      if (ZSTD_isError (dest_size))
-        {
-          free (dest);
-          throw ZrythmException (format_str (
-            "Failed to compress project file: {}",
-            ZSTD_getErrorName (dest_size)));
-        }
+      throw ZrythmException (format_str (
+        "Failed to compress project file: {}",
+        ZSTD_getErrorName (compressed_size)));
     }
-  else /* decompress */
+  dest.resize (static_cast<qsizetype> (compressed_size));
+
+  z_debug ("Compression : {} bytes -> {} bytes", src.size (), dest.size ());
+  return dest;
+}
+
+QByteArray
+ProjectSaver::decompress (const QByteArray &src)
+{
+  const auto frame_content_size = ZSTD_getFrameContentSize (
+    src.constData (), static_cast<size_t> (src.size ()));
+  if (frame_content_size == ZSTD_CONTENTSIZE_ERROR)
     {
-#if (ZSTD_VERSION_MAJOR == 1 && ZSTD_VERSION_MINOR < 3)
-      unsigned long long const frame_content_size =
-        ZSTD_getDecompressedSize (src.constData (), src.size ());
-      if (frame_content_size == 0)
-#else
-      unsigned long long const frame_content_size =
-        ZSTD_getFrameContentSize (src.constData (), src.size ());
-      if (frame_content_size == ZSTD_CONTENTSIZE_ERROR)
-#endif
-        {
-          throw ZrythmException ("Project not compressed by zstd");
-        }
-      dest = (char *) malloc ((size_t) frame_content_size);
-      dest_size = ZSTD_decompress (
-        dest, frame_content_size, src.constData (), src.size ());
-      if (ZSTD_isError (dest_size))
-        {
-          free (dest);
-          throw ZrythmException (format_str (
-            "Failed to decompress project file: {}",
-            ZSTD_getErrorName (dest_size)));
-        }
-      if (dest_size != frame_content_size)
-        {
-          free (dest);
-          /* impossible because zstd will check this condition */
-          throw ZrythmException ("uncompressed_size != frame_content_size");
-        }
+      throw ZrythmException ("Project not compressed by zstd");
+    }
+  if (frame_content_size == ZSTD_CONTENTSIZE_UNKNOWN)
+    {
+      throw ZrythmException (
+        "The project file does not store the size of its data");
+    }
+  if (frame_content_size > utils::compression::kDefaultMaxDecompressedSize)
+    {
+      throw ZrythmException (format_str (
+        "The project file declares {} bytes of data, which is more than the "
+        "limit of {} bytes",
+        frame_content_size, utils::compression::kDefaultMaxDecompressedSize));
     }
 
-  z_debug (
-    "{} : {} bytes -> {} bytes", compress ? "Compression" : "Decompression",
-    src.size (), dest_size);
+  QByteArray dest;
+  try
+    {
+      dest.resize (static_cast<qsizetype> (frame_content_size));
+    }
+  catch (const std::bad_alloc &e)
+    {
+      throw ZrythmException (format_str (
+        "Failed to allocate memory for the project data ({} bytes): {}",
+        frame_content_size, e.what ()));
+    }
+  const auto decompressed_size = ZSTD_decompress (
+    dest.data (), static_cast<size_t> (dest.size ()), src.constData (),
+    static_cast<size_t> (src.size ()));
+  if (ZSTD_isError (decompressed_size) != 0U)
+    {
+      throw ZrythmException (format_str (
+        "Failed to decompress project file: {}",
+        ZSTD_getErrorName (decompressed_size)));
+    }
+  dest.resize (static_cast<qsizetype> (decompressed_size));
 
-  *_dest = dest;
-  *_dest_size = dest_size;
+  z_debug ("Decompression : {} bytes -> {} bytes", src.size (), dest.size ());
+  return dest;
+}
+
+void
+ProjectSaver::write_project_file (
+  const std::filesystem::path &project_file_path,
+  const nlohmann::json        &json)
+{
+  try
+    {
+      ProjectJsonSerializer::validate_json (json);
+    }
+  catch (const ZrythmException &e)
+    {
+      std::throw_with_nested (ZrythmException (format_qstr (
+        QObject::tr (
+          "The project file was not replaced: the project data is not valid ({})"),
+        e.what ())));
+    }
+
+  const auto json_str = json.dump (2);
+  const auto compressed = compress (
+    QByteArray::fromRawData (
+      json_str.c_str (), static_cast<qsizetype> (json_str.size ())));
+  z_debug ("saving project file at {}...", project_file_path);
+  utils::io::set_file_contents (
+    project_file_path, compressed.constData (),
+    static_cast<size_t> (compressed.size ()));
 }
 
 std::string
@@ -164,11 +204,10 @@ ProjectSaver::get_existing_uncompressed_text (
 
   /* decompress */
   z_info ("decompressing project...");
-  char * text = nullptr;
-  size_t text_size = 0;
+  QByteArray text;
   try
     {
-      decompress (&text, &text_size, compressed_pj);
+      text = decompress (compressed_pj);
     }
   catch (const ZrythmException &)
     {
@@ -177,12 +216,7 @@ ProjectSaver::get_existing_uncompressed_text (
         project_file_path)));
     }
 
-  /* make string null-terminated */
-  text = (char *) realloc (text, text_size + sizeof (char));
-  text[text_size] = '\0';
-  std::string ret (text);
-  free (text);
-  return ret;
+  return { text.constData (), static_cast<size_t> (text.size ()) };
 }
 
 QFuture<QString>
@@ -201,13 +235,6 @@ ProjectSaver::save (
     path
     / structure::project::ProjectPathProvider::get_path (
       structure::project::ProjectPathProvider::ProjectPath::ProjectFile);
-  const auto temp_project_file_path =
-    path
-    / (utils::Utf8String::from_path (
-         structure::project::ProjectPathProvider::get_path (
-           structure::project::ProjectPathProvider::ProjectPath::ProjectFile))
-       + u8".tmp")
-        .to_path ();
 
   /* pause engine */
   auto * engine = project.engine ();
@@ -258,65 +285,21 @@ ProjectSaver::save (
       return json;
     };
 
-  const auto validate_json_task = [] (const nlohmann::json &json) {
-    z_debug ("Validating project JSON...");
-    QElapsedTimer timer;
-    timer.start ();
-    // TODO
-    try
-      {
-        ProjectJsonSerializer::validate_json (json);
-      }
-    catch (const ZrythmException &e)
-      {
-        utils::log_exception (e, "Validation failed");
-      }
-    z_debug ("time to validate: {}ms", timer.elapsed ());
-    return json;
-  };
-
-  const auto write_json_task =
-    [temp_project_file_path] (const nlohmann::json &json) {
-      char * compressed_json{};
-      size_t compressed_size{};
-
-      const auto json_str = json.dump (2);
-
-      /* compress */
-      // warning: this byte array depends on json_str being alive while it's used
-      QByteArray src_data = QByteArray::fromRawData (
-        json_str.c_str (), static_cast<qsizetype> (json_str.length ()));
-      compress (&compressed_json, &compressed_size, src_data);
-
-      /* set file contents */
-      z_debug ("saving project file at {}...", temp_project_file_path);
-      utils::io::set_file_contents (
-        temp_project_file_path, compressed_json, compressed_size);
-      free (compressed_json);
-    };
-
-  const auto rename_file_task = [project_file_path, temp_project_file_path] () {
-    utils::io::move_file (project_file_path, temp_project_file_path, true);
-  };
-
   // Progress stages (0-100):
   // 0-10: Creating directories
   // 10-30: Writing audio pool files
   // 30-60: Serializing to JSON
-  // 60-70: Validating JSON
-  // 70-90: Compressing and writing the project file
+  // 60-90: Validating and writing the project file
   // 90-100: Finalizing
   constexpr int kStageCreateDirs = 10;
   constexpr int kStageWritePool = 30;
   constexpr int kStageSerialize = 60;
-  constexpr int kStageValidate = 70;
   constexpr int kStageWriteFile = 90;
   constexpr int kStageDone = 100;
 
   return QtConcurrent::run (
     [engine, pause_scope = std::move (processing_pause_scope), create_dirs_task,
-     write_pool_task, build_json_task, validate_json_task, write_json_task,
-     rename_file_task, path, is_backup,
+     write_pool_task, build_json_task, project_file_path, path, is_backup,
      &project] (QPromise<QString> &promise) mutable {
       // The pool write and serialization access live project data, so they
       // must run on the engine's thread. The engine lives on the main
@@ -383,15 +366,10 @@ ProjectSaver::save (
 
           promise.setProgressValueAndText (
             kStageSerialize, QObject::tr ("Validating project data..."));
-          json = validate_json_task (json);
-
-          promise.setProgressValueAndText (
-            kStageValidate, QObject::tr ("Writing project file..."));
-          write_json_task (json);
+          write_project_file (project_file_path, json);
 
           promise.setProgressValueAndText (
             kStageWriteFile, QObject::tr ("Finalizing save..."));
-          rename_file_task ();
 
           run_on_engine_thread ([path, is_backup, resume_engine] {
             z_info (
