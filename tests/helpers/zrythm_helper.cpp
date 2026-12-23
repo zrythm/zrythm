@@ -44,7 +44,6 @@
 #include "utils/rt_thread_id.h"
 
 #include "tests/helpers/zrythm_helper.h"
-// #include "frontends/gui/backend/gtk_widgets/gtk_wrapper.h"
 
 static void
 z_g_test_watcher_remove_pid (GPid pid);

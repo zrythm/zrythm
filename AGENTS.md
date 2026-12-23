@@ -156,7 +156,7 @@ Zrythm is a highly automated and intuitive digital audio workstation (DAW) writt
 zrythm/
 ├── src/                 # Main source code
 │   ├── main.cpp        # Application entry point
-│   ├── frontends/      # Frontends (gui/ holds the Qt/QML user interface; headless/ holds the host without a display; backend/gtk_widgets and backend/legacy_actions are legacy unused code kept for reference)
+│   ├── frontends/      # Frontends (gui/ holds the Qt/QML user interface; headless/ holds the host without a display)
 │   ├── dsp/            # Digital signal processing and core audio engine
 │   ├── plugins/        # Audio plugin hosting-related code
 │   ├── structure/      # Project building blocks (tracks, objects, etc.)

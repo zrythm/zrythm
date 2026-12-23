@@ -320,7 +320,7 @@ SPDX-License-Identifier = "CC0-1.0"
 SPDX-FileComment = "\n  Screenshots and other images used in the user manual"
 
 [[annotations]]
-path = ["src/frontends/gui/resources/ui/**.blp", "src/frontends/gui/resources/ui/**.ui"]
+path = ["src/frontends/gui/resources/ui/**.blp"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2019-2024 The Zrythm contributors"
 SPDX-License-Identifier = "LicenseRef-ZrythmLicense"

@@ -119,4 +119,3 @@ set_source_files_properties(
 )
 
 add_subdirectory(io)
-# add_subdirectory(gtk_widgets) # TODO delete eventually
