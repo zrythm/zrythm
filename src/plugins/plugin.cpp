@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: © 2018-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <limits>
 #include <optional>
@@ -564,6 +565,21 @@ Plugin::flush_plugin_values ()
           on_plugin_reported_value_applied (*param, val, as_user_edit);
         }
     }
+}
+
+float
+Plugin::get_base_or_pending_value (size_t index) const noexcept
+{
+  assert (index < get_parameters ().size ());
+  // The param sync entries exist only while processing is prepared
+  if (index < param_sync_.entries.size ())
+    {
+      const auto pending = param_sync_.entries[index].pending_value.load (
+        std::memory_order_acquire);
+      if (pending >= 0.f)
+        return pending;
+    }
+  return get_parameters ()[index]->baseValue ();
 }
 
 double

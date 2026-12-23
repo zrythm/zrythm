@@ -544,6 +544,19 @@ public:
    */
   void flush_plugin_values ();
 
+  /**
+   * @brief Returns the current value of a parameter, normalized.
+   *
+   * Returns the plugin-reported value that is waiting to be applied to
+   * the parameter, or the parameter's base value when no value is
+   * waiting. Must be called on the main thread.
+   *
+   * @pre @p index is an index into get_parameters().
+   * @param index Index of the parameter.
+   */
+  [[nodiscard]] float
+  get_base_or_pending_value (size_t index) const noexcept [[clang::blocking]];
+
 protected:
   /**
    * @brief Hook called on the main thread for each plugin-reported value

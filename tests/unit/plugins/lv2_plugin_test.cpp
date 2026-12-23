@@ -25,6 +25,7 @@
 #include "utils/icloneable.h"
 #include "utils/object_registry.h"
 #include "utils/serialization.h"
+#include "utils/units.h"
 #include "utils/zip_utils.h"
 
 #include <QByteArray>
@@ -464,6 +465,38 @@ TEST_F (Lv2PluginTest, StateRoundTripRestoresGain)
 
   EXPECT_TRUE (plugin_->load_state (state));
   EXPECT_NEAR (gain->baseValue (), doubled, 0.001f);
+  fill_input_with (1.f);
+  process_blocks (1);
+  EXPECT_NEAR (read_first_output_sample (), 2.f, 0.01f);
+}
+
+// The saved state holds a parameter's own value for its control port,
+// also while automation drives the port.
+TEST_F (Lv2PluginTest, SavedStateTakesControlPortValuesFromTheParameters)
+{
+  ASSERT_NO_FATAL_FAILURE (load_test_plugin ("eg-amp.lv2"));
+
+  auto * gain = find_param_by_unique_id ("gain"sv);
+  ASSERT_NE (gain, nullptr);
+
+  // 6.0206 dB is a linear factor of 2, -6.0206 dB a factor of 0.5
+  const auto knob = gain->range ().convertTo0To1 (6.0206f);
+  const auto automated = gain->range ().convertTo0To1 (-6.0206f);
+  gain->setBaseValue (knob);
+  gain->set_automation_provider ([automated] (units::sample_t) {
+    return automated;
+  });
+
+  fill_input_with (1.f);
+  process_blocks (1);
+  EXPECT_NEAR (read_first_output_sample (), 0.5f, 0.01f);
+
+  const auto state = plugin_->save_state ();
+  ASSERT_FALSE (state.empty ());
+  gain->unset_automation_provider ();
+
+  ASSERT_TRUE (plugin_->load_state (state));
+  EXPECT_NEAR (gain->baseValue (), knob, 0.001f);
   fill_input_with (1.f);
   process_blocks (1);
   EXPECT_NEAR (read_first_output_sample (), 2.f, 0.01f);

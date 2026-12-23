@@ -824,7 +824,8 @@ public:
 
   /**
    * LV2 state save callback: returns the current value of a control input
-   * port, read from the connected control buffer.
+   * port. A port with a parameter returns the parameter's value; any
+   * other port returns the value of its control buffer.
    */
   static const void * state_get_port_value (
     const char * port_symbol,
@@ -1090,6 +1091,8 @@ public:
   /** Control port buffers, indexed by PortInfo::control_buffer_index. */
   std::vector<float> control_in_bufs_;
   std::vector<float> control_out_bufs_;
+  /** Value returned by the last state_get_port_value() call. */
+  float state_port_value_{};
 
   /** Parameter routing, rebuilt on the main thread at load. */
   struct CtrlInParam
@@ -4861,8 +4864,6 @@ Lv2Plugin::Lv2PluginImpl::state_get_port_value (
 {
   auto * impl = static_cast<Lv2PluginImpl *> (user_data);
 
-  // The LV2 state specification allows save() to run concurrently with
-  // run(); the control buffers are plain shared memory for this read
   const auto * port_info = impl->find_control_input (port_symbol);
   if (port_info == nullptr)
     return nullptr;
@@ -4871,9 +4872,23 @@ Lv2Plugin::Lv2PluginImpl::state_get_port_value (
   if (port_info->is_freewheel)
     return nullptr;
 
+  // The LV2 state specification allows save() to run concurrently with
+  // run(). The control buffers are written by the audio thread and hold
+  // the value after automation at the playhead, so a port with a
+  // parameter saves the parameter's value. The value is returned
+  // through state_port_value_: lilv copies it before it asks for the
+  // next port.
+  const auto  buf_index = port_info->control_buffer_index;
+  const auto &ctrl_param = impl->ctrl_in_params_[buf_index];
+  impl->state_port_value_ =
+    ctrl_param.param != nullptr
+      ? control_value_for_param (
+          ctrl_param,
+          impl->owner_.get_base_or_pending_value (ctrl_param.param_index))
+      : impl->control_in_bufs_[buf_index];
   *size = sizeof (float);
   *type = impl->host_urids_.atom_Float;
-  return &impl->control_in_bufs_[port_info->control_buffer_index];
+  return &impl->state_port_value_;
 }
 
 bool
