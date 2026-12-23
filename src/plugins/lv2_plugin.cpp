@@ -4871,9 +4871,9 @@ Lv2Plugin::Lv2PluginImpl::state_get_port_value (
     return nullptr;
 
   // Only a parameter's value is project state. freeWheeling-designated
-  // ports are host-driven, and a port without a parameter (the project
-  // was saved before the plugin exposed it) starts from its default
-  // value on load.
+  // ports are host-driven. A port without a parameter is left out of
+  // the saved state, so a state saved by this host leaves the port at
+  // its default value on load.
   const auto  buf_index = port_info->control_buffer_index;
   const auto &ctrl_param = impl->ctrl_in_params_[buf_index];
   if (ctrl_param.param == nullptr)
