@@ -20,11 +20,16 @@ This is built using `cmake --build conanbuild/Debug --target manual_bundle`. The
 # Published site
 The manual is published at `https://manual.zrythm.org/{language}/{slot}/{page}`, for example `https://manual.zrythm.org/en/next/editing/timeline.html`.
 
-Each build declares the slot it is published to with the `ZRYTHM_MANUAL_SLOT` CMake variable, which is `next` by default. The version and language selectors in the sidebar link to the same page in the other languages and in the `stable` and `next` slots. They use the site URL, so they also work from the offline copies. The selectors link to slot names rather than version numbers, so a published build keeps working when the slots move.
+The `stable` slot holds the manual of the last release and the `next` slot holds the manual of the development version. Each build declares its slot with the `ZRYTHM_MANUAL_SLOT` CMake variable, which is `next` by default.
 
-To test a build through a local web server, pass the address of that server as `ZRYTHM_MANUAL_BASE_URL`, for example `-DZRYTHM_MANUAL_BASE_URL=http://127.0.0.1:8080/`. The default is `https://manual.zrythm.org/`.
+The `manual_bundle` target writes the pages of every language to `_rendered/{language}/{slot}/`. The `update-manual:next` CI job uploads them to the web root for the `master` branch and for tags, and the `update-manual:stable` job does the same for the `manual-v1` branch. The `manual-v1` branch carries the manual of v1.0.0 on top of the current build system, so that job passes `ZRYTHM_MANUAL_VERSION=v1.0.0` to set the version the manual shows.
 
-Each build writes a `404.html` whose links point at `/{language}/{slot}/`. The web server must serve it for missing pages under that prefix.
+The version and language selectors in the sidebar link to the same page in the other languages and in the other slot. They use the site URL, so they also work from the offline copies, and they link to slot names, so a published build keeps working when the slots move. To test a build through a local web server, pass the address of that server as `ZRYTHM_MANUAL_BASE_URL`, for example `-DZRYTHM_MANUAL_BASE_URL=http://127.0.0.1:8080/`.
+
+The web server follows three rules for the site to work:
+- `/` redirects to `/en/stable/`, and `/{language}/` redirects to `/{language}/stable/`.
+- `/{language}/{page}` redirects to `/{language}/stable/{page}`. Links published before the slots existed have this form.
+- A missing page under `/{language}/{slot}/` returns the `404.html` of that slot with status 404. Each build writes this file, and its links point at `/{language}/{slot}/`.
 
 # Tips
 - To reference the ``Plugin Ports`` section in the

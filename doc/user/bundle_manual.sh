@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-FileCopyrightText: © 2020-2021 Alexandros Theodotou <alex@zrythm.org>
+# SPDX-FileCopyrightText: © 2020-2021, 2026 Alexandros Theodotou <alex@zrythm.org>
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 set -ex
@@ -21,16 +21,21 @@ out_file="$5"
 
 private_dir="$6"
 
+# directory under each language that this build is
+# published to
+slot="$7"
+
 out_filename=`basename "$out_file"`
 
+rm -rf "$renderdir"
 rm -rf "$out_file"
 
 for lang in $languages ; do
-  mkdir -p $renderdir/$lang
-  cp -R $builddir/$lang/html/* $renderdir/$lang/
-  cp $builddir/$lang/epub/Zrythm.epub $renderdir/$lang/ || true
+  mkdir -p $renderdir/$lang/$slot
+  cp -R $builddir/$lang/html/* $renderdir/$lang/$slot/
+  cp $builddir/$lang/epub/Zrythm.epub $renderdir/$lang/$slot/ || true
   pushd $builddir/$lang/html
-  zip -r $renderdir/$lang/Zrythm-html.zip ./* ; \
+  zip -r $renderdir/$lang/$slot/Zrythm-html.zip ./* ; \
   popd
 done
 

@@ -264,8 +264,8 @@ set(copyright_years "2018-2026")
 set(main_repo_url "https://gitlab.zrythm.org/zrythm/zrythm")
 set(issue_tracker_url "${main_repo_url}/-/work_items")
 set(chatroom_url "https://matrix.to/#/#zrythmdaw:matrix.org")
-set(user_manual_url "https://manual.zrythm.org/en/index.html")
-set(faq_url "https://manual.zrythm.org/en/getting-started/faq.html")
+set(user_manual_url "https://manual.zrythm.org/en/next/index.html")
+set(faq_url "https://manual.zrythm.org/en/next/getting-started/faq.html")
 # VCS tag
 set(PACKAGE_VERSION "${ZRYTHM_VERSION}") # FIXME check
 # this always uses the latest release version from VERSION.txt

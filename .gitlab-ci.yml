@@ -809,22 +809,48 @@ build:windows-arm64ec:
       - BUILD_TYPE: Release
         HOST_PROFILE: msvc_arm64ec_release
 
-update-manual:
+.update-manual:
   extends: .gnu-linux-template
   stage: deploy
-  only:
-    - master
-    - tags
   needs:
     - job: build:gnu/linux
     - job: configure-for-tools:gnu/linux
       artifacts: true
-  script:
-    - cmake --build conanbuild/Debug --target manual_bundle &> manual_bundle_results.txt || (cat manual_bundle_results.txt && exit 1)
-    - rsync -av --no-group --omit-dir-times --exclude '*.zip' conanbuild/Debug/doc/user/_rendered/* $REMOTE_CI_USER@www.zrythm.org:$REMOTE_USER_MANUAL_UPLOAD_PATH
   before_script:
     - *ssh-setup
     - *unix-activate-venv
+  script:
+    # configure-for-tools enables the manual and configures it for the
+    # next slot
+    - >-
+      cmake --preset default
+      -DZRYTHM_MANUAL_SLOT="$ZRYTHM_MANUAL_SLOT"
+      -DZRYTHM_MANUAL_VERSION="$ZRYTHM_MANUAL_VERSION"
+    - cmake --build conanbuild/Debug --target manual_bundle &> manual_bundle_results.txt || (cat manual_bundle_results.txt && exit 1)
+    # -R keeps {language}/{slot} of each source path, so that --delete
+    # only removes files of this slot
+    - rsync -avR --delete --no-group --omit-dir-times --exclude '*.zip' conanbuild/Debug/doc/user/_rendered/./*/"$ZRYTHM_MANUAL_SLOT"/ $REMOTE_CI_USER@www.zrythm.org:$REMOTE_USER_MANUAL_UPLOAD_PATH
+    - rsync -av --no-group --omit-dir-times conanbuild/Debug/doc/user/_rendered/favicon.ico $REMOTE_CI_USER@www.zrythm.org:$REMOTE_USER_MANUAL_UPLOAD_PATH
+
+update-manual:next:
+  extends: .update-manual
+  only:
+    - master
+    - tags
+  variables:
+    ZRYTHM_MANUAL_SLOT: next
+
+# The manual-v1 branch carries the manual of v1.0.0
+update-manual:stable:
+  extends: .update-manual
+  only:
+    - manual-v1
+  needs:
+    - job: configure-for-tools:gnu/linux
+      artifacts: true
+  variables:
+    ZRYTHM_MANUAL_SLOT: stable
+    ZRYTHM_MANUAL_VERSION: v1.0.0
 
 update-dev-docs:
   extends: .gnu-linux-template

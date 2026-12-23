@@ -38,6 +38,23 @@ set(ZRYTHM_MANUAL_SLOT "next" CACHE STRING
 set(ZRYTHM_MANUAL_BASE_URL "https://manual.zrythm.org/" CACHE STRING
   "Base URL that the built manual is published at")
 
+# Version that the built manual shows instead of the version of the
+# sources
+set(ZRYTHM_MANUAL_VERSION "" CACHE STRING
+  "Version that the built manual shows instead of the version of the sources")
+
+if(ZRYTHM_MANUAL_VERSION)
+  string(REGEX MATCH "^v([0-9]+)\\.([0-9]+)" _ "${ZRYTHM_MANUAL_VERSION}")
+  if(NOT CMAKE_MATCH_1)
+    message(FATAL_ERROR
+      "ZRYTHM_MANUAL_VERSION must start with a version such as v1.0, "
+      "got '${ZRYTHM_MANUAL_VERSION}'")
+  endif()
+  set(ZRYTHM_VERSION_STRING_FULL "${ZRYTHM_MANUAL_VERSION}")
+  set(ZRYTHM_VERSION_MAJOR "${CMAKE_MATCH_1}")
+  set(ZRYTHM_VERSION_MINOR "${CMAKE_MATCH_2}")
+endif()
+
 # Language codes and names as a Python list for conf.py
 set(manual_languages)
 foreach(lang_pair ${language_mappings})
@@ -259,6 +276,7 @@ add_custom_target(manual_bundle
     "${SPHINX_BUILDDIR}"
     "${CMAKE_CURRENT_BINARY_DIR}/bundled_manual.zip"
     "${CMAKE_CURRENT_BINARY_DIR}/bundled_manual.temp"
+    "${ZRYTHM_MANUAL_SLOT}"
   DEPENDS manual_gettext_post ${HTML_MANUALS} ${SINGLEHTML_MANUALS}
 )
 
