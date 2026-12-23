@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <filesystem>
@@ -13,9 +14,11 @@
 #include <vector>
 
 #include "dsp/midi_event.h"
+#include "dsp/parameter.h"
 #include "plugins/lv2_plugin.h"
 #include "plugins/lv2_plugin_format.h"
 #include "plugins/lv2_world.h"
+#include "plugins/plugin.h"
 #include "plugins/plugin_catalog.h"
 #include "plugins/plugin_configuration.h"
 #include "plugins/plugin_descriptor.h"
@@ -32,6 +35,7 @@
 #include <QCoreApplication>
 #include <QEventLoop>
 #include <QSignalSpy>
+#include <QUuid>
 
 #include "helpers/graph_wiring.h"
 #include "helpers/mock_plugin_host_window.h"
@@ -40,6 +44,7 @@
 #include "unit/dsp/graph_helpers.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 namespace zrythm::plugins
 {
@@ -160,15 +165,21 @@ protected:
     graph_ = test_helpers::make_processor_graph (*plugin_);
   }
 
-  dsp::ProcessorParameter * find_param_by_unique_id (std::string_view unique_id)
+  static dsp::ProcessorParameter *
+  find_param_by_unique_id (const Plugin &plugin, std::string_view unique_id)
   {
-    for (const auto &param_ref : plugin_->get_parameters ())
+    for (const auto &param_ref : plugin.get_parameters ())
       {
         auto * p = param_ref.get_object_as<dsp::ProcessorParameter> ();
         if (type_safe::get (p->get_unique_id ()).view () == unique_id)
           return p;
       }
     return nullptr;
+  }
+
+  dsp::ProcessorParameter * find_param_by_unique_id (std::string_view unique_id)
+  {
+    return find_param_by_unique_id (*plugin_, unique_id);
   }
 
   dsp::AudioPort * first_audio_port (dsp::PortFlow flow)
@@ -500,6 +511,47 @@ TEST_F (Lv2PluginTest, SavedStateTakesControlPortValuesFromTheParameters)
   fill_input_with (1.f);
   process_blocks (1);
   EXPECT_NEAR (read_first_output_sample (), 2.f, 0.01f);
+}
+
+// A control input without a parameter is left out of the saved state:
+// a project saved before the plugin exposed the port holds no
+// parameter for it
+TEST_F (Lv2PluginTest, SavedStateOmitsControlInputWithoutParameter)
+{
+  ASSERT_NO_FATAL_FAILURE (load_test_plugin ("eg-amp.lv2", /*prepare=*/false));
+
+  auto * gain = find_param_by_unique_id ("gain"sv);
+  ASSERT_NE (gain, nullptr);
+
+  nlohmann::json json;
+  to_json (json, *plugin_);
+  json["parameters"] =
+    json.at ("parameters")
+    | std::views::filter (
+      [gain_uuid = gain->raw_uuid ()] (const nlohmann::json &param) {
+        return param.get<QUuid> () != gain_uuid;
+      })
+    | std::ranges::to<nlohmann::json> ();
+
+  auto restored = std::make_unique<Lv2Plugin> (
+    *registry_, world_, std::function<units::sample_rate_t ()>{},
+    std::function<units::sample_u32_t ()>{},
+    test_helpers::make_mock_plugin_host_window_factory (window_state_));
+  restored->set_plugin_catalog (*plugin_catalog_);
+  from_json (json, *restored);
+
+  // The restored plugin has a gain port without a parameter
+  ASSERT_EQ (find_param_by_unique_id (*restored, "gain"sv), nullptr);
+
+  const auto state = restored->save_state ();
+  ASSERT_FALSE (state.empty ());
+  const auto entries = utils::zip_utils::extract (
+    utils::base64::decode (QByteArray::fromStdString (state)), 100, 1uz << 20);
+  const auto ttl_it = std::ranges::find_if (entries, [] (const auto &entry) {
+    return entry.path_ == "state.ttl";
+  });
+  ASSERT_NE (ttl_it, entries.end ());
+  EXPECT_EQ (ttl_it->data_.toStdString ().find ("\"gain\""), std::string::npos);
 }
 
 // Files created by the plugin through state:makePath travel inside the

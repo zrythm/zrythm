@@ -824,8 +824,10 @@ public:
 
   /**
    * LV2 state save callback: returns the current value of a control input
-   * port. A port with a parameter returns the parameter's value; any
-   * other port returns the value of its control buffer.
+   * port with the symbol @p port_symbol when the port has a parameter,
+   * and nullptr when the port has no parameter (a freeWheeling-designated
+   * port or a port the project holds no parameter for) or when no
+   * control input port has the symbol.
    */
   static const void * state_get_port_value (
     const char * port_symbol,
@@ -4867,25 +4869,22 @@ Lv2Plugin::Lv2PluginImpl::state_get_port_value (
   const auto * port_info = impl->find_control_input (port_symbol);
   if (port_info == nullptr)
     return nullptr;
-  // freeWheeling-designated ports are host-driven: their value is not
-  // project state and is never saved
-  if (port_info->is_freewheel)
+
+  // Only a parameter's value is project state. freeWheeling-designated
+  // ports are host-driven, and a port without a parameter (the project
+  // was saved before the plugin exposed it) starts from its default
+  // value on load.
+  const auto  buf_index = port_info->control_buffer_index;
+  const auto &ctrl_param = impl->ctrl_in_params_[buf_index];
+  if (ctrl_param.param == nullptr)
     return nullptr;
 
   // The LV2 state specification allows save() to run concurrently with
-  // run(). The control buffers are written by the audio thread and hold
-  // the value after automation at the playhead, so a port with a
-  // parameter saves the parameter's value. The value is returned
-  // through state_port_value_: lilv copies it before it asks for the
-  // next port.
-  const auto  buf_index = port_info->control_buffer_index;
-  const auto &ctrl_param = impl->ctrl_in_params_[buf_index];
-  impl->state_port_value_ =
-    ctrl_param.param != nullptr
-      ? control_value_for_param (
-          ctrl_param,
-          impl->owner_.get_base_or_pending_value (ctrl_param.param_index))
-      : impl->control_in_bufs_[buf_index];
+  // run(), so the control buffer, which the audio thread writes, is not
+  // read here. The value is returned through state_port_value_: lilv
+  // copies it before it asks for the next port.
+  impl->state_port_value_ = control_value_for_param (
+    ctrl_param, impl->owner_.get_base_or_pending_value (ctrl_param.param_index));
   *size = sizeof (float);
   *type = impl->host_urids_.atom_Float;
   return &impl->state_port_value_;
