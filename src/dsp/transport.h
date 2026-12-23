@@ -518,6 +518,8 @@ private:
   static constexpr auto kLoopEndPosKey = "loopEndPosition"sv;
   static constexpr auto kPunchInPosKey = "punchInPosition"sv;
   static constexpr auto kPunchOutPosKey = "punchOutPosition"sv;
+  static constexpr auto kLoopEnabledKey = "loopEnabled"sv;
+  static constexpr auto kPunchEnabledKey = "punchEnabled"sv;
   friend void           to_json (nlohmann::json &j, const Transport &transport);
   friend void from_json (const nlohmann::json &j, Transport &transport);
 

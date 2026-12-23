@@ -483,6 +483,26 @@ TEST_F (TransportTest, Serialization)
   EXPECT_DOUBLE_EQ (new_transport.cuePosition ()->ticks (), 480.0);
   EXPECT_DOUBLE_EQ (new_transport.loopStartPosition ()->ticks (), 960.0);
   EXPECT_DOUBLE_EQ (new_transport.loopEndPosition ()->ticks (), 2880.0);
+
+  // The loop and punch toggles are restored; record armed keeps its default
+  EXPECT_FALSE (new_transport.loopEnabled ());
+  EXPECT_TRUE (new_transport.punchEnabled ());
+  EXPECT_FALSE (new_transport.recordEnabled ());
+}
+
+// Project files without the loop and punch toggles load with the defaults
+TEST_F (TransportTest, SerializationWithoutTogglesKeepsDefaults)
+{
+  nlohmann::json j;
+  j = *transport_;
+  j.erase ("loopEnabled");
+  j.erase ("punchEnabled");
+
+  Transport new_transport (*tempo_map_wrapper_, config_provider_);
+  ASSERT_NO_THROW ({ j.get_to (new_transport); });
+
+  EXPECT_TRUE (new_transport.loopEnabled ());
+  EXPECT_FALSE (new_transport.punchEnabled ());
 }
 
 // Test property notification timer behavior

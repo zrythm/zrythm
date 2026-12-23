@@ -382,13 +382,15 @@ to_json (nlohmann::json &j, const Transport &transport)
     { Transport::kLoopEndPosKey,   *transport.loop_end_position_   },
     { Transport::kPunchInPosKey,   *transport.punch_in_position_   },
     { Transport::kPunchOutPosKey,  *transport.punch_out_position_  },
+    { Transport::kLoopEnabledKey,  transport.loopEnabled ()        },
+    { Transport::kPunchEnabledKey, transport.punchEnabled ()       },
   };
 }
 
 void
 from_json (const nlohmann::json &j, Transport &transport)
 {
-  // All position fields are optional - use defaults if not present
+  // All fields are optional: an absent field keeps its current value
   if (j.contains (Transport::kPlayheadKey))
     {
       j.at (Transport::kPlayheadKey).get_to (transport.playhead_);
@@ -413,6 +415,15 @@ from_json (const nlohmann::json &j, Transport &transport)
   if (j.contains (Transport::kPunchOutPosKey))
     {
       j.at (Transport::kPunchOutPosKey).get_to (*transport.punch_out_position_);
+    }
+  if (j.contains (Transport::kLoopEnabledKey))
+    {
+      transport.setLoopEnabled (j.at (Transport::kLoopEnabledKey).get<bool> ());
+    }
+  if (j.contains (Transport::kPunchEnabledKey))
+    {
+      transport.setPunchEnabled (
+        j.at (Transport::kPunchEnabledKey).get<bool> ());
     }
   transport.publish_rt_state ();
 }

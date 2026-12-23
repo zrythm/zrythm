@@ -107,6 +107,8 @@ TEST_F (ProjectSerializationTest, SerializeProject_TransportStructure)
   EXPECT_TRUE (transport.contains ("loopEndPosition"));
   EXPECT_TRUE (transport.contains ("punchInPosition"));
   EXPECT_TRUE (transport.contains ("punchOutPosition"));
+  EXPECT_TRUE (transport.contains ("loopEnabled"));
+  EXPECT_TRUE (transport.contains ("punchEnabled"));
 }
 
 // ============================================================================

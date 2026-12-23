@@ -232,6 +232,14 @@
             },
             "punchOutPosition": {
               "$ref": "common.schema.json#/definitions/position"
+            },
+            "loopEnabled": {
+              "type": "boolean",
+              "description": "Whether looping is enabled"
+            },
+            "punchEnabled": {
+              "type": "boolean",
+              "description": "Whether punch in/out recording is enabled"
             }
           }
         },
