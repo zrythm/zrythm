@@ -1152,7 +1152,7 @@ set_base_bpm (OperationContext &ctx, double bpm)
   edits.push_back (
     { .command = std::make_unique<commands::ChangeQObjectPropertyCommand> (
         tempo_map, QStringLiteral ("baseBpm"), bpm,
-        commands::Command::EngineRequirement::PauseProcessing,
+        commands::Command::EngineRequirement::None,
         QObject::tr ("Change Base Tempo")),
       .affected = std::nullopt });
   return push_property_edits (ctx, std::move (edits), {});
@@ -1179,7 +1179,6 @@ set_base_time_signature (
 
   auto      &tempo_map = ctx.environment ().tempo_map ();
   const auto text = QObject::tr ("Change Base Time Signature");
-  const auto pause = commands::Command::EngineRequirement::PauseProcessing;
   std::vector<PendingPropertyEdit> edits;
   if (
     numerator.has_value ()
@@ -1188,7 +1187,7 @@ set_base_time_signature (
       edits.push_back (
         { .command = std::make_unique<commands::ChangeQObjectPropertyCommand> (
             tempo_map, QStringLiteral ("baseTimeSignatureNumerator"),
-            *numerator, pause, text),
+            *numerator, commands::Command::EngineRequirement::None, text),
           .affected = std::nullopt });
     }
   if (
@@ -1198,7 +1197,7 @@ set_base_time_signature (
       edits.push_back (
         { .command = std::make_unique<commands::ChangeQObjectPropertyCommand> (
             tempo_map, QStringLiteral ("baseTimeSignatureDenominator"),
-            *denominator, pause, text),
+            *denominator, commands::Command::EngineRequirement::None, text),
           .affected = std::nullopt });
     }
   return push_property_edits (ctx, std::move (edits), text);
@@ -1222,8 +1221,7 @@ set_tempo (
   edits.push_back (
     { .command = object_property_edit (
         ctx, tempo_event, tempo_event, QStringLiteral ("tempo"), bpm,
-        commands::Command::EngineRequirement::PauseProcessing,
-        QObject::tr ("Change Tempo")),
+        commands::Command::EngineRequirement::None, QObject::tr ("Change Tempo")),
       .affected = reference_of (tempo_event, kinds::tempo) });
   return push_property_edits (ctx, std::move (edits), {});
 }
@@ -1246,8 +1244,7 @@ set_tempo_curve (
   edits.push_back (
     { .command = object_property_edit (
         ctx, tempo_event, tempo_event, QStringLiteral ("curve"),
-        QVariant::fromValue (curve),
-        commands::Command::EngineRequirement::PauseProcessing,
+        QVariant::fromValue (curve), commands::Command::EngineRequirement::None,
         QObject::tr ("Change Tempo Curve")),
       .affected = reference_of (tempo_event, kinds::tempo) });
   return push_property_edits (ctx, std::move (edits), {});
@@ -1277,15 +1274,14 @@ set_time_signature (
         }
     }
 
-  const auto text = QObject::tr ("Change Time Signature");
-  const auto pause = commands::Command::EngineRequirement::PauseProcessing;
+  const auto                       text = QObject::tr ("Change Time Signature");
   std::vector<PendingPropertyEdit> edits;
   if (numerator.has_value () && *numerator != event.numerator ())
     {
       edits.push_back (
         { .command = object_property_edit (
-            ctx, event, event, QStringLiteral ("numerator"), *numerator, pause,
-            text),
+            ctx, event, event, QStringLiteral ("numerator"), *numerator,
+            commands::Command::EngineRequirement::None, text),
           .affected = reference_of (event, kinds::time_signature) });
     }
   if (denominator.has_value () && *denominator != event.denominator ())
@@ -1293,7 +1289,7 @@ set_time_signature (
       edits.push_back (
         { .command = object_property_edit (
             ctx, event, event, QStringLiteral ("denominator"), *denominator,
-            pause, text),
+            commands::Command::EngineRequirement::None, text),
           .affected = reference_of (event, kinds::time_signature) });
     }
   return push_property_edits (ctx, std::move (edits), text);

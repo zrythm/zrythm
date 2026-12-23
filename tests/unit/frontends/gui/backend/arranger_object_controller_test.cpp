@@ -329,14 +329,13 @@ TEST_F (ArrangerObjectControllerTest, DeleteObjectNotInOwnerReturnsFalse)
   EXPECT_EQ (reporter_harness_->posted ().size (), 1u);
 }
 
-// The undo stack must recognize tempo/time-signature object removals as
-// requiring the audio engine to be paused (so the tempo map can be rebuilt
-// without the RT thread reading torn data).
-TEST_F (ArrangerObjectControllerTest, RemoveTempoObjectRequestsEnginePause)
+// The removal of a tempo object needs no cooperation of the audio engine:
+// the engine reads a published version of the tempo map
+TEST_F (ArrangerObjectControllerTest, RemoveTempoObjectNeedsNoEngineCooperation)
 {
-  bool            engine_pause_requested = false;
-  undo::UndoStack stack ([&engine_pause_requested] (auto action, auto) {
-    engine_pause_requested = true;
+  bool            engine_request_requested = false;
+  undo::UndoStack stack ([&engine_request_requested] (auto action, auto) {
+    engine_request_requested = true;
     action ();
   });
 
@@ -344,11 +343,11 @@ TEST_F (ArrangerObjectControllerTest, RemoveTempoObjectRequestsEnginePause)
     std::make_unique<commands::RemoveArrangerObjectCommand<
       structure::arrangement::TempoObject>> (*mock_owner_, tempo_ref));
 
-  EXPECT_TRUE (engine_pause_requested)
-    << "Removing a tempo object must request an engine pause";
+  EXPECT_FALSE (engine_request_requested)
+    << "Removing a tempo object must not request the engine";
 }
 
-// Non-tempo-map-affecting removals must NOT pause the engine.
+// Removing a marker needs no cooperation of the audio engine
 TEST_F (
   ArrangerObjectControllerTest,
   RemoveNonTempoObjectDoesNotRequestEnginePause)

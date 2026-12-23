@@ -342,7 +342,7 @@ class has no default, so every command states one of:
 | Value | The engine |
 |---|---|
 | `None` | keeps processing while the command runs |
-| `PauseProcessing` | pauses processing while the command runs, because the change touches data that the audio thread reads, for example the tempo map |
+| `PauseProcessing` | pauses processing while the command runs, because the change touches data that the audio thread reads in place and that cannot be changed on a swapped copy, as a live plugin instance. Data that can be swapped is published in a version instead, as the engine does for the tempo map, or changed in a graph that the engine publishes |
 | `RebuildGraph` | keeps processing and builds the processing graph again after the command ran, because the routing changed |
 | `PauseProcessingAndRebuildGraph` | pauses processing while the command runs and builds the processing graph again before the pause ends |
 
@@ -350,7 +350,7 @@ A command with a fixed requirement passes it in its constructor, for
 example `AddEmptyTrackCommand` with `RebuildGraph`. A command whose
 requirement depends on the change takes it as a constructor argument,
 for example `ChangeQObjectPropertyCommand`. A command that changes data
-the audio thread reads and also changes the routing declares
+the audio thread reads in place and also changes the routing declares
 `PauseProcessingAndRebuildGraph`.
 
 The requirement of a macro is the combination of what its children need.

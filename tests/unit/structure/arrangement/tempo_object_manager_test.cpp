@@ -1,10 +1,12 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <memory>
+#include <utility>
 
 #include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
+#include "dsp/tick_types.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/tempo_object.h"
 #include "structure/arrangement/tempo_object_manager.h"
@@ -369,6 +371,81 @@ TEST_F (TempoObjectManagerTest, SerializationFieldNames)
     tempo_manager->get_field_name_for_serialization (
       static_cast<TimeSignatureObject *> (nullptr)),
     "timeSignatureObjects");
+}
+
+// One sync of the manager into the map reports one change, keeps the
+// base values of the map, reports no change of them, and gives the map
+// the events of the objects
+TEST_F (TempoObjectManagerTest, SyncToTempoMapReportsTheChangeOnce)
+{
+  auto tempo1 = create_tempo_object ();
+  auto tempo2 = create_tempo_object ();
+  auto time_sig = create_time_signature_object ();
+  tempo1.get_object_as<TempoObject> ()->setTempo (130.0);
+  tempo2.get_object_as<TempoObject> ()->setTempo (150.0);
+  time_sig.get_object_as<TimeSignatureObject> ()->setNumerator (3);
+  time_sig.get_object_as<TimeSignatureObject> ()->setDenominator (4);
+  tempo1.get_object_as<TempoObject> ()->position ()->set_ticks (
+    dsp::TimelineTick{ units::ticks (1920.0) });
+  tempo2.get_object_as<TempoObject> ()->position ()->set_ticks (
+    dsp::TimelineTick{ units::ticks (3840.0) });
+  time_sig.get_object_as<TimeSignatureObject> ()->position ()->set_ticks (
+    dsp::TimelineTick{ units::ticks (960.0) });
+  tempo_manager->ArrangerObjectOwner<TempoObject>::add_object (tempo1);
+  tempo_manager->ArrangerObjectOwner<TempoObject>::add_object (tempo2);
+  tempo_manager->ArrangerObjectOwner<TimeSignatureObject>::add_object (time_sig);
+
+  // A base value the sync keeps, and an event of the map that the sync
+  // replaces with the events of the objects
+  tempo_map_wrapper->setBaseBpm (100.0);
+  tempo_map_wrapper->addTempoEvent (
+    480, 90.0, dsp::TempoEventWrapper::CurveType::Constant);
+
+  QSignalSpy contents_spy (
+    tempo_map_wrapper.get (), &dsp::TempoMapWrapper::contentsChanged);
+  QSignalSpy events_spy (
+    tempo_map_wrapper.get (), &dsp::TempoMapWrapper::tempoEventsChanged);
+  QSignalSpy time_sig_events_spy (
+    tempo_map_wrapper.get (), &dsp::TempoMapWrapper::timeSignatureEventsChanged);
+  QSignalSpy sample_rate_spy (
+    tempo_map_wrapper.get (), &dsp::TempoMapWrapper::sampleRateChanged);
+  QSignalSpy base_bpm_spy (
+    tempo_map_wrapper.get (), &dsp::TempoMapWrapper::baseBpmChanged);
+  QSignalSpy base_time_sig_spy (
+    tempo_map_wrapper.get (), &dsp::TempoMapWrapper::baseTimeSignatureChanged);
+
+  tempo_manager->sync_to_tempo_map (*tempo_map_wrapper);
+
+  EXPECT_EQ (contents_spy.count (), 1);
+  EXPECT_EQ (events_spy.count (), 1);
+  EXPECT_EQ (time_sig_events_spy.count (), 1);
+  // The sync keeps the sample rate and the base values, so it reports
+  // no change of them
+  EXPECT_EQ (sample_rate_spy.count (), 0);
+  EXPECT_EQ (base_bpm_spy.count (), 0);
+  EXPECT_EQ (base_time_sig_spy.count (), 0);
+  const auto &map = tempo_map_wrapper->get_tempo_map ();
+  EXPECT_DOUBLE_EQ (map.base_bpm ().in (units::bpm), 100.0);
+  ASSERT_EQ (map.tempo_events ().size (), 2u);
+  EXPECT_DOUBLE_EQ (map.tempo_events ()[0].tick.in (units::ticks), 1920.0);
+  EXPECT_DOUBLE_EQ (map.tempo_events ()[0].bpm.in (units::bpm), 130.0);
+  EXPECT_DOUBLE_EQ (map.tempo_events ()[1].tick.in (units::ticks), 3840.0);
+  EXPECT_DOUBLE_EQ (map.tempo_events ()[1].bpm.in (units::bpm), 150.0);
+  ASSERT_EQ (map.time_signature_events ().size (), 1u);
+  EXPECT_DOUBLE_EQ (
+    map.time_signature_events ()[0].tick.in (units::ticks), 960.0);
+  EXPECT_EQ (map.time_signature_events ()[0].time_signature.numerator, 3);
+  EXPECT_EQ (map.time_signature_events ()[0].time_signature.denominator, 4);
+
+  // A replacement that changes the base tempo reports that value and
+  // not the base time signature
+  dsp::TempoMap faster_map (map.get_sample_rate ());
+  faster_map.set_base_bpm (units::bpm (170.0));
+  tempo_map_wrapper->replace_tempo_map (std::move (faster_map));
+  EXPECT_EQ (contents_spy.count (), 2);
+  EXPECT_EQ (base_bpm_spy.count (), 1);
+  EXPECT_EQ (base_time_sig_spy.count (), 0);
+  EXPECT_DOUBLE_EQ (tempo_map_wrapper->baseBpm (), 170.0);
 }
 
 } // namespace zrythm::structure::arrangement

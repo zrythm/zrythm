@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <utility>
+
 #include "dsp/tempo_map.h"
 #include "utils/qt.h"
 
@@ -313,6 +315,36 @@ public:
     Q_EMIT sampleRateChanged ();
     Q_EMIT baseBpmChanged ();
     Q_EMIT baseTimeSignatureChanged ();
+    Q_EMIT tempoEventsChanged ();
+    Q_EMIT timeSignatureEventsChanged ();
+  }
+
+  /**
+   * @brief Replaces the map with @p new_map and reports the change.
+   *
+   * Rebuilds the event wrappers and emits contentsChanged(),
+   * tempoEventsChanged() and timeSignatureEventsChanged(). It emits
+   * sampleRateChanged(), baseBpmChanged() or baseTimeSignatureChanged()
+   * only when that value differs between the two maps.
+   */
+  void replace_tempo_map (TempoMap new_map)
+  {
+    const auto old_sample_rate = sampleRate ();
+    const auto old_base_bpm = baseBpm ();
+    const auto old_numerator = baseTimeSignatureNumerator ();
+    const auto old_denominator = baseTimeSignatureDenominator ();
+    tempo_map_ = std::move (new_map);
+    rebuildTempoWrappers ();
+    rebuildTimeSigWrappers ();
+    Q_EMIT contentsChanged ();
+    if (!qFuzzyCompare (old_sample_rate, sampleRate ()))
+      Q_EMIT sampleRateChanged ();
+    if (!qFuzzyCompare (old_base_bpm, baseBpm ()))
+      Q_EMIT baseBpmChanged ();
+    if (
+      old_numerator != baseTimeSignatureNumerator ()
+      || old_denominator != baseTimeSignatureDenominator ())
+      Q_EMIT baseTimeSignatureChanged ();
     Q_EMIT tempoEventsChanged ();
     Q_EMIT timeSignatureEventsChanged ();
   }

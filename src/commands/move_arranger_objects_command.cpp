@@ -14,40 +14,12 @@
 namespace zrythm::commands
 {
 
-namespace
-{
-
-/**
- * The engine cooperation a move of @p objects needs: a tempo event or
- * a time signature event changes the tempo map.
- */
-Command::EngineRequirement
-engine_requirement_of (
-  const std::vector<structure::arrangement::ArrangerObjectUuidReference> &objects)
-{
-  const bool affects_tempo_map =
-    std::ranges::any_of (objects, [] (const auto &obj_ref) {
-      return std::visit (
-        [] ([[maybe_unused]] const auto * obj) {
-          using ObjectT = utils::base_type<decltype (obj)>;
-          return structure::arrangement::affects_tempo_map<ObjectT>;
-        },
-        convert_to_variant_qobj<
-          structure::arrangement::ArrangerObjectPtrVariant> (obj_ref.get ()));
-    });
-  return affects_tempo_map
-           ? Command::EngineRequirement::PauseProcessing
-           : Command::EngineRequirement::None;
-}
-
-} // namespace
-
 MoveArrangerObjectsCommand::MoveArrangerObjectsCommand (
   std::vector<structure::arrangement::ArrangerObjectUuidReference> objects,
   units::precise_tick_t                                            tick_delta,
   double             vertical_delta,
   VerticalChangeType vertical_change_type)
-    : Command (QObject::tr ("Move Objects"), engine_requirement_of (objects)),
+    : Command (QObject::tr ("Move Objects"), EngineRequirement::None),
       objects_ (std::move (objects)), tick_delta_ (tick_delta),
       vertical_delta_ (vertical_delta),
       vertical_change_type_ (vertical_change_type)

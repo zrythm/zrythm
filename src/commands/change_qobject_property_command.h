@@ -29,9 +29,7 @@ class ChangeQObjectPropertyCommand : public Command
 {
 public:
   /**
-   * @param engine_requirement Engine cooperation this change needs: pass
-   * PauseProcessing when the property affects the tempo map, None
-   * otherwise.
+   * @param engine_requirement Engine cooperation this change needs.
    * @param text The text of the undo step; "Change <property name>" when
    * empty.
    */
@@ -64,9 +62,8 @@ public:
       dynamic_cast<const ChangeQObjectPropertyCommand *> (&other);
     assert (other_cmd != nullptr);
 
-    // Only merge with changes needing the same engine cooperation: a
-    // tempo-map-affecting change merged into a plain one would lose its
-    // engine pause
+    // Only merge with changes needing the same engine cooperation: the
+    // merged command carries the requirement of this command
     if (other_cmd->engine_requirement () != engine_requirement ())
       return false;
 

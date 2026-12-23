@@ -33,15 +33,16 @@ public:
    *
    * The values combine with a bitwise OR: a macro needs everything its
    * children need. A command that changes data the audio thread reads
-   * and also changes the routing declares
+   * in place and also changes the routing declares
    * PauseProcessingAndRebuildGraph.
    */
   enum class EngineRequirement : std::uint8_t
   {
     /** The engine can keep processing while this command runs. */
     None = 0,
-    /** The engine must pause processing: the change touches data the audio
-     * thread reads (e.g. the tempo map) and must not race with it. */
+    /** The engine must pause processing: the change touches data that
+     * the audio thread reads in place and that cannot be changed on a
+     * swapped copy, as a live plugin instance. */
     PauseProcessing = 1,
     /** Routing changed: the engine builds the processing graph again after
      * the command ran. Processing keeps running. */

@@ -239,8 +239,8 @@ TEST_F (ChangeQObjectPropertyCommandTest, EngineRequirementPassedToConstructor)
     Command::EngineRequirement::PauseProcessing);
 }
 
-// A tempo-map-affecting change must not merge into a plain one: the merged
-// command would lose its engine pause
+// A change with another engine requirement must not merge into a plain
+// one: the merged command would lose its requirement
 TEST_F (ChangeQObjectPropertyCommandTest, MergeRefusesDifferingEngineRequirements)
 {
   ChangeQObjectPropertyCommand cmd1 (
@@ -255,7 +255,7 @@ TEST_F (ChangeQObjectPropertyCommandTest, MergeRefusesDifferingEngineRequirement
 
 TEST_F (
   ChangeQObjectPropertyCommandTest,
-  ChangeTempoMapAffectingBasicFunctionality)
+  ChangeWithAnEngineRequirementBasicFunctionality)
 {
   ChangeQObjectPropertyCommand cmd (
     *test_obj_, QStringLiteral ("intValue"), 100,

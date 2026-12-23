@@ -534,9 +534,8 @@ TEST_F (MoveArrangerObjectsCommandTest, CommandMergingDifferentObjects)
   EXPECT_FALSE (can_merge);
 }
 
-// The engine pause of a move follows its objects: a tempo event or a
-// time signature event needs one, other objects none
-TEST_F (MoveArrangerObjectsCommandTest, EngineRequirementFollowsTheObjects)
+// A move needs no cooperation of the engine, whatever its objects
+TEST_F (MoveArrangerObjectsCommandTest, EngineRequirementIsNoneForEveryObject)
 {
   MoveArrangerObjectsCommand plain (test_objects_, units::ticks (100.0));
   EXPECT_EQ (plain.engine_requirement (), Command::EngineRequirement::None);
@@ -548,8 +547,7 @@ TEST_F (MoveArrangerObjectsCommandTest, EngineRequirementFollowsTheObjects)
     tempo_ref
   };
   MoveArrangerObjectsCommand tempo (tempo_events, units::ticks (100.0));
-  EXPECT_EQ (
-    tempo.engine_requirement (), Command::EngineRequirement::PauseProcessing);
+  EXPECT_EQ (tempo.engine_requirement (), Command::EngineRequirement::None);
 
   auto time_signature_ref =
     factory->get_builder<structure::arrangement::TimeSignatureObject> ()
@@ -559,8 +557,7 @@ TEST_F (MoveArrangerObjectsCommandTest, EngineRequirementFollowsTheObjects)
   MoveArrangerObjectsCommand time_signature (
     time_signatures, units::ticks (100.0));
   EXPECT_EQ (
-    time_signature.engine_requirement (),
-    Command::EngineRequirement::PauseProcessing);
+    time_signature.engine_requirement (), Command::EngineRequirement::None);
 }
 
 // A move of another property does not merge: the undo and the redo of

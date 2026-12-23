@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <numbers>
+#include <semaphore>
 
 #include "dsp/graph.h"
 #include "dsp/graph_renderer.h"
@@ -346,6 +348,42 @@ TEST_F (GraphRendererTest, RenderSingleBlock)
 
   // Verify the sine wave samples are correct
   verify_sine_wave_samples (result);
+}
+
+// The render keeps the tempo map as it is when the render starts: a
+// change of the caller's map after the first cycle began does not reach
+// that cycle
+TEST_F (GraphRendererTest, RenderKeepsTheTempoMapOfTheStart)
+{
+  auto collection = create_simple_test_collection ();
+  auto range = create_test_range (0, 512);
+
+  std::binary_semaphore first_cycle_started{ 0 };
+  std::binary_semaphore map_changed{ 0 };
+  std::atomic<double>   base_bpm_of_first_cycle{ 0.0 };
+  std::atomic<int>      cycle_count{ 0 };
+  ON_CALL (*processable_, process_block (_, _, _, _))
+    .WillByDefault (
+      [&] (const auto &, auto time_nfo, const auto &transport, const auto &map) {
+        if (cycle_count.fetch_add (1) == 0)
+          {
+            first_cycle_started.release ();
+            map_changed.acquire ();
+            base_bpm_of_first_cycle.store (map.base_bpm ().in (units::bpm));
+          }
+        return sine_generator_->process_block (time_nfo, transport);
+      });
+
+  auto future = GraphRenderer::render_async (
+    options_, std::move (collection),
+    [] (std::function<void ()> func) { func (); },
+    graph_test::take_no_reference (registry_), range, *tempo_map_);
+  ASSERT_TRUE (first_cycle_started.try_acquire_for (std::chrono::seconds{ 10 }));
+  tempo_map_->set_base_bpm (units::bpm (180.0));
+  map_changed.release ();
+  future.waitForFinished ();
+  EXPECT_TRUE (future.isFinished ());
+  EXPECT_DOUBLE_EQ (base_bpm_of_first_cycle.load (), 120.0);
 }
 
 TEST_F (GraphRendererTest, RenderMultipleBlocks)

@@ -40,6 +40,8 @@ public:
    * The scheduler holds it while it processes the graph (see
    * graph::GraphScheduler::TakeReferenceFunc).
    * @param tempo_map Tempo map for timing calculations during rendering.
+   * The render uses this copy, so the render keeps the map as it is
+   * when the render starts.
    */
   static QFuture<juce::AudioSampleBuffer> render_async (
     RenderOptions                            options,
@@ -47,7 +49,7 @@ public:
     RunOnMainThread                          run_on_main_thread,
     graph::GraphScheduler::TakeReferenceFunc take_reference,
     SampleRange                              range,
-    const dsp::TempoMap                     &tempo_map);
+    dsp::TempoMap                            tempo_map);
 
 private:
   /**
@@ -56,6 +58,7 @@ private:
    * @param nodes
    * @param range
    * @param tempo_map Tempo map for timing calculations during rendering.
+   * Owned by the render.
    */
   static void render (
     QPromise<juce::AudioSampleBuffer>       &promise,

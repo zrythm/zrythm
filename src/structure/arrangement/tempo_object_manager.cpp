@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <cmath>
+#include <utility>
 
+#include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/tempo_object_manager.h"
+#include "utils/units.h"
 
 namespace zrythm::structure::arrangement
 {
@@ -21,24 +24,31 @@ TempoObjectManager::TempoObjectManager (
 void
 TempoObjectManager::sync_to_tempo_map (dsp::TempoMapWrapper &wrapper)
 {
-  wrapper.clearTimeSignatureEvents ();
-  wrapper.clearTempoEvents ();
+  // The new map keeps the sample rate and the base values of the map
+  const auto   &current = wrapper.get_tempo_map ();
+  dsp::TempoMap map (current.get_sample_rate ());
+  map.set_base_bpm (current.base_bpm ());
+  map.set_base_time_signature (current.base_time_signature ().time_signature);
   for (
     const auto * obj :
     ArrangerObjectOwner<TimeSignatureObject>::get_sorted_children_view ())
     {
-      wrapper.addTimeSignatureEvent (
-        static_cast<int64_t> (std::round (obj->position ()->ticks ())),
-        obj->numerator (), obj->denominator ());
+      map.add_time_signature_event (
+        units::ticks (
+          static_cast<int64_t> (std::round (obj->position ()->ticks ()))),
+        dsp::TimeSignature{ obj->numerator (), obj->denominator () });
     }
   for (
     const auto * obj :
     ArrangerObjectOwner<TempoObject>::get_sorted_children_view ())
     {
-      wrapper.addTempoEvent (
-        static_cast<int64_t> (std::round (obj->position ()->ticks ())),
-        obj->tempo (), obj->curve ());
+      map.add_tempo_event (
+        units::ticks (
+          static_cast<int64_t> (std::round (obj->position ()->ticks ()))),
+        units::bpm (obj->tempo ()),
+        static_cast<dsp::TempoMap::CurveType> (obj->curve ()));
     }
+  wrapper.replace_tempo_map (std::move (map));
 }
 
 void

@@ -21,16 +21,6 @@ class AddArrangerObjectCommand : public Command
 {
 public:
   /**
-   * @brief Tempo/time-signature objects change the tempo map, so the
-   * engine must pause processing while the command runs — the tempo map's
-   * RT-side data must not change while the audio thread is processing.
-   */
-  static constexpr EngineRequirement kEngineRequirement =
-    structure::arrangement::affects_tempo_map<ObjectT>
-      ? EngineRequirement::PauseProcessing
-      : EngineRequirement::None;
-
-  /**
    * @param object_owner handle to the owner; must resolve to an
    * ArrangerObjectOwner<ObjectT>.
    * @param object_ref reference to the object being added.
@@ -40,7 +30,7 @@ public:
   AddArrangerObjectCommand (
     ArrangerObjectOwnerRef                              object_owner,
     structure::arrangement::ArrangerObjectUuidReference object_ref)
-      : Command (QObject::tr ("Add Object"), kEngineRequirement),
+      : Command (QObject::tr ("Add Object"), EngineRequirement::None),
         object_owner_ (std::move (object_owner)),
         object_ref_ (std::move (object_ref)),
         detached_lanes_ (object_owner_.typed_ref<structure::tracks::TrackLane> ())

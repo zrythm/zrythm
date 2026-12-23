@@ -8300,9 +8300,9 @@ TEST_F (OperationsTest, ArrangerRemoveJoinsAMacroTheCallerOpened)
   EXPECT_TRUE (chord_track->ScaleObjects::contains_object (scale->get_uuid ()));
 }
 
-// Removing a tempo event changes the tempo map, so the engine is paused for
-// it; removing a marker needs no pause
-TEST_F (OperationsTest, ArrangerRemovePausesTheEngineForATempoEventOnly)
+// Removing a tempo event needs no cooperation of the engine, as removing a
+// marker does
+TEST_F (OperationsTest, ArrangerRemoveNeedsNoEngineCooperation)
 {
   OperationDispatcher dispatcher (operation_registry_, *environment_);
   auto *              marker_track = singleton_tracks_->markerTrack ();
@@ -8330,7 +8330,7 @@ TEST_F (OperationsTest, ArrangerRemovePausesTheEngineForATempoEventOnly)
 
   requests = engine_request_count_;
   ASSERT_TRUE (remove_objects (dispatcher, { tempo }).applied ());
-  EXPECT_GT (engine_request_count_, requests);
+  EXPECT_EQ (engine_request_count_, requests);
 }
 
 // A removed clip stays in the registry through the undo command's
@@ -8632,10 +8632,9 @@ TEST_F (OperationsTest, ArrangerMoveMovesObjectsOfEveryKindOfOwner)
   expect_moved_by (3840.0);
 }
 
-// Moving a tempo event or a time signature event changes the tempo
-// map, so the engine is paused for the move; moving a marker needs no
-// pause
-TEST_F (OperationsTest, ArrangerMovePausesTheEngineForTempoMapEventsOnly)
+// Moving a tempo event or a time signature event needs no cooperation of
+// the engine, as moving a marker does
+TEST_F (OperationsTest, ArrangerMoveNeedsNoEngineCooperation)
 {
   OperationDispatcher dispatcher (operation_registry_, *environment_);
   using MarkerType = structure::arrangement::Marker::MarkerType;
@@ -8662,14 +8661,14 @@ TEST_F (OperationsTest, ArrangerMovePausesTheEngineForTempoMapEventsOnly)
   requests = engine_request_count_;
   ASSERT_TRUE (
     move_objects (dispatcher, { tempo }, units::ticks (960.0)).applied ());
-  EXPECT_GT (engine_request_count_, requests);
+  EXPECT_EQ (engine_request_count_, requests);
 
   requests = engine_request_count_;
   // A bar at 4/4 takes the time signature of the second bar to the third
   ASSERT_TRUE (
     move_objects (dispatcher, { time_signature }, units::ticks (3840.0))
       .applied ());
-  EXPECT_GT (engine_request_count_, requests);
+  EXPECT_EQ (engine_request_count_, requests);
 }
 
 // A move by zero ticks is applied and pushes no command
@@ -10490,7 +10489,7 @@ TEST_F (OperationsTest, ArrangerDuplicateAutoShiftsBySpanAndOneBarFallback)
 
 TEST_F (
   OperationsTest,
-  ArrangerDuplicateExplicitTicksSupportsZeroMixedSpacesNegativeAndTempoPause)
+  ArrangerDuplicateExplicitTicksSupportsZeroMixedSpacesAndNegative)
 {
   OperationDispatcher dispatcher (operation_registry_, *environment_);
   auto *              midi_clip = add_empty_midi_clip (
@@ -10514,12 +10513,12 @@ TEST_F (
         structure::arrangement::TempoObject>::get_children_view ()
       .back ();
 
-  // Explicit ticks = 0 clones mixed timeline and editor objects in place and
-  // requests an engine pause for the tempo object.
+  // Explicit ticks = 0 clones mixed timeline and editor objects in place
+  // and needs no cooperation of the engine, also for a tempo object.
   const int requests_before = engine_request_count_;
   auto report = duplicate_objects (dispatcher, { marker, note, tempo }, 0.0);
   ASSERT_TRUE (report.applied ()) << report.message;
-  EXPECT_GT (engine_request_count_, requests_before);
+  EXPECT_EQ (engine_request_count_, requests_before);
   ASSERT_EQ (report.result["duplicates"].size (), 3u);
   EXPECT_EQ (midi_clip->MidiNotes::get_children_view ().size (), 2u);
   EXPECT_EQ (
@@ -10720,9 +10719,11 @@ TEST_F (OperationsTest, ArrangerDuplicateRefusesInvalidObjectsAndDestinations)
     nullptr);
 }
 
+// A duplicate and a removal that include a tempo event apply while the
+// engine refuses every request: they need none
 TEST_F (
   OperationsTest,
-  ArrangerDuplicateAndRemoveLeaveNothingAppliedWhenEngineRefusesPause)
+  ArrangerDuplicateAndRemoveOfATempoEventNeedNoEngineCooperation)
 {
   OperationDispatcher dispatcher (operation_registry_, *environment_);
   auto *              marker =
@@ -10744,26 +10745,26 @@ TEST_F (
     singleton_tracks_->markerTrack ()->Markers::get_children_view ().size ();
   const int count = undo_stack_->count ();
 
-  // Drop every pause request starting at the next one.
+  // Drop every engine request starting at the next one.
+  const int requests_before_drop = engine_request_count_;
   drop_push_requests_from_ = engine_request_count_ + 1;
 
+  // A tempo object among the objects does not make the operations
+  // depend on the engine
   auto report = duplicate_objects (dispatcher, { marker, tempo }, 0.0);
-  EXPECT_TRUE (report.failed ());
-  EXPECT_TRUE (report.command_texts.empty ());
-  EXPECT_TRUE (report.affected_objects.empty ());
-  EXPECT_EQ (undo_stack_->count (), count);
+  EXPECT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (undo_stack_->count (), count + 1);
   EXPECT_EQ (
     singleton_tracks_->markerTrack ()->Markers::get_children_view ().size (),
-    markers_before);
+    markers_before + 1);
 
   report = remove_objects (dispatcher, { marker, tempo });
-  EXPECT_TRUE (report.failed ());
-  EXPECT_TRUE (report.command_texts.empty ());
-  EXPECT_TRUE (report.affected_objects.empty ());
-  EXPECT_EQ (undo_stack_->count (), count);
+  EXPECT_TRUE (report.applied ()) << report.message;
+  EXPECT_EQ (undo_stack_->count (), count + 2);
   EXPECT_EQ (
     singleton_tracks_->markerTrack ()->Markers::get_children_view ().size (),
     markers_before);
+  EXPECT_EQ (engine_request_count_, requests_before_drop);
 }
 
 TEST_F (
@@ -13134,8 +13135,8 @@ fade_opts (structure::arrangement::AudioClip &clip, bool fade_in)
 
 } // namespace
 
-// tempo.set_base_bpm changes the base tempo as one undo step, pauses
-// the engine while it does, and merges with the change before it
+// tempo.set_base_bpm changes the base tempo as one undo step and merges
+// with the change before it; the engine keeps processing
 TEST_F (OperationsTest, TempoSetBaseBpmChangesTheBaseTempo)
 {
   OperationDispatcher dispatcher (operation_registry_, *environment_);
@@ -13149,7 +13150,7 @@ TEST_F (OperationsTest, TempoSetBaseBpmChangesTheBaseTempo)
   EXPECT_TRUE (report.affected_objects.empty ());
   EXPECT_EQ (undo_stack_->count (), count + 1);
   EXPECT_EQ (newest_history_text (*undo_stack_), "Change Base Tempo");
-  EXPECT_GT (engine_request_count_, requests);
+  EXPECT_EQ (engine_request_count_, requests);
 
   undo_stack_->undo ();
   EXPECT_DOUBLE_EQ (tempo_map_wrapper_.baseBpm (), before);
@@ -13211,7 +13212,7 @@ TEST_F (OperationsTest, TempoSetBaseTimeSignatureChangesThePartsItIsGiven)
   EXPECT_TRUE (both.affected_objects.empty ());
   EXPECT_EQ (undo_stack_->count (), count + 1);
   EXPECT_EQ (newest_history_text (*undo_stack_), "Change Base Time Signature");
-  EXPECT_GT (engine_request_count_, requests);
+  EXPECT_EQ (engine_request_count_, requests);
   undo_stack_->undo ();
   EXPECT_EQ (tempo_map_wrapper_.baseTimeSignatureNumerator (), before_num);
   EXPECT_EQ (tempo_map_wrapper_.baseTimeSignatureDenominator (), before_den);
@@ -13287,7 +13288,7 @@ TEST_F (OperationsTest, TempoSetBaseTimeSignatureRefusesInvalidParts)
 }
 
 // tempo.set_tempo and tempo.set_curve edit the event they name as one
-// undo step each and pause the engine while they do
+// undo step each; the engine keeps processing
 TEST_F (OperationsTest, TempoSetTempoAndCurveEditTheTempoEvent)
 {
   OperationDispatcher dispatcher (operation_registry_, *environment_);
@@ -13316,7 +13317,7 @@ TEST_F (OperationsTest, TempoSetTempoAndCurveEditTheTempoEvent)
   EXPECT_EQ (tempo_report.affected_objects, expected_affected);
   EXPECT_EQ (undo_stack_->count (), count + 1);
   EXPECT_EQ (newest_history_text (*undo_stack_), "Change Tempo");
-  EXPECT_GT (engine_request_count_, requests);
+  EXPECT_EQ (engine_request_count_, requests);
   undo_stack_->undo ();
   EXPECT_DOUBLE_EQ (tempo->tempo (), 140.0);
   undo_stack_->redo ();
@@ -13336,7 +13337,7 @@ TEST_F (OperationsTest, TempoSetTempoAndCurveEditTheTempoEvent)
   EXPECT_EQ (curve_report.affected_objects, expected_affected);
   EXPECT_EQ (undo_stack_->count (), count + 2);
   EXPECT_EQ (newest_history_text (*undo_stack_), "Change Tempo Curve");
-  EXPECT_GT (engine_request_count_, requests);
+  EXPECT_EQ (engine_request_count_, requests);
   undo_stack_->undo ();
   EXPECT_EQ (tempo->curve (), dsp::TempoEventWrapper::CurveType::Linear);
   undo_stack_->redo ();
@@ -13443,7 +13444,7 @@ TEST_F (OperationsTest, TempoSetTimeSignatureEditsTheEvent)
   EXPECT_EQ (both.affected_objects, expected_affected);
   EXPECT_EQ (undo_stack_->count (), count + 1);
   EXPECT_EQ (newest_history_text (*undo_stack_), "Change Time Signature");
-  EXPECT_GT (engine_request_count_, requests);
+  EXPECT_EQ (engine_request_count_, requests);
   undo_stack_->undo ();
   EXPECT_EQ (event->numerator (), 4);
   EXPECT_EQ (event->denominator (), 4);

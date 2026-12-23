@@ -214,7 +214,7 @@ GraphRenderer::render_async (
   RunOnMainThread                          run_on_main_thread,
   graph::GraphScheduler::TakeReferenceFunc take_reference,
   SampleRange                              range,
-  const dsp::TempoMap                     &tempo_map)
+  dsp::TempoMap                            tempo_map)
 {
   // This is a hack to work around the fact that QtConcurrent::run only supports
   // copyable arguments, and FinalizedGraph is not copyable
@@ -225,13 +225,13 @@ GraphRenderer::render_async (
       RunOnMainThread                          inner_run_on_main_thread,
       graph::GraphScheduler::TakeReferenceFunc inner_take_reference,
       GraphRenderer::SampleRange               inner_range,
-      const dsp::TempoMap                     &inner_tempo_map) mutable {
+      dsp::TempoMap                            inner_tempo_map) mutable {
       GraphRenderer::render (
         promise, inner_options, std::move (inner_nodes),
         std::move (inner_run_on_main_thread), std::move (inner_take_reference),
         inner_range, inner_tempo_map);
     },
     options, std::move (run_on_main_thread), std::move (take_reference), range,
-    tempo_map);
+    std::move (tempo_map));
 }
 }

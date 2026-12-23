@@ -267,11 +267,9 @@ Project::Project (
 
   // Sync changes from tempo-related arranger objects to the tempo map. The
   // sync logic lives on TempoObjectManager (the tempo authority); Project only
-  // wires the signal and asserts the engine is stopped.
+  // wires the signal.
   auto *     tempo_object_manager = tempo_object_manager_ref_.get ();
   const auto rebuild_tempo_map = [this] () {
-    // This must never be called while the engine is running
-    assert (!audio_engine_->running ());
     tempo_object_manager_ref_.get ()->sync_to_tempo_map (*tempo_map_wrapper_);
   };
   QObject::connect (

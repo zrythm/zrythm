@@ -41,15 +41,16 @@ public:
     QObject *               parent = nullptr);
 
   /**
-   * @brief Rebuilds the given tempo map from this manager's objects.
+   * @brief Replaces the events of the tempo map of @p wrapper with those
+   * of this manager's objects.
    *
-   * Clears the map's inserted time-signature and tempo events and re-adds them
-   * from the manager's sorted children (time signatures first, then tempos).
-   * The map's base tempo / base time signature are unaffected (they are
-   * intrinsic to the map and govern the region from tick 0 up to the first
+   * Builds a map with the sample rate and the base values of the map of
+   * @p wrapper and the time signatures and the tempos of the manager's
+   * sorted children (time signatures first, then tempos), and replaces
+   * the map with it through the wrapper, which reports the change once.
+   * The base tempo and the base time signature stay (they are intrinsic
+   * to the map and govern the region from tick 0 up to the first
    * inserted event).
-   *
-   * Must not be called while the audio engine is running.
    */
   void sync_to_tempo_map (dsp::TempoMapWrapper &wrapper);
 

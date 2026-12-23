@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <ranges>
 #include <string>
 
 #include "commands/command.h"
@@ -33,6 +34,7 @@
 #include "utils/qt.h"
 #include "utils/utf8_string.h"
 
+#include <QString>
 #include <QTest>
 #include <QUuid>
 
@@ -248,12 +250,132 @@ TEST_F (ProjectGraphChangeTest, PluginAddedAndRemovedWhileCyclesRun)
   EXPECT_TRUE (wait_for_blocks (2));
 }
 
-// The undo of a transaction that changed the tempo and added a track
-// needs a pause and a graph rebuild: processing resumes, rolls again,
-// and the drain releases the processor of the track that left the graph
+// A change of the base tempo while the cycles run pauses nothing: the
+// transport keeps rolling, and its undo does the same
+TEST_F (ProjectGraphChangeTest, ATempoEditWhileCyclesRunKeepsTheRoll)
+{
+  EXPECT_TRUE (wait_for_blocks (2));
+
+  const auto report = dispatch (
+    OperationId{
+      "tempo", "set_base_bpm"
+  },
+    { { "bpm", 140.0 } });
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_DOUBLE_EQ (project_->getTempoMap ()->baseBpm (), 140.0);
+  EXPECT_EQ (transport_->playState (), dsp::ITransport::PlayState::Rolling);
+  EXPECT_TRUE (wait_for_blocks (2));
+  EXPECT_EQ (transport_->playState (), dsp::ITransport::PlayState::Rolling);
+
+  EXPECT_TRUE (undo_stack_->undo ());
+  EXPECT_DOUBLE_EQ (project_->getTempoMap ()->baseBpm (), 120.0);
+  EXPECT_EQ (transport_->playState (), dsp::ITransport::PlayState::Rolling);
+  EXPECT_TRUE (wait_for_blocks (2));
+}
+
+// A tempo event that is added, changed and removed while the cycles run
+// pauses nothing, and neither do the undos
 TEST_F (
   ProjectGraphChangeTest,
-  TransactionWithAPausingAndARoutingEditUndoesWithAPauseAndARebuild)
+  ATempoEventAddedSetAndRemovedWhileCyclesRunKeepsTheRoll)
+{
+  EXPECT_TRUE (wait_for_blocks (2));
+
+  const auto added = dispatch (
+    OperationId{
+      "tempo", "add"
+  },
+    { { "ticks", 1920 }, { "bpm", 150.0 }, { "curve_type", "Constant" } });
+  ASSERT_TRUE (added.applied ()) << added.message;
+  const auto event_uuid = added.result.at ("tempo").get<std::string> ();
+  EXPECT_EQ (transport_->playState (), dsp::ITransport::PlayState::Rolling);
+  const auto &map = project_->getTempoMap ()->get_tempo_map ();
+  ASSERT_EQ (map.tempo_events ().size (), 1u);
+  EXPECT_DOUBLE_EQ (map.tempo_events ()[0].bpm.in (units::bpm), 150.0);
+
+  const auto set = dispatch (
+    OperationId{
+      "tempo", "set_tempo"
+  },
+    { { "tempo_event", event_uuid }, { "bpm", 160.0 } });
+  ASSERT_TRUE (set.applied ()) << set.message;
+  EXPECT_EQ (transport_->playState (), dsp::ITransport::PlayState::Rolling);
+  ASSERT_EQ (map.tempo_events ().size (), 1u);
+  EXPECT_DOUBLE_EQ (map.tempo_events ()[0].bpm.in (units::bpm), 160.0);
+
+  const auto removed = dispatch (
+    OperationId{
+      "arranger", "remove"
+  },
+    { { "objects", nlohmann::json::array ({ event_uuid }) } });
+  ASSERT_TRUE (removed.applied ()) << removed.message;
+  EXPECT_EQ (transport_->playState (), dsp::ITransport::PlayState::Rolling);
+  EXPECT_EQ (map.tempo_events ().size (), 0u);
+  EXPECT_TRUE (wait_for_blocks (2));
+
+  // The removal, the change and the addition are undone
+  for (const auto undo_index : std::views::iota (0, 3))
+    {
+      ASSERT_TRUE (undo_stack_->undo ());
+      EXPECT_EQ (transport_->playState (), dsp::ITransport::PlayState::Rolling);
+      // The first two undos give the event back, the last one removes it
+      const auto expected_count = undo_index < 2 ? 1u : 0u;
+      ASSERT_EQ (map.tempo_events ().size (), expected_count);
+      if (undo_index < 2)
+        {
+          const auto expected_bpm = undo_index == 0 ? 160.0 : 150.0;
+          EXPECT_DOUBLE_EQ (
+            map.tempo_events ()[0].bpm.in (units::bpm), expected_bpm);
+        }
+    }
+  EXPECT_TRUE (wait_for_blocks (2));
+}
+
+/** A command of the test that declares the pause and the rebuild. */
+class PausingAndRebuildingCommand final : public commands::Command
+{
+public:
+  PausingAndRebuildingCommand ()
+      : Command (
+          QStringLiteral ("Pausing and rebuilding"),
+          EngineRequirement::PauseProcessingAndRebuildGraph)
+  {
+  }
+
+  void undo () override { }
+  void redo () override { }
+};
+
+// A command that declares the pause and the rebuild runs in a pause: the
+// transport holds a roll request and rolls again, and its undo does the
+// same
+TEST_F (ProjectGraphChangeTest, ACommandThatPausesAndRebuildsResumesTheRoll)
+{
+  EXPECT_TRUE (wait_for_blocks (2));
+
+  ASSERT_TRUE (
+    undo_stack_->push (std::make_unique<PausingAndRebuildingCommand> ()));
+  EXPECT_EQ (
+    transport_->playState (), dsp::ITransport::PlayState::RollRequested);
+  EXPECT_TRUE (QTest::qWaitFor ([this] () {
+    return transport_->isRolling ();
+  }));
+
+  EXPECT_TRUE (undo_stack_->undo ());
+  EXPECT_EQ (
+    transport_->playState (), dsp::ITransport::PlayState::RollRequested);
+  EXPECT_TRUE (QTest::qWaitFor ([this] () {
+    return transport_->isRolling ();
+  }));
+  EXPECT_TRUE (wait_for_blocks (2));
+}
+
+// The undo of a transaction that changed the tempo and added a track
+// pauses nothing: the transport keeps rolling, and the drain releases
+// the processor of the track that left the graph
+TEST_F (
+  ProjectGraphChangeTest,
+  TransactionWithATempoAndARoutingEditUndoesWithoutAPause)
 {
   const auto count_before = track_count ();
 
@@ -265,14 +387,15 @@ TEST_F (
   ASSERT_TRUE (begun.applied ()) << begun.message;
   const auto transaction_id = begun.result.at ("id").get<std::string> ();
 
-  // A tempo change pauses processing, and adding a track publishes a
-  // graph; each edit runs with what it needs alone
+  // The tempo change pauses nothing, and adding a track publishes a
+  // graph
   const auto tempo = dispatch (
     OperationId{
       "tempo", "set_base_bpm"
   },
     { { "bpm", 150.0 } });
   ASSERT_TRUE (tempo.applied ()) << tempo.message;
+  EXPECT_EQ (transport_->playState (), dsp::ITransport::PlayState::Rolling);
   auto * track = add_audio_track ();
   ASSERT_NE (track, nullptr);
   EXPECT_TRUE (processor_is_prepared (*track));
@@ -285,48 +408,14 @@ TEST_F (
   EXPECT_EQ (track_count (), count_before + 1);
   EXPECT_TRUE (wait_for_blocks (2));
 
-  // The undo runs in a pause that publishes the graph before the resume:
-  // the transport holds a roll request, and the replaced graph still
-  // holds the track's processor prepared
+  // The undo publishes the graph without the track; the drain releases
+  // the processor once a cycle installed that graph
   EXPECT_TRUE (undo_stack_->undo ());
   EXPECT_EQ (track_count (), count_before);
-  EXPECT_EQ (
-    transport_->playState (), dsp::ITransport::PlayState::RollRequested);
-  EXPECT_TRUE (processor_is_prepared (*track));
-  EXPECT_TRUE (QTest::qWaitFor ([this] () {
-    return transport_->isRolling ();
-  }));
+  EXPECT_DOUBLE_EQ (project_->getTempoMap ()->baseBpm (), 120.0);
+  EXPECT_EQ (transport_->playState (), dsp::ITransport::PlayState::Rolling);
   EXPECT_TRUE (QTest::qWaitFor ([&] () {
     return !processor_is_prepared (*track);
-  }));
-  EXPECT_TRUE (wait_for_blocks (2));
-}
-
-// An edit that pauses processing while the cycles run ends with a roll
-// request, and the transport rolls again; its undo does the same
-TEST_F (ProjectGraphChangeTest, APausingEditRunsInAPauseAndResumesTheRoll)
-{
-  auto * track = add_audio_track ();
-  ASSERT_NE (track, nullptr);
-  EXPECT_TRUE (wait_for_blocks (2));
-
-  const auto report = dispatch (
-    OperationId{
-      "tempo", "set_base_bpm"
-  },
-    { { "bpm", 140.0 } });
-  ASSERT_TRUE (report.applied ()) << report.message;
-  EXPECT_EQ (
-    transport_->playState (), dsp::ITransport::PlayState::RollRequested);
-  EXPECT_TRUE (QTest::qWaitFor ([this] () {
-    return transport_->isRolling ();
-  }));
-
-  EXPECT_TRUE (undo_stack_->undo ());
-  EXPECT_EQ (
-    transport_->playState (), dsp::ITransport::PlayState::RollRequested);
-  EXPECT_TRUE (QTest::qWaitFor ([this] () {
-    return transport_->isRolling ();
   }));
   EXPECT_TRUE (wait_for_blocks (2));
 }

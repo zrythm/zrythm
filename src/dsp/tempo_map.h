@@ -300,10 +300,10 @@ public:
   /// cache (@ref effective_time_sig_events_) rebuilt on mutation, so the read
   /// path is allocation-free.
   ///
-  /// @note Realtime safety relies on a caller-enforced contract: the cache
-  /// must not be mutated while the audio thread is mid-read. All mutation
-  /// entry points (add/remove/clear/set_base and project reload) must run
-  /// while the engine is stopped or paused.
+  /// @note The audio thread reads the version of the map that the engine
+  /// publishes (see AudioEngine). A map changes on the thread of the
+  /// engine, and TempoMapWrapper reports each change; a change that the
+  /// wrapper does not report stays unknown to the audio thread.
   std::span<const TimeSignatureEvent>
   effective_time_signature_events () const noexcept
   {

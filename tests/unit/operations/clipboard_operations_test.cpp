@@ -600,12 +600,6 @@ TEST_F (
   auto * midi_track = host_->add_midi_track ();
   auto * clip = host_->add_midi_clip (*midi_track, 1920.0, 2000.0);
   auto * lane = midi_track->lanes ()->getFirstLane ();
-  auto   tempo_ref = utils::create_object<TempoObject> (
-    host_->registry_, host_->tempo_map_wrapper_);
-  auto * tempo = tempo_ref.get_object_as<TempoObject> ();
-  tempo->position ()->setTicks (3840.0);
-  host_->arranger_parts_.tempo_object_manager ()
-    .ArrangerObjectOwner<TempoObject>::add_object (tempo_ref);
 
   // Refusal on start marker leaves clipboard empty and project untouched.
   auto report = host_->dispatcher_->invoke (
@@ -618,18 +612,6 @@ TEST_F (
   EXPECT_TRUE (
     host_->singleton_tracks_.markerTrack ()
       ->ArrangerObjectOwner<Marker>::contains_object (marker->get_uuid ()));
-
-  // Refused engine pause leaves both project and clipboard untouched.
-  host_->drop_push_requests_from_ = host_->engine_request_count_ + 1;
-  report = host_->dispatcher_->invoke (
-    arranger_cut_operation (), std::vector<ArrangerObject *>{ marker, tempo });
-  EXPECT_TRUE (report.failed ());
-  EXPECT_FALSE (clipboard_.payload ().has_value ());
-  EXPECT_EQ (host_->undo_stack_->count (), 0);
-  EXPECT_TRUE (
-    host_->singleton_tracks_.markerTrack ()
-      ->ArrangerObjectOwner<Marker>::contains_object (marker->get_uuid ()));
-  host_->drop_push_requests_from_ = 0;
 
   // Successful cut copies and deletes both objects in one undo step.
   const auto marker_id = marker->get_uuid ();
@@ -852,9 +834,7 @@ TEST_F (
     1u);
 }
 
-TEST_F (
-  ClipboardOperationsTest,
-  ArrangerPasteOnTimelineRefusesInvalidPayloadsAndRollsBackImports)
+TEST_F (ClipboardOperationsTest, ArrangerPasteOnTimelineRefusesInvalidPayloads)
 {
   auto * marker = host_->add_marker (Marker::MarkerType::Custom, 0.0);
   auto * audio_track = host_->add_audio_track ();
@@ -1021,27 +1001,9 @@ TEST_F (
     EXPECT_EQ (host_->arranger_object_count (), before + 1);
   }
 
-  // Refused engine pause leaves nothing attached and sweeps imported objects.
-  ASSERT_TRUE (
-    host_->dispatcher_
-      ->invoke (
-        arranger_copy_operation (), std::vector<ArrangerObject *>{ marker, ts })
-      .applied ());
-  const auto before_pause_refusal = host_->arranger_object_count ();
-  const int  undo_before = host_->undo_stack_->count ();
-  host_->drop_push_requests_from_ = host_->engine_request_count_ + 1;
-  report = host_->dispatch (
-    {
-      "arranger", "paste"
-  },
-    { { "ticks", kBarTicks } });
-  EXPECT_TRUE (report.failed ());
-  EXPECT_EQ (host_->undo_stack_->count (), undo_before);
-  EXPECT_EQ (host_->arranger_object_count (), before_pause_refusal);
-  host_->drop_push_requests_from_ = 0;
-
   // Unregistered track passed directly via C++ invoke -> InvalidState before
   // importing anything.
+  const auto before_invalid_paste = host_->arranger_object_count ();
   structure::tracks::MidiTrack unregistered_track (
     structure::tracks::FinalTrackDependencies{
       host_->tempo_map_wrapper_,
@@ -1054,7 +1016,7 @@ TEST_F (
     std::optional<structure::tracks::AutomationTrack *>{});
   EXPECT_TRUE (report.refused ());
   EXPECT_EQ (report.refusal_kind, utils::RefusalKind::InvalidState);
-  EXPECT_EQ (host_->arranger_object_count (), before_pause_refusal);
+  EXPECT_EQ (host_->arranger_object_count (), before_invalid_paste);
 
   // Automation track belonging to an undoably deleted track (kept alive in the
   // registry by a reference, like an undo command) -> InvalidState;
