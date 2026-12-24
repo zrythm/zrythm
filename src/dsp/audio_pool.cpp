@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <exception>
+#include <filesystem>
 #include <latch>
 #include <mutex>
 #include <ranges>
@@ -24,6 +26,8 @@
 #include "utils/uuid_identifiable_object.h"
 
 #include <QThreadPool>
+
+#include <fmt/format.h>
 
 using zrythm::utils::ZrythmException;
 
@@ -223,6 +227,12 @@ AudioPool::get_block_store ()
   return store_;
 }
 
+std::filesystem::path
+AudioPool::get_blocks_directory () const
+{
+  return blocks_directory_of (project_pool_path_getter_ ());
+}
+
 void
 AudioPool::rebuild_block_store ()
 {
@@ -330,29 +340,47 @@ AudioPool::import_referenced_blocks_from (
               source_blocks_dir));
         }
     }
-  copy_referenced_blocks (referenced, source_blocks_dir, blocks_dir);
+  static_cast<void> (
+    copy_referenced_blocks (referenced, source_blocks_dir, blocks_dir));
 }
 
-void
+bool
 AudioPool::copy_referenced_blocks (
   const std::unordered_set<BlockId, BlockIdHash> &referenced,
   const std::filesystem::path                    &src_blocks_dir,
-  const std::filesystem::path                    &dest_blocks_dir)
+  const std::filesystem::path                    &dest_blocks_dir,
+  const CopyProgress                             &on_progress)
 {
+  // A block id is used as a file name, so every id is checked before a
+  // file is touched.
+  for (const auto &id : referenced)
+    {
+      if (!id.is_valid ())
+        {
+          throw ZrythmException (fmt::format ("Invalid block id '{}'", id.hex));
+        }
+    }
   std::filesystem::create_directories (dest_blocks_dir);
+  const auto  blocks_total = referenced.size ();
+  std::size_t blocks_done = 0;
   for (const auto &id : referenced)
     {
       const auto dest_path = dest_blocks_dir / id.hex;
-      if (std::filesystem::exists (dest_path))
+      if (!std::filesystem::exists (dest_path))
         {
-          continue;
+          const auto src_path = src_blocks_dir / id.hex;
+          if (!utils::io::reflink_file (dest_path, src_path))
+            {
+              utils::io::copy_file (dest_path, src_path);
+            }
         }
-      const auto src_path = src_blocks_dir / id.hex;
-      if (!utils::io::reflink_file (dest_path, src_path))
+      ++blocks_done;
+      if (on_progress && !on_progress (blocks_done, blocks_total))
         {
-          utils::io::copy_file (dest_path, src_path);
+          return false;
         }
     }
+  return true;
 }
 
 void
@@ -360,8 +388,8 @@ AudioPool::copy_referenced_blocks (
   const std::filesystem::path &src_blocks_dir,
   const std::filesystem::path &dest_blocks_dir) const
 {
-  copy_referenced_blocks (
-    collect_referenced_blocks (), src_blocks_dir, dest_blocks_dir);
+  static_cast<void> (copy_referenced_blocks (
+    collect_referenced_blocks (), src_blocks_dir, dest_blocks_dir));
 }
 
 void
@@ -393,6 +421,14 @@ void
 AudioPool::remove_unused_in_directory (
   const std::filesystem::path &blocks_dir) const
 {
+  remove_unused_in_directory (collect_referenced_blocks (), blocks_dir);
+}
+
+void
+AudioPool::remove_unused_in_directory (
+  const std::unordered_set<BlockId, BlockIdHash> &referenced,
+  const std::filesystem::path                    &blocks_dir)
+{
   if (!std::filesystem::exists (blocks_dir))
     {
       return;
@@ -401,7 +437,6 @@ AudioPool::remove_unused_in_directory (
   // The sweep runs through a store limited to the given directory; the
   // project's own store only knows the main pool.
   AudioBlockStore dir_store (blocks_dir);
-  const auto      referenced = collect_referenced_blocks ();
   for (const auto &id : dir_store.get_all_block_ids ())
     {
       if (!referenced.contains (id))

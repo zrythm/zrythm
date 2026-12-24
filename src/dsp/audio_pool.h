@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <unordered_set>
@@ -53,6 +55,13 @@ public:
   std::shared_ptr<AudioBlockStore> get_block_store ();
 
   /**
+   * @brief Returns the blocks directory at the pool's current path.
+   *
+   * No store is created and nothing is written to the disk.
+   */
+  [[nodiscard]] std::filesystem::path get_blocks_directory () const;
+
+  /**
    * @brief Wires the block store to every source and rematerializes sources
    * whose sample rate differs from the current one.
    *
@@ -82,6 +91,50 @@ public:
    * @throw ZrythmException on I/O error.
    */
   void flush_pending_tails ();
+
+  /**
+   * @brief Returns the block ids referenced by the registry's sources.
+   *
+   * The pending tail data of a source is not part of the result until the
+   * source is flushed. The registry is read, so the thread that owns it
+   * calls this.
+   */
+  [[nodiscard]] std::unordered_set<BlockId, BlockIdHash>
+  collect_referenced_blocks () const;
+
+  /**
+   * @brief Receives the progress of copy_referenced_blocks ().
+   *
+   * @param blocks_done Number of blocks of the set handled so far, copied
+   *   or found in the destination directory.
+   * @param blocks_total Number of blocks in the set.
+   * @return Whether the copy goes on with the next block.
+   */
+  using CopyProgress =
+    std::function<bool (std::size_t blocks_done, std::size_t blocks_total)>;
+
+  /**
+   * @brief Copies every block of @p referenced that is missing from
+   * @p dest_blocks_dir from @p src_blocks_dir.
+   *
+   * The destination directory is created if needed. A block that is already
+   * in the destination directory is not copied. The copy reads no registry
+   * and takes no lock of the pool, so it runs on any thread.
+   *
+   * @param on_progress Called after each block of @p referenced. An empty
+   *   function is not called.
+   *
+   * @return false when @p on_progress ended the copy, else true.
+   * @throw ZrythmException when a block id of @p referenced is not a
+   *   valid block file name, and when a block cannot be copied.
+   * @throw std::filesystem::filesystem_error when a directory cannot be
+   *   created or queried.
+   */
+  [[nodiscard]] static bool copy_referenced_blocks (
+    const std::unordered_set<BlockId, BlockIdHash> &referenced,
+    const std::filesystem::path                    &src_blocks_dir,
+    const std::filesystem::path                    &dest_blocks_dir,
+    const CopyProgress                             &on_progress = {});
 
   /**
    * @brief Copies the blocks referenced by the registry's sources into the
@@ -131,6 +184,20 @@ public:
   remove_unused_in_directory (const std::filesystem::path &blocks_dir) const;
 
   /**
+   * @brief Deletes the block files of @p blocks_dir that are not in
+   * @p referenced.
+   *
+   * A directory that does not exist is left alone.
+   *
+   * @throw ZrythmException when a block file cannot be deleted.
+   * @throw std::filesystem::filesystem_error when @p blocks_dir cannot be
+   *   queried.
+   */
+  static void remove_unused_in_directory (
+    const std::unordered_set<BlockId, BlockIdHash> &referenced,
+    const std::filesystem::path                    &blocks_dir);
+
+  /**
    * @brief Rebuilds the block store at the pool's current path and rewires
    * every source to it.
    *
@@ -152,26 +219,12 @@ private:
     utils::ObjectCloneType clone_type);
 
   /**
-   * Copies every block of @p referenced that is missing from
-   * @p dest_blocks_dir from @p src_blocks_dir. The destination
-   * directory is created if needed.
-   */
-  static void copy_referenced_blocks (
-    const std::unordered_set<BlockId, BlockIdHash> &referenced,
-    const std::filesystem::path                    &src_blocks_dir,
-    const std::filesystem::path                    &dest_blocks_dir);
-
-  /**
    * Copies every referenced block missing from @p dest_blocks_dir from
    * @p src_blocks_dir. The destination directory is created if needed.
    */
   void copy_referenced_blocks (
     const std::filesystem::path &src_blocks_dir,
     const std::filesystem::path &dest_blocks_dir) const;
-
-  /** The block ids referenced by the registry's sources. */
-  [[nodiscard]] std::unordered_set<BlockId, BlockIdHash>
-  collect_referenced_blocks () const;
 
 private:
   SampleRateGetter      sample_rate_getter_;

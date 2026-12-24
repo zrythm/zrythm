@@ -2,14 +2,24 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <latch>
 #include <numbers>
+#include <optional>
 #include <ranges>
+#include <semaphore>
+#include <set>
 #include <span>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "dsp/audio_block_store.h"
@@ -72,6 +82,23 @@ protected:
     return ref;
   }
 
+  /**
+   * Creates a source holding a stereo tone of @p num_frames frames at
+   * 48 kHz and writes its blocks.
+   */
+  FileAudioSourceUuidReference
+  make_tone_source (const utils::Utf8String &name, int num_frames, float frequency)
+  {
+    auto ref = utils::create_object<FileAudioSource> (
+      registry, make_tone_buffer (num_frames, frequency),
+      FileAudioSource::BitDepth::BIT_DEPTH_32, units::sample_rate (48000),
+      units::bpm (120.0), name, nullptr);
+    auto * source = ref.get_object_as<FileAudioSource> ();
+    source->set_store (audio_pool->get_block_store ());
+    source->flush_tail ();
+    return ref;
+  }
+
   /** Returns a stereo tone of @p num_frames frames at 48 kHz. */
   static utils::audio::AudioBuffer
   make_tone_buffer (int num_frames, float frequency)
@@ -95,6 +122,72 @@ protected:
   /** Frame count that spans three stereo blocks (two full, one partial). */
   static constexpr auto kMultiBlockFrames =
     2 * (AudioBlockStore::kTargetBlockPayloadBytes / (2 * sizeof (float))) + 500;
+
+  /**
+   * Writes @p num block files into @p blocks_dir and returns their ids.
+   * Each file holds its id as text.
+   */
+  static std::vector<BlockId>
+  make_block_files (const std::filesystem::path &blocks_dir, std::size_t num)
+  {
+    std::filesystem::create_directories (blocks_dir);
+    std::vector<BlockId> ids;
+    for (const auto i : std::views::iota (0uz, num))
+      {
+        const BlockId id{ fmt::format ("{:0>64x}", i) };
+        utils::io::set_file_contents (
+          blocks_dir / id.hex,
+          utils::Utf8String::from_utf8_encoded_string (id.hex));
+        ids.push_back (id);
+      }
+    return ids;
+  }
+
+  /** Returns @p ids as a set. */
+  static std::unordered_set<BlockId, BlockIdHash> to_block_set (const auto &ids)
+  {
+    return ids | std::ranges::to<std::unordered_set<BlockId, BlockIdHash>> ();
+  }
+
+  /** Returns the sorted names of the files in @p dir. */
+  static std::set<std::string> file_names_in (const std::filesystem::path &dir)
+  {
+    return std::ranges::subrange (
+             std::filesystem::directory_iterator (dir),
+             std::filesystem::directory_iterator ())
+           | std::views::transform ([] (const auto &entry) {
+               return utils::Utf8String::from_path (entry.path ().filename ())
+                 .str ();
+             })
+           | std::ranges::to<std::set> ();
+  }
+
+  /** Returns the contents of @p path. */
+  static std::string file_contents_of (const std::filesystem::path &path)
+  {
+    const auto contents = utils::io::read_file_contents (path);
+    return utils::Utf8String::from_utf8_encoded_string (
+             std::string_view (
+               contents.constData (), static_cast<size_t> (contents.size ())))
+      .str ();
+  }
+
+  /** Returns the hex names of @p ids. */
+  static std::set<std::string> hex_names_of (const auto &ids)
+  {
+    return ids | std::views::transform ([] (const BlockId &id) { return id.hex; })
+           | std::ranges::to<std::set> ();
+  }
+
+  /** Returns the hex names of the blocks of @p source. */
+  static std::set<std::string> block_hexes_of (const FileAudioSource &source)
+  {
+    return source.get_spans ()
+           | std::views::transform ([] (const FileAudioSource::BlockSpan &span) {
+               return span.block.hex;
+             })
+           | std::ranges::to<std::set> ();
+  }
 
   // Qt creates no global thread pool after an application object was
   // destroyed, so one must be alive when the pool is used
@@ -610,6 +703,215 @@ TEST_F (AudioPoolTest, ImportWithNoReferencedBlocksCreatesNothing)
   EXPECT_NO_THROW (new_pool.import_referenced_blocks_from (
     temp_dir / "no-such-pool" / "blocks"));
   EXPECT_FALSE (std::filesystem::exists (other_dir));
+}
+
+// The blocks directory of the pool follows the pool path, and asking
+// for it writes nothing to the disk
+TEST_F (AudioPoolTest, GetBlocksDirectoryFollowsThePoolPath)
+{
+  const auto new_pool_dir = temp_dir / "moved-pool";
+  pool_dir = new_pool_dir;
+  ASSERT_EQ (audio_pool->get_blocks_directory (), new_pool_dir / "blocks");
+  EXPECT_FALSE (std::filesystem::exists (new_pool_dir));
+
+  // The store of the pool lives in that directory.
+  EXPECT_EQ (
+    audio_pool->get_block_store ()->get_blocks_directory (),
+    audio_pool->get_blocks_directory ());
+}
+
+// The referenced blocks are the blocks of the sources; the pending tail
+// data of a source joins them once the source is flushed
+TEST_F (AudioPoolTest, CollectReferencedBlocksReturnsTheBlocksOfTheSources)
+{
+  const auto ref_a =
+    make_tone_source (u8"a", static_cast<int> (kMultiBlockFrames), 440.f);
+  const auto   ref_b = make_source (u8"b", 100);
+  const auto * b = ref_b.get_object_as<FileAudioSource> ();
+  ASSERT_TRUE (b->has_pending_tail ());
+  const auto blocks_of_a =
+    block_hexes_of (*ref_a.get_object_as<FileAudioSource> ());
+
+  EXPECT_EQ (
+    hex_names_of (audio_pool->collect_referenced_blocks ()), blocks_of_a);
+
+  audio_pool->flush_pending_tails ();
+  auto expected = blocks_of_a;
+  expected.insert_range (block_hexes_of (*b));
+  EXPECT_EQ (hex_names_of (audio_pool->collect_referenced_blocks ()), expected);
+}
+
+// A block that is already in the destination directory is not copied
+// again
+TEST_F (AudioPoolTest, CopyReferencedBlocksKeepsABlockAlreadyAtTheDestination)
+{
+  const auto src_dir = temp_dir / "src-blocks";
+  const auto dest_dir = temp_dir / "dest-blocks";
+  const auto ids = make_block_files (src_dir, 3);
+  const auto existing_path = dest_dir / ids.front ().hex;
+  std::filesystem::create_directories (dest_dir);
+  utils::io::set_file_contents (
+    existing_path, utils::Utf8String::from_utf8_encoded_string ("existing"));
+
+  EXPECT_TRUE (
+    AudioPool::copy_referenced_blocks (to_block_set (ids), src_dir, dest_dir));
+
+  EXPECT_EQ (file_names_in (dest_dir), hex_names_of (ids));
+  EXPECT_EQ (file_contents_of (existing_path), "existing");
+  for (const auto &id : ids | std::views::drop (1))
+    {
+      EXPECT_EQ (file_contents_of (dest_dir / id.hex), id.hex);
+    }
+}
+
+// The progress callback runs after every block of the set, after a block
+// found in the destination directory as well
+TEST_F (AudioPoolTest, CopyReferencedBlocksReportsEveryBlock)
+{
+  const auto src_dir = temp_dir / "src-blocks";
+  const auto dest_dir = temp_dir / "dest-blocks";
+  const auto ids = make_block_files (src_dir, 4);
+  std::filesystem::create_directories (dest_dir);
+  utils::io::copy_file (dest_dir / ids.front ().hex, src_dir / ids.front ().hex);
+
+  std::vector<std::pair<std::size_t, std::size_t>> reports;
+  const bool completed = AudioPool::copy_referenced_blocks (
+    to_block_set (ids), src_dir, dest_dir,
+    [&reports] (std::size_t blocks_done, std::size_t blocks_total) {
+      reports.emplace_back (blocks_done, blocks_total);
+      return true;
+    });
+
+  EXPECT_TRUE (completed);
+  EXPECT_EQ (file_names_in (dest_dir), hex_names_of (ids));
+  const std::vector<std::pair<std::size_t, std::size_t>> expected{
+    { 1, 4 },
+    { 2, 4 },
+    { 3, 4 },
+    { 4, 4 },
+  };
+  EXPECT_EQ (reports, expected);
+}
+
+// A progress callback that returns false ends the copy after the block
+// it reported
+TEST_F (AudioPoolTest, CopyReferencedBlocksStopsWhenTheCallbackReturnsFalse)
+{
+  const auto src_dir = temp_dir / "src-blocks";
+  const auto dest_dir = temp_dir / "dest-blocks";
+  const auto ids = make_block_files (src_dir, 4);
+
+  std::size_t calls = 0;
+  const bool  completed = AudioPool::copy_referenced_blocks (
+    to_block_set (ids), src_dir, dest_dir,
+    [&calls] (std::size_t, std::size_t) { return ++calls < 2; });
+
+  EXPECT_FALSE (completed);
+  EXPECT_EQ (calls, 2uz);
+  const auto copied = file_names_in (dest_dir);
+  ASSERT_EQ (copied.size (), 2uz);
+  for (const auto &name : copied)
+    {
+      EXPECT_TRUE (to_block_set (ids).contains (BlockId{ name }));
+    }
+}
+
+// An id that is not a valid block file name is refused before a file is
+// touched
+TEST_F (AudioPoolTest, CopyReferencedBlocksRefusesAnInvalidBlockId)
+{
+  const auto src_dir = temp_dir / "a" / "src-blocks";
+  const auto dest_dir = temp_dir / "b" / "dest-blocks";
+  const auto ids = make_block_files (src_dir, 2);
+  auto       referenced = to_block_set (ids);
+  // Relative to src_dir the id names an existing file; relative to
+  // dest_dir it names a file outside the blocks directory.
+  utils::io::set_file_contents (
+    temp_dir / "a" / "secret",
+    utils::Utf8String::from_utf8_encoded_string ("secret"));
+  referenced.insert (BlockId{ "../secret" });
+
+  EXPECT_THROW (
+    static_cast<void> (
+      AudioPool::copy_referenced_blocks (referenced, src_dir, dest_dir)),
+    ZrythmException);
+  EXPECT_FALSE (std::filesystem::exists (temp_dir / "b"));
+}
+
+// The copy works from the set alone: it runs on another thread while
+// sources are added and removed on this one, and it copies the blocks
+// of the set only
+TEST_F (AudioPoolTest, CopyReferencedBlocksWorksFromTheSetWhileTheRegistryChanges)
+{
+  std::optional<FileAudioSourceUuidReference> ref_a (
+    make_tone_source (u8"a", static_cast<int> (kMultiBlockFrames), 440.f));
+  const auto referenced = audio_pool->collect_referenced_blocks ();
+  ASSERT_EQ (referenced.size (), 3uz);
+  const auto src_dir = audio_pool->get_blocks_directory ();
+  const auto dest_dir = temp_dir / "dest-blocks";
+
+  // The copy reports its first block, then waits until the registry
+  // has changed.
+  std::binary_semaphore first_block_reported (0);
+  std::latch            registry_changed (1);
+  std::exception_ptr    error;
+  bool                  completed = false;
+  std::jthread          copy ([&] {
+    try
+      {
+        completed = AudioPool::copy_referenced_blocks (
+          referenced, src_dir, dest_dir,
+          [&] (std::size_t blocks_done, std::size_t) {
+            if (blocks_done == 1)
+              {
+                first_block_reported.release ();
+                registry_changed.wait ();
+              }
+            return true;
+          });
+      }
+    catch (...)
+      {
+        error = std::current_exception ();
+      }
+  });
+  // The bound only decides when a copy that never reports fails.
+  const bool copy_started =
+    first_block_reported.try_acquire_for (std::chrono::seconds (30));
+  // The copy now waits in its progress report while the registry changes.
+  const auto ref_b =
+    make_tone_source (u8"b", static_cast<int> (kMultiBlockFrames), 660.f);
+  ref_a.reset ();
+  registry_changed.count_down ();
+  copy.join ();
+
+  EXPECT_TRUE (copy_started);
+  if (error != nullptr)
+    {
+      std::rethrow_exception (error);
+    }
+  EXPECT_TRUE (completed);
+  EXPECT_EQ (file_names_in (dest_dir), hex_names_of (referenced));
+}
+
+// The prune of a directory keeps the referenced blocks and deletes
+// every other block file; a directory that does not exist is left
+// alone
+TEST_F (AudioPoolTest, RemoveUnusedInDirectoryKeepsTheReferencedBlocks)
+{
+  const auto blocks_dir = temp_dir / "blocks";
+  const auto ids = make_block_files (blocks_dir, 4);
+  const auto referenced =
+    ids | std::views::take (2)
+    | std::ranges::to<std::unordered_set<BlockId, BlockIdHash>> ();
+
+  AudioPool::remove_unused_in_directory (referenced, blocks_dir);
+  EXPECT_EQ (file_names_in (blocks_dir), hex_names_of (referenced));
+
+  const auto missing_dir = temp_dir / "no-such-blocks";
+  EXPECT_NO_THROW (
+    AudioPool::remove_unused_in_directory (referenced, missing_dir));
+  EXPECT_FALSE (std::filesystem::exists (missing_dir));
 }
 
 } // namespace zrythm::dsp
