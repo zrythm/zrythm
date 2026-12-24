@@ -66,6 +66,7 @@ endforeach()
 string(JOIN ", " manual_languages ${manual_languages})
 
 set(html_templates
+  partials/announcement.html
   partials/selectors.html
   notfound/404.html
 )

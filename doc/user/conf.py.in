@@ -258,6 +258,11 @@ def add_selectors(app, pagename, templatename, context, doctree):
             for code, name in config.manual_languages],
         manual_url=lambda lang, slot, target_page: f'{base_url}{lang}/{slot}/{target_page}',
         sidebars=[*context['sidebars'], 'partials/selectors.html'])
+    if config.manual_slot == 'next':
+        # The banner of this edition is a template, so that it is
+        # translated with the manual.
+        context['theme_announcement'] = app.builder.templates.render(
+            'partials/announcement.html', context)
 
 
 def setup(app):

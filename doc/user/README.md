@@ -26,6 +26,8 @@ The `manual_bundle` target writes the pages of every language to `_rendered/{lan
 
 The version and language selectors in the sidebar link to the same page in the other languages and in the other slot. They use the site URL, so they also work from the offline copies, and they link to slot names, so a published build keeps working when the slots move. To test a build through a local web server, pass the address of that server as `ZRYTHM_MANUAL_BASE_URL`, for example `-DZRYTHM_MANUAL_BASE_URL=http://127.0.0.1:8080/`.
 
+Each build in the `next` slot shows a banner above the page. Its text is in `_templates/partials/announcement.html`, and its link goes to the same page in the `stable` slot.
+
 The web server follows three rules for the site to work:
 - `/` redirects to `/en/stable/`, and `/{language}/` redirects to `/{language}/stable/`.
 - `/{language}/{page}` redirects to `/{language}/stable/{page}`. Links published before the slots existed have this form.
