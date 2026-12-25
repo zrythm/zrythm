@@ -1664,7 +1664,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/MacroModulatorEditor.qml" line="40"/>
         <source>Macro</source>
-        <translation type="unfinished"></translation>
+        <translation>ماكرو</translation>
     </message>
 </context>
 <context>
@@ -2973,7 +2973,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAppearancePage.qml" line="121"/>
         <source>Language</source>
-        <translation type="unfinished"></translation>
+        <translation>لغة</translation>
     </message>
 </context>
 <context>
@@ -3090,7 +3090,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPlaybackMixingPage.qml" line="18"/>
         <source>Transport</source>
-        <translation type="unfinished"></translation>
+        <translation>التحكم بالتشغيل</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPlaybackMixingPage.qml" line="19"/>
@@ -4114,7 +4114,7 @@ Use the newer backup?</source>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="153"/>
         <source>Track</source>
-        <translation type="unfinished"></translation>
+        <translation>مسار</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="163"/>
@@ -4124,7 +4124,7 @@ Use the newer backup?</source>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="167"/>
         <source>Plugin</source>
-        <translation type="unfinished"></translation>
+        <translation>إضافة</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="169"/>
@@ -5153,7 +5153,7 @@ Support this project at {}
     <message>
         <location filename="../src/structure/arrangement/midi_function.cpp" line="409"/>
         <source>Legato</source>
-        <translation type="unfinished"></translation>
+        <translation>ليغاتو</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/midi_function.cpp" line="438"/>

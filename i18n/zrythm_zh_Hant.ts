@@ -2072,7 +2072,7 @@ Create or open a project to see it here.</source>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="416"/>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="502"/>
         <source>Tracks</source>
-        <translation type="unfinished"></translation>
+        <translation>音軌</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="423"/>

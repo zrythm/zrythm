@@ -2184,7 +2184,7 @@ Create or open a project to see it here.</source>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="416"/>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="502"/>
         <source>Tracks</source>
-        <translation type="unfinished"></translation>
+        <translation>Spår</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="423"/>
@@ -3591,12 +3591,12 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="151"/>
         <source>Plugin Browser</source>
-        <translation type="unfinished"></translation>
+        <translation>Insticksfilutforskare</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="166"/>
         <source>File Browser</source>
-        <translation type="unfinished"></translation>
+        <translation>Fil Bläddrar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="178"/>

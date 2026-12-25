@@ -4899,7 +4899,7 @@ Support this project at {}
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="167"/>
         <source>Plugin</source>
-        <translation type="unfinished"></translation>
+        <translation>Plugin</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="169"/>
