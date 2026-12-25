@@ -2083,7 +2083,7 @@ Create or open a project to see it here.</source>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="416"/>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="502"/>
         <source>Tracks</source>
-        <translation type="unfinished"></translation>
+        <translation>Faixas</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="423"/>
@@ -4447,7 +4447,7 @@ Utilizar a cópia mais recente?</translation>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="135"/>
         <source>Master track</source>
-        <translation type="unfinished"></translation>
+        <translation>faixa principal</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="137"/>
