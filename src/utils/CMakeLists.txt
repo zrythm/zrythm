@@ -17,6 +17,7 @@ target_sources(zrythm_utils_lib
     datetime.cpp
     debouncer.cpp
     directory_manager.cpp
+    disk_sync.cpp
     dsp_context.cpp
     env.cpp
     exceptions.cpp
@@ -65,6 +66,7 @@ target_sources(zrythm_utils_lib
       datetime.h
       debouncer.h
       directory_manager.h
+      disk_sync.h
       dsp_context.h
       enum_utils.h
       env.h

@@ -18,6 +18,8 @@
 #include "utils/audio.h"
 #include "utils/units.h"
 
+class QTemporaryFile;
+
 namespace zrythm::dsp
 {
 
@@ -84,13 +86,29 @@ public:
 
   /**
    * @param blocks_directory Directory the block files live in. Created on
-   * first write. Temporary files left behind by interrupted writes are
-   * removed.
+   * first write. Temporary files left behind by interrupted writes or
+   * copies are removed.
    */
   explicit AudioBlockStore (std::filesystem::path blocks_directory);
 
   AudioBlockStore (const AudioBlockStore &) = delete;
   AudioBlockStore &operator= (const AudioBlockStore &) = delete;
+
+  /**
+   * @brief Creates and opens a temporary file for the block @p id in
+   * @p blocks_directory.
+   *
+   * @p blocks_directory must exist. The file is open for reading and
+   * writing, and the returned object removes it when it is destroyed, as
+   * long as auto-remove is on.
+   *
+   * @throw ZrythmException if @p id is not a valid block file name, or if
+   *   the file cannot be created.
+   */
+  [[nodiscard]] static std::unique_ptr<QTemporaryFile>
+  make_temporary_block_file (
+    const std::filesystem::path &blocks_directory,
+    const BlockId               &id);
 
   /**
    * @brief Writes a block and returns its id.

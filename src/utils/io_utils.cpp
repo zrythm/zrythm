@@ -469,12 +469,12 @@ std::unique_ptr<QTemporaryFile>
 make_tmp_file (std::optional<utils::Utf8String> template_path, bool in_temp_dir)
 {
   std::unique_ptr<QTemporaryFile> ret;
+  QString                         path;
   if (template_path)
     {
-      QString path =
-        in_temp_dir ? QDir::tempPath () + QDir::separator () : QString ();
-      ret = std::make_unique<QTemporaryFile> (
-        path + (*template_path).to_qstring ());
+      path = in_temp_dir ? QDir::tempPath () + QDir::separator () : QString ();
+      path += (*template_path).to_qstring ();
+      ret = std::make_unique<QTemporaryFile> (path);
     }
   else
     {
@@ -482,7 +482,12 @@ make_tmp_file (std::optional<utils::Utf8String> template_path, bool in_temp_dir)
     }
   if (!ret->open ())
     {
-      throw ZrythmException ("Failed to create temporary file");
+      throw ZrythmException (
+        template_path
+          ? fmt::format (
+              "Failed to create temporary file '{}'",
+              Utf8String::from_qstring (path))
+          : std::string ("Failed to create temporary file"));
     }
   return ret;
 }

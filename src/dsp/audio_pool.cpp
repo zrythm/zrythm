@@ -9,13 +9,16 @@
 #include <latch>
 #include <mutex>
 #include <ranges>
+#include <system_error>
 #include <utility>
 #include <vector>
 
 #include <fmt/std.h>
 
+#include "dsp/audio_block_store.h"
 #include "dsp/audio_pool.h"
 #include "utils/audio.h"
+#include "utils/disk_sync.h"
 #include "utils/exceptions.h"
 #include "utils/io_utils.h"
 #include "utils/logger.h"
@@ -25,6 +28,8 @@
 #include "utils/utf8_string.h"
 #include "utils/uuid_identifiable_object.h"
 
+#include <QScopeGuard>
+#include <QTemporaryFile>
 #include <QThreadPool>
 
 #include <fmt/format.h>
@@ -98,6 +103,90 @@ rematerialize_source (FileAudioSource &src, units::sample_rate_t target_rate)
         "becomes empty",
         src.get_name ().str ());
     }
+}
+
+/**
+ * Copies the block file of @p id from @p src_blocks_dir to
+ * @p dest_blocks_dir.
+ *
+ * The copy is written to the temporary file of the block in
+ * @p dest_blocks_dir and takes the block's file name once it is
+ * complete. It shares the storage of its source when the file system
+ * allows it and is written byte by byte otherwise. A copy written byte
+ * by byte is written to the disk before it takes its name. The copy has
+ * the permissions of its source. A file that exists under the block's
+ * name at that moment is replaced.
+ *
+ * @throw ZrythmException when the block cannot be copied.
+ */
+void
+copy_block_file (
+  const std::filesystem::path &src_blocks_dir,
+  const std::filesystem::path &dest_blocks_dir,
+  const BlockId               &id)
+{
+  const auto src_path = src_blocks_dir / id.hex;
+  const auto dest_path = dest_blocks_dir / id.hex;
+  const auto temp_file =
+    AudioBlockStore::make_temporary_block_file (dest_blocks_dir, id);
+  const auto temp_path =
+    utils::Utf8String::from_qstring (temp_file->fileName ()).to_path ();
+
+  if (!utils::io::reflink_file (temp_path, src_path))
+    {
+      // The copy is written into an empty file.
+      if (!temp_file->resize (0))
+        {
+          throw ZrythmException (
+            fmt::format (
+              "Failed to empty the temporary file '{}' for a block copy: {}",
+              temp_path,
+              utils::Utf8String::from_qstring (temp_file->errorString ()).str ()));
+        }
+      const auto contents = utils::io::read_file_contents (src_path);
+      if (temp_file->write (contents) != contents.size ())
+        {
+          throw ZrythmException (
+            fmt::format (
+              "Failed to write the copy of block '{}' to '{}'", id.hex,
+              temp_path));
+        }
+      utils::io::sync_file_to_disk (*temp_file);
+    }
+
+  // A copy has the permissions of its source.
+  std::error_code status_ec;
+  const auto      source_permissions =
+    std::filesystem::status (src_path, status_ec).permissions ();
+  if (status_ec)
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Failed to read the permissions of block '{}' at '{}': {}", id.hex,
+          src_path, status_ec.message ()));
+    }
+  std::error_code permissions_ec;
+  std::filesystem::permissions (temp_path, source_permissions, permissions_ec);
+  if (permissions_ec)
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Failed to give the copy of block '{}' at '{}' the permissions of "
+          "'{}': {}",
+          id.hex, temp_path, src_path, permissions_ec.message ()));
+    }
+
+  if (!temp_file->renameOverwrite (dest_path))
+    {
+      throw ZrythmException (
+        fmt::format (
+          "Failed to move the copy of block '{}' from '{}' to '{}': {}", id.hex,
+          temp_path, dest_path,
+          utils::Utf8String::from_qstring (temp_file->errorString ()).str ()));
+    }
+  // Disables auto-remove, so the block file stays after the temporary
+  // file object is destroyed.
+  temp_file->setAutoRemove (false);
 }
 
 } // namespace
@@ -344,24 +433,32 @@ AudioPool::copy_referenced_blocks (
   std::filesystem::create_directories (dest_blocks_dir);
   const auto  blocks_total = referenced.size ();
   std::size_t blocks_done = 0;
+  std::size_t blocks_copied = 0;
+  // Writes the entries of the destination directory to the disk when the
+  // copy ends, also when a block cannot be copied.
+  const auto sync_directory_on_exit = qScopeGuard ([&] {
+    if (blocks_copied > 0)
+      {
+        utils::io::sync_directory_to_disk (dest_blocks_dir);
+      }
+  });
+  bool       cancelled = false;
   for (const auto &id : referenced)
     {
       const auto dest_path = dest_blocks_dir / id.hex;
       if (!std::filesystem::exists (dest_path))
         {
-          const auto src_path = src_blocks_dir / id.hex;
-          if (!utils::io::reflink_file (dest_path, src_path))
-            {
-              utils::io::copy_file (dest_path, src_path);
-            }
+          copy_block_file (src_blocks_dir, dest_blocks_dir, id);
+          ++blocks_copied;
         }
       ++blocks_done;
       if (on_progress && !on_progress (blocks_done, blocks_total))
         {
-          return false;
+          cancelled = true;
+          break;
         }
     }
-  return true;
+  return !cancelled;
 }
 
 void

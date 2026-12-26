@@ -121,8 +121,15 @@ public:
    * @p dest_blocks_dir from @p src_blocks_dir.
    *
    * The destination directory is created if needed. A block that is already
-   * in the destination directory is not copied. The copy reads no registry
-   * and takes no lock of the pool, so it runs on any thread.
+   * in the destination directory is not copied. Each copied block is
+   * written to a temporary file in the destination directory first and
+   * takes its block file name once it is complete, so a block's file name
+   * only appears with a complete copy. A copy written byte by byte is
+   * written to the disk before it takes its name. When at least one block
+   * was copied, the entries of the destination directory are written to
+   * the disk before the copy ends, also when it ends with an exception.
+   * A copied block has the permissions of its source. The copy reads no
+   * registry and takes no lock of the pool, so it runs on any thread.
    *
    * @param on_progress Called after each block of @p referenced. An empty
    *   function is not called.

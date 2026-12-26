@@ -842,6 +842,121 @@ TEST_F (AudioPoolTest, CopyReferencedBlocksRefusesAnInvalidBlockId)
   EXPECT_FALSE (std::filesystem::exists (temp_dir / "b"));
 }
 
+// A block whose source file is missing makes the copy throw. The
+// destination then holds no file of that block and no temporary file
+TEST_F (AudioPoolTest, CopyReferencedBlocksLeavesNoFileOfABlockWithAMissingSource)
+{
+  const auto    src_dir = temp_dir / "src-blocks";
+  const auto    dest_dir = temp_dir / "dest-blocks";
+  const BlockId missing_id{ fmt::format ("{:0>64x}", 99) };
+
+  // A single missing block leaves the destination empty.
+  EXPECT_THROW (
+    static_cast<void> (AudioPool::copy_referenced_blocks (
+      to_block_set (std::vector{ missing_id }), src_dir, dest_dir)),
+    ZrythmException);
+  EXPECT_TRUE (file_names_in (dest_dir).empty ());
+
+  // A source that disappears after the first block was copied makes the
+  // copy throw. The copied block stays as a complete file, and no
+  // temporary file stays behind.
+  const auto  ids = make_block_files (src_dir, 2);
+  std::size_t reports = 0;
+  EXPECT_THROW (
+    static_cast<void> (AudioPool::copy_referenced_blocks (
+      to_block_set (ids), src_dir, dest_dir,
+      [&] (std::size_t, std::size_t) {
+        if (++reports == 1)
+          {
+            for (const auto &id : ids)
+              {
+                std::filesystem::remove (src_dir / id.hex);
+              }
+          }
+        return true;
+      })),
+    ZrythmException);
+  const auto copied = file_names_in (dest_dir);
+  ASSERT_EQ (copied.size (), 1u);
+  EXPECT_EQ (file_contents_of (dest_dir / *copied.begin ()), *copied.begin ());
+}
+
+// A copied block has the permissions of its source
+TEST_F (AudioPoolTest, CopyReferencedBlocksGivesTheCopyThePermissionsOfItsSource)
+{
+  const auto src_dir = temp_dir / "src-blocks";
+  const auto dest_dir = temp_dir / "dest-blocks";
+  const auto ids = make_block_files (src_dir, 1);
+  const auto src_path = src_dir / ids.front ().hex;
+  std::filesystem::permissions (
+    src_path,
+    std::filesystem::perms::owner_read | std::filesystem::perms::owner_write
+      | std::filesystem::perms::group_read | std::filesystem::perms::others_read);
+
+  ASSERT_TRUE (
+    AudioPool::copy_referenced_blocks (to_block_set (ids), src_dir, dest_dir));
+
+  EXPECT_EQ (
+    std::filesystem::status (dest_dir / ids.front ().hex).permissions (),
+    std::filesystem::status (src_path).permissions ());
+}
+
+// A progress callback that returns false on the last block ends the copy
+TEST_F (AudioPoolTest, CopyReferencedBlocksReportsACancelOnTheLastBlock)
+{
+  const auto src_dir = temp_dir / "src-blocks";
+  const auto dest_dir = temp_dir / "dest-blocks";
+  const auto ids = make_block_files (src_dir, 3);
+
+  const bool completed = AudioPool::copy_referenced_blocks (
+    to_block_set (ids), src_dir, dest_dir,
+    [] (std::size_t blocks_done, std::size_t blocks_total) {
+      return blocks_done != blocks_total;
+    });
+
+  EXPECT_FALSE (completed);
+  EXPECT_EQ (file_names_in (dest_dir), hex_names_of (ids));
+}
+
+// A block copied through a reflink is a complete file with its block
+// file name. Skipped on file systems without reflinks
+TEST_F (AudioPoolTest, CopyReferencedBlocksCopiesACompleteFileThroughAReflink)
+{
+  const auto src_dir = temp_dir / "src-blocks";
+  const auto dest_dir = temp_dir / "dest-blocks";
+  const auto ids = make_block_files (src_dir, 2);
+  std::filesystem::create_directories (dest_dir);
+  // The probe has the preconditions of the copy: the target is an
+  // existing empty temporary file of a block.
+  bool reflinked = false;
+  {
+    const auto probe =
+      AudioBlockStore::make_temporary_block_file (dest_dir, ids.front ());
+    const auto probe_path =
+      utils::Utf8String::from_qstring (probe->fileName ()).to_path ();
+    reflinked = utils::io::reflink_file (probe_path, src_dir / ids.front ().hex);
+    if (reflinked)
+      {
+        EXPECT_EQ (file_contents_of (probe_path), ids.front ().hex);
+      }
+  }
+  if (!reflinked)
+    {
+      GTEST_SKIP ()
+        << "The temporary directory is on a file system "
+           "without reflinks";
+    }
+
+  ASSERT_TRUE (
+    AudioPool::copy_referenced_blocks (to_block_set (ids), src_dir, dest_dir));
+
+  EXPECT_EQ (file_names_in (dest_dir), hex_names_of (ids));
+  for (const auto &id : ids)
+    {
+      EXPECT_EQ (file_contents_of (dest_dir / id.hex), id.hex);
+    }
+}
+
 // The copy works from the set alone: it runs on another thread while
 // sources are added and removed on this one, and it copies the blocks
 // of the set only

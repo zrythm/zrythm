@@ -444,11 +444,25 @@ BlockId::is_valid () const
   });
 }
 
+std::unique_ptr<QTemporaryFile>
+AudioBlockStore::make_temporary_block_file (
+  const std::filesystem::path &blocks_directory,
+  const BlockId               &id)
+{
+  if (!id.is_valid ())
+    {
+      throw ZrythmException (fmt::format ("Invalid block id '{}'", id.hex));
+    }
+  return utils::io::make_tmp_file (
+    utils::Utf8String::from_path (
+      blocks_directory / fmt::format (".{}.XXXXXX.tmp", id.hex)),
+    false);
+}
+
 AudioBlockStore::AudioBlockStore (std::filesystem::path blocks_directory)
     : blocks_directory_ (std::move (blocks_directory))
 {
-  // An interrupted write can leave its temporary file behind; the garbage
-  // collector only sweeps valid block names, so remove the leftovers here.
+  // Removes temporary block files left by an interrupted write or copy.
   std::error_code ec;
   for (
     auto it = std::filesystem::directory_iterator (blocks_directory_, ec);
@@ -641,10 +655,7 @@ AudioBlockStore::write_block (
     make_file_header (format, static_cast<uint32_t> (payload.size ()), codec);
 
   ensure_blocks_directory ();
-  const auto temp_file = utils::io::make_tmp_file (
-    utils::Utf8String::from_path (
-      blocks_directory_ / fmt::format (".{}.XXXXXX.tmp", id.hex)),
-    false);
+  const auto temp_file = make_temporary_block_file (blocks_directory_, id);
   if (!write_all (*temp_file, header) || !write_all (*temp_file, payload))
     {
       throw ZrythmException (fmt::format ("Failed to write block '{}'", path));

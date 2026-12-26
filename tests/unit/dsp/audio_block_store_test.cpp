@@ -13,6 +13,7 @@
 #include <numbers>
 #include <random>
 #include <ranges>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -22,6 +23,9 @@
 #include "utils/io_utils.h"
 #include "utils/utf8_string.h"
 
+#include <QTemporaryFile>
+
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 using zrythm::utils::ZrythmException;
@@ -470,6 +474,40 @@ TEST_F (AudioBlockStoreTest, ConstructorRemovesStaleTempFiles)
   EXPECT_FALSE (std::filesystem::exists (stale_tmp));
   // Files that are not temporary files are left alone.
   EXPECT_TRUE (std::filesystem::exists (kept));
+}
+
+// The temporary file of a block is created in the blocks directory with
+// the temporary file name convention, and is removed with its object. An
+// id that is not a valid block file name is refused
+TEST_F (AudioBlockStoreTest, MakeTemporaryBlockFileCreatesARemovableFile)
+{
+  std::filesystem::create_directories (blocks_dir);
+  const BlockId         id{ std::string (64, 'a') };
+  std::filesystem::path temp_path;
+  {
+    const auto temp_file =
+      AudioBlockStore::make_temporary_block_file (blocks_dir, id);
+    temp_path =
+      utils::Utf8String::from_qstring (temp_file->fileName ()).to_path ();
+    const auto name =
+      utils::Utf8String::from_path (temp_path.filename ()).str ();
+    EXPECT_TRUE (temp_file->isOpen ());
+    EXPECT_EQ (temp_path.parent_path (), blocks_dir);
+    EXPECT_TRUE (name.starts_with (fmt::format (".{}.", id.hex)));
+    EXPECT_TRUE (name.ends_with (".tmp"));
+  }
+  EXPECT_FALSE (std::filesystem::exists (temp_path));
+
+  // Neither id is a valid block file name. The template of the second
+  // names a file in the parent of the blocks directory.
+  EXPECT_THROW (
+    static_cast<void> (AudioBlockStore::make_temporary_block_file (
+      blocks_dir, BlockId{ std::string (64, 'g') })),
+    ZrythmException);
+  EXPECT_THROW (
+    static_cast<void> (AudioBlockStore::make_temporary_block_file (
+      blocks_dir, BlockId{ "./outside" })),
+    ZrythmException);
 }
 
 TEST_F (AudioBlockStoreTest, OversizedHeaderFrameCountThrows)
