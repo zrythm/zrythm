@@ -5,21 +5,34 @@
 #include <filesystem>
 #include <iterator>
 #include <memory>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <string>
+#include <string_view>
 #include <vector>
 
+#include "dsp/audio_pool.h"
 #include "dsp/engine.h"
+#include "dsp/file_audio_source.h"
 #include "dsp/itransport.h"
 #include "dsp/transport.h"
 #include "project_json_serializer_test.h"
 #include "services/project_file.h"
 #include "structure/project/project_path_provider.h"
+#include "utils/audio.h"
 #include "utils/exceptions.h"
+#include "utils/io_utils.h"
 #include "utils/qt.h"
+#include "utils/registry_utils.h"
+#include "utils/units.h"
+#include "utils/utf8_string.h"
 
 #include <QObject>
 
 #include "helpers/qt_helpers.h"
 
+#include <nlohmann/json.hpp>
 #include <zstd.h>
 
 using zrythm::utils::ZrythmException;
@@ -27,8 +40,110 @@ using zrythm::utils::ZrythmException;
 namespace zrythm::services
 {
 
+namespace
+{
+
+/** Returns the sorted names of the files in @p dir. */
+std::set<std::string>
+file_names_in (const std::filesystem::path &dir)
+{
+  return std::ranges::subrange (
+           std::filesystem::directory_iterator (dir),
+           std::filesystem::directory_iterator ())
+         | std::views::transform ([] (const auto &entry) {
+             return utils::Utf8String::from_path (entry.path ().filename ())
+               .str ();
+           })
+         | std::ranges::to<std::set> ();
+}
+
+/** Returns the hex names of the blocks of @p source. */
+std::set<std::string>
+block_hexes_of (const dsp::FileAudioSource &source)
+{
+  return source.get_spans ()
+         | std::views::transform ([] (const dsp::FileAudioSource::BlockSpan &span) {
+             return span.block.hex;
+           })
+         | std::ranges::to<std::set> ();
+}
+
+/** Returns the hex names of the blocks that the sources of @p json
+ * reference. */
+std::set<std::string>
+block_hexes_of (const nlohmann::json &json)
+{
+  std::set<std::string> hexes;
+  for (
+    const auto &source :
+    json.at ("projectData").at ("registry").at ("fileAudioSources"))
+    {
+      for (const auto &block : source.at ("manifest").at ("blocks"))
+        {
+          hexes.insert (block.at ("id").get<std::string> ());
+        }
+    }
+  return hexes;
+}
+
+/**
+ * Adds a stereo source with a constant signal of @p num_frames frames
+ * at @p level to the registry of @p project. Its frames stay in memory
+ * until the pool writes them.
+ */
+dsp::FileAudioSourceUuidReference
+make_audio_source (
+  structure::project::Project &project,
+  std::string_view             name,
+  int                          num_frames,
+  float                        level)
+{
+  utils::audio::AudioBuffer buffer (2, num_frames);
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      for (const auto frame : std::views::iota (0, num_frames))
+        {
+          buffer.setSample (channel, frame, level);
+        }
+    }
+  return utils::create_object<dsp::FileAudioSource> (
+    project.get_registry (), buffer,
+    dsp::FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project.engine ()->sample_rate (), units::bpm (120.0),
+    utils::Utf8String::from_utf8_encoded_string (name));
+}
+
+} // namespace
+
 class ProjectSaverTest : public ProjectSerializationTest
 {
+protected:
+  /** Returns the blocks directory of the pool of @p project_dir. */
+  static std::filesystem::path
+  blocks_dir_of (const std::filesystem::path &project_dir)
+  {
+    return dsp::AudioPool::blocks_directory_of (
+      project_dir
+      / structure::project::ProjectPathProvider::get_path (
+        structure::project::ProjectPathProvider::ProjectPath::AudioFilePoolDir));
+  }
+
+  /**
+   * Adds two sources with different content to @p project, writes their
+   * blocks into the pool and removes the second source again.
+   *
+   * @return A reference to the remaining source.
+   */
+  static dsp::FileAudioSourceUuidReference
+  add_source_next_to_a_removed_source (structure::project::Project &project)
+  {
+    auto kept_ref = make_audio_source (project, "kept", 100, 0.5f);
+    std::optional<dsp::FileAudioSourceUuidReference> removed_ref (
+      make_audio_source (project, "removed", 50, 0.25f));
+    project.pool_->flush_pending_tails ();
+    removed_ref.reset ();
+    return kept_ref;
+  }
 };
 
 TEST_F (ProjectSaverTest, CompressAndDecompress)
@@ -343,6 +458,145 @@ TEST_F (ProjectSaverTest, SaveRequestsNoTransportPause)
       *reported_states, dsp::ITransport::PlayState::PauseRequested));
   EXPECT_FALSE (
     std::ranges::contains (*reported_states, dsp::ITransport::PlayState::Paused));
+}
+
+// A save to another directory copies the blocks of the saved document
+// into the pool of that directory. A block the project no longer
+// references is not copied, and a block already in that pool stays
+// there when the save is not a backup.
+TEST_F (ProjectSaverTest, SaveToAnotherDirectoryCopiesTheReferencedBlocks)
+{
+  auto project = create_minimal_project ();
+  create_ui_state_and_undo_stack (*project);
+  const auto kept_ref = add_source_next_to_a_removed_source (*project);
+  const auto own_blocks_dir = project->pool_->get_blocks_directory ();
+  const auto referenced =
+    block_hexes_of (*kept_ref.get_object_as<dsp::FileAudioSource> ());
+  ASSERT_EQ (file_names_in (own_blocks_dir).size (), 2u);
+
+  const auto save_dir = project_dir / "save-as";
+  const auto target_blocks_dir = blocks_dir_of (save_dir);
+  // A block that the saved document does not reference
+  const std::string stale_hex (64, 'a');
+  std::filesystem::create_directories (target_blocks_dir);
+  utils::io::set_file_contents (
+    target_blocks_dir / stale_hex,
+    utils::Utf8String::from_utf8_encoded_string ("stale"));
+
+  auto future = ProjectSaver::save (
+    *project, *ui_state, *undo_stack, TEST_APP_VERSION, save_dir, false);
+  test_helpers::waitForFutureWithEvents (future);
+  ASSERT_TRUE (future.isFinished ()) << "Save operation timed out";
+  ASSERT_FALSE (future.result ().isEmpty ());
+
+  auto expected_files = referenced;
+  expected_files.insert (stale_hex);
+  EXPECT_EQ (file_names_in (target_blocks_dir), expected_files);
+  // Every copied block holds the data of the block in the project's pool
+  for (const auto &hex : referenced)
+    {
+      EXPECT_EQ (
+        utils::io::read_file_contents (target_blocks_dir / hex),
+        utils::io::read_file_contents (own_blocks_dir / hex));
+    }
+  // The saved document references exactly the copied blocks
+  const auto json = ProjectLoader::parse_and_validate (
+    ProjectSaver::get_existing_uncompressed_text (save_dir));
+  EXPECT_EQ (block_hexes_of (json), referenced);
+}
+
+// A backup save prunes the pool of the target directory down to the
+// blocks of the saved document.
+TEST_F (ProjectSaverTest, BackupSavePrunesThePoolOfTheTarget)
+{
+  auto project = create_minimal_project ();
+  create_ui_state_and_undo_stack (*project);
+  const auto kept_ref = add_source_next_to_a_removed_source (*project);
+  const auto referenced =
+    block_hexes_of (*kept_ref.get_object_as<dsp::FileAudioSource> ());
+
+  const auto save_dir = project_dir / "backup";
+  const auto target_blocks_dir = blocks_dir_of (save_dir);
+  // A block that the saved document does not reference
+  const std::string stale_hex (64, 'a');
+  std::filesystem::create_directories (target_blocks_dir);
+  utils::io::set_file_contents (
+    target_blocks_dir / stale_hex,
+    utils::Utf8String::from_utf8_encoded_string ("stale"));
+
+  auto future = ProjectSaver::save (
+    *project, *ui_state, *undo_stack, TEST_APP_VERSION, save_dir, true);
+  test_helpers::waitForFutureWithEvents (future);
+  ASSERT_TRUE (future.isFinished ()) << "Save operation timed out";
+  ASSERT_FALSE (future.result ().isEmpty ());
+
+  EXPECT_EQ (file_names_in (target_blocks_dir), referenced);
+}
+
+// A save to the directory of the project copies nothing: the pool
+// holds the same files with the same contents after the save.
+TEST_F (ProjectSaverTest, SaveToTheOwnDirectoryLeavesThePoolAsItIs)
+{
+  auto project = create_minimal_project ();
+  create_ui_state_and_undo_stack (*project);
+  const auto ref = make_audio_source (*project, "clip", 100, 0.5f);
+  // The block is written before the save
+  project->pool_->flush_pending_tails ();
+  const auto own_blocks_dir = project->pool_->get_blocks_directory ();
+  const auto names_before = file_names_in (own_blocks_dir);
+  ASSERT_EQ (names_before.size (), 1u);
+  const auto block_path = own_blocks_dir / *names_before.begin ();
+  const auto contents_before = utils::io::read_file_contents (block_path);
+
+  auto future = ProjectSaver::save (
+    *project, *ui_state, *undo_stack, TEST_APP_VERSION, project_dir, false);
+  test_helpers::waitForFutureWithEvents (future);
+  ASSERT_TRUE (future.isFinished ()) << "Save operation timed out";
+  ASSERT_FALSE (future.result ().isEmpty ());
+
+  EXPECT_EQ (file_names_in (own_blocks_dir), names_before);
+  EXPECT_EQ (utils::io::read_file_contents (block_path), contents_before);
+  // The project file went to the project's directory and references the
+  // block of the pool
+  const auto json = ProjectLoader::parse_and_validate (
+    ProjectSaver::get_existing_uncompressed_text (project_dir));
+  EXPECT_EQ (block_hexes_of (json), names_before);
+}
+
+// A save to another directory writes the frames that are still in
+// memory as blocks first: the target pool then holds them with the
+// other blocks of the saved document.
+TEST_F (ProjectSaverTest, SaveToAnotherDirectoryCopiesTheFramesStillInMemory)
+{
+  auto project = create_minimal_project ();
+  create_ui_state_and_undo_stack (*project);
+  const auto   ref = make_audio_source (*project, "clip", 100, 0.5f);
+  const auto * source = ref.get_object_as<dsp::FileAudioSource> ();
+  ASSERT_TRUE (source->has_pending_tail ());
+  const auto save_dir = project_dir / "save-as-unflushed";
+
+  auto future = ProjectSaver::save (
+    *project, *ui_state, *undo_stack, TEST_APP_VERSION, save_dir, false);
+  test_helpers::waitForFutureWithEvents (future);
+  ASSERT_TRUE (future.isFinished ()) << "Save operation timed out";
+  ASSERT_FALSE (future.result ().isEmpty ());
+
+  // The save wrote the frames of the source as one block
+  EXPECT_FALSE (source->has_pending_tail ());
+  EXPECT_EQ (source->get_num_frames (), units::samples (100));
+  const auto blocks = block_hexes_of (*source);
+  ASSERT_EQ (blocks.size (), 1u);
+  // The saved document references the block
+  const auto json = ProjectLoader::parse_and_validate (
+    ProjectSaver::get_existing_uncompressed_text (save_dir));
+  EXPECT_EQ (block_hexes_of (json), blocks);
+  // The target pool holds the block with the data of the project's pool
+  const auto block_name = *blocks.begin ();
+  EXPECT_EQ (file_names_in (blocks_dir_of (save_dir)), blocks);
+  EXPECT_EQ (
+    utils::io::read_file_contents (blocks_dir_of (save_dir) / block_name),
+    utils::io::read_file_contents (
+      project->pool_->get_blocks_directory () / block_name));
 }
 
 } // namespace zrythm::services

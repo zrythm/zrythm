@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
-#include <mutex>
 #include <thread>
 #include <unordered_set>
 
@@ -24,6 +23,10 @@ namespace zrythm::dsp
  * with the FileAudioSource objects in the registry: loading wires sources to
  * the store, saving flushes pending data, backups copy referenced blocks
  * and the garbage collector deletes unreferenced block files.
+ *
+ * The member functions run on the main thread, where the registry and
+ * the directory of the pool change. The static functions take a set of
+ * blocks and a directory, so they run on any thread.
  */
 struct AudioPool final
 {
@@ -137,19 +140,6 @@ public:
     const CopyProgress                             &on_progress = {});
 
   /**
-   * @brief Copies the blocks referenced by the registry's sources into the
-   * given blocks directory.
-   *
-   * A directory equal to the pool's own blocks directory is a no-op. The
-   * directory is created if needed. Sources with pending tail data are
-   * refused: flush them first so the copied snapshot is complete.
-   *
-   * @throw ZrythmException on I/O error.
-   */
-  void
-  copy_blocks_to_directory (const std::filesystem::path &dest_blocks_dir) const;
-
-  /**
    * @brief Copies the blocks referenced by the registry's sources from
    * the given blocks directory into the pool's own store.
    *
@@ -173,15 +163,6 @@ public:
    * @throw ZrythmException on I/O error.
    */
   void sweep_unused_blocks ();
-
-  /**
-   * @brief Deletes block files not referenced by any source in the given
-   * blocks directory.
-   *
-   * @throw ZrythmException on I/O error.
-   */
-  void
-  remove_unused_in_directory (const std::filesystem::path &blocks_dir) const;
 
   /**
    * @brief Deletes the block files of @p blocks_dir that are not in
@@ -236,13 +217,6 @@ private:
   utils::IObjectRegistry &registry_;
 
   std::shared_ptr<AudioBlockStore> store_;
-
-  /**
-   * Serializes the store's construction: the pool is reached from the main
-   * thread and the save task, which would otherwise each build their own
-   * store over the same directory.
-   */
-  mutable std::mutex store_init_mutex_;
 };
 } // namespace zrythm::dsp
 

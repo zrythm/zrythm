@@ -119,6 +119,17 @@ protected:
     return buf;
   }
 
+  /**
+   * Copies the blocks of the sources into @p dest_blocks_dir, as a
+   * save to another directory does.
+   */
+  bool copy_blocks_to (const std::filesystem::path &dest_blocks_dir) const
+  {
+    return AudioPool::copy_referenced_blocks (
+      audio_pool->collect_referenced_blocks (),
+      audio_pool->get_blocks_directory (), dest_blocks_dir);
+  }
+
   /** Frame count that spans three stereo blocks (two full, one partial). */
   static constexpr auto kMultiBlockFrames =
     2 * (AudioBlockStore::kTargetBlockPayloadBytes / (2 * sizeof (float))) + 500;
@@ -545,15 +556,15 @@ TEST_F (AudioPoolTest, RemoveUnusedSweepsOrphanBlocks)
   EXPECT_NE (remaining.front (), unused_block_id);
 }
 
-TEST_F (AudioPoolTest, CopyBlocksToDirectoryAndPrune)
+// A save to another directory copies the blocks of the sources into the
+// pool of that directory, and a backup prunes that pool down to them
+TEST_F (AudioPoolTest, CopyReferencedBlocksAndPruneAnotherDirectory)
 {
   auto ref = make_source (u8"test_clip", 100);
   audio_pool->flush_pending_tails ();
 
-  ASSERT_NO_THROW (audio_pool->copy_blocks_to_directory (backup_dir / "blocks"));
-
   const auto backup_store_dir = backup_dir / "blocks";
-  ASSERT_EQ (std::filesystem::exists (backup_store_dir), true);
+  ASSERT_TRUE (copy_blocks_to (backup_store_dir));
   const auto * source = ref.get_object_as<FileAudioSource> ();
   const auto   block_id = source->get_spans ().front ().block;
   EXPECT_TRUE (std::filesystem::exists (backup_store_dir / block_id.hex));
@@ -561,18 +572,10 @@ TEST_F (AudioPoolTest, CopyBlocksToDirectoryAndPrune)
   // A stale file in the backup blocks directory gets pruned.
   std::ofstream stale (backup_store_dir / std::string (64, 'a'));
   stale.close ();
-  audio_pool->remove_unused_in_directory (backup_store_dir);
+  AudioPool::remove_unused_in_directory (
+    audio_pool->collect_referenced_blocks (), backup_store_dir);
   EXPECT_FALSE (
     std::filesystem::exists (backup_store_dir / std::string (64, 'a')));
-}
-
-TEST_F (AudioPoolTest, CopyBlocksToDirectoryRefusesPendingData)
-{
-  auto ref = make_source (u8"test_clip", 100);
-  // Deliberately no flush before the copy.
-  EXPECT_THROW (
-    audio_pool->copy_blocks_to_directory (backup_dir / "blocks"),
-    ZrythmException);
 }
 
 // The Save As sequence: blocks are copied to the new project's pool, then
@@ -585,7 +588,7 @@ TEST_F (AudioPoolTest, MoveToAnotherDirectoryCopiesAndRewires)
   const auto block_hex = source->get_spans ().front ().block.hex;
 
   const auto new_pool_dir = temp_dir / "moved-pool";
-  audio_pool->copy_blocks_to_directory (new_pool_dir / "blocks");
+  ASSERT_TRUE (copy_blocks_to (new_pool_dir / "blocks"));
   ASSERT_TRUE (std::filesystem::exists (new_pool_dir / "blocks" / block_hex));
 
   pool_dir = new_pool_dir;
@@ -615,7 +618,7 @@ TEST_F (AudioPoolTest, RebuildMigratesBlocksWrittenAfterPoolCopy)
   audio_pool->flush_pending_tails ();
 
   const auto new_pool_dir = temp_dir / "moved-pool";
-  audio_pool->copy_blocks_to_directory (new_pool_dir / "blocks");
+  ASSERT_TRUE (copy_blocks_to (new_pool_dir / "blocks"));
 
   // Recording continues into the old store after the copy.
   utils::audio::AudioBuffer more (2, 50);
@@ -637,10 +640,10 @@ TEST_F (AudioPoolTest, RebuildMigratesBlocksWrittenAfterPoolCopy)
         std::filesystem::exists (new_pool_dir / "blocks" / span.block.hex));
     }
 
-  // The next save's pool copy finds every referenced block in the pool's
-  // own directory.
+  // The next save's block copy finds every referenced block in the
+  // pool's own directory.
   EXPECT_NO_THROW (
-    audio_pool->copy_blocks_to_directory (temp_dir / "other-pool" / "blocks"));
+    static_cast<void> (copy_blocks_to (temp_dir / "other-pool" / "blocks")));
 }
 
 // A project that starts from the file of another project directory reads

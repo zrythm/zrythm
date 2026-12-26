@@ -7,11 +7,13 @@
 #include <filesystem>
 #include <new>
 #include <string>
+#include <unordered_set>
 #include <utility>
 
 #include "utils/format_qt.h"
 #include <fmt/std.h>
 
+#include "dsp/audio_block_store.h"
 #include "dsp/audio_pool.h"
 #include "dsp/engine.h"
 #include "plugins/plugin_instantiation.h"
@@ -49,6 +51,67 @@ namespace zrythm::services
 namespace
 {
 constexpr int kZstdCompressionLevel = 1;
+
+// Progress stages of a save (0-100):
+// 0-10: Creating directories
+// 10-40: Writing recorded audio and serializing to JSON
+// 40-70: Copying the referenced blocks into the target directory
+// 70-90: Validating and writing the project file
+// 90-100: Finalizing
+constexpr int kStageCreateDirs = 10;
+constexpr int kStageRecordedAudioWritten = 20;
+constexpr int kStageSerialized = 40;
+constexpr int kStageBlocksCopied = 70;
+constexpr int kStageWriteFile = 90;
+constexpr int kStageDone = 100;
+
+/**
+ * Copies the blocks of @p referenced_blocks into the pool of
+ * @p target_blocks_dir and prunes that pool down to them when
+ * @p is_backup. Nothing is copied when @p target_blocks_dir is
+ * @p own_blocks_dir.
+ *
+ * The copy reports its progress to @p promise block by block, in the
+ * stage from kStageSerialized to kStageBlocksCopied. The prune does
+ * not run when @p promise is canceled.
+ *
+ * @return false when @p promise is canceled, else true.
+ * @throw ZrythmException and std::filesystem::filesystem_error on I/O
+ *   error.
+ */
+[[nodiscard]] bool
+copy_blocks_to_target (
+  const std::unordered_set<dsp::BlockId, dsp::BlockIdHash> &referenced_blocks,
+  const std::filesystem::path                              &own_blocks_dir,
+  const std::filesystem::path                              &target_blocks_dir,
+  bool                                                      is_backup,
+  QPromise<QString>                                        &promise)
+{
+  if (target_blocks_dir == own_blocks_dir)
+    {
+      return !promise.isCanceled ();
+    }
+  const bool copied = dsp::AudioPool::copy_referenced_blocks (
+    referenced_blocks, own_blocks_dir, target_blocks_dir,
+    [&promise] (std::size_t blocks_done, std::size_t blocks_total) {
+      const auto copy_stage_width =
+        static_cast<std::size_t> (kStageBlocksCopied - kStageSerialized);
+      promise.setProgressValue (
+        kStageSerialized
+        + static_cast<int> (copy_stage_width * blocks_done / blocks_total));
+      return !promise.isCanceled ();
+    });
+  if (!copied || promise.isCanceled ())
+    {
+      return false;
+    }
+  if (is_backup)
+    {
+      dsp::AudioPool::remove_unused_in_directory (
+        referenced_blocks, target_blocks_dir);
+    }
+  return true;
+}
 }
 
 void
@@ -237,33 +300,15 @@ ProjectSaver::save (
 
   auto * engine = project.engine ();
 
+  const auto target_blocks_dir = dsp::AudioPool::blocks_directory_of (
+    path
+    / structure::project::ProjectPathProvider::get_path (
+      structure::project::ProjectPathProvider::ProjectPath::AudioFilePoolDir));
+
   /* Subtask lambdas */
   const auto create_dirs_task = [path] () {
     utils::io::mkdir (path);
     make_project_dirs (path);
-  };
-
-  const auto write_pool_task = [&project, is_backup, path] () {
-    // Pending tail data becomes blocks before the project JSON is built,
-    // so the saved manifests are complete. Recording packets delivered
-    // after the pool write and serialization event stay in memory until
-    // the next save: the saved manifests trail the in-memory state by
-    // the packets still in flight.
-    //
-    // When the save target is another directory (backups, Save As), the
-    // referenced blocks are copied into the target's pool. The target
-    // pool of a backup save is pruned as well; the main pool's sweep is
-    // deferred to after the save (see below).
-    project.pool_->flush_pending_tails ();
-    const auto target_blocks_dir = dsp::AudioPool::blocks_directory_of (
-      path
-      / structure::project::ProjectPathProvider::get_path (
-        structure::project::ProjectPathProvider::ProjectPath::AudioFilePoolDir));
-    project.pool_->copy_blocks_to_directory (target_blocks_dir);
-    if (is_backup)
-      {
-        project.pool_->remove_unused_in_directory (target_blocks_dir);
-      }
   };
 
   const auto build_json_task =
@@ -277,28 +322,15 @@ ProjectSaver::save (
       return json;
     };
 
-  // Progress stages (0-100):
-  // 0-10: Creating directories
-  // 10-30: Writing audio pool files
-  // 30-60: Serializing to JSON
-  // 60-90: Validating and writing the project file
-  // 90-100: Finalizing
-  constexpr int kStageCreateDirs = 10;
-  constexpr int kStageWritePool = 30;
-  constexpr int kStageSerialize = 60;
-  constexpr int kStageWriteFile = 90;
-  constexpr int kStageDone = 100;
-
   return QtConcurrent::run (
-    [engine, create_dirs_task, write_pool_task, build_json_task,
-     project_file_path, path, is_backup, &project] (QPromise<QString> &promise) {
-      // The pool write and serialization access live project data, so they
-      // must run on the engine's thread. The engine lives on the main
-      // thread: each posted task runs as a single main-thread event, so
-      // recording drains (also main-thread) can only land between posted
-      // tasks, never inside one. Any exception is rethrown on this
-      // thread: exceptions must not escape into the main event loop
-      const auto run_on_engine_thread = [engine] (const auto &func) {
+    [engine, create_dirs_task, build_json_task, project_file_path,
+     target_blocks_dir, path, is_backup, &project] (QPromise<QString> &promise) {
+      // The pool write, the block collection and the serialization access
+      // live project data, so they run on the main thread, in a single
+      // event there: recording drains (also main-thread) can only land
+      // before or after it. Any exception is rethrown on this thread:
+      // exceptions must not escape into the main event loop
+      const auto run_on_main_thread = [engine] (const auto &func) {
         std::exception_ptr eptr;
         QMetaObject::invokeMethod (
           engine,
@@ -334,23 +366,49 @@ ProjectSaver::save (
 
           promise.setProgressValueAndText (
             kStageCreateDirs, QObject::tr ("Writing audio files..."));
-          nlohmann::json json;
-          run_on_engine_thread (
-            [&json, &write_pool_task, &build_json_task, &promise] {
-              // The pool write and the serialization run as a single
-              // event: recording drains can only land before or after
-              // both, so the serialized manifests reference exactly the
-              // blocks the pool copy saw.
-              write_pool_task ();
+          nlohmann::json                                     json;
+          std::unordered_set<dsp::BlockId, dsp::BlockIdHash> referenced_blocks;
+          std::filesystem::path                              own_blocks_dir;
+          run_on_main_thread (
+            [&json, &referenced_blocks, &own_blocks_dir, &project,
+             &build_json_task, &promise] {
+              // Pending tail data becomes blocks before the project JSON
+              // is built, so the saved manifests are complete. Recording
+              // packets delivered after this event stay in memory until
+              // the next save: the saved manifests trail the in-memory
+              // state by the packets still in flight.
+              project.pool_->flush_pending_tails ();
+              // The document and the set of blocks come from one event:
+              // the set holds exactly the blocks the document references.
+              referenced_blocks = project.pool_->collect_referenced_blocks ();
+              // The directory of the pool changes on this thread (Save As)
+              own_blocks_dir = project.pool_->get_blocks_directory ();
               promise.setProgressValueAndText (
-                kStageWritePool, QObject::tr ("Serializing project..."));
+                kStageRecordedAudioWritten,
+                QObject::tr ("Serializing project..."));
               json = build_json_task ();
             });
           if (cancel_if_requested ())
             return;
 
           promise.setProgressValueAndText (
-            kStageSerialize, QObject::tr ("Validating project data..."));
+            kStageSerialized, QObject::tr ("Writing audio files..."));
+          // When the save target is another directory (backups, Save As),
+          // the referenced blocks are copied into the target's pool. The
+          // copy reads no project data, so it runs on this thread while
+          // the engine keeps processing. The main pool's sweep is
+          // deferred to after the save (see below).
+          // The copy ends between two blocks when the save is canceled,
+          // and the project file keeps its contents then
+          if (
+            !copy_blocks_to_target (
+              referenced_blocks, own_blocks_dir, target_blocks_dir, is_backup,
+              promise)
+            || cancel_if_requested ())
+            return;
+
+          promise.setProgressValueAndText (
+            kStageBlocksCopied, QObject::tr ("Validating project data..."));
           write_project_file (project_file_path, json);
 
           promise.setProgressValueAndText (

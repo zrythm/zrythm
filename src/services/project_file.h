@@ -45,8 +45,14 @@ public:
    * The project file is replaced only by a document that passes the
    * validation against the project schema.
    *
-   * The engine keeps processing during the save. The audio pool write
-   * and the serialization run as one event on the engine's thread.
+   * The engine keeps processing during the save. The recorded audio
+   * that is still in memory is written as blocks, the blocks the
+   * project references are collected and the project is serialized as
+   * one event on the main thread. The blocks of the saved document
+   * are then copied into the pool of @p path on a thread pool thread; a
+   * save to the directory of the project copies nothing. The copy
+   * reports its progress block by block and stops between two blocks
+   * when the save is canceled.
    *
    * @param project The core project data to save.
    * @param ui_state The UI state to save.
@@ -55,15 +61,15 @@ public:
    * @param path The directory to save the project in (including the title).
    * @param is_backup True when the target is a backup: the pool copied
    *                  into the target directory is then pruned to the
-   *                  blocks the project references.
+   *                  blocks the saved document references.
    *
    * @return A QFuture that resolves to the project path on success.
    * @throw ZrythmException when the save cannot start. A failure during
    *        the save is stored in the returned future; waitForFinished()
    *        or result() rethrows it.
    *
-   * @warning The returned future performs steps on the engine's (main)
-   *          thread via blocking invocations. Do NOT call waitForFinished()
+   * @warning The returned future performs steps on the main thread
+   *          via blocking invocations. Do NOT call waitForFinished()
    *          on the main thread without processing Qt events, as this will
    *          cause a deadlock. Instead:
    *          - Use QFutureWatcher with signals/slots, or

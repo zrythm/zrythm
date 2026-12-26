@@ -222,7 +222,6 @@ init_from (
 std::shared_ptr<AudioBlockStore>
 AudioPool::get_block_store ()
 {
-  const std::lock_guard lock (store_init_mutex_);
   // The store is created lazily because the pool path is only resolvable
   // once the owning project knows its directory.
   if (!store_)
@@ -242,8 +241,7 @@ AudioPool::get_blocks_directory () const
 void
 AudioPool::rebuild_block_store ()
 {
-  const std::lock_guard lock (store_init_mutex_);
-  const auto            replacement = std::make_shared<AudioBlockStore> (
+  const auto replacement = std::make_shared<AudioBlockStore> (
     blocks_directory_of (project_pool_path_getter_ ()));
 
   // Pending data is flushed to the previous store and each source is
@@ -294,29 +292,6 @@ AudioPool::collect_referenced_blocks () const
       }
   });
   return referenced;
-}
-
-void
-AudioPool::copy_blocks_to_directory (
-  const std::filesystem::path &dest_blocks_dir) const
-{
-  const auto main_dir = blocks_directory_of (project_pool_path_getter_ ());
-  if (dest_blocks_dir == main_dir)
-    {
-      return;
-    }
-
-  for_each_clip ([&] (const dsp::FileAudioSource &src) {
-    if (src.has_pending_tail ())
-      {
-        throw ZrythmException (
-          fmt::format (
-            "Source '{}' has pending data - flush it before copying blocks",
-            src.get_name ().str ()));
-      }
-  });
-
-  copy_referenced_blocks (main_dir, dest_blocks_dir);
 }
 
 void
@@ -421,13 +396,6 @@ AudioPool::sweep_unused_blocks ()
     {
       z_info ("removed {} unused blocks from the pool", removed);
     }
-}
-
-void
-AudioPool::remove_unused_in_directory (
-  const std::filesystem::path &blocks_dir) const
-{
-  remove_unused_in_directory (collect_referenced_blocks (), blocks_dir);
 }
 
 void
