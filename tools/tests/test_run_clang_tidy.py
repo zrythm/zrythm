@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -22,6 +23,7 @@ from run_clang_tidy import (
     compiled_sources,
     generate_code,
     main,
+    merge_fixes,
     without_pch_load,
     write_compile_commands,
 )
@@ -35,6 +37,7 @@ def project(tmp_path, monkeypatch):
     root = (tmp_path / "project").resolve()
     build_dir = root / "conanbuild" / "Debug"
     build_dir.mkdir(parents=True)
+    (root / ".clang-tidy").write_text("---\nWarningsAsErrors: >\n  check-a,\n  check-b\n")
     monkeypatch.setattr(run_clang_tidy, "ROOT", root)
     return root, build_dir
 
@@ -68,6 +71,73 @@ def write_fake_program(directory, name, body):
     program.write_text(f"#!/bin/sh\n{body}")
     program.chmod(program.stat().st_mode | stat.S_IXUSR)
     return program
+
+
+def write_fix_file(path, fixes):
+    """Write a fix file as clang-tidy exports it.
+
+    fixes is a list of (file, text); each replaces the first byte of file.
+    """
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "MainSourceFile": "/project/src/a.cpp",
+                "Diagnostics": [
+                    {
+                        "DiagnosticName": f"check-{index}",
+                        "DiagnosticMessage": {
+                            "Message": "fix",
+                            "FilePath": str(target),
+                            "FileOffset": 0,
+                            "Replacements": [
+                                {
+                                    "FilePath": str(target),
+                                    "Offset": 0,
+                                    "Length": 1,
+                                    "ReplacementText": text,
+                                }
+                            ],
+                        },
+                    }
+                    for index, (target, text) in enumerate(fixes)
+                ],
+            }
+        )
+    )
+
+
+def write_fix_tools(fake_bin, tmp_path, monkeypatch, fix_file):
+    """Write cmake, clang-tidy and clang-format as a --fix run uses them.
+
+    clang-tidy appends its arguments to a record per source and copies
+    fix_file to the file that --export-fixes names. Return the directory
+    of the records and the record of the arguments of clang-format.
+    """
+    records = tmp_path / "records"
+    records.mkdir()
+    format_record = tmp_path / "format"
+    monkeypatch.setenv("RECORDS", str(records))
+    monkeypatch.setenv("FIXFILE", str(fix_file))
+    monkeypatch.setenv("FORMAT", str(format_record))
+    write_fake_program(fake_bin, "cmake", "")
+    write_fake_program(
+        fake_bin,
+        "clang-tidy",
+        'last=""\n'
+        'for arg in "$@"; do last="$arg"; done\n'
+        'printf "%s\\n" "$*" >> "$RECORDS/$(basename "$last")"\n'
+        'while [ "$#" -gt 0 ]; do\n'
+        'if [ "$1" = "--export-fixes" ]; then\n'
+        'cp "$FIXFILE" "$2"\n'
+        "shift\n"
+        "fi\n"
+        "shift\n"
+        "done\n",
+    )
+    write_fake_program(
+        fake_bin, "clang-format", 'printf "%s\\n" "$*" > "$FORMAT"\n'
+    )
+    return records, format_record
 
 
 def git(repo, *args):
@@ -318,7 +388,9 @@ def test_check_runs_clang_tidy_on_a_database_without_the_precompiled_header_load
         'case "$6" in *b.cpp) exit 1 ;; *c.cpp) exit 139 ;; esac\n',
     )
 
-    assert check(sources, build_dir, 2) == [(sources[1], 1), (sources[2], 139)]
+    failed, conflicted, output = check(sources, build_dir, 2)
+    assert failed == [(sources[1], 1), (sources[2], 139)]
+    assert (conflicted, output) == ([], "")
     # Each clang-tidy process read the database of all three sources, without the load
     expected = [
         {
@@ -332,96 +404,161 @@ def test_check_runs_clang_tidy_on_a_database_without_the_precompiled_header_load
         assert json.loads((copies / source.name).read_text()) == expected
 
 
-def test_check_with_fix_collects_and_applies_fixes_after_the_checks(
+def test_check_with_fix_applies_each_fix_once_and_then_formats(
     project, tmp_path, monkeypatch, fake_bin
 ):
     root, build_dir = project
+    header = root / "src" / "h.h"
+    header.parent.mkdir()
+    header.write_text("x\n")
     sources = [root / "src" / name for name in ("a.cpp", "b.cpp")]
-    (root / "src").mkdir()
-    for source in sources:
-        source.write_text("x\n")
     write_database(build_dir, [(source, "") for source in sources])
-    records = tmp_path / "records"
-    records.mkdir()
+    fix_file = tmp_path / "fixes.yaml"
+    # The same fix listed twice in the file, and once more under another
+    # spelling of the path of the header
+    other_spelling = root / "src" / ".." / "src" / "h.h"
+    write_fix_file(fix_file, [(header, "y"), (header, "y"), (other_spelling, "y")])
+    records, format_record = write_fix_tools(fake_bin, tmp_path, monkeypatch, fix_file)
     apply_record = tmp_path / "apply"
-    monkeypatch.setenv("RECORDS", str(records))
+    merged = tmp_path / "merged.yaml"
     monkeypatch.setenv("APPLY", str(apply_record))
-    write_fake_program(
-        fake_bin,
-        "clang-tidy",
-        'last=""\n'
-        'for arg in "$@"; do last="$arg"; done\n'
-        'printf "%s\\n" "$*" > "$RECORDS/$(basename "$last")"\n'
-        'while [ "$#" -gt 0 ]; do\n'
-        'if [ "$1" = "--export-fixes" ]; then\n'
-        'printf "Diagnostics: []\\n" > "$2"\n'
-        "shift\n"
-        "fi\n"
-        "shift\n"
-        "done\n",
-    )
+    monkeypatch.setenv("MERGED", str(merged))
     write_fake_program(
         fake_bin,
         "clang-apply-replacements",
-        'printf "%s\\n" "$*" > "$APPLY"\n'
-        'last=""\n'
-        'for arg in "$@"; do last="$arg"; done\n'
-        'for file in "$last"/*.yaml; do printf "%s\\n" "$file" >> "$APPLY"; done\n',
+        'printf "%s\\n" "$*" > "$APPLY"\ncp "$1"/*.yaml "$MERGED"\n',
     )
 
-    assert check(sources, build_dir, 2, fix=True) == []
+    assert check(sources, build_dir, 2, fix=True) == ([], [], "")
 
-    export_files = []
     for source in sources:
-        arguments = shlex.split((records / source.name).read_text())
-        assert arguments[-1] == str(source)
-        index = arguments.index("--export-fixes")
-        export_files.append(Path(arguments[index + 1]))
-    assert len(set(export_files)) == 2
-    assert export_files[0].parent == export_files[1].parent
-    assert all(path.suffix == ".yaml" for path in export_files)
-    applied = apply_record.read_text().splitlines()
-    assert applied[0] == f"--format --ignore-insert-conflict {export_files[0].parent}"
-    assert sorted(Path(name).name for name in applied[1:]) == sorted(
-        path.name for path in export_files
-    )
+        # The first pass exports the fixes of the checks that count as
+        # errors; the second is the full check
+        fix_pass, full_check = [
+            shlex.split(run) for run in (records / source.name).read_text().splitlines()
+        ]
+        assert fix_pass[fix_pass.index("-checks") + 1] == "-*,check-a,check-b"
+        assert fix_pass[fix_pass.index("--export-fixes") + 1].endswith(".yaml")
+        assert "-checks" not in full_check
+        assert "--export-fixes" not in full_check
+        assert fix_pass[-1] == full_check[-1] == str(source)
+    # The tool takes the directory of the merged fix file and nothing else
+    apply_arguments = apply_record.read_text().split()
+    assert len(apply_arguments) == 1 and apply_arguments[0].endswith("merged")
+    replacements = yaml.safe_load(merged.read_text())["Diagnostics"][0]["DiagnosticMessage"][
+        "Replacements"
+    ]
+    assert replacements == [
+        {"FilePath": str(header), "Offset": 0, "Length": 1, "ReplacementText": "y"}
+    ]
+    assert format_record.read_text().split() == ["--style=file", "-i", str(header)]
 
 
-def test_main_fix_requests_fixes_from_clang_tidy(
+def test_main_fix_applies_the_fixes_of_the_checks_that_count_as_errors(
     project, tmp_path, monkeypatch, fake_bin, capsys
 ):
     root, build_dir = project
+    header = root / "src" / "h.h"
+    header.parent.mkdir()
+    header.write_text("x\n")
     write_database(build_dir, [(root / "src" / "a.cpp", "")])
-    apply_record = tmp_path / "apply"
-    monkeypatch.setenv("APPLY", str(apply_record))
-    write_fake_program(fake_bin, "cmake", "")
-    write_fake_program(fake_bin, "clang-tidy", "")
-    write_fake_program(
-        fake_bin, "clang-apply-replacements", 'printf "%s\\n" "$*" > "$APPLY"\n'
-    )
+    fix_file = tmp_path / "fixes.yaml"
+    write_fix_file(fix_file, [(header, "y")])
+    records, format_record = write_fix_tools(fake_bin, tmp_path, monkeypatch, fix_file)
+    write_fake_program(fake_bin, "clang-apply-replacements", "")
 
     assert main(["-p", str(build_dir), "--fix"]) == 0
-    assert "clang-tidy reports no errors." in capsys.readouterr().out
-    assert "--format" in apply_record.read_text()
+
+    out = capsys.readouterr().out
+    assert "Applied fixes to 1 files and formatted them." in out
+    assert "clang-tidy reports no errors." in out
+    (fix_pass,) = [
+        shlex.split(run)
+        for run in (records / "a.cpp").read_text().splitlines()
+        if "-checks" in run
+    ]
+    assert fix_pass[fix_pass.index("-checks") + 1] == "-*,check-a,check-b"
+    assert format_record.read_text().split() == ["--style=file", "-i", str(header)]
 
 
 def test_main_fails_when_fixes_cannot_be_applied(
-    project, monkeypatch, fake_bin, capsys
+    project, tmp_path, monkeypatch, fake_bin, capsys
 ):
     root, build_dir = project
+    header = root / "src" / "h.h"
+    header.parent.mkdir()
+    header.write_text("x\n")
     write_database(build_dir, [(root / "src" / "a.cpp", "")])
-    write_fake_program(fake_bin, "cmake", "")
-    write_fake_program(fake_bin, "clang-tidy", "")
+    fix_file = tmp_path / "fixes.yaml"
+    write_fix_file(fix_file, [(header, "y")])
+    write_fix_tools(fake_bin, tmp_path, monkeypatch, fix_file)
     write_fake_program(
         fake_bin,
         "clang-apply-replacements",
-        'echo "conflicting replacements" >&2\nexit 1\n',
+        'echo "cannot read the fix file" >&2\nexit 2\n',
     )
 
     assert main(["-p", str(build_dir), "--fix"]) == 2
     err = capsys.readouterr().err
     assert "error: clang-apply-replacements failed:" in err
-    assert "conflicting replacements" in err
+    assert "cannot read the fix file" in err
+
+
+def test_main_keeps_the_contents_of_a_file_whose_fixes_conflict(
+    project, tmp_path, monkeypatch, fake_bin, capsys
+):
+    root, build_dir = project
+    header = root / "src" / "h.h"
+    header.parent.mkdir()
+    header.write_text("x\n")
+    write_database(build_dir, [(root / "src" / "a.cpp", "")])
+    fix_file = tmp_path / "fixes.yaml"
+    # Two fixes that start at the same position
+    write_fix_file(fix_file, [(header, "y"), (header, "z")])
+    _, format_record = write_fix_tools(fake_bin, tmp_path, monkeypatch, fix_file)
+    monkeypatch.setenv("HEADER", str(header))
+    write_fake_program(
+        fake_bin,
+        "clang-apply-replacements",
+        # Applies the first fix, then names the conflict and fails
+        'printf "y" > "$HEADER"\n'
+        'echo "New replacement: $HEADER: 0:+1:\\"z\\"" >&2\n'
+        'echo "Existing replacement: $HEADER: 0:+1:\\"y\\"" >&2\n'
+        "exit 1\n",
+    )
+
+    assert main(["-p", str(build_dir), "--fix"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Some fixes conflict" in out
+    assert "src/h.h" in out
+    assert header.read_text() == "x\n"
+    assert not format_record.exists()
+
+
+def test_merge_fixes_resolves_a_relative_path_against_the_directory_of_the_source(tmp_path):
+    header = tmp_path / "src" / "h.h"
+    header.parent.mkdir()
+    header.write_text("x\n")
+    fixes = tmp_path / "fixes.yaml"
+    write_fix_file(fixes, [("../src/h.h", "y")])
+    merged = tmp_path / "merged"
+    merged.mkdir()
+
+    changed = merge_fixes(
+        run_clang_tidy.fix_yaml(),
+        [fixes],
+        {"/project/src/a.cpp": str(tmp_path / "src")},
+        tmp_path,
+        merged / "fixes.yaml",
+    )
+
+    assert changed == [header.resolve()]
+    assert yaml.safe_load((merged / "fixes.yaml").read_text())["Diagnostics"][0][
+        "DiagnosticMessage"
+    ]["Replacements"] == [
+        {"FilePath": str(header.resolve()), "Offset": 0, "Length": 1, "ReplacementText": "y"}
+    ]
 
 
 def test_main_fails_when_a_source_has_errors(project, fake_bin, capsys):
