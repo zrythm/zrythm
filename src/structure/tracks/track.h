@@ -288,27 +288,49 @@ public:
   template <typename T> static consteval Type get_type_for_class ()
   {
     if constexpr (std::is_same_v<T, MidiTrack>)
-      return Type::Midi;
+      {
+        return Type::Midi;
+      }
     else if constexpr (std::is_same_v<T, AudioTrack>)
-      return Type::Audio;
+      {
+        return Type::Audio;
+      }
     else if constexpr (std::is_same_v<T, ChordTrack>)
-      return Type::Chord;
+      {
+        return Type::Chord;
+      }
     else if constexpr (std::is_same_v<T, InstrumentTrack>)
-      return Type::Instrument;
+      {
+        return Type::Instrument;
+      }
     else if constexpr (std::is_same_v<T, AudioBusTrack>)
-      return Type::AudioBus;
+      {
+        return Type::AudioBus;
+      }
     else if constexpr (std::is_same_v<T, MidiBusTrack>)
-      return Type::MidiBus;
+      {
+        return Type::MidiBus;
+      }
     else if constexpr (std::is_same_v<T, MasterTrack>)
-      return Type::Master;
+      {
+        return Type::Master;
+      }
     else if constexpr (std::is_same_v<T, MarkerTrack>)
-      return Type::Marker;
+      {
+        return Type::Marker;
+      }
     else if constexpr (std::is_same_v<T, FolderTrack>)
-      return Type::Folder;
+      {
+        return Type::Folder;
+      }
     else if constexpr (std::is_same_v<T, AudioGroupTrack>)
-      return Type::AudioGroup;
+      {
+        return Type::AudioGroup;
+      }
     else if constexpr (std::is_same_v<T, MidiGroupTrack>)
-      return Type::MidiGroup;
+      {
+        return Type::MidiGroup;
+      }
     else
       {
         static_assert (utils::dependent_false_v<T>, "Unknown track type");

@@ -137,7 +137,7 @@ free_lane (
         {
           lanes->setLanesVisible (true);
         }
-      return *free->get ();
+      return **free;
     }
   lanes->setLanesVisible (true);
   return *lanes->addLane ();

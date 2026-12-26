@@ -514,7 +514,7 @@ namespace detail
 /** The spellings of a sharp note besides its enumerator name. */
 struct NoteSpellings
 {
-  dsp::MusicalNote                note;
+  dsp::MusicalNote                note{};
   std::array<std::string_view, 2> spellings;
 };
 

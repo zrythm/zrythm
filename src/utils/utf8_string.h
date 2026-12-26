@@ -257,7 +257,10 @@ public:
   // Getter for the underlying C-string
   [[nodiscard]] const char * c_str () const noexcept { return str_; }
 
-  bool empty () const noexcept { return !str_ || strlen (str_) == 0; }
+  bool empty () const noexcept
+  {
+    return (str_ == nullptr) || strlen (str_) == 0;
+  }
 
   Utf8String to_utf8_string () const
   {

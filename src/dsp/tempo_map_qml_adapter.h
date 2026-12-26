@@ -159,8 +159,7 @@ public:
 
   Q_INVOKABLE double tempoAtTick (int64_t tick) const;
 
-  // this should be static but i don't know how to use it from QML then
-  Q_INVOKABLE int getPpq () const
+  Q_INVOKABLE static int getPpq ()
   {
     return TempoMap::get_ppq ().in (units::ticks);
   }

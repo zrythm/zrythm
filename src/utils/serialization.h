@@ -119,11 +119,17 @@ variant_create_object_only (
           auto object_ptr = builder.template build<StrippedType> ();
 
           if constexpr (std::is_pointer_v<Type>)
-            result = object_ptr.release ();
+            {
+              result = object_ptr.release ();
+            }
           else if constexpr (std::is_copy_constructible_v<Type>)
-            result = *object_ptr;
+            {
+              result = *object_ptr;
+            }
           else if constexpr (is_derived_from_template_v<QObjectUniquePtr, Type>)
-            result = std::move (*object_ptr);
+            {
+              result = std::move (*object_ptr);
+            }
           else
             {
               DEBUG_TEMPLATE_PARAM (Type)
