@@ -425,7 +425,7 @@ AudioEngine::activate_impl (const bool activate)
   else
     {
       // This check and the offline-render ownership transitions both run
-      // on the engine's thread, so a session cannot begin between the
+      // on the main thread, so a session cannot begin between the
       // check and the teardown below
       if (offline_render_active_.load ())
         {
@@ -867,7 +867,7 @@ bool
 AudioEngine::offline_render_owns_processing (std::string_view request) const
 {
   // This check and the offline-render ownership transitions both run on
-  // the engine's thread, so a session cannot begin between the check and
+  // the main thread, so a session cannot begin between the check and
   // the work of the caller
   if (!offline_render_active_.load ())
     {
@@ -961,7 +961,7 @@ AudioEngine::~AudioEngine ()
   z_debug ("Destroying audio engine...");
 
   // A session whose completion callbacks never ran is finished here,
-  // inline on the engine's thread
+  // inline on the main thread
   active_offline_render_.reset ();
 
   if (state_ == State::Active)

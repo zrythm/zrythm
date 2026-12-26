@@ -118,9 +118,9 @@ public:
    * A scope constructed while the engine is not running pauses nothing
    * and its destruction restores nothing.
    *
-   * Scopes must be created and destroyed on the engine's thread. A
+   * Scopes must be created and destroyed on the main thread. A
    * scope that must outlive the current stack frame can be
-   * heap-allocated and destroyed on the engine's thread later.
+   * heap-allocated and destroyed on the main thread later.
    */
   class ProcessingPauseScope
   {
@@ -342,14 +342,14 @@ public:
    * The constructor pauses the engine and marks processing as owned
    * by the render. finish() clears the mark, rebuilds the graph
    * and resumes the engine; it is idempotent and runs at most once,
-   * on the engine's thread.
+   * on the main thread.
    *
    * The engine owns the session, so construction and destruction
-   * happen on the engine's thread. The destructor calls finish() as a
+   * happen on the main thread. The destructor calls finish() as a
    * backstop when a render's completion callbacks never ran: the
    * engine drops the session when it is replaced or when the engine
    * itself is destroyed. Do not retain strong references to a session
-   * beyond calling finish() on the engine's thread.
+   * beyond calling finish() on the main thread.
    */
   class OfflineRenderSession
   {
@@ -381,7 +381,7 @@ public:
    * processing is owned by the render until finish() runs.
    *
    * Returns a handle for the render's completion callbacks (which run
-   * on the engine's thread) to call finish() through. Only one session
+   * on the main thread) to call finish() through. Only one session
    * may own processing at a time; the handle is empty when another
    * session already owns it.
    */
@@ -420,7 +420,7 @@ public:
    * cycles of the first buffer after the resume: a roll that starts then
    * prerolls with the latency of that graph.
    *
-   * @param func The function. It runs on the thread of the engine.
+   * @param func The function. It runs on the main thread.
    */
   void with_paused_processing (utils::InplaceCallback func);
 
@@ -434,7 +434,7 @@ public:
    * exception propagates. The function is dropped, with a warning, when
    * an offline render owns processing.
    *
-   * @param func The function. It runs on the thread of the engine.
+   * @param func The function. It runs on the main thread.
    */
   void run_then_rebuild_graph (utils::InplaceCallback func);
 
@@ -450,8 +450,8 @@ public:
   void run_with_processing_suspended (const std::function<void ()> &func);
 
 private:
-  /** A published tempo map version: replaced on the thread of the
-   * engine and read by the audio thread. */
+  /** A published tempo map version: replaced on the main thread and
+   * read by the audio thread. */
   using PublishedTempoMap = farbot::RealtimeObject<
     dsp::TempoMap,
     farbot::RealtimeObjectOptions::nonRealtimeMutatable>;
@@ -462,14 +462,14 @@ private:
    *
    * Returns when the audio thread released the previous version: while
    * the engine processes, at the earliest when the buffer in progress
-   * ended. The thread of the engine waits busily for that release. An
+   * ended. The main thread waits busily for that release. An
    * audio callback that stopped making progress holds the publication
-   * back until it proceeds. The previous version is freed on the thread
-   * of the engine.
+   * back until it proceeds. The previous version is freed on the
+   * main thread.
    *
    * @param tempo_map The tempo map to publish.
    *
-   * @pre Runs on the thread of the engine.
+   * @pre Runs on the main thread.
    */
   void publish_tempo_map (const dsp::TempoMap &tempo_map) [[clang::blocking]];
 
@@ -501,18 +501,18 @@ private:
   void activate_impl (bool activate);
 
   /**
-   * @brief Sets the engine lifecycle state (engine's thread only).
+   * @brief Sets the engine lifecycle state (main thread only).
    */
   void set_state (State new_state);
 
   /**
-   * @brief Marks processing as owned by an offline render (engine's
+   * @brief Marks processing as owned by an offline render (main
    * thread only).
    */
   void claim_offline_render ();
 
   /**
-   * @brief Clears the offline-render ownership mark (engine's thread
+   * @brief Clears the offline-render ownership mark (main thread
    * only).
    *
    * Releasing an unclaimed mark is an assertion failure.
@@ -546,7 +546,7 @@ private:
   /**
    * @brief The tempo map version that the cycles of a buffer read.
    *
-   * Replaced on the thread of the engine by publish_tempo_map(). The
+   * Replaced on the main thread by publish_tempo_map(). The
    * audio thread takes it once per buffer, before it reads from the
    * graph, and holds it until the buffer ended: a cycle that runs when
    * a version is published finishes on the version it started with, and
@@ -606,7 +606,7 @@ private:
 
   /**
    * @brief Number of ProcessingPauseScope objects currently open
-   * (engine's thread only).
+   * (main thread only).
    *
    * A depth above 1 marks the scopes as nested; only the outermost
    * scope pauses and resumes the engine.
@@ -633,10 +633,10 @@ private:
   std::atomic<bool> offline_render_active_{ false };
 
   /**
-   * @brief The active offline render session (engine's thread only).
+   * @brief The active offline render session (main thread only).
    *
    * The engine owns the session, so it is created and destroyed on the
-   * engine's thread. A finished session stays parked here until it is
+   * main thread. A finished session stays parked here until it is
    * replaced or the engine is destroyed.
    */
   std::shared_ptr<OfflineRenderSession> active_offline_render_;

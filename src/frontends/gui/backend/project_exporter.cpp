@@ -29,7 +29,7 @@ ProjectExporter::exportAudio (
   };
   // Pauses the engine and marks processing as owned by the render; the
   // engine owns the session and the completion callbacks below release
-  // the handover on the engine's thread
+  // the handover on the main thread
   const auto render_session =
     project->engine ()->create_offline_render_session ();
   if (render_session.expired ())
@@ -214,7 +214,7 @@ ProjectExporter::exportAudio (
     {
       // A failure before the completion callbacks are attached would
       // leave nobody to release the handover: release it here, on the
-      // engine's thread, and let the failure propagate
+      // main thread, and let the failure propagate
       if (const auto session = render_session.lock ())
         {
           session->finish ();
