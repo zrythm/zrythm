@@ -113,13 +113,30 @@ public:
     render_audio (const AudioClip &clip, ClipRenderMode mode);
 
   /**
+   * @brief Returns whether the Timeline render of @p clip is its audio
+   * source itself, played once.
+   *
+   * This holds when @p clip has no transform entries, repeats no loop pass
+   * over its span, and is not stretched. The clip start marker is then at
+   * the first frame of the source: each sample of the render is the source
+   * frame at the index of the sample, with the clip gain applied, and
+   * samples past the end of the source are silent.
+   *
+   * @return false when @p clip has no audio source or when its loop markers
+   * do not form a loop region.
+   */
+  [[nodiscard]] static bool plays_the_source_once (const AudioClip &clip);
+
+  /**
    * @brief Returns the render of @p clip in ClipRenderMode::Timeline for
    * its current length.
    *
-   * @p rendered is the Timeline render of @p clip at a shorter length. When
-   * the clip plays as one pass that is not stretched, the audio after the
-   * end of @p rendered is read and appended to a copy of @p rendered.
-   * Otherwise the clip is rendered again as by render_audio().
+   * @p rendered is the Timeline render of @p clip at another length. When
+   * @p clip plays its source once (see @ref plays_the_source_once), the
+   * audio after the end of @p rendered is read and appended to a copy of
+   * @p rendered. When @p rendered is longer than @p clip, the copy is cut
+   * at the end of @p clip and no audio is read. Otherwise the clip is
+   * rendered again as by render_audio().
    *
    * @pre Since @p rendered was made, only the length of @p clip changed.
    * @return The rendered clip, or the reason why it cannot be rendered.
@@ -130,6 +147,36 @@ public:
   extend_audio_render (
     const AudioClip              &clip,
     const dsp::RenderedAudioClip &rendered);
+
+  /**
+   * @brief Returns the Timeline render of @p clip for its current length
+   * after frames were appended to its audio source, from the render of
+   * @p clip made before the append.
+   *
+   * @p rendered is the Timeline render of @p clip before the append. The
+   * length of @p clip may have changed since @p rendered was made. When
+   * @p clip plays its source once (see @ref plays_the_source_once), the
+   * samples of @p rendered before @p first_new_frame are kept, up to the
+   * end of @p clip, and the playback stream of @p clip is read again from
+   * the end of the kept samples on and appended to them. Otherwise the
+   * clip is rendered again as by render_audio().
+   *
+   * @param rendered The Timeline render of @p clip before the append.
+   * @param first_new_frame The number of frames of the audio source of
+   * @p clip before the append.
+   * @pre @p clip played its source once when @p rendered was made. Since
+   * then the clip start marker and the gain of @p clip did not change, and
+   * the audio source of @p clip gained frames only by the append.
+   * @pre @p first_new_frame is not negative.
+   * @return The rendered clip, or the reason why it cannot be rendered.
+   */
+  [[nodiscard]] static std::expected<
+    std::shared_ptr<const dsp::RenderedAudioClip>,
+    ClipRenderError>
+  render_audio_from_source_frame (
+    const AudioClip              &clip,
+    const dsp::RenderedAudioClip &rendered,
+    units::sample_t               first_new_frame);
 
   /**
    * @brief A single control point in a rendered automation curve.
@@ -253,7 +300,6 @@ private:
     units::sample_t clip_start{};
     units::sample_t loop_start{};
     units::sample_t loop_end{};
-    units::sample_t readable_frames{};
     /// Whether the stream repeats the loop region after the first pass.
     bool loop{};
 
@@ -351,6 +397,42 @@ private:
     units::sample_t       out_start,
     units::sample_t       out_end,
     bool                  force_loop);
+
+  /**
+   * @brief Returns the Timeline render of @p clip for its current length
+   * from the samples of @p rendered.
+   *
+   * When @p clip plays its source once, the samples of @p rendered before
+   * @p keep_from are kept, up to the end of @p clip, and the playback
+   * stream of @p clip is read again from the end of the kept samples on
+   * and appended to them. Otherwise the clip is rendered again as by
+   * render_audio().
+   *
+   * @param rendered An earlier Timeline render of @p clip.
+   * @param keep_from The first position on the playback stream of @p clip,
+   * in samples from the start of the clip, that is read again.
+   * @pre @p keep_from is not negative.
+   * @pre Each sample of @p rendered before @p keep_from equals the sample
+   * at the same index of the Timeline render of @p clip.
+   * @return The rendered clip, or the reason why it cannot be rendered.
+   */
+  [[nodiscard]] static std::expected<
+    std::shared_ptr<const dsp::RenderedAudioClip>,
+    ClipRenderError>
+  render_audio_keeping_stream_start (
+    const AudioClip              &clip,
+    const dsp::RenderedAudioClip &rendered,
+    units::sample_t               keep_from);
+
+  /**
+   * @brief Returns whether the Timeline render of @p clip is its audio
+   * source itself, played once, for the loop @p bounds and the render
+   * @p plan of the whole clip.
+   */
+  [[nodiscard]] static bool plays_the_source_once (
+    const AudioClip       &clip,
+    const LoopParameters  &bounds,
+    const AudioRenderPlan &plan);
 
   /**
    * Applies gain to the entire audio buffer as a separate pass.

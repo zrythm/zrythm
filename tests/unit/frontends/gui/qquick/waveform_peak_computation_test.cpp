@@ -3,7 +3,6 @@
 
 #include <cmath>
 #include <cstdint>
-#include <filesystem>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -18,6 +17,7 @@
 #include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/tick_types.h"
+#include "dsp/timebase.h"
 #include "frontends/gui/qquick/audio_clip_waveform_canvas_item.h"
 #include "frontends/gui/qquick/waveform_canvas_renderer.h"
 #include "structure/arrangement/audio_clip.h"
@@ -908,12 +908,8 @@ TEST_F (
     utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "blocks");
   source.set_store (store);
   source.flush_tail ();
-  // The source signals its blocks, and the item renders the clip again
-  // while all blocks exist.
-  QCoreApplication::processEvents ();
   ASSERT_GE (source.get_spans ().size (), 2u);
-  std::filesystem::remove (
-    store->get_blocks_directory () / source.get_spans ().front ().block.hex);
+  store->delete_block (source.get_spans ().front ().block);
 
   // The clip grows to the end of its source.
   clip->setLengthTicks (
@@ -923,6 +919,300 @@ TEST_F (
   // The waveform shows the whole clip.
   ASSERT_NE (canvas.renderedClip (), nullptr);
   EXPECT_EQ (canvas.renderedClip ()->samples.getNumSamples (), frames);
+}
+
+// Frames that were appended to the source of a clip are shown by reading
+// them, as a recording appends them. The first block of the source is
+// missing here, so a render of the whole clip fails.
+TEST_F (AudioClipWaveformCanvasItemTest, ShowsTheFramesAppendedToTheSource)
+{
+  constexpr int64_t block_frames =
+    dsp::AudioBlockStore::kTargetBlockPayloadBytes / (2 * sizeof (float));
+  const int64_t source_frames = block_frames + 500;
+  const int64_t appended_frames = 2000;
+  // The clip is longer than its source, so its end is silent at first.
+  const int64_t clip_frames = 2 * block_frames;
+  auto          clip =
+    make_ramp_clip (units::bpm (0.0), static_cast<int> (source_frames));
+  clip->setLengthTicks (
+    tempo_map_->samples_to_tick (units::samples (clip_frames)).asDouble ());
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_EQ (canvas.renderedClip ()->samples.getNumSamples (), clip_frames);
+
+  auto &source =
+    clip
+      ->structure::arrangement::ArrangerObjectOwner<
+        structure::arrangement::AudioSourceObject>::get_children_view ()
+      .front ()
+      ->file_audio_source ();
+  const auto temp_dir = utils::io::make_tmp_dir ();
+  auto       store = std::make_shared<dsp::AudioBlockStore> (
+    utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "blocks");
+  source.set_store (store);
+  source.flush_tail ();
+  store->delete_block (source.get_spans ().front ().block);
+
+  utils::audio::AudioBuffer frames (2, static_cast<int> (appended_frames));
+  for (const auto i : std::views::iota (0, static_cast<int> (appended_frames)))
+    {
+      frames.setSample (0, i, 0.25f);
+      frames.setSample (1, i, 0.5f);
+    }
+  source.append_frames (frames);
+  QCoreApplication::processEvents ();
+
+  // The waveform keeps its earlier samples and shows the appended frames
+  // where the source was silent before.
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_EQ (canvas.renderedClip ()->samples.getNumSamples (), clip_frames);
+  for (const auto i : { int64_t{ 0 }, int64_t{ 25 }, source_frames - 1 })
+    {
+      EXPECT_FLOAT_EQ (
+        canvas.renderedClip ()->samples.getSample (0, static_cast<int> (i)),
+        static_cast<float> (i) / static_cast<float> (source_frames))
+        << "Sample " << i;
+    }
+  const auto appended_at = static_cast<int> (source_frames + 100);
+  EXPECT_FLOAT_EQ (
+    canvas.renderedClip ()->samples.getSample (0, appended_at), 0.25f);
+  EXPECT_FLOAT_EQ (
+    canvas.renderedClip ()->samples.getSample (1, appended_at), 0.5f);
+  EXPECT_FLOAT_EQ (
+    canvas.renderedClip ()->samples.getSample (
+      0, static_cast<int> (source_frames + appended_frames)),
+    0.0f);
+}
+
+// The appends of one event loop pass are shown by one render. A recording
+// appends one packet after the other and grows its clip after each packet.
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  ShowsTheAppendsOfOneEventLoopPassInOneRender)
+{
+  // The clip is as long as its source, as the clip of a recording.
+  const int64_t source_frames = 44100;
+  auto          clip =
+    make_ramp_clip (units::bpm (0.0), static_cast<int> (source_frames));
+  clip->setLengthTicks (
+    tempo_map_->samples_to_tick (units::samples (source_frames)).asDouble ());
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  const auto * render_before = canvas.renderedClip ().get ();
+  const auto   generation_before = canvas.bufferGeneration ();
+
+  auto &source =
+    clip
+      ->structure::arrangement::ArrangerObjectOwner<
+        structure::arrangement::AudioSourceObject>::get_children_view ()
+      .front ()
+      ->file_audio_source ();
+  const auto temp_dir = utils::io::make_tmp_dir ();
+  auto       store = std::make_shared<dsp::AudioBlockStore> (
+    utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "blocks");
+  source.set_store (store);
+  constexpr int64_t packet_frames = 2000;
+  const auto        append_a_packet = [&] (float value) {
+    utils::audio::AudioBuffer frames (2, static_cast<int> (packet_frames));
+    for (const auto i : std::views::iota (0, static_cast<int> (packet_frames)))
+      {
+        frames.setSample (0, i, value);
+        frames.setSample (1, i, value);
+      }
+    const auto frames_before = source.get_num_frames ();
+    source.append_frames (frames);
+    ASSERT_EQ (
+      source.get_num_frames (), frames_before + units::samples (packet_frames))
+      << "The source must hold the packet";
+    // The clip grows to the end of the frames of the source.
+    clip->setLengthTicks (
+      tempo_map_
+        ->samples_to_tick (frames_before + units::samples (packet_frames))
+        .asDouble ());
+  };
+  append_a_packet (0.25f);
+  append_a_packet (0.5f);
+
+  // The render of the appended frames waits for the event loop.
+  EXPECT_EQ (canvas.bufferGeneration (), generation_before);
+  EXPECT_EQ (canvas.renderedClip ().get (), render_before);
+
+  QCoreApplication::processEvents ();
+
+  // One render shows both packets.
+  EXPECT_EQ (canvas.bufferGeneration (), generation_before + 1);
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_EQ (
+    canvas.renderedClip ()->samples.getNumSamples (),
+    source_frames + 2 * packet_frames);
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      const auto sample = [&] (int64_t frame) {
+        return canvas.renderedClip ()->samples.getSample (
+          channel, static_cast<int> (frame));
+      };
+      // The frames of the source before the appends stay as they were.
+      EXPECT_FLOAT_EQ (
+        sample (source_frames - 1),
+        static_cast<float> (source_frames - 1)
+          / static_cast<float> (source_frames));
+      // Both packets are shown where the source ended before.
+      EXPECT_FLOAT_EQ (sample (source_frames + 100), 0.25f);
+      EXPECT_FLOAT_EQ (sample (source_frames + packet_frames + 100), 0.5f);
+    }
+}
+
+// The clip grows and frames are appended to its source in one event loop
+// pass, with the growth first. The appended frames lie in the part of the
+// earlier render that the growth kept. The first block of the source is
+// missing here, so a render of the whole clip fails.
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  ShowsAppendedFramesAfterTheClipGrewEarlierInTheSameEventLoopPass)
+{
+  constexpr int64_t block_frames =
+    dsp::AudioBlockStore::kTargetBlockPayloadBytes / (2 * sizeof (float));
+  const int64_t source_frames = block_frames + 500;
+  const int64_t appended_frames = 2000;
+  // The clip is longer than its source, so its end is silent at first.
+  const int64_t clip_frames = 2 * block_frames;
+  auto          clip =
+    make_ramp_clip (units::bpm (0.0), static_cast<int> (source_frames));
+  clip->setLengthTicks (
+    tempo_map_->samples_to_tick (units::samples (clip_frames)).asDouble ());
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_EQ (canvas.renderedClip ()->samples.getNumSamples (), clip_frames);
+
+  auto &source =
+    clip
+      ->structure::arrangement::ArrangerObjectOwner<
+        structure::arrangement::AudioSourceObject>::get_children_view ()
+      .front ()
+      ->file_audio_source ();
+  const auto temp_dir = utils::io::make_tmp_dir ();
+  auto       store = std::make_shared<dsp::AudioBlockStore> (
+    utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "blocks");
+  source.set_store (store);
+  source.flush_tail ();
+  store->delete_block (source.get_spans ().front ().block);
+
+  // The clip grows first, then the frames are appended.
+  clip->setLengthTicks (
+    tempo_map_->samples_to_tick (units::samples (clip_frames + appended_frames))
+      .asDouble ());
+  utils::audio::AudioBuffer frames (2, static_cast<int> (appended_frames));
+  for (const auto i : std::views::iota (0, static_cast<int> (appended_frames)))
+    {
+      frames.setSample (0, i, 0.25f);
+      frames.setSample (1, i, 0.5f);
+    }
+  source.append_frames (frames);
+  QCoreApplication::processEvents ();
+
+  // The waveform shows the appended frames where the source was silent
+  // before.
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_EQ (
+    canvas.renderedClip ()->samples.getNumSamples (),
+    clip_frames + appended_frames);
+  const auto appended_at = static_cast<int> (source_frames + 100);
+  EXPECT_FLOAT_EQ (
+    canvas.renderedClip ()->samples.getSample (0, appended_at), 0.25f);
+  EXPECT_FLOAT_EQ (
+    canvas.renderedClip ()->samples.getSample (1, appended_at), 0.5f);
+}
+
+// A clip is rendered again as a whole when it grew after it stopped being
+// stretched. The samples of its stretched render are not the frames of its
+// source.
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  RendersTheWholeClipWhenItGrewAfterItStoppedBeingStretched)
+{
+  // 44100 frames at 100 BPM. At the project tempo of 120 BPM the clip is
+  // stretched to 36750 samples.
+  auto clip = make_ramp_clip (units::bpm (100.0), 44100);
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_EQ (canvas.renderedClip ()->samples.getNumSamples (), 36750);
+
+  // The absolute timebase plays the source at its own speed. The clip is
+  // then 44100 samples long.
+  clip->timebaseProvider ()->setOverride (dsp::Timebase::Absolute);
+  QCoreApplication::processEvents ();
+
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_EQ (canvas.renderedClip ()->samples.getNumSamples (), 44100);
+  // The waveform is the source at its own speed.
+  for (const auto i : { 0, 11025, 22050, 33075, 44099 })
+    {
+      EXPECT_FLOAT_EQ (
+        canvas.renderedClip ()->samples.getSample (0, i),
+        static_cast<float> (i) / 44100.0f)
+        << "Sample " << i;
+    }
+}
+
+// An append that arrives before the item rendered a change of the clip
+// renders the whole clip. The samples of the earlier render belong to the
+// clip before the change.
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  RendersTheWholeClipWhenAnAppendFollowsAnUnrenderedChange)
+{
+  // The clip is twice as long as its source, so its end is silent at first.
+  const int64_t source_frames = 44100;
+  const int64_t clip_frames = 2 * source_frames;
+  auto          clip =
+    make_ramp_clip (units::bpm (0.0), static_cast<int> (source_frames));
+  clip->setLengthTicks (
+    tempo_map_->samples_to_tick (units::samples (clip_frames)).asDouble ());
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+
+  auto &source =
+    clip
+      ->structure::arrangement::ArrangerObjectOwner<
+        structure::arrangement::AudioSourceObject>::get_children_view ()
+      .front ()
+      ->file_audio_source ();
+  const auto temp_dir = utils::io::make_tmp_dir ();
+  auto       store = std::make_shared<dsp::AudioBlockStore> (
+    utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "blocks");
+  source.set_store (store);
+  source.flush_tail ();
+  QCoreApplication::processEvents ();
+
+  // The gain change waits in the event loop while the frames are appended.
+  clip->setGain (0.5f);
+  utils::audio::AudioBuffer frames (2, 2000);
+  for (const auto i : std::views::iota (0, frames.getNumSamples ()))
+    {
+      frames.setSample (0, i, 0.25f);
+      frames.setSample (1, i, 0.25f);
+    }
+  source.append_frames (frames);
+  QCoreApplication::processEvents ();
+
+  // The whole clip is rendered at the new gain.
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_EQ (canvas.renderedClip ()->samples.getNumSamples (), clip_frames);
+  EXPECT_FLOAT_EQ (canvas.renderedClip ()->samples.getSample (0, 22050), 0.25f);
+  EXPECT_FLOAT_EQ (
+    canvas.renderedClip ()->samples.getSample (
+      0, static_cast<int> (source_frames + 100)),
+    0.125f);
 }
 
 TEST_F (

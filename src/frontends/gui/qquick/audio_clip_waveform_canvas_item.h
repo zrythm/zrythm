@@ -124,25 +124,33 @@ private:
     /** Samples from the clip position to the clip end. */
     units::sample_t length_samples{};
     float           gain{ 1.0f };
+    /** Whether the clip plays its audio source once, as
+     * ClipRenderer::plays_the_source_once() tells. */
+    bool plays_the_source_once{};
 
     friend bool
     operator== (const ClipSnapshot &, const ClipSnapshot &) = default;
 
-    /** Returns whether @p other has the same clip start marker, loop start
-     * and distance of the loop end from the clip end, the same gain, and a
-     * shorter length. */
+    /** Returns whether @p other has the same clip start marker, loop
+     * markers and gain as this snapshot. The loop end of a clip that
+     * tracks its bounds moves with its end, so its distance from the clip
+     * end is compared. */
+    [[nodiscard]] bool
+    has_same_markers_and_gain (const ClipSnapshot &other) const
+    {
+      return clip_start_samples == other.clip_start_samples
+             && loop_start_samples == other.loop_start_samples
+             && loop_end_samples - length_samples
+                  == other.loop_end_samples - other.length_samples
+             && gain == other.gain;
+    }
+
+    /** Returns whether @p other has the same markers and gain as this
+     * snapshot, and a shorter length. */
     [[nodiscard]] bool is_longer_than (const ClipSnapshot &other) const
     {
-      const bool same_clip_start =
-        clip_start_samples == other.clip_start_samples;
-      const bool same_loop_start =
-        loop_start_samples == other.loop_start_samples;
-      // The loop end of a clip that tracks its bounds moves with its end.
-      const bool same_loop_end_distance =
-        loop_end_samples - length_samples
-        == other.loop_end_samples - other.length_samples;
-      return length_samples > other.length_samples && same_clip_start
-             && same_loop_start && same_loop_end_distance && gain == other.gain;
+      return length_samples > other.length_samples
+             && has_same_markers_and_gain (other);
     }
   };
 
@@ -152,8 +160,20 @@ private Q_SLOTS:
   void handle_property_change ();
   void schedule_rerender ();
 
+  /**
+   * @brief Shows the frames that were appended to the audio source of the
+   * clip, with one render per event loop pass.
+   *
+   * @param first_new_frame The number of frames of the audio source of the
+   * clip before this append.
+   */
+  void handle_frames_appended (units::sample_t first_new_frame);
+
   /// Re-renders the buffer without comparing the snapshot.
   void rerender ();
+  /// Shows the frames appended to the audio source of the clip from
+  /// @p first_new_frame on.
+  void show_appended_frames (units::sample_t first_new_frame);
 
 private:
   void populate_buffer ();
@@ -169,6 +189,9 @@ private:
   DisplayMode display_mode_{ DisplayMode::RenderedClip };
   uint64_t    rerender_token_{};
   bool        rerender_pending_{};
+  /// First frame that the appends since the last render of the clip added,
+  /// while their render waits in the event loop.
+  std::optional<units::sample_t> pending_first_new_frame_;
   /** Rendered audio of the RenderedClip mode. */
   std::shared_ptr<const dsp::RenderedAudioClip> rendered_clip_;
   // Cached on the main thread; computeFrameMapping() runs on Qt Quick's render

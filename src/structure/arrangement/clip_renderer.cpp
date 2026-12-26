@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <exception>
@@ -657,7 +658,6 @@ ClipRenderer::read_native_looped_buffer (
   layout.loop_start = max (native_offset (bounds.loop_start), no_samples);
   layout.loop_end =
     max (native_offset (bounds.loop_end), layout.loop_start + one_sample);
-  layout.readable_frames = readable_end;
   layout.loop = force_loop || clip.looped ();
 
   const auto out0 = max (units::samples (0), out_start);
@@ -952,11 +952,60 @@ ClipRenderer::render_audio (const AudioClip &clip, ClipRenderMode mode)
   return render_audio_unrolled (clip, *bounds);
 }
 
+bool
+ClipRenderer::plays_the_source_once (const AudioClip &clip)
+{
+  if (clip.get_children_view ().empty ())
+    return false;
+
+  const auto bounds = get_loop_bounds (clip);
+  if (!bounds.has_value ())
+    return false;
+
+  const auto plan = plan_audio_render (clip, clip.length ()->asTick ());
+  return plays_the_source_once (clip, *bounds, plan);
+}
+
+bool
+ClipRenderer::plays_the_source_once (
+  const AudioClip       &clip,
+  const LoopParameters  &bounds,
+  const AudioRenderPlan &plan)
+{
+  // Transform entries change the samples of the clip, and the stretch
+  // changes which source frame a position of the clip plays. The loop end
+  // of the bounds lies at most at the end of the clip, so a first pass that
+  // covers the clip puts the clip start at the first frame of the source.
+  return clip.transform_entries ().empty ()
+         && bounds.first_pass_length () >= bounds.clip_length
+         && !plan.needs_stretch;
+}
+
 std::expected<std::shared_ptr<const dsp::RenderedAudioClip>, ClipRenderError>
 ClipRenderer::extend_audio_render (
   const AudioClip              &clip,
   const dsp::RenderedAudioClip &rendered)
 {
+  return render_audio_keeping_stream_start (
+    clip, rendered, units::samples (rendered.samples.getNumSamples ()));
+}
+
+std::expected<std::shared_ptr<const dsp::RenderedAudioClip>, ClipRenderError>
+ClipRenderer::render_audio_from_source_frame (
+  const AudioClip              &clip,
+  const dsp::RenderedAudioClip &rendered,
+  units::sample_t               first_new_frame)
+{
+  return render_audio_keeping_stream_start (clip, rendered, first_new_frame);
+}
+
+std::expected<std::shared_ptr<const dsp::RenderedAudioClip>, ClipRenderError>
+ClipRenderer::render_audio_keeping_stream_start (
+  const AudioClip              &clip,
+  const dsp::RenderedAudioClip &rendered,
+  units::sample_t               keep_from)
+{
+  assert (keep_from >= units::samples (0));
   if (clip.get_children_view ().empty ())
     return std::unexpected (ClipRenderError::SourceUnreadable);
 
@@ -964,18 +1013,18 @@ ClipRenderer::extend_audio_render (
   if (!bounds.has_value ())
     return std::unexpected (ClipRenderError::InvalidLoopMarkers);
 
-  // The stream of the clip lies sample for sample on the timeline when the
-  // clip plays as one pass that is not stretched.
   const auto plan = plan_audio_render (clip, clip.length ()->asTick ());
-  const auto rendered_length =
-    units::samples (rendered.samples.getNumSamples ());
-  const bool lies_on_the_timeline =
-    bounds->first_pass_length () >= bounds->clip_length && !plan.needs_stretch;
-  if (!lies_on_the_timeline || plan.timeline_length <= rendered_length)
+  if (!plays_the_source_once (clip, *bounds, plan))
     return render_audio (clip, ClipRenderMode::Timeline);
 
-  auto tail = read_native_looped_buffer (
-    clip, *bounds, rendered_length, plan.native_length, false);
+  // The kept samples end at the first frame to read again, at the end of
+  // the earlier render or at the end of the clip, whichever comes first.
+  const auto keep = min (
+    keep_from,
+    min (
+      units::samples (rendered.samples.getNumSamples ()), plan.timeline_length));
+  auto tail =
+    read_native_looped_buffer (clip, *bounds, keep, plan.native_length, false);
   if (!tail.has_value ())
     return std::unexpected (ClipRenderError::SourceUnreadable);
   apply_gain_pass (clip, tail->buffer);
@@ -983,14 +1032,14 @@ ClipRenderer::extend_audio_render (
   utils::audio::AudioBuffer content (
     2, plan.timeline_length.in<int> (units::samples));
   content.clear ();
-  const int old_frames = rendered.samples.getNumSamples ();
+  const int kept_frames = keep.in<int> (units::samples);
   const int tail_frames = std::min (
-    tail->buffer.getNumSamples (), content.getNumSamples () - old_frames);
+    tail->buffer.getNumSamples (), content.getNumSamples () - kept_frames);
   for (const auto channel : std::views::iota (0, 2))
     {
-      content.copyFrom (channel, 0, rendered.samples, channel, 0, old_frames);
+      content.copyFrom (channel, 0, rendered.samples, channel, 0, kept_frames);
       content.copyFrom (
-        channel, old_frames, tail->buffer, channel, 0, tail_frames);
+        channel, kept_frames, tail->buffer, channel, 0, tail_frames);
     }
   return make_rendered_clip (
     std::move (content), plan.timeline_length, units::samples (0));

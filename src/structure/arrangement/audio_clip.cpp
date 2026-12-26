@@ -3,10 +3,12 @@
 
 #include <algorithm>
 
+#include "dsp/file_audio_source.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/audio_function.h"
 #include "utils/logger.h"
 #include "utils/serialization.h"
+#include "utils/units.h"
 
 #include <au/math.hh>
 #include <fmt/format.h>
@@ -195,6 +197,7 @@ void
 AudioClip::connect_source_signals ()
 {
   QObject::disconnect (source_samples_connection_);
+  QObject::disconnect (source_appended_connection_);
   const auto children = get_children_view ();
   if (children.empty ())
     return;
@@ -205,6 +208,9 @@ AudioClip::connect_source_signals ()
       source_samples_connection_ = QObject::connect (
         file_source, &dsp::FileAudioSource::samplesChanged, this,
         &AudioClip::emit_source_length_ticks_if_changed);
+      source_appended_connection_ = QObject::connect (
+        file_source, &dsp::FileAudioSource::framesAppended, this,
+        [this] (units::sample_t) { emit_source_length_ticks_if_changed (); });
     }
 }
 

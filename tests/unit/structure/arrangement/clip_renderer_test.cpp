@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <filesystem>
 #include <map>
 #include <memory>
 #include <optional>
@@ -2025,8 +2024,7 @@ TEST_F (ClipRendererTest, ExtendAudioRenderReadsOnlyTheNewPartOfTheSource)
   source.set_store (store);
   source.flush_tail ();
   ASSERT_GE (source.get_spans ().size (), 2u);
-  std::filesystem::remove (
-    store->get_blocks_directory () / source.get_spans ().front ().block.hex);
+  store->delete_block (source.get_spans ().front ().block);
 
   // The clip grows to the end of the source.
   clip->length ()->setTicks (
@@ -2088,6 +2086,365 @@ TEST_F (ClipRendererTest, ExtendAudioRenderOfAStretchedClip)
   EXPECT_EQ ((*extended)->intro_length, units::samples (73500));
   EXPECT_EQ ((*extended)->loop_length, units::samples (0));
   EXPECT_EQ ((*extended)->samples.getNumSamples (), 73500);
+}
+
+// A clip that gains a transform entry after its earlier render is rendered
+// again as a whole when it grows.
+TEST_F (
+  ClipRendererTest,
+  ExtendAudioRenderOfAClipWithATransformEntryRendersTheWholeClip)
+{
+  auto clip = create_musical_test_clip (units::bpm (0.0), 88200);
+  clip->length ()->setTicks (1920.0);
+  const auto before =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (before.has_value ());
+
+  // The clip inverts its audio and grows to two seconds.
+  clip->set_transform_entries (
+    {
+      AudioFunction::Entry{
+                           .start = dsp::ContentTick{ units::ticks (0.0) },
+                           .end = dsp::ContentTick{ units::ticks (3840.0) },
+                           .kind = AudioFunction::Invert{} }
+  });
+  clip->length ()->setTicks (3840.0);
+  const auto extended = ClipRenderer::extend_audio_render (*clip, **before);
+  const auto whole =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+
+  ASSERT_TRUE (extended.has_value ());
+  ASSERT_TRUE (whole.has_value ());
+  // The whole render holds the inverted audio of the earlier render.
+  EXPECT_NEAR (
+    (*whole)->samples.getSample (0, 25), -(*before)->samples.getSample (0, 25),
+    1e-6f);
+  ASSERT_EQ (
+    (*extended)->samples.getNumSamples (), (*whole)->samples.getNumSamples ());
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      for (
+        const auto i : std::views::iota (0, (*whole)->samples.getNumSamples ()))
+        {
+          EXPECT_FLOAT_EQ (
+            (*extended)->samples.getSample (channel, i),
+            (*whole)->samples.getSample (channel, i))
+            << "Channel " << channel << ", sample " << i;
+        }
+    }
+}
+
+// A clip plays its source once only when each position of the clip is a
+// frame of the source: without transform entries, without a loop pass over
+// its span, and not stretched.
+TEST_F (
+  ClipRendererTest,
+  PlaysTheSourceOnceOnlyWithoutTransformEntriesALoopPassOrStretch)
+{
+  auto clip = create_musical_test_clip (units::bpm (0.0), 88200);
+  clip->length ()->setTicks (1920.0);
+  EXPECT_TRUE (ClipRenderer::plays_the_source_once (*clip));
+
+  // The clip repeats its first second.
+  clip->loopEndPosition ()->setTicks (960.0);
+  EXPECT_FALSE (ClipRenderer::plays_the_source_once (*clip));
+
+  // The loop ends with the clip again.
+  clip->loopEndPosition ()->setTicks (1920.0);
+  EXPECT_TRUE (ClipRenderer::plays_the_source_once (*clip));
+
+  // A transform entry changes the audio of the clip.
+  clip->set_transform_entries (
+    {
+      AudioFunction::Entry{
+                           .start = dsp::ContentTick{ units::ticks (0.0) },
+                           .end = dsp::ContentTick{ units::ticks (1920.0) },
+                           .kind = AudioFunction::Invert{} }
+  });
+  EXPECT_FALSE (ClipRenderer::plays_the_source_once (*clip));
+
+  // 44100 frames at 100 BPM are stretched to the project tempo of 120 BPM.
+  auto stretched = create_musical_test_clip (units::bpm (100.0), 44100);
+  stretched->length ()->setTicks (1600.0);
+  EXPECT_FALSE (ClipRenderer::plays_the_source_once (*stretched));
+
+  // The content of the clip starts inside its source, so the span of the
+  // clip holds a loop pass.
+  auto shifted = create_musical_test_clip (units::bpm (0.0), 88200);
+  shifted->length ()->setTicks (2400.0);
+  shifted->set_loop_range (
+    dsp::ContentTick{ units::ticks (480.0) },
+    dsp::ContentTick{ units::ticks (480.0) },
+    dsp::ContentTick{ units::ticks (2400.0) });
+  EXPECT_FALSE (ClipRenderer::plays_the_source_once (*shifted));
+
+  // A clip without an audio source plays none.
+  AudioClip clip_without_source (*tempo_map_wrapper, registry, nullptr);
+  EXPECT_FALSE (ClipRenderer::plays_the_source_once (clip_without_source));
+}
+
+// The render after an append reads only the frames of the source from the
+// first appended frame on. The first block of the source is missing here,
+// so a read of the whole source fails.
+TEST_F (ClipRendererTest, RenderAudioFromSourceFrameReadsOnlyTheFramesAfterIt)
+{
+  constexpr int64_t block_frames =
+    dsp::AudioBlockStore::kTargetBlockPayloadBytes / (2 * sizeof (float));
+  const int64_t source_frames = block_frames + 500;
+  const int64_t appended_frames = 2000;
+  // The clip is longer than its source, so its end is silent at first.
+  const int64_t clip_frames = 2 * block_frames;
+  auto clip = create_musical_test_clip (units::bpm (0.0), source_frames);
+  clip->length ()->setTicks (
+    tempo_map->samples_to_tick (units::samples (clip_frames)).asDouble ());
+  const auto before =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (before.has_value ());
+  ASSERT_EQ ((*before)->samples.getNumSamples (), clip_frames);
+
+  auto &source =
+    clip->ArrangerObjectOwner<AudioSourceObject>::get_children_view ()
+      .front ()
+      ->file_audio_source ();
+  const auto temp_dir = utils::io::make_tmp_dir ();
+  auto       store = std::make_shared<dsp::AudioBlockStore> (
+    utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "blocks");
+  source.set_store (store);
+  source.flush_tail ();
+  ASSERT_GE (source.get_spans ().size (), 2u);
+  store->delete_block (source.get_spans ().front ().block);
+
+  utils::audio::AudioBuffer appended (2, static_cast<int> (appended_frames));
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      std::ranges::fill (
+        appended.getWritePointer (channel),
+        appended.getWritePointer (channel) + appended.getNumSamples (), 0.25f);
+    }
+  source.append_frames (appended);
+
+  const auto rendered = ClipRenderer::render_audio_from_source_frame (
+    *clip, **before, units::samples (source_frames));
+
+  ASSERT_TRUE (rendered.has_value ());
+  EXPECT_EQ ((*rendered)->intro_length, units::samples (clip_frames));
+  EXPECT_EQ ((*rendered)->samples.getNumSamples (), clip_frames);
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      // The frames before the append are those of the earlier render.
+      for (const auto i : { int64_t{ 0 }, int64_t{ 25 }, source_frames - 1 })
+        {
+          EXPECT_FLOAT_EQ (
+            (*rendered)->samples.getSample (channel, static_cast<int> (i)),
+            (*before)->samples.getSample (channel, static_cast<int> (i)))
+            << "Channel " << channel << ", sample " << i;
+        }
+      // The appended frames lie where the source was silent before.
+      for (
+        const auto i :
+        { source_frames, source_frames + 1000,
+          source_frames + appended_frames - 1 })
+        {
+          EXPECT_FLOAT_EQ (
+            (*rendered)->samples.getSample (channel, static_cast<int> (i)),
+            0.25f)
+            << "Sample " << i;
+        }
+      // The source still ends before the clip.
+      EXPECT_FLOAT_EQ (
+        (*rendered)->samples.getSample (
+          channel, static_cast<int> (source_frames + appended_frames)),
+        0.0f);
+    }
+}
+
+// A clip that repeats a loop pass is rendered again as a whole after frames
+// were appended to its source.
+TEST_F (
+  ClipRendererTest,
+  RenderAudioFromSourceFrameOfAClipThatLoopsRendersTheWholeClip)
+{
+  auto clip = create_musical_test_clip (units::bpm (0.0), 88200);
+  clip->length ()->setTicks (3840.0);
+  const auto before =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (before.has_value ());
+  ASSERT_EQ ((*before)->samples.getNumSamples (), 88200);
+
+  // The clip repeats its first second.
+  clip->loopStartPosition ()->setTicks (0.0);
+  clip->loopEndPosition ()->setTicks (960.0);
+  auto &source =
+    clip->ArrangerObjectOwner<AudioSourceObject>::get_children_view ()
+      .front ()
+      ->file_audio_source ();
+  const auto temp_dir = utils::io::make_tmp_dir ();
+  auto       store = std::make_shared<dsp::AudioBlockStore> (
+    utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "blocks");
+  source.set_store (store);
+  source.flush_tail ();
+  utils::audio::AudioBuffer appended (2, 2000);
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      std::ranges::fill (
+        appended.getWritePointer (channel),
+        appended.getWritePointer (channel) + appended.getNumSamples (), 0.25f);
+    }
+  source.append_frames (appended);
+
+  const auto rendered = ClipRenderer::render_audio_from_source_frame (
+    *clip, **before, units::samples (88200));
+  const auto whole =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+
+  ASSERT_TRUE (rendered.has_value ());
+  ASSERT_TRUE (whole.has_value ());
+  // The render holds the first pass and one loop pass.
+  EXPECT_EQ ((*rendered)->intro_length, units::samples (22050));
+  EXPECT_EQ ((*rendered)->loop_length, units::samples (22050));
+  EXPECT_EQ ((*rendered)->samples.getNumSamples (), 44100);
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      for (const auto i : std::views::iota (0, 44100))
+        {
+          EXPECT_FLOAT_EQ (
+            (*rendered)->samples.getSample (channel, i),
+            (*whole)->samples.getSample (channel, i))
+            << "Channel " << channel << ", sample " << i;
+        }
+    }
+}
+
+// A clip that gains a transform entry after its earlier render is rendered
+// again as a whole when frames were appended to its source.
+TEST_F (
+  ClipRendererTest,
+  RenderAudioFromSourceFrameOfAClipWithATransformEntryRendersTheWholeClip)
+{
+  auto clip = create_musical_test_clip (units::bpm (0.0), 88200);
+  clip->length ()->setTicks (1920.0);
+  const auto before =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (before.has_value ());
+
+  // The clip inverts its audio.
+  clip->set_transform_entries (
+    {
+      AudioFunction::Entry{
+                           .start = dsp::ContentTick{ units::ticks (0.0) },
+                           .end = dsp::ContentTick{ units::ticks (1920.0) },
+                           .kind = AudioFunction::Invert{} }
+  });
+  auto &source =
+    clip->ArrangerObjectOwner<AudioSourceObject>::get_children_view ()
+      .front ()
+      ->file_audio_source ();
+  const auto temp_dir = utils::io::make_tmp_dir ();
+  auto       store = std::make_shared<dsp::AudioBlockStore> (
+    utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "blocks");
+  source.set_store (store);
+  source.flush_tail ();
+  utils::audio::AudioBuffer appended (2, 2000);
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      std::ranges::fill (
+        appended.getWritePointer (channel),
+        appended.getWritePointer (channel) + appended.getNumSamples (), 0.25f);
+    }
+  source.append_frames (appended);
+
+  const auto rendered = ClipRenderer::render_audio_from_source_frame (
+    *clip, **before, units::samples (88200));
+  const auto whole =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+
+  ASSERT_TRUE (rendered.has_value ());
+  ASSERT_TRUE (whole.has_value ());
+  // The whole render holds the inverted audio of the earlier render.
+  EXPECT_NEAR (
+    (*whole)->samples.getSample (0, 25), -(*before)->samples.getSample (0, 25),
+    1e-6f);
+  ASSERT_EQ (
+    (*rendered)->samples.getNumSamples (), (*whole)->samples.getNumSamples ());
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      for (
+        const auto i : std::views::iota (0, (*whole)->samples.getNumSamples ()))
+        {
+          EXPECT_FLOAT_EQ (
+            (*rendered)->samples.getSample (channel, i),
+            (*whole)->samples.getSample (channel, i))
+            << "Channel " << channel << ", sample " << i;
+        }
+    }
+}
+
+// A first appended frame at or past the end of the clip adds nothing to the
+// earlier render.
+TEST_F (
+  ClipRendererTest,
+  RenderAudioFromSourceFrameAtTheClipEndKeepsTheEarlierRender)
+{
+  auto clip = create_musical_test_clip (units::bpm (0.0), 88200);
+  clip->length ()->setTicks (1920.0);
+  const auto before =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (before.has_value ());
+  const auto clip_frames = (*before)->samples.getNumSamples ();
+
+  for (const auto first_new_frame : { clip_frames, clip_frames + 5000 })
+    {
+      const auto rendered = ClipRenderer::render_audio_from_source_frame (
+        *clip, **before, units::samples (first_new_frame));
+      ASSERT_TRUE (rendered.has_value ());
+      ASSERT_EQ ((*rendered)->samples.getNumSamples (), clip_frames);
+      for (const auto channel : std::views::iota (0, 2))
+        {
+          for (const auto i : std::views::iota (0, clip_frames))
+            {
+              EXPECT_FLOAT_EQ (
+                (*rendered)->samples.getSample (channel, i),
+                (*before)->samples.getSample (channel, i))
+                << "Channel " << channel << ", sample " << i;
+            }
+        }
+    }
+}
+
+// A clip that is shorter than its earlier render gets the samples of that
+// render up to its end.
+TEST_F (
+  ClipRendererTest,
+  RenderAudioFromSourceFrameOfAClipThatShrankCutsTheEarlierRender)
+{
+  auto clip = create_musical_test_clip (units::bpm (0.0), 88200);
+  clip->length ()->setTicks (1920.0);
+  const auto before =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (before.has_value ());
+  ASSERT_EQ ((*before)->samples.getNumSamples (), 44100);
+
+  // The clip shrinks to one second.
+  clip->length ()->setTicks (960.0);
+  const auto rendered = ClipRenderer::render_audio_from_source_frame (
+    *clip, **before, units::samples (44100));
+  const auto whole =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+
+  ASSERT_TRUE (rendered.has_value ());
+  ASSERT_TRUE (whole.has_value ());
+  ASSERT_EQ ((*rendered)->samples.getNumSamples (), 22050);
+  ASSERT_EQ ((*whole)->samples.getNumSamples (), 22050);
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      for (const auto i : std::views::iota (0, 22050))
+        {
+          EXPECT_FLOAT_EQ (
+            (*rendered)->samples.getSample (channel, i),
+            (*whole)->samples.getSample (channel, i))
+            << "Channel " << channel << ", sample " << i;
+        }
+    }
 }
 
 // A launched clip repeats its first loop pass, also when the tempo stretches

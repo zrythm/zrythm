@@ -189,6 +189,7 @@ private:
   utils::QObjectUniquePtr<ArrangerObjectFadeRange> fade_range_;
   std::vector<AudioFunction::Entry>                transform_entries_;
   QMetaObject::Connection                          source_samples_connection_;
+  QMetaObject::Connection                          source_appended_connection_;
   double                                           last_source_length_ticks_{};
 
   BOOST_DESCRIBE_CLASS (AudioClip, (Clip), (), (), (gain_, algorithm_))

@@ -6,6 +6,7 @@
 #include <exception>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <ranges>
 #include <utility>
 
@@ -316,56 +317,59 @@ FileAudioSource::flush_full_blocks ()
     true);
 }
 
+std::optional<units::sample_t>
+FileAudioSource::append_frames_returning_first_new_frame (
+  const utils::audio::AudioBuffer &frames)
+{
+  const std::unique_lock lock (mutex_);
+  z_return_val_if_fail (store_ != nullptr, std::nullopt);
+
+  const auto num_frames = units::samples (frames.getNumSamples ());
+  const auto old_frames = tail_frames ();
+  const auto first_new_frame = total_frames ();
+  tail_.setSize (
+    channels_, static_cast<int> ((old_frames + num_frames).in (units::samples)),
+    true, true, true);
+  for (int channel = 0; channel < channels_; ++channel)
+    {
+      tail_.copyFrom (
+        channel, static_cast<int> (old_frames.in (units::samples)),
+        frames.getReadPointer (channel),
+        static_cast<int> (num_frames.in (units::samples)));
+    }
+
+  flush_full_blocks ();
+  return first_new_frame;
+}
+
 void
 FileAudioSource::append_frames (const utils::audio::AudioBuffer &frames)
 {
   z_return_if_fail (frames.getNumChannels () == channels_);
   z_return_if_fail (frames.getNumSamples () > 0);
+  const auto first_new_frame = append_frames_returning_first_new_frame (frames);
+  if (!first_new_frame.has_value ())
+    return;
 
-  {
-    const std::unique_lock lock (mutex_);
-    z_return_if_fail (store_ != nullptr);
-
-    const auto num_frames = units::samples (frames.getNumSamples ());
-    const auto old_frames = tail_frames ();
-    tail_.setSize (
-      channels_,
-      static_cast<int> ((old_frames + num_frames).in (units::samples)), true,
-      true, true);
-    for (int channel = 0; channel < channels_; ++channel)
-      {
-        tail_.copyFrom (
-          channel, static_cast<int> (old_frames.in (units::samples)),
-          frames.getReadPointer (channel),
-          static_cast<int> (num_frames.in (units::samples)));
-      }
-
-    flush_full_blocks ();
-  }
-
-  Q_EMIT samplesChanged ();
+  Q_EMIT framesAppended (*first_new_frame);
 }
 
 void
 FileAudioSource::flush_tail ()
 {
-  {
-    const std::unique_lock lock (mutex_);
-    z_return_if_fail (store_ != nullptr);
+  const std::unique_lock lock (mutex_);
+  z_return_if_fail (store_ != nullptr);
 
-    flush_full_blocks ();
-    if (tail_frames () > units::samples (0))
-      {
-        auto       dest_start = frames_in_spans ();
-        const auto num_frames = tail_frames ();
-        const auto id = store_->write_block (
-          tail_, samplerate_, units::samples (0), num_frames);
-        append_block_span (id, num_frames, dest_start);
-        tail_.setSize (channels_, 0, true, true, true);
-      }
-  }
-
-  Q_EMIT samplesChanged ();
+  flush_full_blocks ();
+  if (tail_frames () > units::samples (0))
+    {
+      auto       dest_start = frames_in_spans ();
+      const auto num_frames = tail_frames ();
+      const auto id = store_->write_block (
+        tail_, samplerate_, units::samples (0), num_frames);
+      append_block_span (id, num_frames, dest_start);
+      tail_.setSize (channels_, 0, true, true, true);
+    }
 }
 
 void

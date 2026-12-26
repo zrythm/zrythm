@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <ranges>
@@ -17,6 +19,8 @@
 #include "utils/views.h"
 
 #include <QSignalSpy>
+#include <QTest>
+#include <QThread>
 
 #include "helpers/scoped_qcoreapplication.h"
 
@@ -1071,8 +1075,9 @@ TEST_F (FileAudioSourceTest, ReplaceSpanWriteFailureLeavesSourceUnchanged)
     }
 }
 
-// Appending frames modifies the source's samples and must emit samplesChanged
-TEST_F (FileAudioSourceTest, AppendFramesEmitsSamplesChanged)
+// Appending frames emits framesAppended with the number of frames that the
+// source had before.
+TEST_F (FileAudioSourceTest, AppendFramesEmitsFramesAppendedWithTheFirstNewFrame)
 {
   test_helpers::ScopedQCoreApplication app;
 
@@ -1081,12 +1086,76 @@ TEST_F (FileAudioSourceTest, AppendFramesEmitsSamplesChanged)
     project_sample_rate, current_bpm, u8"signal_test", nullptr);
   src.set_store (store);
 
-  QSignalSpy spy (&src, &FileAudioSource::samplesChanged);
-  ASSERT_TRUE (spy.isValid ());
+  QSignalSpy samples_spy (&src, &FileAudioSource::samplesChanged);
+  QSignalSpy appended_spy (&src, &FileAudioSource::framesAppended);
+  ASSERT_TRUE (samples_spy.isValid ());
+  ASSERT_TRUE (appended_spy.isValid ());
 
   src.append_frames (make_ramp_buffer (10, 100.f));
 
-  EXPECT_GT (spy.count (), 0);
+  // The frames before the append did not change.
+  EXPECT_EQ (samples_spy.size (), 0);
+  ASSERT_EQ (appended_spy.size (), 1);
+  EXPECT_EQ (
+    appended_spy.at (0).at (0).value<units::sample_t> (), units::samples (100));
+}
+
+// A flush writes the pending frames to a block and leaves the samples of
+// the source as they are, so it emits no signal.
+TEST_F (FileAudioSourceTest, FlushesTheTailWithoutASignal)
+{
+  test_helpers::ScopedQCoreApplication app;
+
+  FileAudioSource src (
+    make_ramp_buffer (100, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project_sample_rate, current_bpm, u8"flush_signal_test", nullptr);
+  src.set_store (store);
+  ASSERT_TRUE (src.has_pending_tail ());
+
+  QSignalSpy samples_spy (&src, &FileAudioSource::samplesChanged);
+  QSignalSpy appended_spy (&src, &FileAudioSource::framesAppended);
+  ASSERT_TRUE (samples_spy.isValid ());
+  ASSERT_TRUE (appended_spy.isValid ());
+
+  src.flush_tail ();
+  ASSERT_FALSE (src.has_pending_tail ());
+
+  EXPECT_EQ (samples_spy.size (), 0);
+  EXPECT_EQ (appended_spy.size (), 0);
+}
+
+// A receiver on another thread gets framesAppended with the number of
+// frames that the source had before the append.
+TEST_F (FileAudioSourceTest, FramesAppendedReachesAReceiverOnAnotherThread)
+{
+  test_helpers::ScopedQCoreApplication app;
+
+  FileAudioSource src (
+    make_ramp_buffer (100, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project_sample_rate, current_bpm, u8"queued_signal_test", nullptr);
+  src.set_store (store);
+
+  std::atomic<int64_t> received_first_new_frame{ -1 };
+  QThread              receiver_thread;
+  QObject              receiver_context;
+  receiver_context.moveToThread (&receiver_thread);
+  receiver_thread.start ();
+  const bool connected = QObject::connect (
+    &src, &FileAudioSource::framesAppended, &receiver_context,
+    [&received_first_new_frame] (units::sample_t first_new_frame) {
+      received_first_new_frame.store (first_new_frame.in (units::samples));
+    });
+
+  src.append_frames (make_ramp_buffer (10, 100.f));
+
+  const bool received = QTest::qWaitFor ([&] {
+    return received_first_new_frame.load () >= 0;
+  });
+  receiver_thread.quit ();
+  receiver_thread.wait ();
+  ASSERT_TRUE (connected);
+  EXPECT_TRUE (received);
+  EXPECT_EQ (received_first_new_frame.load (), 100);
 }
 
 } // namespace zrythm::dsp

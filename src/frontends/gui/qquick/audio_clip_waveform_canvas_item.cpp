@@ -18,6 +18,8 @@
 
 #include <QMetaObject>
 
+#include <au/math.hh>
+
 namespace zrythm::frontends::gui::qquick
 {
 
@@ -86,6 +88,8 @@ AudioClipWaveformCanvasItem::take_snapshot () const -> ClipSnapshot
   snap.loop_end_samples =
     content_offset_samples (audio_clip_->loopEndPosition ())
     - snap.clip_start_samples;
+  snap.plays_the_source_once =
+    structure::arrangement::ClipRenderer::plays_the_source_once (*audio_clip_);
 
   return snap;
 }
@@ -120,11 +124,12 @@ AudioClipWaveformCanvasItem::handle_property_change ()
   if (current == last_snapshot_)
     return;
 
-  // When only the length of the clip grew, the audio of the new part is
-  // appended to the render of the shorter clip. A recording grows its clip
-  // with every packet.
+  // When only the length of the clip grew, and the last render holds the
+  // audio source of the clip, the audio of the new part is appended to the
+  // last render. A recording grows its clip with every packet.
   const bool grew_only =
-    rendered_clip_ != nullptr && current.is_longer_than (last_snapshot_);
+    rendered_clip_ != nullptr && last_snapshot_.plays_the_source_once
+    && current.is_longer_than (last_snapshot_);
   const auto rendered =
     grew_only
       ? structure::arrangement::ClipRenderer::extend_audio_render (
@@ -134,6 +139,71 @@ AudioClipWaveformCanvasItem::handle_property_change ()
   rendered_clip_ = unpack_render (*audio_clip_, rendered);
   setAudioBufferSource (
     rendered_clip_ != nullptr ? &rendered_clip_->samples : nullptr);
+  last_snapshot_ = current;
+  // A render of the whole clip reads the source after the appends, so their
+  // queued render has nothing to add. An extension keeps the samples of the
+  // earlier render, which were read before the appends.
+  if (!grew_only)
+    pending_first_new_frame_.reset ();
+  notifyBufferChanged ();
+}
+
+void
+AudioClipWaveformCanvasItem::handle_frames_appended (
+  units::sample_t first_new_frame)
+{
+  // The appends that arrive before the queued render runs are shown by one
+  // render. It starts at the first frame they appended. The render is
+  // queued when the first of them arrives.
+  if (pending_first_new_frame_.has_value ())
+    {
+      pending_first_new_frame_ =
+        min (*pending_first_new_frame_, first_new_frame);
+      return;
+    }
+  pending_first_new_frame_ = first_new_frame;
+  QMetaObject::invokeMethod (
+    this,
+    [this] {
+      const auto pending = pending_first_new_frame_;
+      pending_first_new_frame_.reset ();
+      if (pending.has_value ())
+        show_appended_frames (*pending);
+    },
+    Qt::QueuedConnection);
+}
+
+void
+AudioClipWaveformCanvasItem::show_appended_frames (
+  units::sample_t first_new_frame)
+{
+  // The unwound content shows the whole source. The samples of the last
+  // render are the frames of the source only when the clip played its
+  // source once and kept its markers and gain, so the clip is rendered
+  // again otherwise.
+  if (
+    display_mode_ != DisplayMode::RenderedClip || audio_clip_ == nullptr
+    || rendered_clip_ == nullptr || !last_snapshot_.plays_the_source_once)
+    {
+      schedule_rerender ();
+      return;
+    }
+  const auto current = take_snapshot ();
+  if (!current.has_same_markers_and_gain (last_snapshot_))
+    {
+      schedule_rerender ();
+      return;
+    }
+
+  // The render keeps its samples up to the first appended frame and reads
+  // the rest again.
+  rendered_clip_ = unpack_render (
+    *audio_clip_,
+    structure::arrangement::ClipRenderer::render_audio_from_source_frame (
+      *audio_clip_, *rendered_clip_, first_new_frame));
+  setAudioBufferSource (
+    rendered_clip_ != nullptr ? &rendered_clip_->samples : nullptr);
+  // The render shows the clip as it was when this snapshot was taken.
   last_snapshot_ = current;
   notifyBufferChanged ();
 }
@@ -150,6 +220,9 @@ AudioClipWaveformCanvasItem::componentComplete ()
 void
 AudioClipWaveformCanvasItem::populate_buffer ()
 {
+  // A render made here reads the source after the appends, so their queued
+  // render has nothing to add.
+  pending_first_new_frame_.reset ();
   if (audio_clip_ == nullptr || audio_clip_->get_children_view ().empty ())
     {
       audio_buffer_ = juce::AudioSampleBuffer ();
@@ -243,8 +316,8 @@ AudioClipWaveformCanvasItem::connect_audio_source_signals ()
   if (source_objects.empty ())
     return;
   auto * source_object = source_objects.front ();
-  // Watch the source object's own propertiesChanged and the samplesChanged
-  // of the source it currently points at.
+  // Watch the source object's own propertiesChanged, and the samplesChanged
+  // and framesAppended of the source it currently points at.
   source_connections_.push_back (
     QObject::connect (
       source_object, &structure::arrangement::ArrangerObject::propertiesChanged,
@@ -253,6 +326,10 @@ AudioClipWaveformCanvasItem::connect_audio_source_signals ()
     QObject::connect (
       &source_object->file_audio_source (), &dsp::FileAudioSource::samplesChanged,
       this, &AudioClipWaveformCanvasItem::schedule_rerender));
+  source_connections_.push_back (
+    QObject::connect (
+      &source_object->file_audio_source (), &dsp::FileAudioSource::framesAppended,
+      this, &AudioClipWaveformCanvasItem::handle_frames_appended));
 }
 
 std::vector<int64_t>
