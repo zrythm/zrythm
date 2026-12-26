@@ -1,17 +1,6 @@
-// Copyright (C) 2017 The Qt Company Ltd.
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-import QtQuick
-import QtQuick.Templates as T
+import Qt.labs.StyleKit as StyleKit
 
-T.Pane {
-  id: control
-
-  implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset, contentHeight + topPadding + bottomPadding)
-  implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset, contentWidth + leftPadding + rightPadding)
-  padding: 12
-
-  background: Rectangle {
-    color: control.palette.window
-  }
-}
+StyleKit.Pane {}
