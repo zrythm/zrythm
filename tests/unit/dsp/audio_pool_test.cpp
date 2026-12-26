@@ -257,8 +257,9 @@ TEST_F (AudioPoolTest, InitLoadedWiresStoreToSources)
 
   // The source reads back through the new pool's store.
   utils::audio::AudioBuffer frames (2, 100);
-  EXPECT_TRUE (
-    source->read_span (units::samples (0), units::samples (100), frames));
+  const auto                read =
+    source->read_span (units::samples (0), units::samples (100), frames);
+  EXPECT_TRUE (read.has_value ()) << read.error ();
 }
 
 TEST_F (AudioPoolTest, InitLoadedRematerializesOnRateChange)
@@ -375,8 +376,9 @@ TEST_F (AudioPoolTest, InitLoadedMatchesWholeBufferResample)
   const auto total = expected.getNumSamples () + held.getNumSamples ();
   ASSERT_EQ (source->get_num_frames (), units::samples (total));
   utils::audio::AudioBuffer result (2, total);
-  ASSERT_TRUE (
-    source->read_span (units::samples (0), units::samples (total), result));
+  const auto                read =
+    source->read_span (units::samples (0), units::samples (total), result);
+  ASSERT_TRUE (read.has_value ()) << read.error ();
   for (const auto ch : std::views::iota (0, 2))
     {
       const auto * actual = result.getReadPointer (ch);
@@ -599,8 +601,9 @@ TEST_F (AudioPoolTest, MoveToAnotherDirectoryCopiesAndRewires)
 
   // The source reads through the new store, where the block was copied.
   utils::audio::AudioBuffer frames (2, 100);
-  EXPECT_TRUE (
-    source->read_span (units::samples (0), units::samples (100), frames));
+  const auto                read =
+    source->read_span (units::samples (0), units::samples (100), frames);
+  EXPECT_TRUE (read.has_value ()) << read.error ();
 
   // New writes land in the new pool directory.
   auto ref2 = make_source (u8"test_clip2", 50);
@@ -632,7 +635,8 @@ TEST_F (AudioPoolTest, RebuildMigratesBlocksWrittenAfterPoolCopy)
   const auto                total = source->get_num_frames ();
   utils::audio::AudioBuffer frames (
     2, static_cast<int> (total.in (units::samples)));
-  EXPECT_TRUE (source->read_span (units::samples (0), total, frames));
+  const auto read = source->read_span (units::samples (0), total, frames);
+  EXPECT_TRUE (read.has_value ()) << read.error ();
   EXPECT_EQ (source->get_spans ().size (), 2);
   for (const auto &span : source->get_spans ())
     {
@@ -669,8 +673,9 @@ TEST_F (AudioPoolTest, ImportReferencedBlocksFromAnotherPool)
   // The source reads through the new pool
   EXPECT_NO_THROW (new_pool.init_loaded ());
   utils::audio::AudioBuffer frames (2, 100);
-  EXPECT_TRUE (
-    source->read_span (units::samples (0), units::samples (100), frames));
+  const auto                read =
+    source->read_span (units::samples (0), units::samples (100), frames);
+  EXPECT_TRUE (read.has_value ()) << read.error ();
 }
 
 // A source pool without a referenced block is refused, and the importing

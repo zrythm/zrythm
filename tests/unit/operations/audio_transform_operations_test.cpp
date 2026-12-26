@@ -281,8 +281,9 @@ TEST_F (
         .front ()
         ->file_audio_source ();
     utils::audio::AudioBuffer samples (source.get_num_channels (), 8);
-    ASSERT_TRUE (
-      source.read_span (units::samples (0), units::samples (8), samples));
+    const auto                read =
+      source.read_span (units::samples (0), units::samples (8), samples);
+    ASSERT_TRUE (read.has_value ()) << read.error ();
     EXPECT_FLOAT_EQ (samples.getSample (0, 3), 3.f);
   }
 
@@ -981,8 +982,9 @@ TEST_F (
       .front ()
       ->file_audio_source ();
   utils::audio::AudioBuffer rendered (2, 8);
-  ASSERT_TRUE (
-    new_source.read_span (units::samples (0), units::samples (8), rendered));
+  const auto                read =
+    new_source.read_span (units::samples (0), units::samples (8), rendered);
+  ASSERT_TRUE (read.has_value ()) << read.error ();
   EXPECT_FLOAT_EQ (rendered.getSample (0, 3), -3.f);
 
   undo_stack_->undo ();

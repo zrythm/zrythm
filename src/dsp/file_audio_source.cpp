@@ -4,10 +4,12 @@
 #include <cassert>
 #include <cstring>
 #include <exception>
+#include <expected>
 #include <limits>
 #include <mutex>
 #include <optional>
 #include <ranges>
+#include <string>
 #include <utility>
 
 #include <fmt/std.h>
@@ -23,6 +25,7 @@
 #include "utils/io_utils.h"
 #include "utils/logger.h"
 #include "utils/serialization.h"
+#include "utils/utf8_string.h"
 
 #include <fmt/format.h>
 
@@ -711,46 +714,51 @@ FileAudioSource::replace_span (
   Q_EMIT samplesChanged ();
 }
 
-bool
+std::expected<void, utils::Utf8String>
 FileAudioSource::read_span (
   units::sample_t            start_frame,
   units::sample_t            num_frames,
   utils::audio::AudioBuffer &out) const
 {
+  const auto refusal = [] (const std::string &message) {
+    return std::unexpected (
+      utils::Utf8String::from_utf8_encoded_string (message));
+  };
   const std::shared_lock lock (mutex_);
 
   if (channels_ <= 0)
     {
-      z_warning ("Source '{}' has no channels", name_);
-      return false;
+      return refusal (fmt::format ("Source '{}' has no channels", name_.str ()));
     }
   if (start_frame < units::samples (0) || num_frames < units::samples (0))
     {
-      z_warning (
-        "Source '{}' cannot read the negative range [{}, {})", name_,
-        start_frame, start_frame + num_frames);
-      return false;
+      return refusal (
+        fmt::format (
+          "Source '{}' cannot read the negative range [{}, {})", name_.str (),
+          start_frame.in (units::samples),
+          (start_frame + num_frames).in (units::samples)));
     }
   if (start_frame + num_frames > total_frames ())
     {
-      z_warning (
-        "Source '{}' of {} frames cannot read the range [{}, {})", name_,
-        total_frames (), start_frame, start_frame + num_frames);
-      return false;
+      return refusal (
+        fmt::format (
+          "Source '{}' of {} frames cannot read the range [{}, {})", name_.str (),
+          total_frames ().in (units::samples), start_frame.in (units::samples),
+          (start_frame + num_frames).in (units::samples)));
     }
   if (out.getNumChannels () != channels_)
     {
-      z_warning (
-        "Source '{}' has {} channels, the buffer has {}", name_, channels_,
-        out.getNumChannels ());
-      return false;
+      return refusal (
+        fmt::format (
+          "Source '{}' has {} channels, the buffer has {}", name_.str (),
+          channels_, out.getNumChannels ()));
     }
   if (units::samples (out.getNumSamples ()) != num_frames)
     {
-      z_warning (
-        "Source '{}' cannot read {} frames into a buffer of {} frames", name_,
-        num_frames, out.getNumSamples ());
-      return false;
+      return refusal (
+        fmt::format (
+          "Source '{}' cannot read {} frames into a buffer of {} frames",
+          name_.str (), num_frames.in (units::samples), out.getNumSamples ()));
     }
 
   // block spans
@@ -766,8 +774,8 @@ FileAudioSource::read_span (
 
       if (store_ == nullptr)
         {
-          z_warning ("Source '{}' has no block store", name_);
-          return false;
+          return refusal (
+            fmt::format ("Source '{}' has no block store", name_.str ()));
         }
       std::shared_ptr<const utils::audio::AudioBuffer> block;
       try
@@ -776,17 +784,17 @@ FileAudioSource::read_span (
         }
       catch (const std::exception &error)
         {
-          z_warning (
-            "Source '{}' cannot read block '{}': {}", name_, span.block.hex,
-            error.what ());
-          throw;
+          return refusal (
+            fmt::format (
+              "Source '{}' cannot read block '{}': {}", name_.str (),
+              span.block.hex, utils::format_exception (error)));
         }
       if (block->getNumChannels () != channels_)
         {
-          z_warning (
-            "Source '{}' reads block '{}' with {} channels instead of {}",
-            name_, span.block.hex, block->getNumChannels (), channels_);
-          return false;
+          return refusal (
+            fmt::format (
+              "Source '{}' reads block '{}' with {} channels instead of {}",
+              name_.str (), span.block.hex, block->getNumChannels (), channels_));
         }
       const auto src_start =
         span.src_start_frame + (overlap_start - span.dest_start_frame);
@@ -795,10 +803,12 @@ FileAudioSource::read_span (
         src_start + len
         > units::samples (static_cast<int64_t> (block->getNumSamples ())))
         {
-          z_warning (
-            "Source '{}' reads up to frame {} of block '{}', which has {} frames",
-            name_, src_start + len, span.block.hex, block->getNumSamples ());
-          return false;
+          return refusal (
+            fmt::format (
+              "Source '{}' reads up to frame {} of block '{}', which has {} "
+              "frames",
+              name_.str (), (src_start + len).in (units::samples),
+              span.block.hex, block->getNumSamples ()));
         }
       for (const auto channel : std::views::iota (0, channels_))
         {
@@ -830,7 +840,7 @@ FileAudioSource::read_span (
         }
     }
 
-  return true;
+  return {};
 }
 
 static constexpr auto kNameKey = "name"sv;

@@ -81,7 +81,8 @@ protected:
     const auto                num = source.get_num_frames ();
     utils::audio::AudioBuffer result (
       2, static_cast<int> (num.in (units::samples)));
-    ASSERT_TRUE (source.read_span (units::samples (0), num, result));
+    const auto read = source.read_span (units::samples (0), num, result);
+    ASSERT_TRUE (read.has_value ()) << read.error ();
     for (const auto ch : std::views::iota (0, 2))
       {
         for (
@@ -335,8 +336,9 @@ TEST_F (BakeAudioClipCommandTest, BakeMaterializesEntriesBeyondLoopAndClipBounds
   auto * new_source = baked_ref.get_object_as<dsp::FileAudioSource> ();
   ASSERT_NE (new_source, nullptr);
   utils::audio::AudioBuffer rendered (2, 8820);
-  ASSERT_TRUE (new_source->read_span (
-    units::samples (0), units::samples (8820), rendered));
+  const auto                read =
+    new_source->read_span (units::samples (0), units::samples (8820), rendered);
+  ASSERT_TRUE (read.has_value ()) << read.error ();
   EXPECT_FLOAT_EQ (rendered.getSample (0, 100), 100.f);
   EXPECT_FLOAT_EQ (rendered.getSample (0, 4409), 4409.f);
   EXPECT_FLOAT_EQ (rendered.getSample (0, 4410), -4410.f);

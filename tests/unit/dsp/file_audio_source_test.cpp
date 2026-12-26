@@ -172,7 +172,9 @@ TEST_F (FileAudioSourceTest, MonoBufferConvertedToStereo)
   const auto [expected_left_gain, expected_right_gain] =
     calculate_panning (PanLaw::Minus3dB, PanAlgorithm::SquareRoot, 0.5f);
   utils::audio::AudioBuffer result (2, 100);
-  ASSERT_TRUE (src.read_span (units::samples (0), units::samples (100), result));
+  const auto                read =
+    src.read_span (units::samples (0), units::samples (100), result);
+  ASSERT_TRUE (read.has_value ()) << read.error ();
   for (int i = 0; i < 100; ++i)
     {
       EXPECT_NEAR (result.getReadPointer (0)[i], expected_left_gain, 0.0001f);
@@ -192,7 +194,9 @@ TEST_F (FileAudioSourceTest, MonoFileConvertedToStereo)
   const auto [expected_left_gain, expected_right_gain] =
     calculate_panning (PanLaw::Minus3dB, PanAlgorithm::SquareRoot, 0.5f);
   utils::audio::AudioBuffer result (2, 1);
-  ASSERT_TRUE (src.read_span (units::samples (0), units::samples (1), result));
+  const auto                read =
+    src.read_span (units::samples (0), units::samples (1), result);
+  ASSERT_TRUE (read.has_value ()) << read.error ();
   EXPECT_NEAR (result.getReadPointer (0)[0], expected_left_gain, 0.0001f);
   EXPECT_NEAR (result.getReadPointer (1)[0], expected_right_gain, 0.0001f);
 }
@@ -242,8 +246,9 @@ TEST_F (FileAudioSourceTest, ReadSpanAcrossBlocks)
 
   // A window overlapping both spans, read from disk through the store.
   utils::audio::AudioBuffer result (2, 1000);
-  ASSERT_TRUE (
-    src.read_span (units::samples (130000), units::samples (1000), result));
+  const auto                read =
+    src.read_span (units::samples (130000), units::samples (1000), result);
+  ASSERT_TRUE (read.has_value ()) << read.error ();
   const auto expected = make_ramp_buffer (200000, 0.f);
   for (int ch = 0; ch < 2; ++ch)
     {
@@ -254,6 +259,44 @@ TEST_F (FileAudioSourceTest, ReadSpanAcrossBlocks)
             << "Mismatch at ch=" << ch << " sample=" << i;
         }
     }
+}
+
+// A range past the end of the source is refused, and the reason names the
+// range.
+TEST_F (FileAudioSourceTest, ReadSpanRefusesARangePastTheEnd)
+{
+  FileAudioSource src (
+    make_ramp_buffer (100, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project_sample_rate, current_bpm, u8"read_past_end", nullptr);
+  src.set_store (store);
+  src.flush_tail ();
+
+  utils::audio::AudioBuffer result (2, 10);
+  const auto                read =
+    src.read_span (units::samples (95), units::samples (10), result);
+
+  ASSERT_FALSE (read.has_value ());
+  EXPECT_TRUE (read.error ().view ().contains ("[95, 105)"));
+}
+
+// A range over a missing block is refused, and the reason names the block.
+TEST_F (FileAudioSourceTest, ReadSpanRefusesARangeOverAMissingBlock)
+{
+  FileAudioSource src (
+    make_ramp_buffer (200000, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project_sample_rate, current_bpm, u8"read_missing_block", nullptr);
+  src.set_store (store);
+  src.flush_tail ();
+  ASSERT_GE (src.get_spans ().size (), 2);
+  const auto missing_block = src.get_spans ().front ().block;
+  store->delete_block (missing_block);
+
+  utils::audio::AudioBuffer result (2, 10);
+  const auto                read =
+    src.read_span (units::samples (0), units::samples (10), result);
+
+  ASSERT_FALSE (read.has_value ());
+  EXPECT_TRUE (read.error ().view ().contains (missing_block.hex));
 }
 
 TEST_F (FileAudioSourceTest, AppendFramesMultiplePacketsPreserveData)
@@ -275,8 +318,9 @@ TEST_F (FileAudioSourceTest, AppendFramesMultiplePacketsPreserveData)
   EXPECT_EQ (src.get_num_frames (), units::samples (expected_total));
 
   utils::audio::AudioBuffer result (2, expected_total);
-  ASSERT_TRUE (src.read_span (
-    units::samples (0), units::samples (expected_total), result));
+  const auto                read =
+    src.read_span (units::samples (0), units::samples (expected_total), result);
+  ASSERT_TRUE (read.has_value ()) << read.error ();
   const auto expected = make_ramp_buffer (expected_total, 0.f);
   for (int ch = 0; ch < 2; ++ch)
     {
@@ -313,8 +357,9 @@ TEST_F (FileAudioSourceTest, FlushContentLargerThanTwoBlocksRoundTrips)
       num_frames - 100 })
     {
       utils::audio::AudioBuffer result (2, 100);
-      ASSERT_TRUE (
-        src.read_span (units::samples (offset), units::samples (100), result));
+      const auto                read =
+        src.read_span (units::samples (offset), units::samples (100), result);
+      ASSERT_TRUE (read.has_value ()) << read.error ();
       for (int ch = 0; ch < 2; ++ch)
         {
           for (int i = 0; i < 100; ++i)
@@ -380,8 +425,9 @@ TEST_F (FileAudioSourceTest, SerializationRoundTripsManifest)
 
   deserialized.set_store (store);
   utils::audio::AudioBuffer result (2, 100);
-  ASSERT_TRUE (
-    deserialized.read_span (units::samples (0), units::samples (100), result));
+  const auto                read =
+    deserialized.read_span (units::samples (0), units::samples (100), result);
+  ASSERT_TRUE (read.has_value ()) << read.error ();
   const auto expected = make_ramp_buffer (100, 0.f);
   for (int ch = 0; ch < 2; ++ch)
     {
@@ -697,8 +743,9 @@ TEST_F (FileAudioSourceTest, WriteContentReplacesContentAcrossBlocks)
   }));
 
   utils::audio::AudioBuffer result (2, num_frames);
-  ASSERT_TRUE (
-    src.read_span (units::samples (0), units::samples (num_frames), result));
+  const auto                read =
+    src.read_span (units::samples (0), units::samples (num_frames), result);
+  ASSERT_TRUE (read.has_value ()) << read.error ();
   for (const auto ch : std::views::iota (0, 2))
     {
       for (const auto i : std::views::iota (0, num_frames))
@@ -863,8 +910,9 @@ TEST_F (FileAudioSourceTest, WriteFailureDuringFlushLeavesSourceUnchanged)
   EXPECT_EQ (src.get_spans ().size (), 3);
 
   utils::audio::AudioBuffer result (2, 500);
-  ASSERT_TRUE (src.read_span (
-    units::samples (block_frames + 123), units::samples (500), result));
+  const auto                read = src.read_span (
+    units::samples (block_frames + 123), units::samples (500), result);
+  ASSERT_TRUE (read.has_value ()) << read.error ();
   for (int ch = 0; ch < 2; ++ch)
     {
       for (int i = 0; i < 500; ++i)
@@ -923,8 +971,9 @@ TEST_F (FileAudioSourceTest, ReplaceSpanSharesUntouchedBlocks)
   }));
 
   utils::audio::AudioBuffer result (2, static_cast<int> (total));
-  ASSERT_TRUE (
-    src.read_span (units::samples (0), units::samples (total), result));
+  const auto                read =
+    src.read_span (units::samples (0), units::samples (total), result);
+  ASSERT_TRUE (read.has_value ()) << read.error ();
   for (const auto ch : std::views::iota (0, 2))
     {
       for (const auto i : std::views::iota (int64_t{ 0 }, total))
@@ -973,7 +1022,8 @@ TEST_F (FileAudioSourceTest, ReplaceSpanWithDifferentLengthRetiles)
   const auto                new_total = src.get_num_frames ();
   utils::audio::AudioBuffer result (
     2, static_cast<int> (new_total.in (units::samples)));
-  ASSERT_TRUE (src.read_span (units::samples (0), new_total, result));
+  const auto read = src.read_span (units::samples (0), new_total, result);
+  ASSERT_TRUE (read.has_value ()) << read.error ();
   for (const auto ch : std::views::iota (0, 2))
     {
       for (
@@ -1012,7 +1062,9 @@ TEST_F (FileAudioSourceTest, ReplaceSpanWithEmptyFramesDeletesRange)
 
   EXPECT_EQ (src.get_num_frames (), units::samples (500));
   utils::audio::AudioBuffer result (2, 500);
-  ASSERT_TRUE (src.read_span (units::samples (0), units::samples (500), result));
+  const auto                read =
+    src.read_span (units::samples (0), units::samples (500), result);
+  ASSERT_TRUE (read.has_value ()) << read.error ();
   for (const auto ch : std::views::iota (0, 2))
     {
       for (const auto i : std::views::iota (0, 200))

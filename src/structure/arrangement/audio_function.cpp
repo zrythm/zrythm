@@ -3,7 +3,7 @@
 
 #include <cmath>
 #include <concepts>
-#include <exception>
+#include <expected>
 #include <limits>
 #include <optional>
 #include <ranges>
@@ -392,17 +392,9 @@ audio_clip_content_window (const AudioClip &clip)
     channels, clip_frames.in<int> (units::samples)
   };
 
-  try
-    {
-      if (!fs.read_span (units::samples (0), clip_frames, window))
-        return std::unexpected (
-          utils::Utf8String (u8"The source cannot be read"));
-    }
-  catch (const std::exception &error)
-    {
-      z_warning ("Cannot read the audio source of the clip: {}", error.what ());
-      return std::unexpected (utils::Utf8String (u8"The source cannot be read"));
-    }
+  const auto read = fs.read_span (units::samples (0), clip_frames, window);
+  if (!read.has_value ())
+    return std::unexpected (read.error ());
 
   const auto mapping = native_mapping_for (clip, fs);
   for (const auto &entry : clip.transform_entries ())

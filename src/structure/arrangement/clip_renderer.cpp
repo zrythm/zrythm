@@ -5,7 +5,6 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
-#include <exception>
 #include <expected>
 #include <iterator>
 #include <limits>
@@ -729,20 +728,12 @@ ClipRenderer::read_native_looped_buffer (
           return std::nullopt;
         }
       raw_window.setSize (channels, window_length.in<int> (units::samples));
-      try
-        {
-          if (!fs.read_span (window_start, window_length, raw_window))
-            {
-              z_warning (
-                "Cannot read the audio source of clip {}", clip.get_uuid ());
-              return std::nullopt;
-            }
-        }
-      catch (const std::exception &error)
+      const auto read = fs.read_span (window_start, window_length, raw_window);
+      if (!read.has_value ())
         {
           z_warning (
             "Cannot read the audio source of clip {}: {}", clip.get_uuid (),
-            error.what ());
+            read.error ());
           return std::nullopt;
         }
     }
