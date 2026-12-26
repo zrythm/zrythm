@@ -43,20 +43,21 @@ TEST (IoTest, DirectoryOperations)
 TEST (IoTest, FileOperations)
 {
   // Test file creation and removal
-  auto tmp_file = zrythm::utils::io::make_tmp_file ();
-  EXPECT_TRUE (
-    std::filesystem::exists (
-      utils::Utf8String::from_qstring (tmp_file->fileName ()).to_path ()));
+  auto       tmp_file = zrythm::utils::io::make_tmp_file ();
+  const auto tmp_file_path =
+    utils::Utf8String::from_qstring (tmp_file->fileName ()).to_path ();
+  EXPECT_TRUE (std::filesystem::exists (tmp_file_path));
+
+  // set_file_contents replaces the file by a rename, which Windows refuses
+  // while another handle to the file is open
+  tmp_file->close ();
 
   // Test file contents
   utils::Utf8String test_data = u8"Hello, World!";
   EXPECT_NO_THROW (
-    zrythm::utils::io::set_file_contents (
-      utils::Utf8String::from_qstring (tmp_file->fileName ()).to_path (),
-      test_data));
+    zrythm::utils::io::set_file_contents (tmp_file_path, test_data));
 
-  auto read_data = zrythm::utils::io::read_file_contents (
-    utils::Utf8String::from_qstring (tmp_file->fileName ()).to_path ());
+  auto read_data = zrythm::utils::io::read_file_contents (tmp_file_path);
   EXPECT_EQ (read_data, QByteArray::fromStdString (test_data.str ()));
 }
 

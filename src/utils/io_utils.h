@@ -380,7 +380,8 @@ read_file_contents (const std::filesystem::path &path);
  * is written to the disk and then moved onto @p path. An existing file
  * at @p path keeps its permissions. When the bytes cannot be written or
  * the file cannot be replaced, the call throws and a file at @p path
- * keeps its contents.
+ * keeps its contents. On Windows the file cannot be replaced while
+ * another handle holds it open.
  *
  * @param path The file to write to.
  * @param contents The bytes to write.
