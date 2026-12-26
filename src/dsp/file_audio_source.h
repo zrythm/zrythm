@@ -284,10 +284,14 @@ public:
    * @brief Reads the frame range [start_frame, start_frame + num_frames)
    * into @p out.
    *
+   * A failed read logs a warning and leaves the part of @p out that it
+   * could not read untouched. Reading a block from the store can throw.
+   *
    * @param out Buffer to read into; must already be sized to num_frames
    * with the source's channel count.
+   * @return Whether the whole range was read.
    */
-  void read_span (
+  [[nodiscard]] bool read_span (
     units::sample_t            start_frame,
     units::sample_t            num_frames,
     utils::audio::AudioBuffer &out) const;

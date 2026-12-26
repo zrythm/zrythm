@@ -1,12 +1,17 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
 
+#include <memory>
 #include <span>
+#include <vector>
 
 #include "dsp/curve.h"
 #include "dsp/midi_event.h"
+#include "dsp/rendered_clip.h"
+#include "dsp/rendered_clip_reader.h"
+#include "dsp/tick_types.h"
 #include "utils/units.h"
 
 #include <QObject>
@@ -29,6 +34,16 @@ class TimelineDataCache : public QObject
 
 public:
   using IntervalType = std::pair<units::sample_t, units::sample_t>;
+
+  /**
+   * @brief Returns whether two intervals overlap. Intervals that only touch
+   * each other do not overlap.
+   */
+  [[nodiscard]] static bool
+  intervals_overlap (IntervalType a, IntervalType b) noexcept
+  {
+    return a.second > b.first && a.first < b.second;
+  }
 
   explicit TimelineDataCache (QObject * parent = nullptr) : QObject (parent) { }
 
@@ -102,15 +117,6 @@ protected:
       }
   }
 
-  /**
-   * @brief Returns true if two intervals truly overlap (adjacent intervals do
-   * not count).
-   */
-  static bool intervals_overlap (IntervalType a, IntervalType b) noexcept
-  {
-    return a.second > b.first && a.first < b.second;
-  }
-
 private:
   virtual void clear_impl () = 0;
   virtual void finalize_changes_impl () = 0;
@@ -124,8 +130,8 @@ private:
 /**
  * @brief MIDI-specific timeline data cache.
  *
- * Handles caching of MIDI sequences with thread-safe access and
- * range-based updates.
+ * Holds the rendered MIDI clips of the timeline. The realtime thread reads
+ * the clips through the tempo map of each processing cycle.
  */
 class MidiTimelineDataCache : public TimelineDataCache
 {
@@ -135,25 +141,44 @@ public:
   {
   }
 
-  /**
-   * @brief Adds a MIDI sequence for the given interval.
-   *
-   * @param interval The time interval (in samples).
-   * @param sequence The MIDI message sequence.
-   */
-  void add_midi_sequence (
-    IntervalType                          interval,
-    std::span<const SampleBasedMidiEvent> events);
+  /** A rendered MIDI clip on the timeline. */
+  struct MidiClipEntry
+  {
+    /** Start of the clip on the timeline, in samples. */
+    units::sample_t start_sample{};
+    /** End of the clip on the timeline, in samples. */
+    units::sample_t end_sample{};
+    /** Timeline tick of the start of the clip. */
+    TimelineTick start_tick;
+    /** Events of the clip. */
+    std::shared_ptr<const RenderedMidiClip> clip;
+    /** Note-offs of the notes that sound at @ref end_sample. */
+    std::vector<SampleBasedMidiEvent> end_events;
+  };
 
   /**
-   * @brief Gets the cached MIDI events.
+   * @brief Adds the rendered clip @p clip for the given interval.
    *
-   * @return Span of the merged MIDI events.
+   * @param interval The time interval (in samples).
+   * @param start_tick Timeline tick of the start of the clip.
+   * @param clip The rendered clip.
+   * @param end_events Note-offs of the notes that sound at the end of the
+   * interval, at the time of the end of the interval.
+   * @pre @p clip holds a rendered clip.
    */
-  std::span<const SampleBasedMidiEvent> midi_events () const
-  {
-    return merged_midi_events_;
-  }
+  void add_midi_clip (
+    IntervalType                            interval,
+    TimelineTick                            start_tick,
+    std::shared_ptr<const RenderedMidiClip> clip,
+    std::vector<SampleBasedMidiEvent>       end_events);
+
+  /**
+   * @brief Gets the cached MIDI clips.
+   *
+   * @return Span of the clip entries, sorted by start position after
+   * finalize_changes().
+   */
+  std::span<const MidiClipEntry> midi_clips () const { return midi_clips_; }
 
   void remove_sequences_matching_interval (IntervalType interval) override;
   bool has_content () const override;
@@ -162,28 +187,16 @@ private:
   void                      clear_impl () override;
   void                      finalize_changes_impl () override;
   std::vector<IntervalType> compute_cached_sample_ranges () const override;
-  /**
-   * @brief MIDI sequences organized by time interval.
-   *
-   * The key is the time interval (start/end samples) and the value is the
-   * MIDI events for that interval.
-   */
-  std::map<IntervalType, std::vector<SampleBasedMidiEvent>> midi_sequences_;
 
-  /**
-   * @brief Merged MIDI events ready for real-time access.
-   *
-   * This is populated during finalize_changes() and contains all MIDI events
-   * from all sequences, properly merged and sorted.
-   */
-  std::vector<SampleBasedMidiEvent> merged_midi_events_;
+  /** Clip entries for playback. */
+  std::vector<MidiClipEntry> midi_clips_;
 };
 
 /**
  * @brief Audio-specific timeline data cache.
  *
- * Handles caching of audio clips with thread-safe access and
- * range-based updates.
+ * Holds the rendered audio clips of the timeline and the fades that apply
+ * when a clip is read.
  */
 class AudioTimelineDataCache : public TimelineDataCache
 {
@@ -193,39 +206,37 @@ public:
   {
   }
 
-  /**
-   * @brief Audio clip entry for caching.
-   *
-   * Contains all the information needed to process an audio clip during
-   * playback without accessing the clip object directly in the real-time
-   * thread.
-   */
+  /** A rendered audio clip on the timeline. */
   struct AudioClipEntry
   {
-    /** Copy of the audio sample buffer. */
-    juce::AudioSampleBuffer audio_buffer;
-
-    /** Start position in samples. */
-    units::sample_t start_sample;
-
-    /** End position in samples. */
-    units::sample_t end_sample;
+    /** Start of the clip on the timeline, in samples. */
+    units::sample_t start_sample{};
+    /** End of the clip on the timeline, in samples. */
+    units::sample_t end_sample{};
+    /** Rendered audio of the clip. */
+    std::shared_ptr<const RenderedAudioClip> clip;
+    /** Fades applied when the clip is read. */
+    std::vector<AudioFade> fades;
   };
 
   /**
-   * @brief Adds an audio clip for the given interval.
+   * @brief Adds the rendered clip @p clip for the given interval.
    *
    * @param interval The time interval (in samples).
-   * @param audio_buffer The audio sample buffer to copy.
+   * @param clip The rendered clip.
+   * @param fades Fades applied when the clip is read.
+   * @pre @p clip holds a rendered clip.
    */
   void add_audio_clip (
-    IntervalType                   interval,
-    const juce::AudioSampleBuffer &audio_buffer);
+    IntervalType                             interval,
+    std::shared_ptr<const RenderedAudioClip> clip,
+    std::vector<AudioFade>                   fades);
 
   /**
    * @brief Gets the cached audio clips.
    *
-   * @return Reference to the vector of audio clip entries.
+   * @return Span of the clip entries, sorted by start position after
+   * finalize_changes().
    */
   std::span<const AudioClipEntry> audio_clips () const { return audio_clips_; }
 
@@ -236,12 +247,8 @@ private:
   void                      clear_impl () override;
   void                      finalize_changes_impl () override;
   std::vector<IntervalType> compute_cached_sample_ranges () const override;
-  /**
-   * @brief Audio clip entries for playback.
-   *
-   * These are stored in a vector and sorted by start position during
-   * finalization for efficient processing.
-   */
+
+  /** Clip entries for playback. */
   std::vector<AudioClipEntry> audio_clips_;
 };
 
@@ -279,16 +286,16 @@ public:
      * For sub-segments split by tempo changes, these span a sub-range of
      * [0, 1]. For flat hold segments, both are 1.0.
      */
-    float ratio_start;
-    float ratio_end;
+    float ratio_start{};
+    float ratio_end{};
 
     /** Values of the two automation points bracketing this segment. */
-    float point_a_value;
-    float point_b_value;
+    float point_a_value{};
+    float point_b_value{};
 
     /** Curve parameters from the automation point that drives this segment. */
-    dsp::CurveOptions::Algorithm curve_algo;
-    float                        curve_curviness;
+    dsp::CurveOptions::Algorithm curve_algo{};
+    float                        curve_curviness{};
   };
 
   /**

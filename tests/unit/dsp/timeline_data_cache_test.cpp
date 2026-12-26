@@ -1,11 +1,17 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <memory>
 #include <numbers>
+#include <span>
+#include <vector>
 
+#include "dsp/curve.h"
 #include "dsp/midi_event.h"
+#include "dsp/rendered_clip.h"
+#include "dsp/rendered_clip_reader.h"
+#include "dsp/tick_types.h"
 #include "dsp/timeline_data_cache.h"
-#include "utils/midi.h"
 #include "utils/qt.h"
 
 #include <QSignalSpy>
@@ -28,6 +34,14 @@ protected:
     cache = utils::make_qobject_unique<dsp::MidiTimelineDataCache> ();
   }
 
+  static std::shared_ptr<dsp::RenderedMidiClip> make_clip ()
+  {
+    auto clip = std::make_shared<dsp::RenderedMidiClip> ();
+    clip->intro_length = dsp::TimelineTick{ units::ticks (4.0) };
+    clip->loop_length = dsp::TimelineTick{ units::ticks (4.0) };
+    return clip;
+  }
+
   utils::QObjectUniquePtr<dsp::MidiTimelineDataCache> cache;
 
 private:
@@ -36,168 +50,122 @@ private:
 
 TEST_F (MidiTimelineDataCacheTest, InitialState)
 {
-  EXPECT_TRUE (cache->midi_events ().empty ());
+  EXPECT_TRUE (cache->midi_clips ().empty ());
   EXPECT_FALSE (cache->has_content ());
 }
 
 TEST_F (MidiTimelineDataCacheTest, ClearMethod)
 {
-  // Add a MIDI sequence first
-  std::vector<SampleBasedMidiEvent> seq{
-    midi_event::make_note_on (0, 60, 127, units::samples (0)),
-    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (1)),
-    midi_event::make_note_on (0, 64, 127, units::samples (2)),
-    midi_event::make_note_off_with_default_velocity (0, 64, units::samples (3)),
-  };
-  cache->add_midi_sequence ({ units::samples (0), units::samples (100) }, seq);
+  cache->add_midi_clip (
+    { units::samples (0), units::samples (100) }, TimelineTick{}, make_clip (),
+    {});
   cache->finalize_changes ();
 
-  // Verify sequences were added
-  EXPECT_FALSE (cache->midi_events ().empty ());
+  EXPECT_FALSE (cache->midi_clips ().empty ());
   EXPECT_TRUE (cache->has_content ());
 
-  // Clear the cache
   cache->clear ();
 
-  // Verify cache is empty
-  EXPECT_TRUE (cache->midi_events ().empty ());
+  EXPECT_TRUE (cache->midi_clips ().empty ());
   EXPECT_FALSE (cache->has_content ());
 }
 
-TEST_F (MidiTimelineDataCacheTest, AddSequenceAndFinalize)
+TEST_F (MidiTimelineDataCacheTest, AddClipAndFinalize)
 {
-  // Add MIDI sequence and finalize
-  std::vector<SampleBasedMidiEvent> seq{
-    midi_event::make_note_on (0, 60, 127, units::samples (0)),
-    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (1)),
-    midi_event::make_note_on (0, 64, 127, units::samples (2)),
-    midi_event::make_note_off_with_default_velocity (0, 64, units::samples (3)),
+  auto                                    clip = make_clip ();
+  const std::vector<SampleBasedMidiEvent> end_events{
+    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (100)),
   };
-  cache->add_midi_sequence ({ units::samples (0), units::samples (100) }, seq);
+
+  cache->add_midi_clip (
+    { units::samples (0), units::samples (100) },
+    TimelineTick{ units::ticks (10.0) }, clip, end_events);
   cache->finalize_changes ();
 
-  // Should have 4 events (2 note-ons + 2 note-offs)
-  EXPECT_EQ (cache->midi_events ().size (), 4);
+  ASSERT_EQ (cache->midi_clips ().size (), 1);
+  const auto &entry = cache->midi_clips ()[0];
+  EXPECT_EQ (entry.start_sample, units::samples (0));
+  EXPECT_EQ (entry.end_sample, units::samples (100));
+  EXPECT_EQ (entry.start_tick, TimelineTick{ units::ticks (10.0) });
+  EXPECT_EQ (entry.clip.get (), clip.get ());
+  ASSERT_EQ (entry.end_events.size (), 1);
+  EXPECT_EQ (entry.end_events[0].time_, units::samples (100));
   EXPECT_TRUE (cache->has_content ());
 }
 
 TEST_F (MidiTimelineDataCacheTest, RemoveSequencesMatchingInterval_NoOverlap)
 {
-  // Create sequences that match their intervals
-  std::vector<SampleBasedMidiEvent> seq1{
-    midi_event::make_note_on (0, 60, 127, units::samples (0)),
-    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (25)),
-  };
-
-  std::vector<SampleBasedMidiEvent> seq2{
-    midi_event::make_note_on (0, 64, 127, units::samples (160)),
-    midi_event::make_note_off_with_default_velocity (0, 64, units::samples (175)),
-  };
-
-  // Add sequences that don't overlap with removal interval
-  cache->add_midi_sequence (
-    { units::samples (0), units::samples (50) },
-    seq1); // Before removal interval
-  cache->add_midi_sequence (
-    { units::samples (150), units::samples (200) },
-    seq2); // After removal interval
+  cache->add_midi_clip (
+    { units::samples (0), units::samples (50) }, TimelineTick{}, make_clip (),
+    {});
+  cache->add_midi_clip (
+    { units::samples (150), units::samples (200) }, TimelineTick{},
+    make_clip (), {});
   cache->finalize_changes ();
 
-  EXPECT_EQ (cache->midi_events ().size (), 4);
+  EXPECT_EQ (cache->midi_clips ().size (), 2);
 
-  // Remove sequences overlapping with [60, 140] - should remove nothing
+  // Remove clips overlapping with [60, 140] - should remove nothing.
   cache->remove_sequences_matching_interval (
     { units::samples (60), units::samples (140) });
   cache->finalize_changes ();
 
-  // Both sequences should remain
-  EXPECT_EQ (cache->midi_events ().size (), 4);
+  EXPECT_EQ (cache->midi_clips ().size (), 2);
 }
 
 TEST_F (MidiTimelineDataCacheTest, RemoveSequencesMatchingInterval_PartialOverlap)
 {
-  // Create sequences that match their intervals
-  std::vector<SampleBasedMidiEvent> seq1{
-    midi_event::make_note_on (0, 60, 127, units::samples (0)),
-    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (50)),
-  };
-
-  std::vector<SampleBasedMidiEvent> seq2{
-    midi_event::make_note_on (0, 64, 127, units::samples (90)),
-    midi_event::make_note_off_with_default_velocity (0, 64, units::samples (170)),
-  };
-
-  std::vector<SampleBasedMidiEvent> seq3{
-    midi_event::make_note_on (0, 67, 127, units::samples (160)),
-    midi_event::make_note_off_with_default_velocity (0, 67, units::samples (240)),
-  };
-
-  std::vector<SampleBasedMidiEvent> seq4{
-    midi_event::make_note_on (0, 69, 127, units::samples (210)),
-    midi_event::make_note_off_with_default_velocity (0, 69, units::samples (290)),
-  };
-
-  // Add sequences with various overlaps
-  cache->add_midi_sequence (
-    { units::samples (0), units::samples (100) },
-    seq1); // Overlaps start of removal interval
-  cache->add_midi_sequence (
-    { units::samples (80), units::samples (180) },
-    seq2); // Overlaps middle of removal interval
-  cache->add_midi_sequence (
-    { units::samples (150), units::samples (250) },
-    seq3); // Overlaps end of removal interval
-  cache->add_midi_sequence (
-    { units::samples (200), units::samples (300) }, seq4); // No overlap
+  cache->add_midi_clip (
+    { units::samples (0), units::samples (100) }, TimelineTick{}, make_clip (),
+    {});
+  cache->add_midi_clip (
+    { units::samples (80), units::samples (180) }, TimelineTick{}, make_clip (),
+    {});
+  cache->add_midi_clip (
+    { units::samples (150), units::samples (250) }, TimelineTick{},
+    make_clip (), {});
+  cache->add_midi_clip (
+    { units::samples (200), units::samples (300) }, TimelineTick{},
+    make_clip (), {});
   cache->finalize_changes ();
 
-  EXPECT_EQ (cache->midi_events ().size (), 8);
+  EXPECT_EQ (cache->midi_clips ().size (), 4);
 
-  // Remove sequences overlapping with [90, 160]
+  // Remove clips overlapping with [90, 160].
   cache->remove_sequences_matching_interval (
     { units::samples (90), units::samples (160) });
   cache->finalize_changes ();
 
-  // Only the non-overlapping sequence should remain
-  EXPECT_EQ (cache->midi_events ().size (), 2);
+  // Only the clip at [200, 300) does not overlap.
+  const auto clips = cache->midi_clips ();
+  ASSERT_EQ (clips.size (), 1);
+  EXPECT_EQ (clips[0].start_sample, units::samples (200));
 }
+
 TEST_F (MidiTimelineDataCacheTest, RemoveSequencesMatchingInterval_FullyContained)
 {
-  // Create sequences that match their intervals
-  std::vector<SampleBasedMidiEvent> seq1{
-    midi_event::make_note_on (0, 60, 127, units::samples (0)),
-    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (25)),
-  };
-
-  std::vector<SampleBasedMidiEvent> seq2{
-    midi_event::make_note_on (0, 64, 127, units::samples (70)),
-    midi_event::make_note_off_with_default_velocity (0, 64, units::samples (85)),
-  };
-
-  std::vector<SampleBasedMidiEvent> seq3{
-    midi_event::make_note_on (0, 67, 127, units::samples (110)),
-    midi_event::make_note_off_with_default_velocity (0, 67, units::samples (140)),
-  };
-
-  // Add sequences where one is fully contained within removal interval
-  cache->add_midi_sequence (
-    { units::samples (0), units::samples (50) }, seq1); // Before removal
-  cache->add_midi_sequence (
-    { units::samples (60), units::samples (90) }, seq2); // Fully within removal
-  cache->add_midi_sequence (
-    { units::samples (100), units::samples (150) }, seq3); // After removal
+  cache->add_midi_clip (
+    { units::samples (0), units::samples (50) }, TimelineTick{}, make_clip (),
+    {});
+  cache->add_midi_clip (
+    { units::samples (60), units::samples (90) }, TimelineTick{}, make_clip (),
+    {});
+  cache->add_midi_clip (
+    { units::samples (100), units::samples (150) }, TimelineTick{},
+    make_clip (), {});
   cache->finalize_changes ();
 
-  EXPECT_EQ (cache->midi_events ().size (), 6);
+  EXPECT_EQ (cache->midi_clips ().size (), 3);
 
-  // Remove sequences overlapping with [60, 99] - avoid boundary conflicts
+  // Remove clips overlapping with [60, 99]: the clip at [60, 90) is removed.
   cache->remove_sequences_matching_interval (
     { units::samples (60), units::samples (99) });
   cache->finalize_changes ();
 
-  // Only sequences before and after should remain (sequence at {60,90} is
-  // removed)
-  EXPECT_EQ (cache->midi_events ().size (), 4);
+  const auto clips = cache->midi_clips ();
+  ASSERT_EQ (clips.size (), 2);
+  EXPECT_EQ (clips[0].start_sample, units::samples (0));
+  EXPECT_EQ (clips[1].start_sample, units::samples (100));
 }
 
 // Regression test for gitlab #5240: adjacent intervals (end == start) must not
@@ -206,32 +174,24 @@ TEST_F (
   MidiTimelineDataCacheTest,
   RemoveSequencesMatchingInterval_AdjacentNotOverlapping)
 {
-  // Two adjacent clips: R1 at [0, 100) and R2 at [100, 200)
-  std::vector<SampleBasedMidiEvent> seq1{
-    midi_event::make_note_on (0, 60, 127, units::samples (10)),
-    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (90)),
-  };
-
-  std::vector<SampleBasedMidiEvent> seq2{
-    midi_event::make_note_on (0, 64, 127, units::samples (110)),
-    midi_event::make_note_off_with_default_velocity (0, 64, units::samples (190)),
-  };
-
-  cache->add_midi_sequence ({ units::samples (0), units::samples (100) }, seq1);
-  cache->add_midi_sequence (
-    { units::samples (100), units::samples (200) }, seq2);
+  cache->add_midi_clip (
+    { units::samples (0), units::samples (100) }, TimelineTick{}, make_clip (),
+    {});
+  cache->add_midi_clip (
+    { units::samples (100), units::samples (200) }, TimelineTick{},
+    make_clip (), {});
   cache->finalize_changes ();
 
-  EXPECT_EQ (cache->midi_events ().size (), 4);
+  EXPECT_EQ (cache->midi_clips ().size (), 2);
 
-  // Remove overlapping with [100, 200) — R1 at [0, 100) is adjacent, not
-  // overlapping
+  // The clip at [0, 100) is adjacent to [100, 200), not overlapping.
   cache->remove_sequences_matching_interval (
     { units::samples (100), units::samples (200) });
   cache->finalize_changes ();
 
-  // R1 at [0, 100) should remain
-  EXPECT_EQ (cache->midi_events ().size (), 2);
+  const auto clips = cache->midi_clips ();
+  ASSERT_EQ (clips.size (), 1);
+  EXPECT_EQ (clips[0].start_sample, units::samples (0));
 }
 
 // Reverse direction: [0, 100) removal must not evict [100, 200)
@@ -239,235 +199,100 @@ TEST_F (
   MidiTimelineDataCacheTest,
   RemoveSequencesMatchingInterval_AdjacentReverse)
 {
-  std::vector<SampleBasedMidiEvent> seq1{
-    midi_event::make_note_on (0, 60, 127, units::samples (10)),
-    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (90)),
-  };
-
-  std::vector<SampleBasedMidiEvent> seq2{
-    midi_event::make_note_on (0, 64, 127, units::samples (110)),
-    midi_event::make_note_off_with_default_velocity (0, 64, units::samples (190)),
-  };
-
-  cache->add_midi_sequence ({ units::samples (0), units::samples (100) }, seq1);
-  cache->add_midi_sequence (
-    { units::samples (100), units::samples (200) }, seq2);
+  cache->add_midi_clip (
+    { units::samples (0), units::samples (100) }, TimelineTick{}, make_clip (),
+    {});
+  cache->add_midi_clip (
+    { units::samples (100), units::samples (200) }, TimelineTick{},
+    make_clip (), {});
   cache->finalize_changes ();
 
-  EXPECT_EQ (cache->midi_events ().size (), 4);
+  EXPECT_EQ (cache->midi_clips ().size (), 2);
 
-  // Remove overlapping with [0, 100) - should only remove seq1
   cache->remove_sequences_matching_interval (
     { units::samples (0), units::samples (100) });
   cache->finalize_changes ();
 
-  // seq2 at [100, 200) should remain
-  EXPECT_EQ (cache->midi_events ().size (), 2);
+  const auto clips = cache->midi_clips ();
+  ASSERT_EQ (clips.size (), 1);
+  EXPECT_EQ (clips[0].start_sample, units::samples (100));
 }
 
 TEST_F (MidiTimelineDataCacheTest, MultipleAddRemoveOperations)
 {
-  // Create sequences that match their intervals
-  std::vector<SampleBasedMidiEvent> seq1{
-    midi_event::make_note_on (0, 60, 127, units::samples (0)),
-    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (50)),
-  };
-
-  std::vector<SampleBasedMidiEvent> seq2{
-    midi_event::make_note_on (0, 64, 127, units::samples (70)),
-    midi_event::make_note_off_with_default_velocity (0, 64, units::samples (140)),
-  };
-
-  std::vector<SampleBasedMidiEvent> seq3{
-    midi_event::make_note_on (0, 67, 127, units::samples (110)),
-    midi_event::make_note_off_with_default_velocity (0, 67, units::samples (190)),
-  };
-
-  // Add multiple overlapping sequences
-  cache->add_midi_sequence ({ units::samples (0), units::samples (100) }, seq1);
-  cache->add_midi_sequence ({ units::samples (50), units::samples (150) }, seq2);
-  cache->add_midi_sequence (
-    { units::samples (100), units::samples (200) }, seq3);
+  cache->add_midi_clip (
+    { units::samples (0), units::samples (100) }, TimelineTick{}, make_clip (),
+    {});
+  cache->add_midi_clip (
+    { units::samples (50), units::samples (150) }, TimelineTick{}, make_clip (),
+    {});
+  cache->add_midi_clip (
+    { units::samples (100), units::samples (200) }, TimelineTick{},
+    make_clip (), {});
   cache->finalize_changes ();
 
-  EXPECT_EQ (cache->midi_events ().size (), 6);
+  EXPECT_EQ (cache->midi_clips ().size (), 3);
 
-  // Remove middle sequence by targeting its interval
+  // All clips overlap [50, 149].
   cache->remove_sequences_matching_interval (
     { units::samples (50), units::samples (149) });
   cache->finalize_changes ();
 
-  // All sequences should be removed (all truly overlap with [50, 149])
-  EXPECT_EQ (cache->midi_events ().size (), 0);
+  EXPECT_TRUE (cache->midi_clips ().empty ());
 }
 
-TEST_F (MidiTimelineDataCacheTest, EventsOutsideIntervalValidation)
+TEST_F (MidiTimelineDataCacheTest, EndEventsOutsideIntervalThrow)
 {
-  // Create a sequence with events outside the specified interval
-  std::vector<SampleBasedMidiEvent> out_of_bounds_sequence{
-    midi_event::make_note_on (0, 60, 127, units::samples (0)), // Within interval
-                                                               // [0, 100]
-    midi_event::make_note_on (
-      0, 64, 127, units::samples (150)), // Outside interval [0, 100]
+  const std::vector<SampleBasedMidiEvent> end_events{
+    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (150)),
   };
 
-  // Should throw exception when adding sequence with events outside interval
   EXPECT_THROW (
-    cache->add_midi_sequence (
-      { units::samples (0), units::samples (100) }, out_of_bounds_sequence),
+    cache->add_midi_clip (
+      { units::samples (0), units::samples (100) }, TimelineTick{},
+      make_clip (), end_events),
     std::invalid_argument);
 }
 
 TEST_F (MidiTimelineDataCacheTest, ReversedIntervalThrows)
 {
-  std::vector<SampleBasedMidiEvent> seq{
-    midi_event::make_note_on (0, 60, 127, units::samples (0)),
-    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (10)),
-  };
-
   EXPECT_THROW (
-    cache->add_midi_sequence ({ units::samples (100), units::samples (0) }, seq),
+    cache->add_midi_clip (
+      { units::samples (100), units::samples (0) }, TimelineTick{},
+      make_clip (), {}),
     std::invalid_argument);
 }
 
-TEST_F (MidiTimelineDataCacheTest, UnendedNotesValidation)
+TEST_F (MidiTimelineDataCacheTest, FinalizeSortsClipsByStart)
 {
-  // Create a sequence with unended notes
-  std::vector<SampleBasedMidiEvent> unended_sequence{
-    midi_event::make_note_on (0, 60, 127, units::samples (0)),
-    midi_event::make_note_on (0, 64, 127, units::samples (10)),
-    // Intentionally missing note-off events
-  };
-
-  // Add sequence with interval [0, 100]
-  cache->add_midi_sequence (
-    { units::samples (0), units::samples (100) }, unended_sequence);
+  cache->add_midi_clip (
+    { units::samples (300), units::samples (400) }, TimelineTick{},
+    make_clip (), {});
+  cache->add_midi_clip (
+    { units::samples (0), units::samples (100) }, TimelineTick{}, make_clip (),
+    {});
+  cache->add_midi_clip (
+    { units::samples (100), units::samples (200) }, TimelineTick{},
+    make_clip (), {});
   cache->finalize_changes ();
 
-  const auto &merged = cache->midi_events ();
-
-  // Should have note-off events added automatically at interval end time (100)
-  EXPECT_EQ (merged.size (), 4); // 2 note-ons + 2 note-offs
-
-  // Verify note-off events were added at the correct time
-  int note_off_count = 0;
-  for (const auto &ev : merged)
-    {
-      if (utils::midi::midi_is_note_off (ev.data ()))
-        {
-          note_off_count++;
-          EXPECT_EQ (ev.time_, units::samples (100));
-        }
-    }
-  EXPECT_EQ (note_off_count, 2);
-}
-
-// Two same-pitch note-ons without any note-offs each generate their own note-off.
-TEST_F (MidiTimelineDataCacheTest, SamePitchOverlappingNoteOnsGetSeparateNoteOffs)
-{
-  std::vector<SampleBasedMidiEvent> seq{
-    midi_event::make_note_on (0, 60, 127, units::samples (0)),
-    midi_event::make_note_on (0, 60, 127, units::samples (50)),
-  };
-
-  cache->add_midi_sequence ({ units::samples (0), units::samples (100) }, seq);
-  cache->finalize_changes ();
-
-  const auto &merged = cache->midi_events ();
-  ASSERT_EQ (merged.size (), 4)
-    << "Expected 2 note-ons + 2 auto-generated note-offs";
-
-  int note_off_count = 0;
-  for (const auto &ev : merged)
-    {
-      if (utils::midi::midi_is_note_off (ev.data ()))
-        ++note_off_count;
-    }
-  EXPECT_EQ (note_off_count, 2);
-}
-
-// Regression test for GitLab #5279: when two adjacent same-pitch notes are
-// rendered, JUCE's addEvent sorts noteOn before noteOff. Then
-// updateMatchedPairs auto-generates a spurious noteOff(vel=0) which kills
-// the second note.
-TEST_F (MidiTimelineDataCacheTest, AdjacentSamePitchNotesNoSpuriousNoteOff)
-{
-  std::vector<SampleBasedMidiEvent> seq{
-    midi_event::make_note_on (
-      0, 60, static_cast<midi_byte_t> (90), units::samples (0)),
-    midi_event::make_note_on (
-      0, 60, static_cast<midi_byte_t> (90), units::samples (100)),
-    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (100)),
-    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (200)),
-  };
-
-  // Confirm the problematic ordering: noteOn@100 before noteOff@100
-  ASSERT_EQ (seq.size (), 4);
-  ASSERT_TRUE (utils::midi::midi_is_note_on (seq[1].data ()));
-  ASSERT_TRUE (utils::midi::midi_is_note_off (seq[2].data ()));
-
-  cache->add_midi_sequence ({ units::samples (0), units::samples (200) }, seq);
-  cache->finalize_changes ();
-
-  const auto &merged = cache->midi_events ();
-  ASSERT_EQ (merged.size (), 4)
-    << "updateMatchedPairs must not auto-generate spurious noteOff events";
-}
-
-// At the boundary between two adjacent same-pitch notes, the merged output
-// must send noteOff (release voice 1) before noteOn (start voice 2). Some
-// synths use last-voice matching: noteOff for pitch P ends the most recently
-// started voice for P.
-TEST_F (
-  MidiTimelineDataCacheTest,
-  AdjacentSamePitchNotesNoteOffBeforeNoteOnAtBoundary)
-{
-  std::vector<SampleBasedMidiEvent> seq{
-    midi_event::make_note_on (
-      0, 60, static_cast<midi_byte_t> (90), units::samples (0)),
-    midi_event::make_note_on (
-      0, 60, static_cast<midi_byte_t> (90), units::samples (100)),
-    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (100)),
-    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (200)),
-  };
-
-  cache->add_midi_sequence ({ units::samples (0), units::samples (200) }, seq);
-  cache->finalize_changes ();
-
-  const auto &merged = cache->midi_events ();
-  ASSERT_EQ (merged.size (), 4);
-
-  for (size_t i = 0; i + 1 < merged.size (); ++i)
-    {
-      if (merged[i].time_ == merged[i + 1].time_)
-        {
-          ASSERT_FALSE (
-            utils::midi::midi_is_note_on (merged[i].data ())
-            && utils::midi::midi_is_note_off (merged[i + 1].data ()))
-            << "At timestamp " << merged[i].time_.in (units::samples)
-            << ": noteOff must precede noteOn for correct voice allocation, "
-            << "but got noteOn then noteOff";
-        }
-    }
+  const auto clips = cache->midi_clips ();
+  ASSERT_EQ (clips.size (), 3);
+  EXPECT_EQ (clips[0].start_sample, units::samples (0));
+  EXPECT_EQ (clips[1].start_sample, units::samples (100));
+  EXPECT_EQ (clips[2].start_sample, units::samples (300));
 }
 
 TEST_F (MidiTimelineDataCacheTest, CachedRangesSignalOnFinalize)
 {
   QSignalSpy spy (cache.get (), &TimelineDataCache::cachedRangesChanged);
 
-  std::vector<SampleBasedMidiEvent> seq1{
-    midi_event::make_note_on (0, 60, 127, units::samples (0)),
-    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (25)),
-  };
-
-  std::vector<SampleBasedMidiEvent> seq2{
-    midi_event::make_note_on (0, 64, 127, units::samples (110)),
-    midi_event::make_note_off_with_default_velocity (0, 64, units::samples (150)),
-  };
-
-  cache->add_midi_sequence ({ units::samples (0), units::samples (50) }, seq1);
-  cache->add_midi_sequence (
-    { units::samples (100), units::samples (200) }, seq2);
+  cache->add_midi_clip (
+    { units::samples (0), units::samples (50) }, TimelineTick{}, make_clip (),
+    {});
+  cache->add_midi_clip (
+    { units::samples (100), units::samples (200) }, TimelineTick{},
+    make_clip (), {});
   cache->finalize_changes ();
 
   ASSERT_EQ (spy.count (), 1);
@@ -494,13 +319,9 @@ TEST_F (MidiTimelineDataCacheTest, CachedRangesEmptyWhenNoContent)
 
 TEST_F (MidiTimelineDataCacheTest, CachedRangesClearedOnClear)
 {
-  std::vector<SampleBasedMidiEvent> seq{
-    midi_event::make_note_on (0, 60, 127, units::samples (0)),
-    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (50)),
-    midi_event::make_note_on (0, 64, 127, units::samples (60)),
-    midi_event::make_note_off_with_default_velocity (0, 64, units::samples (80)),
-  };
-  cache->add_midi_sequence ({ units::samples (0), units::samples (100) }, seq);
+  cache->add_midi_clip (
+    { units::samples (0), units::samples (100) }, TimelineTick{}, make_clip (),
+    {});
   cache->finalize_changes ();
 
   QSignalSpy spy (cache.get (), &TimelineDataCache::cachedRangesChanged);
@@ -514,36 +335,29 @@ TEST_F (MidiTimelineDataCacheTest, CachedRangesClearedOnClear)
 
 TEST_F (MidiTimelineDataCacheTest, EmptyCacheOperations)
 {
-  // Operations on empty cache should not crash
+  // Operations on empty cache should not crash.
   cache->clear ();
   cache->remove_sequences_matching_interval (
     { units::samples (0), units::samples (100) });
   cache->finalize_changes ();
 
-  EXPECT_TRUE (cache->midi_events ().size () == 0);
+  EXPECT_TRUE (cache->midi_clips ().empty ());
   EXPECT_FALSE (cache->has_content ());
 }
 
 TEST_F (MidiTimelineDataCacheTest, ConstCorrectness)
 {
-  std::vector<SampleBasedMidiEvent> seq{
-    midi_event::make_note_on (0, 60, 127, units::samples (0)),
-    midi_event::make_note_off_with_default_velocity (0, 60, units::samples (50)),
-    midi_event::make_note_on (0, 64, 127, units::samples (60)),
-    midi_event::make_note_off_with_default_velocity (0, 64, units::samples (80)),
-  };
-  cache->add_midi_sequence ({ units::samples (0), units::samples (100) }, seq);
+  cache->add_midi_clip (
+    { units::samples (0), units::samples (100) }, TimelineTick{}, make_clip (),
+    {});
   cache->finalize_changes ();
 
-  // cached_events() should return const reference
-  const auto &events = cache->midi_events ();
-  // Should have 4 events: 2 note-ons + 2 note-offs
-  EXPECT_EQ (events.size (), 4);
-
-  // Verify we can't modify the returned reference (compile-time check)
+  const auto clips = cache->midi_clips ();
+  EXPECT_EQ (clips.size (), 1);
   static_assert (
     std::is_same_v<
-      decltype (cache->midi_events ()), std::span<const SampleBasedMidiEvent>>);
+      decltype (cache->midi_clips ()),
+      std::span<const MidiTimelineDataCache::MidiClipEntry>>);
 }
 
 // ========== Audio-Specific Tests ==========
@@ -575,6 +389,16 @@ protected:
       }
   }
 
+  static std::shared_ptr<dsp::RenderedAudioClip>
+  make_rendered_clip (juce::AudioSampleBuffer buffer)
+  {
+    auto clip = std::make_shared<dsp::RenderedAudioClip> ();
+    clip->samples = std::move (buffer);
+    clip->intro_length =
+      units::samples (static_cast<int64_t> (clip->samples.getNumSamples ()));
+    return clip;
+  }
+
   utils::QObjectUniquePtr<dsp::AudioTimelineDataCache> cache;
   juce::AudioSampleBuffer                              audio_buffer;
 
@@ -589,81 +413,98 @@ TEST_F (AudioTimelineDataCacheTest, InitialState)
 
 TEST_F (AudioTimelineDataCacheTest, ClearMethod)
 {
-  // Add an audio clip first
   cache->add_audio_clip (
-    { units::samples (0), units::samples (256) }, audio_buffer);
+    { units::samples (0), units::samples (256) },
+    make_rendered_clip (audio_buffer), {});
   cache->finalize_changes ();
 
-  // Verify clips were added
   EXPECT_TRUE (cache->has_content ());
 
-  // Clear the cache
   cache->clear ();
 
-  // Verify cache is empty
   EXPECT_FALSE (cache->has_content ());
 }
 
 TEST_F (AudioTimelineDataCacheTest, AddAudioClipAndFinalize)
 {
-  // Add audio clip and finalize
   cache->add_audio_clip (
-    { units::samples (0), units::samples (256) }, audio_buffer);
+    { units::samples (0), units::samples (256) },
+    make_rendered_clip (audio_buffer), {});
   cache->finalize_changes ();
 
-  // Should have one audio clip
   EXPECT_TRUE (cache->has_content ());
-  EXPECT_EQ (cache->audio_clips ().size (), 1);
-
-  // Verify the audio clip properties
-  const auto &clips = cache->audio_clips ();
+  const auto clips = cache->audio_clips ();
+  ASSERT_EQ (clips.size (), 1);
   EXPECT_EQ (clips[0].start_sample, units::samples (0));
   EXPECT_EQ (clips[0].end_sample, units::samples (256));
-  EXPECT_EQ (clips[0].audio_buffer.getNumChannels (), 2);
-  EXPECT_EQ (clips[0].audio_buffer.getNumSamples (), 256);
+  ASSERT_NE (clips[0].clip, nullptr);
+  EXPECT_EQ (clips[0].clip->samples.getNumChannels (), 2);
+  EXPECT_EQ (clips[0].clip->samples.getNumSamples (), 256);
+  EXPECT_TRUE (clips[0].fades.empty ());
+}
+
+TEST_F (AudioTimelineDataCacheTest, StoresTheFades)
+{
+  const std::vector<AudioFade> fades{
+    AudioFade{
+              .start = units::samples (0),
+              .end = units::samples (10),
+              .curve = dsp::CurveOptions{},
+              .start_higher = false,
+              },
+  };
+  cache->add_audio_clip (
+    { units::samples (0), units::samples (256) },
+    make_rendered_clip (audio_buffer), fades);
+  cache->finalize_changes ();
+
+  const auto clips = cache->audio_clips ();
+  ASSERT_EQ (clips.size (), 1);
+  ASSERT_EQ (clips[0].fades.size (), 1);
+  EXPECT_EQ (clips[0].fades[0].start, units::samples (0));
+  EXPECT_EQ (clips[0].fades[0].end, units::samples (10));
+  EXPECT_FALSE (clips[0].fades[0].start_higher);
 }
 
 TEST_F (AudioTimelineDataCacheTest, ReversedIntervalThrows)
 {
   EXPECT_THROW (
     cache->add_audio_clip (
-      { units::samples (200), units::samples (100) }, audio_buffer),
+      { units::samples (200), units::samples (100) },
+      make_rendered_clip (audio_buffer), {}),
     std::invalid_argument);
 }
 
 TEST_F (AudioTimelineDataCacheTest, AddMultipleAudioClips)
 {
-  // Create multiple audio buffers
   juce::AudioSampleBuffer buffer1 (2, 128);
   juce::AudioSampleBuffer buffer2 (2, 256);
 
   buffer1.clear ();
   buffer2.clear ();
 
-  // Fill with different patterns
   buffer1.getWritePointer (0)[0] = 1.0f; // Mark buffer1
   buffer2.getWritePointer (0)[0] = 2.0f; // Mark buffer2
 
-  // Add clips at different positions
-  cache->add_audio_clip ({ units::samples (0), units::samples (128) }, buffer1);
   cache->add_audio_clip (
-    { units::samples (256), units::samples (512) }, buffer2);
+    { units::samples (0), units::samples (128) }, make_rendered_clip (buffer1),
+    {});
+  cache->add_audio_clip (
+    { units::samples (256), units::samples (512) },
+    make_rendered_clip (buffer2), {});
   cache->finalize_changes ();
 
-  // Should have two clips sorted by start position
-  const auto &clips = cache->audio_clips ();
-  EXPECT_EQ (clips.size (), 2);
+  const auto clips = cache->audio_clips ();
+  ASSERT_EQ (clips.size (), 2);
   EXPECT_EQ (clips[0].start_sample, units::samples (0));
   EXPECT_EQ (clips[1].start_sample, units::samples (256));
 
-  // Verify the buffers are independent copies
-  EXPECT_EQ (clips[0].audio_buffer.getReadPointer (0)[0], 1.0f);
-  EXPECT_EQ (clips[1].audio_buffer.getReadPointer (0)[0], 2.0f);
+  EXPECT_FLOAT_EQ (clips[0].clip->samples.getReadPointer (0)[0], 1.0f);
+  EXPECT_FLOAT_EQ (clips[1].clip->samples.getReadPointer (0)[0], 2.0f);
 }
 
 TEST_F (AudioTimelineDataCacheTest, RemoveAudioClipsMatchingInterval)
 {
-  // Create audio buffers
   juce::AudioSampleBuffer buffer1 (2, 128);
   juce::AudioSampleBuffer buffer2 (2, 128);
   juce::AudioSampleBuffer buffer3 (2, 128);
@@ -672,28 +513,25 @@ TEST_F (AudioTimelineDataCacheTest, RemoveAudioClipsMatchingInterval)
   buffer2.clear ();
   buffer3.clear ();
 
-  // Add clips at different positions
   cache->add_audio_clip (
-    { units::samples (0), units::samples (128) },
-    buffer1); // Before removal interval
+    { units::samples (0), units::samples (128) }, make_rendered_clip (buffer1),
+    {});
   cache->add_audio_clip (
     { units::samples (200), units::samples (328) },
-    buffer2); // Inside removal interval
+    make_rendered_clip (buffer2), {});
   cache->add_audio_clip (
     { units::samples (400), units::samples (528) },
-    buffer3); // After removal interval
+    make_rendered_clip (buffer3), {});
   cache->finalize_changes ();
 
   EXPECT_EQ (cache->audio_clips ().size (), 3);
 
-  // Remove clips overlapping with [150, 350]
   cache->remove_sequences_matching_interval (
     { units::samples (150), units::samples (350) });
   cache->finalize_changes ();
 
-  // Should have 2 clips remaining (before and after)
-  const auto &clips = cache->audio_clips ();
-  EXPECT_EQ (clips.size (), 2);
+  const auto clips = cache->audio_clips ();
+  ASSERT_EQ (clips.size (), 2);
   EXPECT_EQ (clips[0].start_sample, units::samples (0));
   EXPECT_EQ (clips[1].start_sample, units::samples (400));
 }
@@ -707,22 +545,23 @@ TEST_F (AudioTimelineDataCacheTest, RemoveAudioClipsMatchingInterval_Adjacent)
   buffer2.clear ();
 
   // Adjacent clips: [0, 100) and [100, 200)
-  cache->add_audio_clip ({ units::samples (0), units::samples (100) }, buffer1);
   cache->add_audio_clip (
-    { units::samples (100), units::samples (200) }, buffer2);
+    { units::samples (0), units::samples (100) }, make_rendered_clip (buffer1),
+    {});
+  cache->add_audio_clip (
+    { units::samples (100), units::samples (200) },
+    make_rendered_clip (buffer2), {});
   cache->finalize_changes ();
 
   EXPECT_EQ (cache->audio_clips ().size (), 2);
 
-  // Remove overlapping with [100, 200) — buffer1 at [0, 100) is adjacent, not
-  // overlapping
+  // The clip at [0, 100) is adjacent to [100, 200), not overlapping.
   cache->remove_sequences_matching_interval (
     { units::samples (100), units::samples (200) });
   cache->finalize_changes ();
 
-  // buffer1 at [0, 100) should remain
-  const auto &clips = cache->audio_clips ();
-  EXPECT_EQ (clips.size (), 1);
+  const auto clips = cache->audio_clips ();
+  ASSERT_EQ (clips.size (), 1);
   EXPECT_EQ (clips[0].start_sample, units::samples (0));
 }
 
@@ -736,49 +575,40 @@ TEST_F (
   buffer1.clear ();
   buffer2.clear ();
 
-  cache->add_audio_clip ({ units::samples (0), units::samples (100) }, buffer1);
   cache->add_audio_clip (
-    { units::samples (100), units::samples (200) }, buffer2);
+    { units::samples (0), units::samples (100) }, make_rendered_clip (buffer1),
+    {});
+  cache->add_audio_clip (
+    { units::samples (100), units::samples (200) },
+    make_rendered_clip (buffer2), {});
   cache->finalize_changes ();
 
   EXPECT_EQ (cache->audio_clips ().size (), 2);
 
-  // Remove overlapping with [0, 100) — buffer2 at [100, 200) is adjacent, not
-  // overlapping
   cache->remove_sequences_matching_interval (
     { units::samples (0), units::samples (100) });
   cache->finalize_changes ();
 
-  // buffer2 at [100, 200) should remain
-  const auto &clips = cache->audio_clips ();
-  EXPECT_EQ (clips.size (), 1);
+  const auto clips = cache->audio_clips ();
+  ASSERT_EQ (clips.size (), 1);
   EXPECT_EQ (clips[0].start_sample, units::samples (100));
 }
 
-TEST_F (AudioTimelineDataCacheTest, AudioBufferIndependence)
+TEST_F (AudioTimelineDataCacheTest, StoresTheRenderedClipShared)
 {
-  // Add an audio buffer
+  auto rendered = make_rendered_clip (audio_buffer);
   cache->add_audio_clip (
-    { units::samples (0), units::samples (256) }, audio_buffer);
+    { units::samples (0), units::samples (256) }, rendered, {});
   cache->finalize_changes ();
 
-  // Modify the original buffer
-  audio_buffer.setSample (0, 0, 0.2f);
-
-  // Verify the cached buffer is unaffected (independent copy)
-  const auto &clips = cache->audio_clips ();
-  EXPECT_FLOAT_EQ (clips[0].audio_buffer.getReadPointer (0)[0], 0.5f);
-
-  // Modify the cached buffer
-  const_cast<juce::AudioSampleBuffer &> (clips[0].audio_buffer).clear ();
-
-  // Verify the original buffer is still unaffected
-  EXPECT_FLOAT_EQ (audio_buffer.getReadPointer (0)[0], 0.2f);
+  const auto clips = cache->audio_clips ();
+  ASSERT_EQ (clips.size (), 1);
+  EXPECT_EQ (clips[0].clip.get (), rendered.get ());
+  EXPECT_FLOAT_EQ (clips[0].clip->samples.getReadPointer (0)[0], 0.5f);
 }
 
 TEST_F (AudioTimelineDataCacheTest, AudioClipSorting)
 {
-  // Create audio buffers
   juce::AudioSampleBuffer buffer1 (2, 128);
   juce::AudioSampleBuffer buffer2 (2, 128);
   juce::AudioSampleBuffer buffer3 (2, 128);
@@ -787,18 +617,19 @@ TEST_F (AudioTimelineDataCacheTest, AudioClipSorting)
   buffer2.clear ();
   buffer3.clear ();
 
-  // Add clips in non-sequential order
   cache->add_audio_clip (
-    { units::samples (300), units::samples (428) }, buffer1); // Last
+    { units::samples (300), units::samples (428) },
+    make_rendered_clip (buffer1), {});
   cache->add_audio_clip (
-    { units::samples (100), units::samples (228) }, buffer2); // First
+    { units::samples (100), units::samples (228) },
+    make_rendered_clip (buffer2), {});
   cache->add_audio_clip (
-    { units::samples (200), units::samples (328) }, buffer3); // Middle
+    { units::samples (200), units::samples (328) },
+    make_rendered_clip (buffer3), {});
   cache->finalize_changes ();
 
-  // Verify clips are sorted by start position
-  const auto &clips = cache->audio_clips ();
-  EXPECT_EQ (clips.size (), 3);
+  const auto clips = cache->audio_clips ();
+  ASSERT_EQ (clips.size (), 3);
   EXPECT_EQ (clips[0].start_sample, units::samples (100));
   EXPECT_EQ (clips[1].start_sample, units::samples (200));
   EXPECT_EQ (clips[2].start_sample, units::samples (300));
@@ -814,9 +645,11 @@ TEST_F (AudioTimelineDataCacheTest, CachedRangesSignalOnFinalize)
   buffer2.clear ();
 
   cache->add_audio_clip (
-    { units::samples (100), units::samples (200) }, buffer1);
+    { units::samples (100), units::samples (200) },
+    make_rendered_clip (buffer1), {});
   cache->add_audio_clip (
-    { units::samples (300), units::samples (400) }, buffer2);
+    { units::samples (300), units::samples (400) },
+    make_rendered_clip (buffer2), {});
   cache->finalize_changes ();
 
   ASSERT_EQ (spy.count (), 1);
@@ -846,7 +679,9 @@ TEST_F (AudioTimelineDataCacheTest, CachedRangesClearedOnClear)
   juce::AudioSampleBuffer buffer (1, 64);
   buffer.clear ();
 
-  cache->add_audio_clip ({ units::samples (0), units::samples (64) }, buffer);
+  cache->add_audio_clip (
+    { units::samples (0), units::samples (64) }, make_rendered_clip (buffer),
+    {});
   cache->finalize_changes ();
 
   QSignalSpy spy (cache.get (), &TimelineDataCache::cachedRangesChanged);

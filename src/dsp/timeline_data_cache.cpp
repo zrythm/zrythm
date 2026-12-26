@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
-#include <set>
+#include <cassert>
+#include <stdexcept>
+#include <utility>
+#include <vector>
 
 #include "dsp/timeline_data_cache.h"
-#include "utils/logger.h"
 
 namespace zrythm::dsp
 {
@@ -15,8 +17,7 @@ namespace zrythm::dsp
 void
 MidiTimelineDataCache::clear_impl ()
 {
-  midi_sequences_.clear ();
-  merged_midi_events_.clear ();
+  midi_clips_.clear ();
 }
 
 void
@@ -25,112 +26,62 @@ MidiTimelineDataCache::remove_sequences_matching_interval (IntervalType interval
   validate_interval (interval);
 
   // Strict overlap: adjacent intervals are not considered overlapping.
-  std::erase_if (midi_sequences_, [&] (const auto &entry) {
-    return intervals_overlap (entry.first, interval);
+  std::erase_if (midi_clips_, [&] (const MidiClipEntry &entry) {
+    return intervals_overlap (
+      { entry.start_sample, entry.end_sample }, interval);
   });
 }
 
 void
-MidiTimelineDataCache::add_midi_sequence (
-  IntervalType                          interval,
-  std::span<const SampleBasedMidiEvent> events)
+MidiTimelineDataCache::add_midi_clip (
+  IntervalType                            interval,
+  TimelineTick                            start_tick,
+  std::shared_ptr<const RenderedMidiClip> clip,
+  std::vector<SampleBasedMidiEvent>       end_events)
 {
-  const auto [start_time, end_time] = interval;
+  assert (clip != nullptr);
+
+  const auto [start_sample, end_sample] = interval;
 
   validate_interval (interval);
-
-  for (const auto &event : events)
+  for (const auto &event : end_events)
     {
-      if (event.time_ < start_time || event.time_ > end_time)
+      if (event.time_ < start_sample || event.time_ > end_sample)
         {
           throw std::invalid_argument (
-            "MIDI sequence contains events outside the specified interval");
+            "The end note-offs lie outside the specified interval");
         }
     }
 
-  auto validated =
-    events | std::ranges::to<std::vector<SampleBasedMidiEvent>> ();
-
-  // Single reverse pass: accumulate note-offs in a multiset, consume one per
-  // matching note-on. Unmatched note-ons get an auto-generated note-off at
-  // interval end. Collects missing note-offs first to avoid
-  // mutation-during-iteration.
-  using NoteKey = std::pair<int, int>;
-  std::multiset<NoteKey>                           unmatched_note_offs;
-  std::vector<std::pair<NoteKey, units::sample_t>> missing_note_offs;
-
-  for (const auto &ev : validated | std::views::reverse)
-    {
-      const auto d = ev.data ();
-      if (
-        !utils::midi::midi_is_note_on (d) && !utils::midi::midi_is_note_off (d))
-        continue;
-
-      const NoteKey key{ d[0] & 0x0F, d[1] };
-      if (utils::midi::midi_is_note_off (d))
-        {
-          unmatched_note_offs.insert (key);
-        }
-      else if (
-        auto it = unmatched_note_offs.find (key);
-        it != unmatched_note_offs.end ())
-        {
-          unmatched_note_offs.erase (it);
-        }
-      else
-        {
-          missing_note_offs.emplace_back (key, end_time);
-        }
-    }
-
-  for (const auto &[key, time] : missing_note_offs)
-    {
-      validated.push_back (
-        midi_event::make_note_off_with_default_velocity (
-          static_cast<midi_byte_t> (key.first),
-          static_cast<midi_byte_t> (key.second), time));
-    }
-
-  z_trace (
-    "{} events, interval=[{}, {}]", validated.size (), start_time, end_time);
-  midi_sequences_[interval] = std::move (validated);
+  midi_clips_.push_back (
+    MidiClipEntry{
+      .start_sample = start_sample,
+      .end_sample = end_sample,
+      .start_tick = start_tick,
+      .clip = std::move (clip),
+      .end_events = std::move (end_events),
+    });
 }
 
 void
 MidiTimelineDataCache::finalize_changes_impl ()
 {
-  merged_midi_events_.clear ();
-
-  // Concatenate all events from all intervals into one vector
-  for (const auto &[interval, seq] : midi_sequences_)
-    {
-      merged_midi_events_.insert (
-        merged_midi_events_.end (), seq.begin (), seq.end ());
-    }
-
-  // Sort once: by timestamp, then noteOff before noteOn at same timestamp
-  std::ranges::stable_sort (
-    merged_midi_events_,
-    [] (const SampleBasedMidiEvent &a, const SampleBasedMidiEvent &b) {
-      if (a.time_ != b.time_)
-        return a.time_ < b.time_;
-      const auto ad = a.data ();
-      const auto bd = b.data ();
-      return !utils::midi::midi_is_note_on (ad)
-             && utils::midi::midi_is_note_on (bd);
-    });
+  // Sort the clips by start position
+  std::ranges::sort (midi_clips_, {}, &MidiClipEntry::start_sample);
 }
 
 bool
 MidiTimelineDataCache::has_content () const
 {
-  return !merged_midi_events_.empty ();
+  return !midi_clips_.empty ();
 }
 
 std::vector<MidiTimelineDataCache::IntervalType>
 MidiTimelineDataCache::compute_cached_sample_ranges () const
 {
-  return midi_sequences_ | std::views::keys
+  return midi_clips_ | std::views::transform ([] (const MidiClipEntry &e) {
+           return std::make_pair (e.start_sample, e.end_sample);
+         })
          | std::ranges::to<std::vector<IntervalType>> ();
 }
 
@@ -157,20 +108,23 @@ AudioTimelineDataCache::remove_sequences_matching_interval (
 
 void
 AudioTimelineDataCache::add_audio_clip (
-  IntervalType                   interval,
-  const juce::AudioSampleBuffer &audio_buffer)
+  IntervalType                             interval,
+  std::shared_ptr<const RenderedAudioClip> clip,
+  std::vector<AudioFade>                   fades)
 {
+  assert (clip != nullptr);
+
   const auto [start_sample, end_sample] = interval;
 
   validate_interval (interval);
 
-  AudioClipEntry entry;
-  // Create a copy of the audio buffer
-  entry.audio_buffer = audio_buffer;
-  entry.start_sample = start_sample;
-  entry.end_sample = end_sample;
-
-  audio_clips_.push_back (entry);
+  audio_clips_.push_back (
+    AudioClipEntry{
+      .start_sample = start_sample,
+      .end_sample = end_sample,
+      .clip = std::move (clip),
+      .fades = std::move (fades),
+    });
 }
 
 void

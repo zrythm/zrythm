@@ -27,6 +27,7 @@ target_sources(zrythm_structure_tracks_lib
     channel_subgraph_builder.cpp
     chord_track.cpp
     clip_playback_data_provider.cpp
+    clip_quantization.cpp
     detached_lanes.cpp
     folder_track.cpp
     instrument_track.cpp
@@ -64,6 +65,7 @@ target_sources(zrythm_structure_tracks_lib
       channel_subgraph_builder.h
       chord_track.h
       clip_playback_data_provider.h
+      clip_quantization.h
       detached_lanes.h
       folder_track.h
       instrument_track.h

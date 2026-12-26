@@ -202,7 +202,7 @@ TrackProcessor::TrackProcessor (
     }
 
   impl_->clip_playback_data_provider_ =
-    std::make_unique<ClipPlaybackDataProvider> ();
+    std::make_unique<ClipPlaybackDataProvider> (signal_type);
 
   if (is_midi ())
     {
@@ -403,6 +403,16 @@ TrackProcessor::set_midi_providers_active (
   z_debug (
     "Currently active MIDI event providers for {}: {}", get_node_name (),
     magic_enum::enum_flags_name (current));
+
+  // The clip of the clip launcher stops together with its provider.
+  if (
+    !active
+    && ENUM_BITSET_TEST (event_providers, ActiveMidiEventProviders::ClipLauncher))
+    {
+      impl_->clip_playback_data_provider_->queue_stop_playback (
+        ClipQuantizeOption::Immediate);
+    }
+
   impl_->active_midi_event_providers_.store (current);
 }
 
@@ -424,6 +434,16 @@ TrackProcessor::set_audio_providers_active (
   z_debug (
     "Currently active audio providers for {}: {}", get_node_name (),
     magic_enum::enum_flags_name (current));
+
+  // The clip of the clip launcher stops together with its provider.
+  if (
+    !active
+    && ENUM_BITSET_TEST (audio_providers, ActiveAudioProviders::ClipLauncher))
+    {
+      impl_->clip_playback_data_provider_->queue_stop_playback (
+        ClipQuantizeOption::Immediate);
+    }
+
   impl_->active_audio_providers_.store (current);
 }
 
@@ -735,13 +755,16 @@ TrackProcessor::fill_midi_events (
   if (ENUM_BITSET_TEST (active_providers, ActiveMidiEventProviders::Timeline))
     {
       impl_->timeline_midi_data_provider_->process_midi_events (
-        time_nfo, transport.play_state (), midi_events);
+        time_nfo, tempo_map, transport.play_state (), midi_events);
     }
+  // A clip that stops after its provider was switched off still needs
+  // processing.
   if (
-    ENUM_BITSET_TEST (active_providers, ActiveMidiEventProviders::ClipLauncher))
+    ENUM_BITSET_TEST (active_providers, ActiveMidiEventProviders::ClipLauncher)
+    || !impl_->clip_playback_data_provider_->is_idle ())
     {
       impl_->clip_playback_data_provider_->process_midi_events (
-        time_nfo, tempo_map, midi_events);
+        time_nfo, tempo_map, transport.play_state (), midi_events);
     }
   if (ENUM_BITSET_TEST (active_providers, ActiveMidiEventProviders::Custom))
     {
@@ -770,10 +793,15 @@ TrackProcessor::fill_audio_events (
         time_nfo, transport.play_state (), stereo_ports.first,
         stereo_ports.second);
     }
-  if (ENUM_BITSET_TEST (active_providers, ActiveAudioProviders::ClipLauncher))
+  // A clip that stops after its provider was switched off still needs
+  // processing.
+  if (
+    ENUM_BITSET_TEST (active_providers, ActiveAudioProviders::ClipLauncher)
+    || !impl_->clip_playback_data_provider_->is_idle ())
     {
       impl_->clip_playback_data_provider_->process_audio_events (
-        time_nfo, tempo_map, stereo_ports.first, stereo_ports.second);
+        time_nfo, tempo_map, transport.play_state (), stereo_ports.first,
+        stereo_ports.second);
     }
 }
 

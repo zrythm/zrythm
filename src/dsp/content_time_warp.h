@@ -62,6 +62,29 @@ public:
   std::span<const WarpPoint> warpPoints () const { return warp_points_; }
 
   /**
+   * @brief Returns the warp points of the clip up to @p length_ticks of
+   * content.
+   *
+   * The result is empty when the clip has no position, and in project and
+   * source modes when the clip has no source BPM.
+   *
+   * In project and source modes, the points are the clip start, one at each
+   * tempo event inside the range, dense points across linear tempo ramps,
+   * and the last one at @p length_ticks. In warped mode, the points are the
+   * user markers up to @p length_ticks, the clip start and the last one at
+   * @p length_ticks. In warped mode, the clip start is left out when a
+   * marker lies at or before it, and the last point is left out when the
+   * point before it lies within half a tick of @p length_ticks.
+   *
+   * With the clip length as @p length_ticks, the result equals warpPoints()
+   * when the clip has a length.
+   *
+   * @note Main-thread only.
+   */
+  [[nodiscard]] std::vector<WarpPoint>
+  warp_points_up_to (ContentTick length_ticks) const;
+
+  /**
    * @brief Convert content ticks to ABSOLUTE timeline ticks.
    *
    * Returns the position measured from the timeline origin (tick 0), NOT

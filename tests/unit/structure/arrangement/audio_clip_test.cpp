@@ -7,12 +7,14 @@
 #include "dsp/audio_block_store.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
+#include "dsp/tick_types.h"
 #include "dsp/timebase.h"
 #include "dsp/timestretch_engine.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "utils/io_utils.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
+#include "utils/units.h"
 #include "utils/utf8_string.h"
 
 #include <QSignalSpy>
@@ -457,6 +459,104 @@ TEST_F (AudioClipMusicalModeLengthTest, EmptyClipHasZeroSourceTimelineLengthTick
 {
   AudioClip empty_clip (*tempo_map_wrapper, registry, parent.get ());
   EXPECT_DOUBLE_EQ (empty_clip.sourceTimelineLengthTicks (), 0.0);
+}
+
+// ========== get_clip_fades tests ==========
+
+// A clip without fades of its own fades in and out over its first and last
+// built-in frames, at its position on the timeline.
+TEST_F (AudioClipTest, GetClipFadesHoldsTheBuiltInFades)
+{
+  const auto start = tempo_map->tick_to_samples_rounded (
+    dsp::TimelineTick{ units::ticks (1000.0) });
+  const auto length = clip->get_end_position_samples (true) - start;
+  const auto builtin = units::samples (AudioClip::BUILTIN_FADE_FRAMES);
+
+  const auto fades = get_clip_fades (*clip, start);
+
+  ASSERT_EQ (fades.at_start.size (), 1u);
+  EXPECT_EQ (fades.at_start[0].start, start);
+  EXPECT_EQ (fades.at_start[0].end, start + builtin);
+  EXPECT_FALSE (fades.at_start[0].start_higher);
+  ASSERT_EQ (fades.at_end.size (), 1u);
+  EXPECT_EQ (fades.at_end[0].start, start + length - builtin);
+  EXPECT_EQ (fades.at_end[0].end, start + length);
+  EXPECT_TRUE (fades.at_end[0].start_higher);
+}
+
+// The fades of the clip follow the built-in fades. Each one lies at the
+// timeline samples of its ticks.
+TEST_F (AudioClipTest, GetClipFadesHoldsTheFadesOfTheClip)
+{
+  clip->fadeRange ()->fadeInLength ()->setTicks (100.0);
+  clip->fadeRange ()->fadeOutLength ()->setTicks (100.0);
+  const auto start = tempo_map->tick_to_samples_rounded (
+    dsp::TimelineTick{ units::ticks (1000.0) });
+  const auto length = clip->get_end_position_samples (true) - start;
+
+  const auto fades = get_clip_fades (*clip, start);
+
+  ASSERT_EQ (fades.at_start.size (), 2u);
+  EXPECT_EQ (fades.at_start[1].start, start);
+  EXPECT_EQ (
+    fades.at_start[1].end,
+    tempo_map->tick_to_samples_rounded (
+      dsp::TimelineTick{ units::ticks (1100.0) }));
+  EXPECT_FALSE (fades.at_start[1].start_higher);
+  ASSERT_EQ (fades.at_end.size (), 2u);
+  EXPECT_EQ (
+    fades.at_end[1].start,
+    tempo_map->tick_to_samples_rounded (
+      dsp::TimelineTick{ units::ticks (1400.0) }));
+  EXPECT_EQ (fades.at_end[1].end, start + length);
+  EXPECT_TRUE (fades.at_end[1].start_higher);
+}
+
+// The fade-out has the timeline length of its ticks at the end of the clip,
+// where the tempo is slower than at the start of the clip.
+TEST_F (AudioClipTest, GetClipFadesMeasuresTheFadeOutAtTheTempoOfTheClipEnd)
+{
+  tempo_map->add_tempo_event (
+    units::ticks (1250), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+  clip->fadeRange ()->fadeOutLength ()->setTicks (100.0);
+  const auto start = tempo_map->tick_to_samples_rounded (
+    dsp::TimelineTick{ units::ticks (1000.0) });
+  const auto length = clip->get_end_position_samples (true) - start;
+
+  const auto fades = get_clip_fades (*clip, start);
+
+  ASSERT_EQ (fades.at_end.size (), 2u);
+  const auto fade_out_length = fades.at_end[1].end - fades.at_end[1].start;
+  // 100 ticks at 60 BPM take twice the samples of 100 ticks at 120 BPM.
+  const auto at_120 =
+    tempo_map->tick_to_samples_rounded (
+      dsp::TimelineTick{ units::ticks (1100.0) })
+    - start;
+  EXPECT_NEAR (
+    fade_out_length.in (units::samples), 2.0 * at_120.in (units::samples), 2.0);
+  EXPECT_EQ (fades.at_end[1].end, start + length);
+}
+
+// A clip that ends within its fade-out length of the timeline start has a
+// fade-out as long as the timeline from its start to the fade-out length.
+TEST_F (AudioClipTest, GetClipFadesOfAClipThatEndsSoonAfterTheTimelineStart)
+{
+  clip->position ()->setTicks (10.0);
+  clip->length ()->setTicks (20.0);
+  clip->fadeRange ()->fadeOutLength ()->setTicks (100.0);
+  const auto start = tempo_map->tick_to_samples_rounded (
+    dsp::TimelineTick{ units::ticks (10.0) });
+  const auto length = clip->get_end_position_samples (true) - start;
+
+  const auto fades = get_clip_fades (*clip, start);
+
+  ASSERT_EQ (fades.at_end.size (), 2u);
+  EXPECT_EQ (
+    fades.at_end[1].start,
+    start + length
+      - tempo_map->tick_to_samples_rounded (
+        dsp::TimelineTick{ units::ticks (100.0) }));
+  EXPECT_EQ (fades.at_end[1].end, start + length);
 }
 
 } // namespace zrythm::structure::arrangement

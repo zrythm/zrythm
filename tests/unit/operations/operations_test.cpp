@@ -8376,7 +8376,8 @@ TEST_F (OperationsTest, ArrangerRemoveKeepsThePoolBlocksOfARemovedClip)
 
   undo_stack_->undo ();
   utils::audio::AudioBuffer samples (source.get_num_channels (), 8);
-  source.read_span (units::samples (0), units::samples (8), samples);
+  ASSERT_TRUE (
+    source.read_span (units::samples (0), units::samples (8), samples));
   EXPECT_FLOAT_EQ (samples.getSample (0, 3), 3.f);
   EXPECT_FLOAT_EQ (samples.getSample (1, 7), 7.f);
 }

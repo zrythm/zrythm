@@ -18,7 +18,7 @@ class WaveformCanvasRenderer;
  * @brief Generic base for hardware-accelerated waveform rendering.
  *
  * Owns the audio buffer storage and visual properties.
- * Subclasses provide the buffer data by calling setAudioBuffer().
+ * Subclasses fill audio_buffer_ or call setAudioBufferSource().
  * Not registered to QML — use a derived class for QML usage.
  */
 class WaveformCanvasItem : public ClipCanvasItemBase
@@ -44,7 +44,9 @@ public:
 
   const juce::AudioSampleBuffer * audioBuffer () const
   {
-    return (audio_buffer_.getNumSamples () > 0) ? &audio_buffer_ : nullptr;
+    const auto * buffer =
+      audio_buffer_source_ != nullptr ? audio_buffer_source_ : &audio_buffer_;
+    return buffer->getNumSamples () > 0 ? buffer : nullptr;
   }
 
   /**
@@ -59,11 +61,26 @@ protected:
   /**
    * @brief Bumps the generation counter and schedules a repaint.
    *
-   * Call after writing directly into audio_buffer_.
+   * Call after the audio buffer or its source changes.
    */
   void notifyBufferChanged ();
 
+  /**
+   * @brief Sets the audio the waveform shows to a buffer owned elsewhere.
+   *
+   * The buffer must stay alive while the item shows it. Pass nullptr to
+   * show @ref audio_buffer_.
+   */
+  void setAudioBufferSource (const juce::AudioSampleBuffer * buffer)
+  {
+    audio_buffer_source_ = buffer;
+  }
+
   juce::AudioSampleBuffer audio_buffer_;
+
+private:
+  /** Buffer owned elsewhere that the waveform shows, or nullptr. */
+  const juce::AudioSampleBuffer * audio_buffer_source_{};
 
 Q_SIGNALS:
   void waveformColorChanged ();

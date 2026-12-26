@@ -107,6 +107,20 @@ protected:
       sample_rate_provider_, bpm_provider_);
   }
 
+  /** Processes one 256-sample MIDI block at timeline position 0. */
+  dsp::MidiEventBuffer process_midi_block ()
+  {
+    auto       output_buffer = dsp::MidiEventBuffer::make_reserved ();
+    const auto time_info = dsp::graph::ProcessBlockInfo::
+      from_position_and_nframes (units::samples (0), units::samples (256));
+    chord_track_->get_track_processor ()
+      ->timeline_midi_data_provider ()
+      .process_midi_events (
+        time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling,
+        output_buffer);
+    return output_buffer;
+  }
+
   std::unique_ptr<test_helpers::ScopedQCoreApplication>  app_;
   std::unique_ptr<utils::ObjectRegistry>                 registry_;
   std::unique_ptr<dsp::TempoMap>                         tempo_map_;
@@ -132,10 +146,7 @@ TEST_F (ChordTrackCacheTest, EmptyTrackCacheIsNoOp)
 {
   chord_track_->regeneratePlaybackCaches ({});
 
-  const auto &provider =
-    chord_track_->get_track_processor ()->timeline_midi_data_provider ();
-  const auto events = provider.midi_events ();
-  EXPECT_TRUE (events.empty ());
+  EXPECT_TRUE (process_midi_block ().empty ());
 }
 
 TEST_F (ChordTrackCacheTest, ChordClipPopulatesMidiCache)
@@ -159,13 +170,11 @@ TEST_F (ChordTrackCacheTest, ChordClipPopulatesMidiCache)
   chord_track_->regeneratePlaybackCaches (
     utils::ExpandableTickRange{ std::make_pair (0.0, 3840.0) });
 
-  const auto &provider =
-    chord_track_->get_track_processor ()->timeline_midi_data_provider ();
-  const auto events = provider.midi_events ();
-  ASSERT_FALSE (events.empty ());
+  auto output_buffer = process_midi_block ();
+  ASSERT_FALSE (output_buffer.empty ());
 
   std::vector<midi_byte_t> note_pitches;
-  for (const auto &ev : events)
+  for (const auto &ev : output_buffer)
     {
       if (utils::midi::midi_is_note_on (ev.data ()))
         note_pitches.push_back (utils::midi::midi_get_note_number (ev.data ()));

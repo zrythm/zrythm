@@ -1,10 +1,24 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <initializer_list>
+#include <latch>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <thread>
+#include <utility>
+#include <vector>
+
 #include "dsp/midi_event.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
 #include "structure/arrangement/arranger_object_all.h"
+#include "structure/arrangement/audio_clip.h"
 #include "structure/arrangement/midi_clip.h"
 #include "structure/arrangement/midi_note.h"
 #include "structure/tracks/clip_playback_data_provider.h"
@@ -16,1656 +30,1530 @@
 
 #include "helpers/in_memory_settings_backend.h"
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 namespace zrythm::structure::tracks
 {
 
+using PlayState = dsp::ITransport::PlayState;
+using testing::ElementsAre;
+
+// At 120 BPM and 44.1 kHz: one bar of 4/4 is 88200 samples (3840 ticks), one
+// beat is 22050 samples (960 ticks), one tick is 22.96875 samples.
 class ClipPlaybackDataProviderTest : public ::testing::Test
 {
 protected:
   void SetUp () override
   {
-    // Create a tempo map for testing
     tempo_map_ = std::make_unique<dsp::TempoMap> (units::sample_rate (44100));
     tempo_map_wrapper_ = std::make_unique<dsp::TempoMapWrapper> (*tempo_map_);
-
-    // Create the provider
-    provider_ = std::make_unique<ClipPlaybackDataProvider> ();
-
-    // Create an object registry
     registry_ = std::make_unique<utils::ObjectRegistry> ();
     app_settings_ = std::make_unique<utils::AppSettings> (
       std::make_unique<test_helpers::InMemorySettingsBackend> (),
       utils::UserDirectories{});
+    use_midi_provider ();
   }
 
   void TearDown () override
   {
-    clip_refs.clear (); // Clear references first
+    clip_refs_.clear ();
     provider_.reset ();
-    tempo_map_.reset ();
     tempo_map_wrapper_.reset ();
+    tempo_map_.reset ();
     registry_.reset ();
     app_settings_.reset ();
   }
 
-  // Helper function to create a MIDI clip with notes at specific sample
-  // positions
-  arrangement::MidiClip * create_midi_clip_with_sampled_notes (
-    double                                        start_pos_ticks,
-    double                                        end_pos_ticks,
-    const std::vector<std::tuple<int, int, int>> &notes) // pitch, velocity,
-                                                         // position in samples
+  static constexpr PlayState kRolling = PlayState::Rolling;
+  static constexpr PlayState kPaused = PlayState::Paused;
+  static constexpr int64_t   kBar = 88200;
+  static constexpr int64_t   kBeat = 22050;
+  static constexpr uint32_t  kBlock = 256;
+  // 2 milliseconds at 44.1 kHz.
+  static constexpr int64_t kFade = 88;
+  // The ramp of a fade of kFade samples has kFade - 1 steps. These are the
+  // gains halfway through the ramp of a clip that plays at half gain.
+  static constexpr float kHalfGainMidFadeOut = 0.5f * 43.f / 87.f;
+  static constexpr float kHalfGainMidFadeIn = 0.5f * 44.f / 87.f;
+  // The block that contains the beat at 22050 starts at 21860 when the
+  // blocks start at 100.
+  static constexpr int64_t kBeatBlockStart = 21860;
+  static constexpr int64_t kBeatInBlock = kBeat - kBeatBlockStart;
+  /** Upper bound for the launches that fill the request table. */
+  static constexpr size_t kLaunchLimit = 256;
+
+  struct Note
   {
-    // Create a MIDI clip
+    int    pitch{};
+    double position{};
+    double length = 480.0;
+  };
+
+  struct NoteOn
+  {
+    uint32_t time;
+    int      pitch;
+    bool     operator== (const NoteOn &) const = default;
+  };
+
+  struct Stereo
+  {
+    std::vector<float> left;
+    std::vector<float> right;
+  };
+
+  void use_midi_provider ()
+  {
+    provider_ = std::make_unique<ClipPlaybackDataProvider> (dsp::PortType::Midi);
+  }
+
+  void use_audio_provider ()
+  {
+    provider_ =
+      std::make_unique<ClipPlaybackDataProvider> (dsp::PortType::Audio);
+  }
+
+  // Returns the rounded sample position of @p ticks.
+  int64_t to_samples (double ticks)
+  {
+    return tempo_map_
+      ->tick_to_samples_rounded (dsp::TimelineTick{ units::ticks (ticks) })
+      .in (units::samples);
+  }
+
+  /**
+   * @brief Creates a clip at the timeline start whose loop covers the whole
+   * clip, or the range from @p loop_start_ticks to @p loop_end_ticks.
+   */
+  arrangement::MidiClip * create_midi_clip (
+    double                      length_ticks,
+    std::initializer_list<Note> notes = {},
+    double                      loop_start_ticks = 0.0,
+    double                      loop_end_ticks = -1.0)
+  {
     auto clip_ref = utils::create_object<arrangement::MidiClip> (
       *registry_, *tempo_map_wrapper_, *registry_);
-    auto clip = clip_ref.get_object_as<arrangement::MidiClip> ();
+    auto * clip = clip_ref.get_object_as<arrangement::MidiClip> ();
+    clip->position ()->setTicks (0.0);
+    clip->length ()->setTicks (length_ticks);
 
-    // Set the clip's position
-    clip->position ()->setTicks (start_pos_ticks);
-    clip->length ()->setTicks (end_pos_ticks - start_pos_ticks);
-
-    // Create MIDI notes
-    for (const auto &[pitch, velocity, sample_pos] : notes)
+    for (const auto &note : notes)
       {
         auto note_ref = utils::create_object<arrangement::MidiNote> (
           *registry_, *tempo_map_wrapper_);
-        auto midi_note = note_ref.get_object_as<arrangement::MidiNote> ();
-
-        // Set the note's properties
-        midi_note->setPitch (pitch);
-        midi_note->setVelocity (velocity);
-        // Convert sample position to ticks
-        midi_note->position ()->setTicks (
-          tempo_map_->samples_to_tick (units::samples (sample_pos)).asDouble ());
-        midi_note->length ()->setTicks (50.0); // Note duration
-
-        // Add the note to the clip
-        clip->ArrangerObjectOwner<structure::arrangement::MidiNote>::add_object (
-          note_ref);
+        auto * midi_note = note_ref.get_object_as<arrangement::MidiNote> ();
+        midi_note->setPitch (note.pitch);
+        midi_note->setVelocity (100);
+        midi_note->position ()->setTicks (note.position);
+        midi_note->length ()->setTicks (note.length);
+        clip->ArrangerObjectOwner<arrangement::MidiNote>::add_object (note_ref);
       }
 
-    // Keep a reference to the clip
-    clip_refs.push_back (std::move (clip_ref));
+    if (loop_end_ticks >= 0.0)
+      {
+        clip->setTrackBounds (false);
+        clip->loopEndPosition ()->setTicks (loop_end_ticks);
+        clip->loopStartPosition ()->setTicks (loop_start_ticks);
+      }
 
+    clip_refs_.push_back (std::move (clip_ref));
     return clip;
   }
 
-  // Simplified helper for creating a clip with a single note at position 0
-  arrangement::MidiClip *
-  create_simple_region (midi_byte_t pitch = 60, midi_byte_t velocity = 64)
-  {
-    return create_midi_clip_with_sampled_notes (
-      0.0, 400.0,
-      {
-        { pitch, velocity, 0 }
-    });
-  }
-
-  // Simplified helper for creating a clip with multiple notes at position 0
-  arrangement::MidiClip * create_multi_note_region (
-    const std::vector<std::pair<int, int>> &notes) // pitch, velocity pairs
-  {
-    std::vector<std::tuple<int, int, int>> sampled_notes;
-    for (const auto &[pitch, velocity] : notes)
-      {
-        sampled_notes.emplace_back (pitch, velocity, 0);
-      }
-    return create_midi_clip_with_sampled_notes (0.0, 400.0, sampled_notes);
-  }
-
-  // Helper function to find events with specific pitch
-  std::vector<units::sample_u32_t>
-  find_event_timestamps (const dsp::MidiEventBuffer &events, midi_byte_t pitch)
-  {
-    std::vector<units::sample_u32_t> timestamps;
-    for (const auto &event : events)
-      {
-        if (
-          utils::midi::midi_is_note_on (event.data ()) // Note on
-          && utils::midi::midi_get_note_number (event.data ()) == pitch) // Matching
-                                                                         // pitch
-          {
-            timestamps.push_back (event.time ());
-          }
-      }
-    return timestamps;
-  }
-
-  // Helper function to check for timestamp overflow
-  bool has_timestamp_overflow (const dsp::MidiEventBuffer &events)
-  {
-    return std::ranges::any_of (events, [] (const auto &ev) {
-      // Check if timestamp is greater than a reasonable maximum
-      // (e.g., 1 second of audio at 44100Hz = 44100 samples)
-      return ev.time () > units::samples (44100);
-    });
-  }
-
-  // Helper to create dsp::graph::ProcessBlockInfo
-  static dsp::graph::ProcessBlockInfo create_time_info (
-    uint64_t transport_position,
-    uint64_t buffer_offset,
-    uint32_t nframes)
-  {
-    return {
-      .transport_position_ = units::samples (transport_position),
-      .buffer_offset_ = units::samples (buffer_offset),
-      .nframes_ = units::samples (nframes)
-    };
-  }
-
-  // Helper function to create a simple audio clip
-  arrangement::AudioClip * create_simple_audio_clip (float gain = 1.0f)
-  {
-    // Create a simple audio buffer with test data
-    auto sample_buffer = std::make_unique<utils::audio::AudioBuffer> (2, 1024);
-
-    // Fill with test data: left channel = 0.5, right channel = -0.5
-    for (int i = 0; i < sample_buffer->getNumSamples (); i++)
-      {
-        sample_buffer->setSample (0, i, 0.5f * gain);
-        sample_buffer->setSample (1, i, -0.5f * gain);
-      }
-
-    // Create a mock audio source
-    auto source_ref = utils::create_object<dsp::FileAudioSource> (
-      *registry_, *sample_buffer, utils::audio::BitDepth::BIT_DEPTH_32,
-      units::sample_rate (44100), units::bpm (120.0), u8"DummySource");
-    auto audio_source_object_ref =
-      utils::create_object<arrangement::AudioSourceObject> (
-        *registry_, *tempo_map_wrapper_, *registry_, source_ref);
-
-    // Create the audio clip
-    auto clip_ref = utils::create_object<arrangement::AudioClip> (
-      *registry_, *tempo_map_wrapper_, *registry_);
-    auto clip = clip_ref.get_object_as<arrangement::AudioClip> ();
-
-    clip->set_source (audio_source_object_ref);
-    clip->setGain (gain);
-
-    // Set the clip's position
-    clip->position ()->setTicks (0.0);
-    clip->length ()->setTicks (400.0);
-
-    // Keep a reference to the clip
-    clip_refs.push_back (std::move (clip_ref));
-
-    return clip;
-  }
-
-  // Helper function to create a short audio clip
+  /**
+   * @brief Creates a clip at the timeline start whose source has @p
+   * source_samples samples that @p fill writes. Its loop covers the whole
+   * clip.
+   *
+   * @p fill receives the index of a sample and writes its left and its right
+   * channel.
+   */
+  template <typename Fill>
   arrangement::AudioClip *
-  create_short_audio_clip (int num_samples, float gain = 1.0f)
+  create_audio_clip_with (int64_t source_samples, Fill fill)
   {
-    // Create a short audio buffer with test data
-    auto sample_buffer =
-      std::make_unique<utils::audio::AudioBuffer> (2, num_samples);
-
-    // Fill with test data: left channel = 0.5, right channel = -0.5
-    for (int i = 0; i < sample_buffer->getNumSamples (); i++)
+    auto sample_buffer = std::make_unique<utils::audio::AudioBuffer> (
+      2, static_cast<int> (source_samples));
+    for (const auto i : std::views::iota (int64_t{ 0 }, source_samples))
       {
-        sample_buffer->setSample (0, i, 0.5f * gain);
-        sample_buffer->setSample (1, i, -0.5f * gain);
+        float left = 0.f;
+        float right = 0.f;
+        fill (i, left, right);
+        sample_buffer->setSample (0, static_cast<int> (i), left);
+        sample_buffer->setSample (1, static_cast<int> (i), right);
       }
 
-    // Create a mock audio source
     auto source_ref = utils::create_object<dsp::FileAudioSource> (
       *registry_, *sample_buffer, utils::audio::BitDepth::BIT_DEPTH_32,
-      units::sample_rate (44100), units::bpm (120.0), u8"ShortSource");
-    auto audio_source_object_ref =
+      units::sample_rate (44100), units::bpm (120.0), u8"TestSource");
+    auto source_object_ref =
       utils::create_object<arrangement::AudioSourceObject> (
         *registry_, *tempo_map_wrapper_, *registry_, source_ref);
 
-    // Create the audio clip
     auto clip_ref = utils::create_object<arrangement::AudioClip> (
       *registry_, *tempo_map_wrapper_, *registry_);
-    auto clip = clip_ref.get_object_as<arrangement::AudioClip> ();
-
-    clip->set_source (audio_source_object_ref);
-    clip->setGain (gain);
-
-    // Set the clip's position
-    clip->position ()->setTicks (0.0);
-    clip->length ()->setTicks (1.0); // Very short clip
-
-    // Keep a reference to the clip
-    clip_refs.push_back (std::move (clip_ref));
-
-    return clip;
-  }
-
-  // Helper function to create a sine wave audio clip
-  arrangement::AudioClip *
-  create_sine_wave_audio_clip (int num_samples, float gain = 1.0f)
-  {
-    // Create a sine wave audio buffer
-    auto sample_buffer =
-      std::make_unique<utils::audio::AudioBuffer> (2, num_samples);
-    const double sample_rate = 44100.0;
-    const double frequency_hz = 441.0; // 441 Hz divides evenly into 44100 Hz
-    const double phase_increment = 2.0 * M_PI * frequency_hz / sample_rate;
-    const double phase_offset = M_PI / 4.0; // Start at 45 degrees to avoid zero
-
-    for (int i = 0; i < num_samples; ++i)
-      {
-        const double phase = phase_offset + i * phase_increment;
-        const float sample_value = static_cast<float> (std::sin (phase)) * gain;
-
-        // Left channel: sine wave
-        sample_buffer->setSample (0, i, sample_value);
-        // Right channel: cosine wave (90 degrees phase shift)
-        sample_buffer->setSample (
-          1, i, static_cast<float> (std::cos (phase)) * gain);
-      }
-
-    // Create a mock audio source
-    auto source_ref = utils::create_object<dsp::FileAudioSource> (
-      *registry_, *sample_buffer, utils::audio::BitDepth::BIT_DEPTH_32,
-      units::sample_rate (44100), units::bpm (120.0), u8"SineSource");
-    auto audio_source_object_ref =
-      utils::create_object<arrangement::AudioSourceObject> (
-        *registry_, *tempo_map_wrapper_, *registry_, source_ref);
-
-    // Create the audio clip
-    auto clip_ref = utils::create_object<arrangement::AudioClip> (
-      *registry_, *tempo_map_wrapper_, *registry_);
-    auto clip = clip_ref.get_object_as<arrangement::AudioClip> ();
-
-    clip->set_source (audio_source_object_ref);
-    clip->setGain (gain);
-
-    // Set the clip's position
+    auto * clip = clip_ref.get_object_as<arrangement::AudioClip> ();
+    clip->set_source (source_object_ref);
     clip->position ()->setTicks (0.0);
     clip->length ()->setTicks (
-      tempo_map_->samples_to_tick (units::samples (num_samples)).asDouble ());
+      tempo_map_->samples_to_tick (units::samples (source_samples)).asDouble ());
 
-    // Keep a reference to the clip
-    clip_refs.push_back (std::move (clip_ref));
-
+    clip_refs_.push_back (std::move (clip_ref));
     return clip;
   }
 
-  std::unique_ptr<ClipPlaybackDataProvider>             provider_;
+  /** Creates a clip at the timeline start with constant audio. */
+  arrangement::AudioClip *
+  create_audio_clip (int64_t source_samples, float left, float right)
+  {
+    return create_audio_clip_with (
+      source_samples, [left, right] (int64_t, float &out_left, float &out_right) {
+        out_left = left;
+        out_right = right;
+      });
+  }
+
+  /**
+   * @brief Creates a clip at the timeline start whose left channel rises
+   * linearly from 0 to 1 over its source. Its right channel is the negative
+   * of its left channel.
+   */
+  arrangement::AudioClip * create_ramp_audio_clip (int64_t source_samples)
+  {
+    return create_audio_clip_with (
+      source_samples,
+      [source_samples] (int64_t i, float &out_left, float &out_right) {
+        out_left = static_cast<float> (
+          static_cast<double> (i) / static_cast<double> (source_samples));
+        out_right = -out_left;
+      });
+  }
+
+  static dsp::graph::ProcessBlockInfo
+  create_time_info (int64_t position, uint32_t buffer_offset, uint32_t nframes)
+  {
+    dsp::graph::ProcessBlockInfo info{};
+    info.transport_position_ = units::samples (static_cast<uint64_t> (position));
+    info.buffer_offset_ = units::samples (buffer_offset);
+    info.nframes_ = units::samples (nframes);
+    return info;
+  }
+
+  std::uint64_t launch_midi (
+    const arrangement::MidiClip &clip,
+    ClipQuantizeOption           quantize = ClipQuantizeOption::Immediate,
+    std::optional<int64_t>       aligned_timeline_start = std::nullopt)
+  {
+    ClipPlaybackDataProvider::LaunchOptions options{
+      .quantize = quantize,
+      .aligned_timeline_start =
+        aligned_timeline_start.has_value ()
+          ? std::optional<units::sample_t> (
+              units::samples (*aligned_timeline_start))
+          : std::nullopt
+    };
+    return provider_->launch_midi_clip (clip, options);
+  }
+
+  std::uint64_t launch_audio (
+    const arrangement::AudioClip &clip,
+    ClipQuantizeOption            quantize = ClipQuantizeOption::Immediate)
+  {
+    return provider_->launch_audio_clip (
+      clip,
+      ClipPlaybackDataProvider::LaunchOptions{
+        .quantize = quantize, .aligned_timeline_start = std::nullopt });
+  }
+
+  /**
+   * @brief Launches @p clip until a launch is refused.
+   *
+   * The capacity of the request table is private, so @ref kLaunchLimit only
+   * guards against an endless loop.
+   *
+   * @return The number of accepted launches, or @ref kLaunchLimit when no
+   * launch was refused by then.
+   */
+  size_t launch_midi_until_refused (const arrangement::MidiClip &clip)
+  {
+    size_t accepted = 0;
+    while (accepted < kLaunchLimit && launch_midi (clip) != 0)
+      {
+        ++accepted;
+      }
+    return accepted;
+  }
+
+  dsp::MidiEventBuffer
+  process_midi (int64_t position, PlayState state, uint32_t buffer_offset = 0)
+  {
+    auto buffer = dsp::MidiEventBuffer::make_reserved ();
+    provider_->process_midi_events (
+      create_time_info (position, buffer_offset, kBlock), *tempo_map_, state,
+      buffer);
+    return buffer;
+  }
+
+  Stereo process_audio (
+    int64_t   position,
+    PlayState state,
+    uint32_t  buffer_offset = 0,
+    uint32_t  nframes = kBlock)
+  {
+    Stereo out{
+      std::vector<float> (nframes + buffer_offset, 0.f),
+      std::vector<float> (nframes + buffer_offset, 0.f)
+    };
+    provider_->process_audio_events (
+      create_time_info (position, buffer_offset, nframes), *tempo_map_, state,
+      out.left, out.right);
+    return out;
+  }
+
+  /**
+   * @brief Runs rolling blocks from @ref position_ up to the one that
+   * contains @p target, and returns that block. @ref position_ is left at
+   * the start of that block.
+   */
+  dsp::MidiEventBuffer run_midi_to (int64_t target, uint32_t buffer_offset = 0)
+  {
+    while (position_ + kBlock <= target)
+      {
+        process_midi (position_, kRolling, buffer_offset);
+        position_ += kBlock;
+      }
+    return process_midi (position_, kRolling, buffer_offset);
+  }
+
+  Stereo run_audio_to (int64_t target, uint32_t buffer_offset = 0)
+  {
+    while (position_ + kBlock <= target)
+      {
+        process_audio (position_, kRolling, buffer_offset);
+        position_ += kBlock;
+      }
+    return process_audio (position_, kRolling, buffer_offset);
+  }
+
+  /**
+   * @brief Stops the playing clip until the provider is idle.
+   *
+   * A stop is posted again every few cycles, because the request table can
+   * be full.
+   */
+  void stop_until_idle ()
+  {
+    for (const auto attempt : std::views::iota (0, 64))
+      {
+        if (attempt % 4 == 0)
+          {
+            provider_->queue_stop_playback (ClipQuantizeOption::Immediate);
+          }
+        process_midi (position_, kRolling);
+        position_ += kBlock;
+        if (attempt % 4 == 3 && provider_->is_idle ())
+          return;
+      }
+  }
+
+  /** Returns the note-ons of @p events with their buffer times. */
+  static std::vector<NoteOn> get_note_ons (const dsp::MidiEventBuffer &events)
+  {
+    return events | std::views::filter ([] (const dsp::MidiEventView &event) {
+             return utils::midi::midi_is_note_on (event.data ());
+           })
+           | std::views::transform ([] (const dsp::MidiEventView &event) {
+               return NoteOn{
+                 .time = event.time ().in (units::samples),
+                 .pitch = utils::midi::midi_get_note_number (event.data ())
+               };
+             })
+           | std::ranges::to<std::vector> ();
+  }
+
+  static size_t count_all_notes_off (const dsp::MidiEventBuffer &events)
+  {
+    return static_cast<size_t> (
+      std::ranges::count_if (events, [] (const dsp::MidiEventView &event) {
+        return utils::midi::midi_is_all_notes_off (event.data ());
+      }));
+  }
+
+  /** Returns the number of all-notes-off events at @p time. */
+  static size_t
+  count_all_notes_off_at (const dsp::MidiEventBuffer &events, uint32_t time)
+  {
+    return static_cast<size_t> (
+      std::ranges::count_if (events, [time] (const dsp::MidiEventView &event) {
+        return event.time () == units::samples (time)
+               && utils::midi::midi_is_all_notes_off (event.data ());
+      }));
+  }
+
+  static bool is_empty (const dsp::MidiEventBuffer &events)
+  {
+    return std::ranges::distance (events) == 0;
+  }
+
+  static std::vector<float> silence ()
+  {
+    return std::vector<float> (kBlock, 0.f);
+  }
+
   std::unique_ptr<dsp::TempoMap>                        tempo_map_;
   std::unique_ptr<dsp::TempoMapWrapper>                 tempo_map_wrapper_;
+  std::unique_ptr<ClipPlaybackDataProvider>             provider_;
   std::unique_ptr<utils::ObjectRegistry>                registry_;
   std::unique_ptr<utils::AppSettings>                   app_settings_;
-  std::vector<arrangement::ArrangerObjectUuidReference> clip_refs; // Keep
-                                                                   // references
+  std::vector<arrangement::ArrangerObjectUuidReference> clip_refs_;
+  /** Timeline position of the next block. */
+  int64_t position_{};
 };
 
-TEST_F (ClipPlaybackDataProviderTest, InitialState)
-{
-  // Provider should start with no events
-  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
+// ========== Refusals and idle state ==========
 
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-  EXPECT_EQ (output_buffer.size (), 0);
+TEST_F (ClipPlaybackDataProviderTest, IsIdleWithoutRequests)
+{
+  EXPECT_EQ (provider_->active_launch_id (), 0u);
+  EXPECT_FALSE (provider_->has_active_clip ());
+  EXPECT_DOUBLE_EQ (provider_->playback_progress (), 0.0);
+  EXPECT_TRUE (provider_->is_idle ());
+
+  // Nothing plays and nothing waits: nothing is queued.
+  provider_->queue_stop_playback (ClipQuantizeOption::Immediate);
+  EXPECT_TRUE (provider_->is_idle ());
+  EXPECT_TRUE (is_empty (process_midi (0, kRolling)));
 }
 
-TEST_F (ClipPlaybackDataProviderTest, GenerateEventsWithMidiClip)
+TEST_F (ClipPlaybackDataProviderTest, RefusesAClipWithoutLength)
 {
-  // Create a MIDI clip
-  auto clip = create_simple_region ();
-
-  // Generate events for the clip
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Test processing events that should include the note
-  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
-
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-
-  // Should have at least one event (the note on)
-  EXPECT_GE (output_buffer.size (), 1);
-
-  // Check that the event timestamp is within the expected range
-  if (!output_buffer.empty ())
+  auto * clip = create_midi_clip (
+    3840.0,
     {
-      const auto &event = output_buffer.front ();
-      EXPECT_GE (event.time (), units::samples (0));
-      EXPECT_LT (event.time (), time_info.nframes_);
+      { .pitch = 60, .position = 0.0 }
+  });
+  // The length setter enforces a minimum length.
+  clip->length ()->set_ticks_without_constraint (0.0);
 
-      // Verify it's a note on event with the correct pitch
-      EXPECT_TRUE (utils::midi::midi_is_note_on (event.data ())); // Note on
-      EXPECT_EQ (utils::midi::midi_get_note_number (event.data ()), 60); // Pitch
-    }
+  EXPECT_EQ (launch_midi (*clip), 0u);
+  EXPECT_TRUE (provider_->is_idle ());
 }
 
-TEST_F (ClipPlaybackDataProviderTest, ClearEvents)
+// A provider of one signal type refuses the launch function of the other
+// type with a warning.
+TEST_F (ClipPlaybackDataProviderTest, RefusesALaunchOfTheOtherSignalType)
 {
-  // Create a MIDI clip
-  auto clip = create_simple_region ();
-
-  // Generate events for the clip
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Test processing events - should have events
-  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
-
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-  EXPECT_GT (output_buffer.size (), 0);
-
-  // Stop playback
-  provider_->queue_stop_playback (
-    structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Test processing events again - should have no events other than all notes off
-  output_buffer.clear ();
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-  EXPECT_EQ (output_buffer.size (), 16);
-}
-
-TEST_F (ClipPlaybackDataProviderTest, QuantizeOptions)
-{
-  // Create a MIDI clip
-  auto clip = create_simple_region ();
-
-  // Test different quantize options
-  std::vector<ClipQuantizeOption> quantize_options = {
-    structure::tracks::ClipQuantizeOption::Immediate,
-    structure::tracks::ClipQuantizeOption::NextBar,
-    structure::tracks::ClipQuantizeOption::NextBeat,
-    structure::tracks::ClipQuantizeOption::NextQuarterBeat,
-    structure::tracks::ClipQuantizeOption::NextEighthBeat,
-    structure::tracks::ClipQuantizeOption::NextSixteenthBeat,
-    structure::tracks::ClipQuantizeOption::NextThirtySecondBeat
-  };
-
-  for (const auto &quantize_option : quantize_options)
+  auto * midi_clip = create_midi_clip (
+    3840.0,
     {
-      // Generate events with the quantize option
-      provider_->generate_midi_events (*clip, quantize_option);
+      { .pitch = 60, .position = 0.0 }
+  });
+  auto * audio_clip = create_audio_clip (kBeat, 0.5f, -0.5f);
 
-      // Test processing events
-      auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-      dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
+  EXPECT_EQ (launch_audio (*audio_clip), 0u);
 
-      provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-
-      // Should have events (quantize option doesn't affect the presence of
-      // events, just when they start playing)
-      if (quantize_option == structure::tracks::ClipQuantizeOption::Immediate)
-        {
-          EXPECT_GT (output_buffer.size (), 0);
-        }
-    }
+  use_audio_provider ();
+  EXPECT_EQ (launch_midi (*midi_clip), 0u);
 }
 
-TEST_F (ClipPlaybackDataProviderTest, MultipleNotesInRegion)
-{
-  // Create a MIDI clip with multiple notes
-  std::vector<std::pair<int, int>> notes = {
-    { 60, 64  },
-    { 64, 80  },
-    { 67, 100 }
-  };
-  auto clip = create_multi_note_region (notes);
-
-  // Generate events for the clip
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Test processing events that should include all notes
-  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
-
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-
-  // Should have at least 3 events (the note ons)
-  EXPECT_GE (output_buffer.size (), 3);
-
-  // Check that we have the expected pitches
-  std::vector<int> found_pitches;
-  for (const auto &event : output_buffer)
-    {
-      if (utils::midi::midi_is_note_on (event.data ())) // Note on
-        {
-          found_pitches.push_back (
-            utils::midi::midi_get_note_number (event.data ()));
-        }
-    }
-
-  EXPECT_TRUE (std::ranges::contains (found_pitches, 60));
-  EXPECT_TRUE (std::ranges::contains (found_pitches, 64));
-  EXPECT_TRUE (std::ranges::contains (found_pitches, 67));
-}
-
-TEST_F (ClipPlaybackDataProviderTest, PreciseLoopingBehavior)
-{
-  // Create a very short MIDI clip that will loop (approximately 23 samples)
-  std::vector<std::tuple<int, int, int>> notes = {
-    { 60, 64, 0 }  // Note at position 0
-  };
-  auto clip = create_midi_clip_with_sampled_notes (0.0, 1.0, notes);
-
-  // Generate events for the clip
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Process multiple buffers to trigger looping
-  std::vector<std::vector<units::sample_u32_t>> loop_events;
-  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-
-  // Process first buffer
-  dsp::graph::ProcessBlockInfo time_info1 = create_time_info (0, 0, 1024);
-  provider_->process_midi_events (time_info1, *tempo_map_, output_buffer);
-  auto first_loop_events = find_event_timestamps (output_buffer, 60);
-  loop_events.push_back (first_loop_events);
-
-  // Process second buffer that should include the loop
-  dsp::graph::ProcessBlockInfo time_info2 = create_time_info (1024, 0, 2048);
-  output_buffer.clear ();
-  provider_->process_midi_events (time_info2, *tempo_map_, output_buffer);
-  auto second_loop_events = find_event_timestamps (output_buffer, 60);
-  loop_events.push_back (second_loop_events);
-
-  // Process third buffer that should include another loop
-  dsp::graph::ProcessBlockInfo time_info3 = create_time_info (3072, 0, 2048);
-  output_buffer.clear ();
-  provider_->process_midi_events (time_info3, *tempo_map_, output_buffer);
-  auto third_loop_events = find_event_timestamps (output_buffer, 60);
-  loop_events.push_back (third_loop_events);
-
-  // Verify that we have events in each buffer
-  EXPECT_GT (first_loop_events.size (), 0);
-  EXPECT_GT (second_loop_events.size (), 0);
-  EXPECT_GT (third_loop_events.size (), 0);
-
-  // Verify that the events in subsequent loops are at the correct positions
-  // The second loop should have events at positions relative to the loop point
-  // (accounting for buffer offset)
-  if (!second_loop_events.empty ())
-    {
-      // The first event in the second loop should be approximately at the loop
-      // point (accounting for buffer offset)
-      EXPECT_LT (second_loop_events[0], time_info2.nframes_);
-    }
-
-  if (!third_loop_events.empty ())
-    {
-      // The first event in the third loop should also be at the correct position
-      EXPECT_LT (third_loop_events[0], time_info3.nframes_);
-    }
-
-  // Check for timestamp overflow
-  EXPECT_FALSE (has_timestamp_overflow (output_buffer));
-}
-
-TEST_F (ClipPlaybackDataProviderTest, PreciseEventTiming)
-{
-  // Create a MIDI clip with notes at specific sample positions
-  std::vector<std::tuple<int, int, int>> notes = {
-    { 60, 64,  0    }, // Note at position 0
-    { 62, 80,  1150 }, // Note at position ~1150 samples
-    { 64, 100, 2295 }  // Note at position ~2295 samples
-  };
-  auto clip = create_midi_clip_with_sampled_notes (0.0, 400.0, notes);
-
-  // Generate events for the clip
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Process events
-  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 4096);
-
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-
-  // Find events for each pitch
-  auto pitch_60_events = find_event_timestamps (output_buffer, 60);
-  auto pitch_62_events = find_event_timestamps (output_buffer, 62);
-  auto pitch_64_events = find_event_timestamps (output_buffer, 64);
-
-  // Verify that we have events for each pitch
-  EXPECT_GT (pitch_60_events.size (), 0);
-  EXPECT_GT (pitch_62_events.size (), 0);
-  EXPECT_GT (pitch_64_events.size (), 0);
-
-  // Verify that the events are at the correct positions
-  // Note at position 0 should be at timestamp 0
-  EXPECT_EQ (pitch_60_events[0], units::samples (0));
-
-  // Note at position 1150 samples should be at the correct position
-  EXPECT_EQ (pitch_62_events[0], units::samples (1150));
-
-  // Note at position 2295 samples should be at the correct position
-  EXPECT_EQ (pitch_64_events[0], units::samples (2295));
-
-  // Verify that all timestamps are within the buffer range
-  for (const auto &event : output_buffer)
-    {
-      EXPECT_GE (event.time (), units::samples (0));
-      EXPECT_LT (event.time (), time_info.nframes_);
-    }
-
-  // Check for timestamp overflow
-  EXPECT_FALSE (has_timestamp_overflow (output_buffer));
-}
-
-TEST_F (ClipPlaybackDataProviderTest, BarBoundaryQuantization)
-{
-  // Create a MIDI clip
-  auto clip = create_simple_region ();
-
-  // Generate events with NextBar quantization
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::NextBar);
-
-  // Test processing events that should NOT include the note initially
-  // because we're quantizing to the next bar
-  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (64, 0, 256);
-
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-
-  // Should have no events initially because we're waiting for the next bar
-  EXPECT_EQ (output_buffer.size (), 0);
-
-  // Process events at the next bar boundary (1 bar = 4 beats = 3840 ticks)
-  const auto bar_start_samples = tempo_map_->tick_to_samples_rounded (
-    dsp::TimelineTick{ units::ticks (3840.0) });
-  dsp::graph::ProcessBlockInfo bar_time_info = create_time_info (
-    static_cast<uint64_t> (bar_start_samples.in (units::sample)), 0, 256);
-
-  provider_->process_midi_events (bar_time_info, *tempo_map_, output_buffer);
-
-  // Should now have events because we're at the next bar
-  EXPECT_GT (output_buffer.size (), 0);
-}
-
-TEST_F (ClipPlaybackDataProviderTest, BeatBoundaryQuantization)
-{
-  // Create a MIDI clip
-  auto clip = create_simple_region ();
-
-  // Generate events with NextBeat quantization
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::NextBeat);
-
-  // Test processing events that should NOT include the note initially
-  // because we're quantizing to the next beat
-  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (64, 0, 256);
-
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-
-  // Should have no events initially because we're waiting for the next beat
-  EXPECT_EQ (output_buffer.size (), 0);
-
-  // Process events at the next beat boundary (1 beat = 960 ticks)
-  const auto beat_start_samples = tempo_map_->tick_to_samples_rounded (
-    dsp::TimelineTick{ units::ticks (960.0) });
-  dsp::graph::ProcessBlockInfo beat_time_info = create_time_info (
-    static_cast<uint64_t> (beat_start_samples.in (units::sample)), 0, 256);
-
-  provider_->process_midi_events (beat_time_info, *tempo_map_, output_buffer);
-
-  // Should now have events because we're at the next beat
-  EXPECT_GT (output_buffer.size (), 0);
-}
-
-class ClipPlaybackDataProviderBufferSizeTest
-    : public ClipPlaybackDataProviderTest,
-      public ::testing::WithParamInterface<uint32_t>
-{
-};
-
-TEST_P (
-  ClipPlaybackDataProviderBufferSizeTest,
-  ProcessEventsWithDifferentBufferSizes)
-{
-  const auto buffer_size = GetParam ();
-
-  // Create a MIDI clip with notes spanning multiple buffer sizes
-  std::vector<std::pair<int, int>> notes = {
-    { 60, 64  }, // Note at position 0
-    { 62, 80  }, // Note at position 0
-    { 64, 100 }  // Note at position 0
-  };
-  auto clip = create_multi_note_region (notes);
-
-  // Generate events for the clip
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Test processing events with the specific buffer size
-  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, buffer_size);
-
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-
-  // Should have events regardless of buffer size
-  EXPECT_GT (output_buffer.size (), 0);
-
-  // Verify that event timestamps are within the buffer range
-  for (const auto &event : output_buffer)
-    {
-      EXPECT_GE (event.time (), units::samples (0));
-      EXPECT_LT (event.time (), units::samples (buffer_size));
-    }
-
-  // Check that we have the expected pitches
-  std::vector<int> found_pitches;
-  for (const auto &event : output_buffer)
-    {
-      if (utils::midi::midi_is_note_on (event.data ())) // Note on
-        {
-          found_pitches.push_back (
-            utils::midi::midi_get_note_number (event.data ()));
-        }
-    }
-
-  EXPECT_TRUE (std::ranges::contains (found_pitches, 60));
-  EXPECT_TRUE (std::ranges::contains (found_pitches, 62));
-  EXPECT_TRUE (std::ranges::contains (found_pitches, 64));
-}
-
-INSTANTIATE_TEST_SUITE_P (
+// A stop replaces the oldest waiting request when every slot of the request
+// table is taken.
+TEST_F (
   ClipPlaybackDataProviderTest,
-  ClipPlaybackDataProviderBufferSizeTest,
-  ::testing::Values (64, 128, 256, 512, 1024, 2048));
-
-TEST_F (ClipPlaybackDataProviderTest, ProcessEventsWithOffset)
+  StopReplacesAWaitingRequestWhenEverySlotIsTaken)
 {
-  // Create a MIDI clip with a note at position 0
-  auto clip = create_simple_region ();
-
-  // Generate events for the clip
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Test processing events with a global offset
-  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (10000, 100, 256);
-
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-
-  // Should have events since we're using immediate quantization
-  EXPECT_GT (output_buffer.size (), 0);
-
-  // Find the note on event
-  auto pitch_60_events = find_event_timestamps (output_buffer, 60);
-  EXPECT_GT (pitch_60_events.size (), 0);
-
-  // The event should be offset by buffer_offset_, which is 100 samples
-  EXPECT_EQ (pitch_60_events[0], units::samples (100));
-
-  // Check for timestamp overflow
-  EXPECT_FALSE (has_timestamp_overflow (output_buffer));
-}
-
-TEST_F (ClipPlaybackDataProviderTest, QuantizationTimingAccuracy)
-{
-  // Create a MIDI clip
-  auto clip = create_simple_region ();
-
-  // Generate events with NextBeat quantization
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::NextBeat);
-
-  // Start processing from a position that's not on a beat boundary
-  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (64, 0, 256);
-
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-
-  // Should have no events initially because we're quantizing to the next beat
-  EXPECT_EQ (output_buffer.size (), 0);
-
-  // Process events at the next beat boundary (1 beat = 960 ticks)
-  const auto beat_start_samples = tempo_map_->tick_to_samples_rounded (
-    dsp::TimelineTick{ units::ticks (960.0) });
-  dsp::graph::ProcessBlockInfo beat_time_info = create_time_info (
-    static_cast<uint64_t> (beat_start_samples.in (units::sample)), 0, 256);
-
-  output_buffer.clear ();
-  provider_->process_midi_events (beat_time_info, *tempo_map_, output_buffer);
-
-  // Should now have events because we're at the next beat
-  EXPECT_GT (output_buffer.size (), 0);
-
-  // Find the note on event
-  auto pitch_60_events = find_event_timestamps (output_buffer, 60);
-  EXPECT_GT (pitch_60_events.size (), 0);
-
-  // The event should be at timestamp 0 since we're starting exactly at the beat
-  // boundary
-  EXPECT_EQ (pitch_60_events[0], units::samples (0));
-
-  // Check for timestamp overflow
-  EXPECT_FALSE (has_timestamp_overflow (output_buffer));
-}
-
-TEST_F (ClipPlaybackDataProviderTest, StateManagementAcrossBuffers)
-{
-  // Create a MIDI clip with notes at different positions
-  std::vector<std::tuple<int, int, int>> notes = {
-    { 60, 64, 0    }, // Note at position 0
-    { 62, 80, 1150 }  // Note at position ~1150 samples
-  };
-  auto clip = create_midi_clip_with_sampled_notes (0.0, 400.0, notes);
-
-  // Generate events for the clip
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Process first buffer
-  auto output_buffer1 = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info1 = create_time_info (0, 0, 128);
-
-  provider_->process_midi_events (time_info1, *tempo_map_, output_buffer1);
-
-  // Should have the first note but not the second
-  auto pitch_60_events1 = find_event_timestamps (output_buffer1, 60);
-  auto pitch_62_events1 = find_event_timestamps (output_buffer1, 62);
-  EXPECT_GT (pitch_60_events1.size (), 0);
-  EXPECT_EQ (pitch_62_events1.size (), 0);
-
-  // Process second buffer continuing from where we left off
-  auto output_buffer2 = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info2 = create_time_info (128, 0, 2048);
-
-  provider_->process_midi_events (time_info2, *tempo_map_, output_buffer2);
-
-  // Should have the second note
-  auto pitch_62_events2 = find_event_timestamps (output_buffer2, 62);
-  EXPECT_GT (pitch_62_events2.size (), 0);
-
-  // The second note should be at the correct position relative to the buffer
-  EXPECT_EQ (pitch_62_events2[0], units::samples (1150 - 128));
-
-  // Check for timestamp overflow
-  EXPECT_FALSE (has_timestamp_overflow (output_buffer2));
-}
-
-TEST_F (ClipPlaybackDataProviderTest, BasicFunctionality)
-{
-  // Test that the provider can be constructed
-  EXPECT_NE (provider_, nullptr);
-
-  // Test that process_midi_events can be called without crashing
-  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
-
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-  EXPECT_EQ (output_buffer.size (), 0);
-
-  // Test that generate_midi_events can be called without crashing
-  auto clip = create_simple_region ();
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Process again to ensure no crash
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-  EXPECT_GT (output_buffer.size (), 0);
-}
-
-TEST_F (ClipPlaybackDataProviderTest, GenerateEventsWithMutedNote)
-{
-  // Create a MIDI clip
-  auto clip = create_simple_region ();
-
-  // Mute the note in our clip
-  auto note_view = clip->ArrangerObjectOwner<
-    structure::arrangement::MidiNote>::get_children_view ();
-  if (!note_view.empty ())
+  auto * clip = create_midi_clip (
+    3840.0,
     {
-      note_view[0]->mute ()->setMuted (true);
-    }
+      { .pitch = 60, .position = 0.0 }
+  });
+  ASSERT_LT (launch_midi_until_refused (*clip), kLaunchLimit);
+  ASSERT_FALSE (provider_->is_idle ());
 
-  // Generate events for the clip
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
+  provider_->queue_stop_playback (ClipQuantizeOption::Immediate);
 
-  // Test processing events
-  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
-
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-
-  // Should have no events since the only note is muted
-  EXPECT_EQ (output_buffer.size (), 0);
+  // The stop is the newest request, so it ends the waiting launches.
+  process_midi (0, kRolling);
+  EXPECT_TRUE (provider_->is_idle ());
 }
 
-TEST_F (ClipPlaybackDataProviderTest, LoopingEdgeCases)
+// A launch is refused while every slot of the request table holds a request
+// that the audio thread did not take yet.
+TEST_F (ClipPlaybackDataProviderTest, RefusesALaunchWhileEverySlotIsTaken)
 {
-  // Create a very short MIDI clip (23 samples) to test edge cases
-  std::vector<std::tuple<int, int, int>> notes = {
-    { 60, 64, 0 }  // Note at position 0
-  };
-  auto clip = create_midi_clip_with_sampled_notes (0.0, 1.0, notes);
-
-  // Generate events for the clip
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Process multiple buffers to verify looping
-  std::vector<std::vector<units::sample_u32_t>> loop_events;
-  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-
-  // Process several buffers
-  for (int i = 0; i < 5; ++i)
+  auto * clip = create_midi_clip (
+    3840.0,
     {
-      dsp::graph::ProcessBlockInfo time_info =
-        create_time_info (i * 256, 0, 256);
+      { .pitch = 60, .position = 0.0 }
+  });
 
-      output_buffer.clear ();
-      provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-      auto events = find_event_timestamps (output_buffer, 60);
-      loop_events.push_back (events);
-    }
+  // A refused launch means that the table is full.
+  ASSERT_LT (launch_midi_until_refused (*clip), kLaunchLimit);
 
-  // Should have events in each buffer due to looping
-  for (const auto &events : loop_events)
-    {
-      EXPECT_GT (events.size (), 0);
-    }
-
-  // Verify that events are at the correct positions in each buffer
-  // The first buffer should have the event at position 0
-  EXPECT_EQ (loop_events[0][0], units::samples (0));
-
-  // Subsequent buffers should have events at positions that depend on where
-  // the loop point falls within the buffer
-  for (size_t i = 1; i < loop_events.size (); ++i)
-    {
-      // Events should be within the buffer range
-      EXPECT_LT (loop_events[i][0], units::samples (256));
-    }
-
-  // Check for timestamp overflow
-  EXPECT_FALSE (has_timestamp_overflow (output_buffer));
+  // The audio thread takes the newest request, which frees the other slots.
+  process_midi (0, kRolling);
+  EXPECT_NE (launch_midi (*clip), 0u);
 }
 
-TEST_F (ClipPlaybackDataProviderTest, EventsOnBufferBoundaries)
+// ========== Starts ==========
+
+TEST_F (ClipPlaybackDataProviderTest, StartsInTheFirstRollingBlock)
 {
-  // Create a MIDI clip with a note exactly at a buffer boundary
-  std::vector<std::tuple<int, int, int>> notes = {
-    { 60, 64, 128 }  // Note exactly at buffer boundary
-  };
-  auto clip = create_midi_clip_with_sampled_notes (0.0, 400.0, notes);
+  auto * clip = create_midi_clip (
+    3840.0,
+    {
+      { .pitch = 60, .position = 0.0 }
+  });
+  const auto id = launch_midi (*clip);
 
-  // Generate events for the clip
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
+  EXPECT_NE (id, 0u);
+  EXPECT_FALSE (provider_->is_idle ());
+  EXPECT_EQ (provider_->active_launch_id (), 0u);
 
-  // Process first buffer
-  auto output_buffer1 = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info1 = create_time_info (0, 0, 128);
+  const auto events = process_midi (0, kRolling);
 
-  provider_->process_midi_events (time_info1, *tempo_map_, output_buffer1);
-
-  // Should have no events in the first buffer since the note is at the boundary
-  auto pitch_60_events1 = find_event_timestamps (output_buffer1, 60);
-  EXPECT_EQ (pitch_60_events1.size (), 0);
-
-  // Process second buffer starting at the boundary
-  auto output_buffer2 = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info2 = create_time_info (128, 0, 128);
-
-  provider_->process_midi_events (time_info2, *tempo_map_, output_buffer2);
-
-  // Should have the event in the second buffer at position 0
-  auto pitch_60_events2 = find_event_timestamps (output_buffer2, 60);
-  EXPECT_GT (pitch_60_events2.size (), 0);
-  EXPECT_EQ (pitch_60_events2[0], units::samples (0));
-
-  // Check for timestamp overflow
-  EXPECT_FALSE (has_timestamp_overflow (output_buffer2));
+  EXPECT_THAT (
+    get_note_ons (events), ElementsAre (NoteOn{ .time = 0, .pitch = 60 }));
+  EXPECT_EQ (provider_->active_launch_id (), id);
+  EXPECT_TRUE (provider_->has_active_clip ());
 }
 
-TEST_F (ClipPlaybackDataProviderTest, BackwardPlayheadMovement)
+TEST_F (ClipPlaybackDataProviderTest, StartsAtTheBoundaryInsideTheBlock)
 {
-  // Create a MIDI clip with notes at different positions
-  std::vector<std::tuple<int, int, int>> notes = {
-    { 60, 64, 0    }, // Note at position 0
-    { 62, 80, 1150 }  // Note at position ~1150 samples
-  };
-  auto clip = create_midi_clip_with_sampled_notes (0.0, 400.0, notes);
+  auto * clip = create_midi_clip (
+    3840.0,
+    {
+      { .pitch = 60, .position = 0.0 },
+      { .pitch = 62, .position = 2.0 }
+  });
+  const auto id = launch_midi (*clip, ClipQuantizeOption::NextBeat);
 
-  // Generate events for the clip
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
+  // Position 100 is inside the first beat, so the launch waits for the beat.
+  position_ = 100;
+  constexpr uint32_t offset = 32;
+  const auto         events = run_midi_to (kBeat, offset);
 
-  // Process first buffer starting at frame 0
-  auto output_buffer1 = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info1 = create_time_info (0, 0, 256);
-
-  provider_->process_midi_events (time_info1, *tempo_map_, output_buffer1);
-
-  // Should have the first note
-  auto pitch_60_events1 = find_event_timestamps (output_buffer1, 60);
-  EXPECT_GT (pitch_60_events1.size (), 0);
-
-  // Process second buffer continuing forward
-  auto output_buffer2 = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info2 = create_time_info (256, 0, 256);
-
-  provider_->process_midi_events (time_info2, *tempo_map_, output_buffer2);
-
-  // Should NOT have the second note yet because it's at position 1150
-  // and this buffer only covers positions 256-511
-  auto pitch_62_events2 = find_event_timestamps (output_buffer2, 62);
-  EXPECT_EQ (pitch_62_events2.size (), 0);
-
-  // Now simulate transport looping back to frame 0
-  // This is the critical test - when playhead moves backwards
-  auto output_buffer3 = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info3 = create_time_info (0, 0, 256);
-
-  provider_->process_midi_events (time_info3, *tempo_map_, output_buffer3);
-
-  // Should have the first note again since we looped back
-  auto pitch_60_events3 = find_event_timestamps (output_buffer3, 60);
-  EXPECT_GT (pitch_60_events3.size (), 0);
-
-  // The event should be at timestamp 0 since we're starting at frame 0
-  EXPECT_EQ (pitch_60_events3[0], units::samples (0));
-
-  // Check for timestamp overflow
-  EXPECT_FALSE (has_timestamp_overflow (output_buffer3));
+  ASSERT_EQ (position_, kBeatBlockStart);
+  EXPECT_THAT (
+    get_note_ons (events),
+    ElementsAre (
+      NoteOn{ .time = offset + kBeatInBlock, .pitch = 60 },
+      // The second note is 2 ticks later, which rounds to 46 samples.
+      NoteOn{ .time = offset + kBeatInBlock + 46, .pitch = 62 }));
+  EXPECT_EQ (provider_->active_launch_id (), id);
 }
 
-TEST_F (ClipPlaybackDataProviderTest, BackwardPlayheadMovementWithLoop)
+TEST_F (ClipPlaybackDataProviderTest, BoundaryAtTheBlockEndStartsInTheNextBlock)
 {
-  // Create a very short MIDI clip that will loop multiple times
-  std::vector<std::tuple<int, int, int>> notes = {
-    { 60, 64, 0 }  // Note at position 0
-  };
-  auto clip = create_midi_clip_with_sampled_notes (0.0, 1.0, notes);
-
-  // Generate events for the clip
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Process several buffers to establish a playback position
-  for (int i = 0; i < 3; ++i)
+  auto * clip = create_midi_clip (
+    3840.0,
     {
-      auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-      dsp::graph::ProcessBlockInfo time_info =
-        create_time_info (i * 256, 0, 256);
-      provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
+      { .pitch = 60, .position = 0.0 }
+  });
+  launch_midi (*clip, ClipQuantizeOption::NextBeat);
 
-      // Should have events in each buffer
-      auto events = find_event_timestamps (output_buffer, 60);
-      EXPECT_GT (events.size (), 0);
-    }
+  position_ = kBeat - kBlock;
+  EXPECT_TRUE (is_empty (process_midi (position_, kRolling)));
+  EXPECT_EQ (provider_->active_launch_id (), 0u);
 
-  // Now simulate transport looping back to frame 0
-  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
-
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-
-  // Should have events even after the backward jump
-  auto events = find_event_timestamps (output_buffer, 60);
-  EXPECT_GT (events.size (), 0);
-
-  // The event should be at timestamp 0 since we're starting at frame 0
-  EXPECT_EQ (events[0], units::samples (0));
-
-  // Check for timestamp overflow
-  EXPECT_FALSE (has_timestamp_overflow (output_buffer));
+  position_ += kBlock;
+  EXPECT_THAT (
+    get_note_ons (process_midi (position_, kRolling)),
+    ElementsAre (NoteOn{ .time = 0, .pitch = 60 }));
 }
 
-// ========== Audio Tests ==========
-
-TEST_F (ClipPlaybackDataProviderTest, AudioInitialState)
+TEST_F (ClipPlaybackDataProviderTest, PlaysOnlyWhileTheTransportRolls)
 {
-  // Provider should start with no audio
-  std::vector<float>           output_left (256, 0.0f);
-  std::vector<float>           output_right (256, 0.0f);
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
-
-  provider_->process_audio_events (
-    time_info, *tempo_map_, output_left, output_right);
-
-  // Output should be all zeros
-  for (size_t i = 0; i < output_left.size (); ++i)
+  auto * clip = create_midi_clip (
+    3840.0,
     {
-      EXPECT_FLOAT_EQ (output_left[i], 0.0f);
-      EXPECT_FLOAT_EQ (output_right[i], 0.0f);
-    }
+      { .pitch = 60, .position = 0.0 }
+  });
+  launch_midi (*clip, ClipQuantizeOption::Immediate);
+
+  // A launch needs the timeline to move to reach its boundary.
+  EXPECT_TRUE (is_empty (process_midi (0, kPaused)));
+  EXPECT_EQ (provider_->active_launch_id (), 0u);
+
+  EXPECT_THAT (
+    get_note_ons (process_midi (0, kRolling)),
+    ElementsAre (NoteOn{ .time = 0, .pitch = 60 }));
 }
 
-TEST_F (ClipPlaybackDataProviderTest, GenerateAudioEventsWithAudioClip)
+TEST_F (ClipPlaybackDataProviderTest, AlignedLaunchStartsInsideTheClip)
 {
-  // Create a simple audio clip
-  auto clip = create_simple_audio_clip ();
-
-  // Generate events for the clip
-  provider_->generate_audio_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Test processing audio that should include the clip
-  std::vector<float>           output_left (256, 0.0f);
-  std::vector<float>           output_right (256, 0.0f);
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
-
-  provider_->process_audio_events (
-    time_info, *tempo_map_, output_left, output_right);
-
-  // Should have some audio output (not all zeros)
-  bool has_audio = false;
-  for (size_t i = 0; i < output_left.size (); ++i)
+  auto * clip = create_midi_clip (
+    3840.0,
     {
-      if (
-        std::abs (output_left[i]) > 0.001f
-        || std::abs (output_right[i]) > 0.001f)
-        {
-          has_audio = true;
-          break;
-        }
-    }
-  EXPECT_TRUE (has_audio);
+      { .pitch = 60, .position = 0.0   },
+      { .pitch = 62, .position = 480.0 },
+      { .pitch = 64, .position = 720.0 }
+  });
+  // The clip is aligned to the timeline start, so it is half a beat in.
+  position_ = to_samples (480.0);
+  const auto id = launch_midi (*clip, ClipQuantizeOption::Immediate, 0);
+
+  const auto events = process_midi (position_, kRolling);
+
+  EXPECT_THAT (
+    get_note_ons (events), ElementsAre (NoteOn{ .time = 0, .pitch = 62 }));
+  EXPECT_EQ (provider_->active_launch_id (), id);
 }
 
-TEST_F (ClipPlaybackDataProviderTest, AudioClearEvents)
+TEST_F (ClipPlaybackDataProviderTest, LaunchReplacesAPendingLaunch)
 {
-  // Create a simple audio clip
-  auto clip = create_simple_audio_clip ();
-
-  // Generate events for the clip
-  provider_->generate_audio_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Test processing audio - should have audio
-  std::vector<float>           output_left (256, 0.0f);
-  std::vector<float>           output_right (256, 0.0f);
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
-
-  provider_->process_audio_events (
-    time_info, *tempo_map_, output_left, output_right);
-
-  bool has_audio_before = false;
-  for (size_t i = 0; i < output_left.size (); ++i)
+  auto * first = create_midi_clip (
+    3840.0,
     {
-      if (
-        std::abs (output_left[i]) > 0.001f
-        || std::abs (output_right[i]) > 0.001f)
-        {
-          has_audio_before = true;
-          break;
-        }
-    }
-  EXPECT_TRUE (has_audio_before);
-
-  // Stop playback
-  provider_->queue_stop_playback (
-    structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Test processing audio again - should have no audio
-  std::ranges::fill (output_left, 0.0f);
-  std::ranges::fill (output_right, 0.0f);
-  provider_->process_audio_events (
-    time_info, *tempo_map_, output_left, output_right);
-
-  for (size_t i = 0; i < output_left.size (); ++i)
+      { .pitch = 60, .position = 0.0 }
+  });
+  auto * second = create_midi_clip (
+    3840.0,
     {
-      EXPECT_FLOAT_EQ (output_left[i], 0.0f);
-      EXPECT_FLOAT_EQ (output_right[i], 0.0f);
-    }
+      { .pitch = 67, .position = 0.0 }
+  });
+  position_ = 100;
+  launch_midi (*first, ClipQuantizeOption::NextBar);
+  const auto second_id = launch_midi (*second, ClipQuantizeOption::NextBar);
+
+  const auto events = run_midi_to (kBar);
+
+  // 88200 - 88164 = 36.
+  ASSERT_EQ (position_, 88164);
+  EXPECT_THAT (
+    get_note_ons (events), ElementsAre (NoteOn{ .time = 36, .pitch = 67 }));
+  EXPECT_EQ (provider_->active_launch_id (), second_id);
 }
 
-TEST_F (ClipPlaybackDataProviderTest, AudioQuantizeOptions)
+// ========== Stops and switches ==========
+
+TEST_F (ClipPlaybackDataProviderTest, StopCancelsAPendingLaunch)
 {
-  // Create a simple audio clip
-  auto clip = create_simple_audio_clip ();
-
-  // Test different quantize options
-  std::vector<ClipQuantizeOption> quantize_options = {
-    structure::tracks::ClipQuantizeOption::Immediate,
-    structure::tracks::ClipQuantizeOption::NextBar,
-    structure::tracks::ClipQuantizeOption::NextBeat,
-    structure::tracks::ClipQuantizeOption::NextQuarterBeat,
-    structure::tracks::ClipQuantizeOption::NextEighthBeat,
-    structure::tracks::ClipQuantizeOption::NextSixteenthBeat,
-    structure::tracks::ClipQuantizeOption::NextThirtySecondBeat
-  };
-
-  for (const auto &quantize_option : quantize_options)
+  auto * clip = create_midi_clip (
+    3840.0,
     {
-      // Generate events with the quantize option
-      provider_->generate_audio_events (*clip, quantize_option);
+      { .pitch = 60, .position = 0.0 }
+  });
+  position_ = 100;
+  launch_midi (*clip, ClipQuantizeOption::NextBar);
+  provider_->queue_stop_playback (ClipQuantizeOption::Immediate);
 
-      // Test processing audio
-      std::vector<float>           output_left (256, 0.0f);
-      std::vector<float>           output_right (256, 0.0f);
-      dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
+  const auto events = run_midi_to (kBar);
 
-      provider_->process_audio_events (
-        time_info, *tempo_map_, output_left, output_right);
-
-      // Should have audio for immediate quantization
-      if (quantize_option == structure::tracks::ClipQuantizeOption::Immediate)
-        {
-          bool has_audio = false;
-          for (size_t i = 0; i < output_left.size (); ++i)
-            {
-              if (
-                std::abs (output_left[i]) > 0.001f
-                || std::abs (output_right[i]) > 0.001f)
-                {
-                  has_audio = true;
-                  break;
-                }
-            }
-          EXPECT_TRUE (has_audio);
-        }
-    }
+  EXPECT_TRUE (is_empty (events));
+  EXPECT_EQ (provider_->active_launch_id (), 0u);
+  EXPECT_TRUE (provider_->is_idle ());
 }
 
-TEST_F (ClipPlaybackDataProviderTest, AudioPreciseLoopingBehavior)
+TEST_F (ClipPlaybackDataProviderTest, StopReleasesTheNotesAtTheBoundary)
 {
-  // Create a very short audio clip that will loop
-  auto clip = create_short_audio_clip (23); // 23 samples
-
-  // Generate events for the clip
-  provider_->generate_audio_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Process multiple buffers to trigger looping
-  std::vector<std::vector<float>> loop_audio_left;
-  std::vector<std::vector<float>> loop_audio_right;
-  std::vector<float>              output_left (2048, 0.0f);
-  std::vector<float>              output_right (2048, 0.0f);
-
-  // Process first buffer
-  dsp::graph::ProcessBlockInfo time_info1 = create_time_info (0, 0, 1024);
-  provider_->process_audio_events (
-    time_info1, *tempo_map_, output_left, output_right);
-  loop_audio_left.push_back (output_left);
-  loop_audio_right.push_back (output_right);
-
-  // Process second buffer that should include the loop
-  output_left.assign (256, 0.0f);
-  output_right.assign (256, 0.0f);
-  dsp::graph::ProcessBlockInfo time_info2 = create_time_info (1024, 0, 2048);
-  provider_->process_audio_events (
-    time_info2, *tempo_map_, output_left, output_right);
-  loop_audio_left.push_back (output_left);
-  loop_audio_right.push_back (output_right);
-
-  // Process third buffer that should include another loop
-  output_left.assign (256, 0.0f);
-  output_right.assign (256, 0.0f);
-  dsp::graph::ProcessBlockInfo time_info3 = create_time_info (3072, 0, 2048);
-  provider_->process_audio_events (
-    time_info3, *tempo_map_, output_left, output_right);
-  loop_audio_left.push_back (output_left);
-  loop_audio_right.push_back (output_right);
-
-  // Verify that we have audio in each buffer
-  for (const auto &audio_buffer : loop_audio_left)
+  auto * clip = create_midi_clip (
+    3840.0,
     {
-      bool has_audio = false;
-      for (size_t i = 0; i < audio_buffer.size (); ++i)
-        {
-          if (std::abs (audio_buffer[i]) > 0.001f)
-            {
-              has_audio = true;
-              break;
-            }
-        }
-      EXPECT_TRUE (has_audio);
-    }
+      { .pitch = 60, .position = 0.0 }
+  });
+  position_ = 100;
+  launch_midi (*clip);
+  process_midi (position_, kRolling);
+  position_ += kBlock;
+
+  provider_->queue_stop_playback (ClipQuantizeOption::NextBeat);
+  EXPECT_TRUE (provider_->has_active_clip ());
+
+  // The clip plays on until the boundary.
+  constexpr uint32_t offset = 16;
+  const auto         events = run_midi_to (kBeat, offset);
+
+  ASSERT_EQ (position_, kBeatBlockStart);
+  EXPECT_EQ (count_all_notes_off_at (events, offset + kBeatInBlock), 16u);
+  EXPECT_EQ (events.size (), 16u);
+  EXPECT_FALSE (provider_->has_active_clip ());
+  position_ += kBlock;
+  EXPECT_TRUE (is_empty (process_midi (position_, kRolling)));
+  EXPECT_TRUE (provider_->is_idle ());
 }
 
-TEST_F (ClipPlaybackDataProviderTest, AudioPreciseEventTiming)
-{
-  // Create an audio clip with specific content
-  auto clip = create_sine_wave_audio_clip (4410); // 0.1 seconds
-
-  // Generate events for the clip
-  provider_->generate_audio_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Process audio
-  std::vector<float>           output_left (4096, 0.0f);
-  std::vector<float>           output_right (4096, 0.0f);
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 4096);
-
-  provider_->process_audio_events (
-    time_info, *tempo_map_, output_left, output_right);
-
-  // Should have audio output
-  bool has_audio = false;
-  for (size_t i = 0; i < output_left.size (); ++i)
-    {
-      if (
-        std::abs (output_left[i]) > 0.001f
-        || std::abs (output_right[i]) > 0.001f)
-        {
-          has_audio = true;
-          break;
-        }
-    }
-  EXPECT_TRUE (has_audio);
-
-  // First sample will be zero due to built-in fade in (starts from 0.0)
-  EXPECT_FLOAT_EQ (output_left[0], 0.0f);
-  EXPECT_FLOAT_EQ (output_right[0], 0.0f);
-
-  // But we should have non-zero audio after the built-in fade in
-  EXPECT_GT (
-    std::abs (output_left[arrangement::AudioClip::BUILTIN_FADE_FRAMES]), 0.001f);
-  EXPECT_GT (
-    std::abs (output_right[arrangement::AudioClip::BUILTIN_FADE_FRAMES]),
-    0.001f);
-}
-
-TEST_F (ClipPlaybackDataProviderTest, AudioBarBoundaryQuantization)
-{
-  // Create a simple audio clip
-  auto clip = create_simple_audio_clip ();
-
-  // Generate events with NextBar quantization
-  provider_->generate_audio_events (
-    *clip, structure::tracks::ClipQuantizeOption::NextBar);
-
-  // Test processing audio that should NOT include the audio initially
-  // because we're quantizing to the next bar
-  std::vector<float>           output_left (256, 0.0f);
-  std::vector<float>           output_right (256, 0.0f);
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (64, 0, 256);
-
-  provider_->process_audio_events (
-    time_info, *tempo_map_, output_left, output_right);
-
-  // Should have no audio initially because we're waiting for the next bar
-  for (size_t i = 0; i < output_left.size (); ++i)
-    {
-      EXPECT_FLOAT_EQ (output_left[i], 0.0f);
-      EXPECT_FLOAT_EQ (output_right[i], 0.0f);
-    }
-
-  // Process audio at the next bar boundary (1 bar = 4 beats = 3840 ticks)
-  const auto bar_start_samples = tempo_map_->tick_to_samples_rounded (
-    dsp::TimelineTick{ units::ticks (3840.0) });
-  dsp::graph::ProcessBlockInfo bar_time_info = create_time_info (
-    static_cast<uint64_t> (bar_start_samples.in (units::sample)), 0, 256);
-
-  std::ranges::fill (output_left, 0.0f);
-  std::ranges::fill (output_right, 0.0f);
-  provider_->process_audio_events (
-    bar_time_info, *tempo_map_, output_left, output_right);
-
-  // Should now have audio because we're at the next bar
-  bool has_audio = false;
-  for (size_t i = 0; i < output_left.size (); ++i)
-    {
-      if (
-        std::abs (output_left[i]) > 0.001f
-        || std::abs (output_right[i]) > 0.001f)
-        {
-          has_audio = true;
-          break;
-        }
-    }
-  EXPECT_TRUE (has_audio);
-}
-
-TEST_F (ClipPlaybackDataProviderTest, AudioBeatBoundaryQuantization)
-{
-  // Create a simple audio clip
-  auto clip = create_simple_audio_clip ();
-
-  // Generate events with NextBeat quantization
-  provider_->generate_audio_events (
-    *clip, structure::tracks::ClipQuantizeOption::NextBeat);
-
-  // Test processing audio that should NOT include the audio initially
-  // because we're quantizing to the next beat
-  std::vector<float>           output_left (256, 0.0f);
-  std::vector<float>           output_right (256, 0.0f);
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (64, 0, 256);
-
-  provider_->process_audio_events (
-    time_info, *tempo_map_, output_left, output_right);
-
-  // Should have no audio initially because we're waiting for the next beat
-  for (size_t i = 0; i < output_left.size (); ++i)
-    {
-      EXPECT_FLOAT_EQ (output_left[i], 0.0f);
-      EXPECT_FLOAT_EQ (output_right[i], 0.0f);
-    }
-
-  // Process audio at the next beat boundary (1 beat = 960 ticks)
-  const auto beat_start_samples = tempo_map_->tick_to_samples_rounded (
-    dsp::TimelineTick{ units::ticks (960.0) });
-  dsp::graph::ProcessBlockInfo beat_time_info = create_time_info (
-    static_cast<uint64_t> (beat_start_samples.in (units::sample)), 0, 256);
-
-  std::ranges::fill (output_left, 0.0f);
-  std::ranges::fill (output_right, 0.0f);
-  provider_->process_audio_events (
-    beat_time_info, *tempo_map_, output_left, output_right);
-
-  // Should now have audio because we're at the next beat
-  bool has_audio = false;
-  for (size_t i = 0; i < output_left.size (); ++i)
-    {
-      if (
-        std::abs (output_left[i]) > 0.001f
-        || std::abs (output_right[i]) > 0.001f)
-        {
-          has_audio = true;
-          break;
-        }
-    }
-  EXPECT_TRUE (has_audio);
-}
-
-class ClipPlaybackDataProviderAudioBufferSizeTest
-    : public ClipPlaybackDataProviderTest,
-      public ::testing::WithParamInterface<uint32_t>
-{
-};
-
-TEST_P (
-  ClipPlaybackDataProviderAudioBufferSizeTest,
-  ProcessAudioEventsWithDifferentBufferSizes)
-{
-  const auto buffer_size = GetParam ();
-
-  // Create a simple audio clip
-  auto clip = create_simple_audio_clip ();
-
-  // Generate events for the clip
-  provider_->generate_audio_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Test processing audio with the specific buffer size
-  std::vector<float>           output_left (buffer_size, 0.0f);
-  std::vector<float>           output_right (buffer_size, 0.0f);
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, buffer_size);
-
-  provider_->process_audio_events (
-    time_info, *tempo_map_, output_left, output_right);
-
-  // Should have audio regardless of buffer size
-  bool has_audio = false;
-  for (size_t i = 0; i < output_left.size (); ++i)
-    {
-      if (
-        std::abs (output_left[i]) > 0.001f
-        || std::abs (output_right[i]) > 0.001f)
-        {
-          has_audio = true;
-          break;
-        }
-    }
-  EXPECT_TRUE (has_audio);
-}
-
-INSTANTIATE_TEST_SUITE_P (
+// An immediate stop ends the clip at the start of the cycle, so no event of
+// the clip follows the all-notes-off.
+TEST_F (
   ClipPlaybackDataProviderTest,
-  ClipPlaybackDataProviderAudioBufferSizeTest,
-  ::testing::Values (64, 128, 256, 512, 1024, 2048));
-
-TEST_F (ClipPlaybackDataProviderTest, ProcessAudioEventsWithOffset)
+  ImmediateStopEmitsNoClipEventAfterTheNotesOff)
 {
-  // Create a simple audio clip
-  auto clip = create_simple_audio_clip ();
-
-  // Generate events for the clip
-  provider_->generate_audio_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Test processing audio with a global offset
-  std::vector<float>           output_left (256, 0.0f);
-  std::vector<float>           output_right (256, 0.0f);
-  dsp::graph::ProcessBlockInfo time_info =
-    create_time_info (10000, 100, 256 - 100);
-
-  provider_->process_audio_events (
-    time_info, *tempo_map_, output_left, output_right);
-
-  // Should have audio since we're using immediate quantization
-  bool has_audio = false;
-  for (size_t i = 0; i < output_left.size (); ++i)
+  const auto ticks_at = [&] (int64_t samples) {
+    return tempo_map_->samples_to_tick (units::samples (samples)).asDouble ();
+  };
+  // Two notes start inside the 2 milliseconds after the start of the second
+  // cycle.
+  auto * clip = create_midi_clip (
+    3840.0,
     {
-      if (
-        std::abs (output_left[i]) > 0.001f
-        || std::abs (output_right[i]) > 0.001f)
-        {
-          has_audio = true;
-          break;
-        }
-    }
-  EXPECT_TRUE (has_audio);
+      { .pitch = 60, .position = 0.0,                            .length = 3840.0 },
+      { .pitch = 61, .position = ticks_at (kBlock + 10),         .length = 2.0    },
+      { .pitch = 62, .position = ticks_at (kBlock + kFade - 10), .length = 2.0    }
+  });
+  launch_midi (*clip);
+  process_midi (0, kRolling);
+  provider_->queue_stop_playback (ClipQuantizeOption::Immediate);
 
-  // The audio should be offset by buffer_offset_, which is 100 samples
-  // So the first 100 samples should be zero
-  for (size_t i = 0; i < 100; ++i)
-    {
-      EXPECT_FLOAT_EQ (output_left[i], 0.0f);
-      EXPECT_FLOAT_EQ (output_right[i], 0.0f);
-    }
+  const auto events = process_midi (kBlock, kRolling);
 
-  // But there should be audio after the offset
-  for (size_t i = 100; i < output_left.size (); ++i)
-    {
-      if (
-        std::abs (output_left[i]) > 0.001f
-        || std::abs (output_right[i]) > 0.001f)
-        {
-          has_audio = true;
-          break;
-        }
-    }
-  EXPECT_TRUE (has_audio);
+  EXPECT_EQ (count_all_notes_off_at (events, 0), 16u);
+  EXPECT_EQ (events.size (), 16u);
+  EXPECT_FALSE (provider_->has_active_clip ());
 }
 
-TEST_F (ClipPlaybackDataProviderTest, AudioStateManagementAcrossBuffers)
+TEST_F (ClipPlaybackDataProviderTest, LaunchCancelsAPendingStop)
 {
-  // Create a short audio clip
-  auto clip = create_short_audio_clip (128);
-
-  // Generate events for the clip
-  provider_->generate_audio_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Process first buffer
-  std::vector<float>           output_left1 (128, 0.0f);
-  std::vector<float>           output_right1 (128, 0.0f);
-  dsp::graph::ProcessBlockInfo time_info1 = create_time_info (0, 0, 128);
-
-  provider_->process_audio_events (
-    time_info1, *tempo_map_, output_left1, output_right1);
-
-  // Should have audio in the first buffer
-  bool has_audio1 = false;
-  for (size_t i = 0; i < output_left1.size (); ++i)
+  auto * first = create_midi_clip (
+    3840.0,
     {
-      if (
-        std::abs (output_left1[i]) > 0.001f
-        || std::abs (output_right1[i]) > 0.001f)
-        {
-          has_audio1 = true;
-          break;
-        }
-    }
-  EXPECT_TRUE (has_audio1);
-
-  // Process second buffer continuing from where we left off
-  std::vector<float>           output_left2 (2048, 0.0f);
-  std::vector<float>           output_right2 (2048, 0.0f);
-  dsp::graph::ProcessBlockInfo time_info2 = create_time_info (128, 0, 2048);
-
-  provider_->process_audio_events (
-    time_info2, *tempo_map_, output_left2, output_right2);
-
-  // Should have audio in the second buffer due to looping
-  bool has_audio2 = false;
-  for (size_t i = 0; i < output_left2.size (); ++i)
+      { .pitch = 60, .position = 0.0 }
+  });
+  auto * second = create_midi_clip (
+    3840.0,
     {
-      if (
-        std::abs (output_left2[i]) > 0.001f
-        || std::abs (output_right2[i]) > 0.001f)
-        {
-          has_audio2 = true;
-          break;
-        }
-    }
-  EXPECT_TRUE (has_audio2);
+      { .pitch = 67, .position = 0.0 }
+  });
+  position_ = 100;
+  launch_midi (*first);
+  process_midi (position_, kRolling);
+  position_ += kBlock;
+  run_midi_to (kBeat - 2 * kBlock);
+  position_ += kBlock;
+
+  provider_->queue_stop_playback (ClipQuantizeOption::NextBeat);
+  const auto second_id = launch_midi (*second, ClipQuantizeOption::NextBeat);
+
+  const auto events = run_midi_to (kBeat);
+
+  // The first clip plays until the boundary, where its notes are released
+  // and the second one starts.
+  ASSERT_EQ (position_, kBeatBlockStart);
+  EXPECT_EQ (count_all_notes_off_at (events, kBeatInBlock), 16u);
+  EXPECT_THAT (
+    get_note_ons (events),
+    ElementsAre (NoteOn{ .time = kBeatInBlock, .pitch = 67 }));
+  EXPECT_EQ (provider_->active_launch_id (), second_id);
 }
 
-TEST_F (ClipPlaybackDataProviderTest, AudioBasicFunctionality)
+TEST_F (ClipPlaybackDataProviderTest, StopWhileNotRollingAppliesAtOnce)
 {
-  // Test that the provider can be constructed
-  EXPECT_NE (provider_, nullptr);
-
-  // Test that process_audio_events can be called without crashing
-  std::vector<float>           output_left (256, 0.0f);
-  std::vector<float>           output_right (256, 0.0f);
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
-
-  provider_->process_audio_events (
-    time_info, *tempo_map_, output_left, output_right);
-
-  // Should be all zeros initially
-  for (size_t i = 0; i < output_left.size (); ++i)
+  auto * clip = create_midi_clip (
+    3840.0,
     {
-      EXPECT_FLOAT_EQ (output_left[i], 0.0f);
-      EXPECT_FLOAT_EQ (output_right[i], 0.0f);
-    }
+      { .pitch = 60, .position = 0.0 }
+  });
+  launch_midi (*clip);
+  process_midi (0, kRolling);
 
-  // Test that generate_audio_events can be called without crashing
-  auto clip = create_simple_audio_clip ();
-  provider_->generate_audio_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
+  const auto paused = process_midi (kBlock, kPaused);
+  EXPECT_EQ (count_all_notes_off_at (paused, 0), 16u);
+  EXPECT_EQ (paused.size (), 16u);
+  // The clip stays active and plays again when the transport rolls.
+  EXPECT_TRUE (provider_->has_active_clip ());
+  EXPECT_TRUE (is_empty (process_midi (2 * kBlock, kPaused)));
 
-  // Process again to ensure no crash
-  provider_->process_audio_events (
-    time_info, *tempo_map_, output_left, output_right);
+  provider_->queue_stop_playback (ClipQuantizeOption::NextBar);
+  EXPECT_TRUE (is_empty (process_midi (3 * kBlock, kPaused)));
+  EXPECT_FALSE (provider_->has_active_clip ());
+  EXPECT_TRUE (provider_->is_idle ());
+}
 
-  // Should now have audio
-  bool has_audio = false;
-  for (size_t i = 0; i < output_left.size (); ++i)
+// ========== Transport ==========
+
+TEST_F (ClipPlaybackDataProviderTest, PlaysAgainWhereTheTransportResumes)
+{
+  auto * clip = create_midi_clip (
+    3840.0,
     {
-      if (
-        std::abs (output_left[i]) > 0.001f
-        || std::abs (output_right[i]) > 0.001f)
+      { .pitch = 60, .position = 0.0   },
+      { .pitch = 62, .position = 220.0 }
+  });
+  launch_midi (*clip);
+  run_midi_to (5000);
+
+  // No notes while the transport is paused.
+  const auto paused = process_midi (position_, kPaused);
+  EXPECT_TRUE (get_note_ons (paused).empty ());
+  EXPECT_EQ (count_all_notes_off (paused), 16u);
+
+  // The note at tick 220 lies inside this block.
+  EXPECT_THAT (
+    get_note_ons (process_midi (position_, kRolling)),
+    ElementsAre (
+      NoteOn{ .time = static_cast<uint32_t> (to_samples (220.0) - position_),
+              .pitch = 62 }));
+}
+
+TEST_F (ClipPlaybackDataProviderTest, ReleasesTheNotesAfterATimelineJump)
+{
+  auto * clip = create_midi_clip (
+    3840.0,
+    {
+      { .pitch = 60, .position = 0.0 }
+  });
+  launch_midi (*clip);
+  process_midi (0, kRolling);
+
+  constexpr uint32_t offset = 48;
+  const auto         events = process_midi (50 * kBar, kRolling, offset);
+
+  EXPECT_EQ (count_all_notes_off_at (events, offset), 16u);
+  // Fifty bars later the clip is at its start again.
+  EXPECT_THAT (
+    get_note_ons (events), ElementsAre (NoteOn{ .time = offset, .pitch = 60 }));
+}
+
+TEST_F (ClipPlaybackDataProviderTest, PlaysTheLoopRegionBeforeTheLaunchBoundary)
+{
+  auto * clip = create_midi_clip (
+    7680.0,
+    {
+      { .pitch = 64, .position = 1500.0, .length = 200.0 }
+  },
+    960.0, 2880.0);
+  // The clip starts at the second bar.
+  position_ = kBar;
+  launch_midi (*clip);
+  process_midi (position_, kRolling);
+
+  // The transport loops back to the timeline start, before the launch.
+  position_ = 0;
+  const auto events = run_midi_to (to_samples (1500.0));
+
+  // The loop passes line up with the launch: the loop pass that ends at the
+  // timeline tick 960 covers ticks 960 to 2880 of the content, so the note
+  // at tick 1500 sounds at the timeline tick 1500.
+  EXPECT_THAT (
+    get_note_ons (events),
+    ElementsAre (
+      NoteOn{ .time = static_cast<uint32_t> (to_samples (1500.0) - position_),
+              .pitch = 64 }));
+}
+
+TEST_F (ClipPlaybackDataProviderTest, FollowsTempoChanges)
+{
+  auto * clip = create_midi_clip (
+    3840.0,
+    {
+      { .pitch = 60, .position = 0.0    },
+      { .pitch = 64, .position = 2880.0 }
+  });
+  launch_midi (*clip);
+  run_midi_to (to_samples (1000.0));
+  position_ += kBlock;
+
+  // From tick 1920 on, the tempo halves.
+  tempo_map_->add_tempo_event (
+    units::ticks (1920), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+  EXPECT_EQ (to_samples (2880.0), 88200);
+
+  const auto events = run_midi_to (to_samples (2880.0));
+
+  // 88200 - 88064 = 136.
+  ASSERT_EQ (position_, 88064);
+  EXPECT_THAT (
+    get_note_ons (events), ElementsAre (NoteOn{ .time = 136, .pitch = 64 }));
+}
+
+TEST_F (
+  ClipPlaybackDataProviderTest,
+  PlaysTheFirstPassOnceAndTheLoopPassRepeating)
+{
+  auto * clip = create_midi_clip (
+    7680.0,
+    {
+      { .pitch = 60, .position = 0.0 },
+      { .pitch = 62, .position = 960.0 },
+      { .pitch = 64, .position = 2000.0, .length = 400.0 }
+  },
+    960.0, 2880.0);
+  launch_midi (*clip);
+
+  std::vector<std::pair<int64_t, int>> notes;
+  while (position_ < to_samples (5840.0))
+    {
+      for (const auto &note : get_note_ons (process_midi (position_, kRolling)))
         {
-          has_audio = true;
-          break;
+          notes.emplace_back (position_ + note.time, note.pitch);
         }
-    }
-  EXPECT_TRUE (has_audio);
-}
-
-// ========== Transport State Tests ==========
-
-TEST_F (ClipPlaybackDataProviderTest, MidiAllNotesOffWhenClipStops)
-{
-  // Create a MIDI clip
-  auto clip = create_simple_region ();
-
-  // Generate events for the clip
-  provider_->generate_midi_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
-
-  // First, process events to establish playing state
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-  EXPECT_GT (output_buffer.size (), 0);
-  EXPECT_TRUE (provider_->playing ());
-
-  // Clear the queued events for next test
-  output_buffer.clear ();
-
-  // Stop playback
-  provider_->queue_stop_playback (
-    structure::tracks::ClipQuantizeOption::Immediate);
-
-  // Process events again - should send all-notes-off due to transition
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-  EXPECT_FALSE (provider_->playing ());
-
-  // Should have exactly 16 events: all-notes-off on each channel
-  EXPECT_EQ (output_buffer.size (), 16);
-
-  // Verify they are all all-notes-off events (CC 123)
-  for (const auto &event : output_buffer)
-    {
-      EXPECT_TRUE (
-        utils::midi::midi_is_all_notes_off (event.data ())); // Control change
-                                                             // All notes off
+      position_ += kBlock;
     }
 
-  // Clear the queued events for next test
-  output_buffer.clear ();
-
-  // Process events a third time - should have no events (transition already
-  // handled)
-  provider_->process_midi_events (time_info, *tempo_map_, output_buffer);
-  EXPECT_EQ (output_buffer.size (), 0);
+  // The first pass ends at tick 2880. Each loop pass is 1920 ticks long.
+  const std::vector<std::pair<int64_t, int>> expected{
+    { 0,                   60 }, // first pass
+    { to_samples (960.0),  62 }, // first pass
+    { to_samples (2000.0), 64 }, // first pass
+    { to_samples (2880.0), 62 }, // loop pass 1
+    { to_samples (3920.0), 64 }, // loop pass 1
+    { to_samples (4800.0), 62 }, // loop pass 2
+    { to_samples (5840.0), 64 }  // loop pass 2
+  };
+  EXPECT_EQ (notes, expected);
 }
 
-TEST_F (ClipPlaybackDataProviderTest, AudioDoesNotGetStuckAfterClear)
+TEST_F (ClipPlaybackDataProviderTest, PlaybackProgressFollowsThePass)
 {
-  // Create a simple audio clip
-  auto clip = create_simple_audio_clip ();
-
-  // Generate events for the clip
-  provider_->generate_audio_events (
-    *clip, structure::tracks::ClipQuantizeOption::Immediate);
-
-  std::vector<float>           output_left (256, 0.0f);
-  std::vector<float>           output_right (256, 0.0f);
-  dsp::graph::ProcessBlockInfo time_info = create_time_info (0, 0, 256);
-
-  // First, process audio to establish playing state
-  provider_->process_audio_events (
-    time_info, *tempo_map_, output_left, output_right);
-
-  // Should have some audio output
-  bool has_audio_before = false;
-  for (size_t i = 0; i < output_left.size (); ++i)
+  auto * clip = create_midi_clip (
+    3840.0,
     {
-      if (
-        std::abs (output_left[i]) > 0.001f
-        || std::abs (output_right[i]) > 0.001f)
+      { .pitch = 60, .position = 0.0 }
+  });
+  launch_midi (*clip);
+
+  run_midi_to (kBar / 2);
+  EXPECT_NEAR (provider_->playback_progress (), 0.5, 0.01);
+
+  provider_->queue_stop_playback (ClipQuantizeOption::Immediate);
+  process_midi (position_, kRolling);
+  EXPECT_DOUBLE_EQ (provider_->playback_progress (), 0.0);
+}
+
+// ========== Concurrency ==========
+
+TEST_F (ClipPlaybackDataProviderTest, LaunchesAndStopsWhileRendering)
+{
+  auto * first = create_midi_clip (
+    3840.0,
+    {
+      { .pitch = 60, .position = 0.0   },
+      { .pitch = 62, .position = 240.0 }
+  });
+  auto * second = create_midi_clip (
+    3840.0,
+    {
+      { .pitch = 67, .position = 0.0   },
+      { .pitch = 69, .position = 240.0 }
+  });
+
+  constexpr int     kPosts = 2000;
+  std::atomic<int>  launches{ 0 };
+  std::atomic<bool> done{ false };
+  // The posting starts once the rendering runs.
+  std::latch   rendering (1);
+  std::jthread poster ([&] (std::stop_token) {
+    rendering.wait ();
+    for (const auto i : std::views::iota (0, kPosts))
+      {
+        const auto &clip = i % 2 == 0 ? *first : *second;
+        if (launch_midi (clip) != 0)
+          ++launches;
+        if (i % 3 == 0)
+          provider_->queue_stop_playback (ClipQuantizeOption::Immediate);
+        std::this_thread::yield ();
+      }
+    done.store (true);
+  });
+
+  position_ = 0;
+  process_midi (position_, kRolling);
+  position_ += kBlock;
+  rendering.count_down ();
+  while (!done.load ())
+    {
+      for (const auto &event : process_midi (position_, kRolling))
         {
-          has_audio_before = true;
-          break;
+          EXPECT_LT (event.time (), units::samples (kBlock));
         }
+      position_ += kBlock;
     }
-  EXPECT_TRUE (has_audio_before);
-  EXPECT_TRUE (provider_->playing ());
+  poster.join ();
 
-  // Stop playback
-  provider_->queue_stop_playback (
-    structure::tracks::ClipQuantizeOption::Immediate);
+  stop_until_idle ();
 
-  // Clear buffers for next test
-  std::ranges::fill (output_left, 0.0f);
-  std::ranges::fill (output_right, 0.0f);
+  EXPECT_GT (launches.load (), 0);
+  EXPECT_FALSE (provider_->has_active_clip ());
+  EXPECT_TRUE (provider_->is_idle ());
+}
 
-  // Process audio again - should have no new audio (provider doesn't clear
-  // buffers)
-  provider_->process_audio_events (
-    time_info, *tempo_map_, output_left, output_right);
-  EXPECT_FALSE (provider_->playing ());
-
-  // Buffers should remain unchanged (provider adds to existing content)
-  for (size_t i = 0; i < output_left.size (); ++i)
+// Requests from two other threads reach the audio thread while it renders.
+TEST_F (
+  ClipPlaybackDataProviderTest,
+  LaunchesAndStopsFromTwoThreadsWhileRendering)
+{
+  auto * first = create_midi_clip (
+    3840.0,
     {
-      EXPECT_FLOAT_EQ (output_left[i], 0.0f);
-      EXPECT_FLOAT_EQ (output_right[i], 0.0f);
+      { .pitch = 60, .position = 0.0 }
+  });
+  auto * second = create_midi_clip (
+    3840.0,
+    {
+      { .pitch = 67, .position = 0.0 }
+  });
+
+  constexpr int    kPosts = 1000;
+  std::atomic<int> posters_done{ 0 };
+  // The posting starts once the rendering runs.
+  std::latch rendering (1);
+  const auto post = [&] (const arrangement::MidiClip &clip) {
+    rendering.wait ();
+    for (const auto i : std::views::iota (0, kPosts))
+      {
+        if (i % 3 == 0)
+          {
+            provider_->queue_stop_playback (ClipQuantizeOption::Immediate);
+          }
+        else
+          {
+            launch_midi (clip);
+          }
+        std::this_thread::yield ();
+      }
+    ++posters_done;
+  };
+  std::jthread poster_a ([&] (std::stop_token) { post (*first); });
+  std::jthread poster_b ([&] (std::stop_token) { post (*second); });
+
+  position_ = 0;
+  process_midi (position_, kRolling);
+  position_ += kBlock;
+  rendering.count_down ();
+  while (posters_done.load () < 2)
+    {
+      for (const auto &event : process_midi (position_, kRolling))
+        {
+          EXPECT_LT (event.time (), units::samples (kBlock));
+        }
+      position_ += kBlock;
+    }
+  poster_a.join ();
+  poster_b.join ();
+
+  stop_until_idle ();
+  EXPECT_FALSE (provider_->has_active_clip ());
+  EXPECT_TRUE (provider_->is_idle ());
+}
+
+// ========== Audio ==========
+
+TEST_F (ClipPlaybackDataProviderTest, AudioStartsAtTheBoundaryInsideTheBlock)
+{
+  use_audio_provider ();
+  auto *     clip = create_audio_clip (kBeat, 0.5f, -0.5f);
+  const auto id = launch_audio (*clip, ClipQuantizeOption::NextBeat);
+
+  position_ = 100;
+  constexpr uint32_t offset = 32;
+  const auto         out = run_audio_to (kBeat, offset);
+
+  ASSERT_EQ (position_, kBeatBlockStart);
+  const auto start = offset + kBeatInBlock;
+  // The clip starts with its built-in fade-in.
+  EXPECT_FLOAT_EQ (out.left[start - 1], 0.f);
+  EXPECT_FLOAT_EQ (out.left[start], 0.f);
+  EXPECT_NEAR (out.left[start + 20], 0.5f, 1e-6f);
+  EXPECT_NEAR (out.right[start + 20], -0.5f, 1e-6f);
+  EXPECT_EQ (provider_->active_launch_id (), id);
+}
+
+TEST_F (ClipPlaybackDataProviderTest, AudioLoopsTheWholeClip)
+{
+  use_audio_provider ();
+  // 4410 samples are a tenth of a second.
+  constexpr int64_t kLength = 4410;
+  auto *            clip = create_ramp_audio_clip (kLength);
+  launch_audio (*clip);
+
+  // Collect three loop passes. The ramp of the source tells the position in
+  // the clip. The first pass has the built-in fade-in.
+  std::vector<float> left;
+  position_ = 0;
+  for (const auto _ : std::views::iota (0, 52))
+    {
+      const auto out = process_audio (position_, kRolling);
+      left.append_range (out.left);
+      position_ += kBlock;
+    }
+  for (const auto t : std::views::iota (int64_t{ 20 }, 3 * kLength))
+    {
+      const auto expected = static_cast<float> (
+        static_cast<double> (t % kLength) / static_cast<double> (kLength));
+      ASSERT_NEAR (left[static_cast<std::size_t> (t)], expected, 1e-6f)
+        << "sample " << t;
     }
 }
 
-} // namespace zrythm::structure::scenes
+// The fades at the start of the clip apply at the launch boundary: the
+// built-in fade-in and the fade-in of the clip's fade range. The clip
+// repeats its loop region, so the fades at its end do not apply and the
+// loop passes keep full gain.
+TEST_F (ClipPlaybackDataProviderTest, AudioAppliesTheClipStartFadesAtTheAnchor)
+{
+  use_audio_provider ();
+  // 4410 samples are 192 ticks.
+  constexpr int64_t kLength = 4410;
+  auto *            clip = create_audio_clip (kLength, 0.5f, -0.5f);
+  clip->fadeRange ()->fadeInLength ()->setTicks (50.0);
+  clip->fadeRange ()->fadeOutLength ()->setTicks (50.0);
+  launch_audio (*clip);
+
+  std::vector<float> left;
+  position_ = 0;
+  for (const auto _ : std::views::iota (0, 19))
+    {
+      const auto out = process_audio (position_, kRolling);
+      left.append_range (out.left);
+      position_ += kBlock;
+    }
+
+  // The fade-in is 50 ticks, 1148 samples, long and starts at the clip
+  // start. Its ramp has 1147 steps.
+  EXPECT_NEAR (left[100], 0.5f * 100.f / 1147.f, 1e-5f);
+  EXPECT_NEAR (left[300], 0.5f * 300.f / 1147.f, 1e-5f);
+  // The end of the first pass and the second pass play at full gain.
+  EXPECT_NEAR (left[kLength - 100], 0.5f, 1e-5f);
+  EXPECT_NEAR (left[kLength], 0.5f, 1e-5f);
+  EXPECT_NEAR (left[kLength + 100], 0.5f, 1e-5f);
+}
+
+// The fade-in of the clip uses the curve of the clip's fade range.
+TEST_F (ClipPlaybackDataProviderTest, AudioClipFadeUsesTheFadeCurve)
+{
+  use_audio_provider ();
+  constexpr int64_t kLength = 4410;
+  auto *            clip = create_audio_clip (kLength, 0.5f, -0.5f);
+  clip->fadeRange ()->fadeInLength ()->setTicks (50.0);
+  clip->fadeRange ()->fadeInCurveOpts ()->setCurviness (0.5);
+  launch_audio (*clip);
+
+  const auto out = process_audio (0, kRolling, 0, 512);
+
+  // 50 ticks are 1148 samples and the ramp has 1147 steps.
+  const auto x = 300.0 / 1147.0;
+  const auto expected =
+    0.5f
+    * static_cast<float> (
+      clip->fadeRange ()->fadeInCurveOpts ()->normalizedY (x, false));
+  EXPECT_NEAR (out.left[300], expected, 1e-5f);
+  EXPECT_GT (std::abs (out.left[300] - 0.5f * 300.f / 1147.f), 1e-3f);
+}
+
+// Before its launch boundary the clip plays its loop region. At the
+// boundary the clip starts its first pass with the built-in fade-in and the
+// fade-in of its fade range.
+TEST_F (
+  ClipPlaybackDataProviderTest,
+  AudioStartsTheClipWithItsStartFadesAtTheAnchor)
+{
+  use_audio_provider ();
+  auto * clip = create_audio_clip (kBeat, 0.5f, -0.5f);
+  // 120 ticks are 2756 samples.
+  clip->fadeRange ()->fadeInLength ()->setTicks (120.0);
+  position_ = 5120;
+  launch_audio (*clip);
+  process_audio (position_, kRolling);
+
+  // The transport loops back to the timeline start, before the launch.
+  position_ = 0;
+  process_audio (position_, kRolling);
+  position_ += kBlock;
+  while (position_ + kBlock < 5120)
+    {
+      process_audio (position_, kRolling);
+      position_ += kBlock;
+    }
+  const auto before_anchor = process_audio (position_, kRolling);
+  position_ += kBlock;
+  ASSERT_EQ (position_, 5120);
+
+  // The loop region plays at full gain up to the boundary.
+  EXPECT_NEAR (before_anchor.left[kBlock - 1], 0.5f, 1e-5f);
+
+  const auto at_anchor = process_audio (position_, kRolling);
+  EXPECT_FLOAT_EQ (at_anchor.left[0], 0.f);
+  EXPECT_NEAR (at_anchor.left[10], 0.5f * 10.f / 2755.f, 1e-5f);
+  EXPECT_NEAR (at_anchor.left[100], 0.5f * 100.f / 2755.f, 1e-5f);
+  EXPECT_NEAR (at_anchor.right[100], -at_anchor.left[100], 1e-6f);
+}
+
+TEST_F (
+  ClipPlaybackDataProviderTest,
+  AudioPlaysTheLoopRegionBeforeTheLaunchBoundary)
+{
+  use_audio_provider ();
+  constexpr int64_t kLength = 4410;
+  auto *            clip = create_ramp_audio_clip (kLength);
+  // The clip starts 20 loop lengths after the timeline start.
+  position_ = 20 * kLength;
+  launch_audio (*clip);
+  process_audio (position_, kRolling);
+
+  // The transport loops back to the timeline start, before the launch.
+  position_ = 0;
+  const auto out = process_audio (position_, kRolling);
+
+  // The loop passes line up with the launch: a loop pass starts at the
+  // launch and at the timeline start.
+  const auto ramp = [] (int64_t t) {
+    return static_cast<float> (
+      static_cast<double> (t) / static_cast<double> (kLength));
+  };
+  EXPECT_NEAR (out.left[100], ramp (100), 1e-6f);
+  EXPECT_NEAR (out.left[255], ramp (255), 1e-6f);
+  EXPECT_NEAR (out.right[255], -ramp (255), 1e-6f);
+}
+
+// A timeline jump ends the fade-out of a clip.
+TEST_F (ClipPlaybackDataProviderTest, AudioTimelineJumpEndsTheFadeOut)
+{
+  use_audio_provider ();
+  constexpr uint32_t kShortBlock = 32;
+  auto *             clip = create_audio_clip (kBeat, 0.5f, -0.5f);
+  launch_audio (*clip);
+  process_audio (0, kRolling, 0, kShortBlock);
+  provider_->queue_stop_playback (ClipQuantizeOption::Immediate);
+  process_audio (kShortBlock, kRolling, 0, kShortBlock);
+  ASSERT_FALSE (provider_->is_idle ());
+
+  // The transport jumps back to the timeline start.
+  const auto out = process_audio (0, kRolling, 0, kShortBlock);
+
+  EXPECT_FLOAT_EQ (out.left[kShortBlock - 1], 0.f);
+  EXPECT_TRUE (provider_->is_idle ());
+}
+
+// A pause of the transport ends the fade-out of a clip.
+TEST_F (ClipPlaybackDataProviderTest, AudioPauseEndsTheFadeOut)
+{
+  use_audio_provider ();
+  constexpr uint32_t kShortBlock = 32;
+  auto *             clip = create_audio_clip (kBeat, 0.5f, -0.5f);
+  launch_audio (*clip);
+  process_audio (0, kRolling, 0, kShortBlock);
+  provider_->queue_stop_playback (ClipQuantizeOption::Immediate);
+  process_audio (kShortBlock, kRolling, 0, kShortBlock);
+  ASSERT_FALSE (provider_->is_idle ());
+
+  // The transport pauses while the clip fades out.
+  const auto out = process_audio (2 * kShortBlock, kPaused, 0, kShortBlock);
+
+  EXPECT_FLOAT_EQ (out.left[0], 0.f);
+  EXPECT_TRUE (provider_->is_idle ());
+}
+
+// A loop inside the clip repeats from the loop start at the loop end.
+TEST_F (ClipPlaybackDataProviderTest, AudioLoopsAPartialLoop)
+{
+  use_audio_provider ();
+  // A beat is 960 ticks. The loop lies from tick 256 to tick 448: 10290
+  // samples of a first pass and 4410 samples of a loop pass.
+  auto * clip = create_ramp_audio_clip (kBeat);
+  clip->set_loop_range (
+    dsp::ContentTick{}, dsp::ContentTick{ units::ticks (256.0) },
+    dsp::ContentTick{ units::ticks (448.0) });
+  launch_audio (*clip);
+
+  Stereo out;
+  for (const auto _ : std::views::iota (0, 41))
+    {
+      out = process_audio (position_, kRolling);
+      position_ += kBlock;
+    }
+
+  // The last cycle starts 50 samples before the loop pass.
+  EXPECT_NEAR (out.left[50], 5880.f / 22050.f, 1e-6f);
+  EXPECT_NEAR (out.left[51], 5881.f / 22050.f, 1e-6f);
+  EXPECT_NEAR (provider_->playback_progress (), 206.0 / 4410.0, 1e-9);
+}
+
+// The fade-out of a stop lasts 2 milliseconds, also over blocks that are
+// shorter than that.
+TEST_F (ClipPlaybackDataProviderTest, AudioStopFadeOutLastsLongerThanAShortBlock)
+{
+  use_audio_provider ();
+  constexpr uint32_t kShortBlock = 32;
+  auto *             clip = create_audio_clip (kBeat, 0.5f, -0.5f);
+  launch_audio (*clip);
+  process_audio (0, kRolling, 0, kShortBlock);
+
+  provider_->queue_stop_playback (ClipQuantizeOption::Immediate);
+  // The fade starts at the stop and ends kFade samples later.
+  const auto gain_at = [] (uint32_t sample) {
+    if (sample >= kFade)
+      return 0.f;
+    if (sample == 0)
+      return 0.5f;
+    return 0.5f * static_cast<float> (kFade - 1 - sample)
+           / static_cast<float> (kFade - 1);
+  };
+
+  const auto first = process_audio (kShortBlock, kRolling, 0, kShortBlock);
+  EXPECT_NEAR (first.left[0], gain_at (0), 1e-5f);
+  EXPECT_NEAR (first.left[kShortBlock - 1], gain_at (kShortBlock - 1), 1e-5f);
+  EXPECT_FALSE (provider_->has_active_clip ());
+  EXPECT_FALSE (provider_->is_idle ());
+
+  const auto second = process_audio (2 * kShortBlock, kRolling, 0, kShortBlock);
+  EXPECT_NEAR (second.left[0], gain_at (kShortBlock), 1e-5f);
+  EXPECT_NEAR (
+    second.left[kShortBlock - 1], gain_at (2 * kShortBlock - 1), 1e-5f);
+
+  const auto third = process_audio (3 * kShortBlock, kRolling, 0, kShortBlock);
+  EXPECT_NEAR (third.left[0], gain_at (2 * kShortBlock), 1e-5f);
+  EXPECT_FLOAT_EQ (third.left[kFade - 2 * kShortBlock], 0.f);
+  EXPECT_FLOAT_EQ (third.left[kShortBlock - 1], 0.f);
+  EXPECT_TRUE (provider_->is_idle ());
+}
+
+// A clip that fades out over several blocks keeps the fade-in of the
+// timeline jump in the block where its fade-out starts.
+TEST_F (ClipPlaybackDataProviderTest, AudioFadingClipKeepsTheFadeInOfTheJump)
+{
+  use_audio_provider ();
+  constexpr uint32_t kShortBlock = 32;
+  auto *             clip = create_audio_clip (kBeat, 0.5f, -0.5f);
+  launch_audio (*clip);
+  process_audio (0, kRolling, 0, kShortBlock);
+  provider_->queue_stop_playback (ClipQuantizeOption::Immediate);
+
+  // The transport jumps. The stop starts its fade-out at the first sample
+  // of the block, where the fade-in of the jump starts too.
+  constexpr int64_t kJump = 5 * kBlock;
+  const auto        first = process_audio (kJump, kRolling, 0, kShortBlock);
+  const auto        second =
+    process_audio (kJump + kShortBlock, kRolling, 0, kShortBlock);
+
+  // The gain of the sample at @p offset after the jump is the product of
+  // the two linear ramps.
+  const auto gain_at = [] (int64_t offset) {
+    const auto fade_in = static_cast<double> (offset) / (kFade - 1);
+    const auto fade_out = static_cast<double> (kFade - 1 - offset) / (kFade - 1);
+    return fade_in * fade_out;
+  };
+  EXPECT_NEAR (
+    first.left[kShortBlock - 1], 0.5 * gain_at (kShortBlock - 1), 1e-5);
+  EXPECT_NEAR (second.left[0], 0.5 * gain_at (kShortBlock), 1e-5);
+  EXPECT_NEAR (
+    second.left[kShortBlock / 2], 0.5 * gain_at (kShortBlock + kShortBlock / 2),
+    1e-5);
+  EXPECT_NEAR (
+    second.left[kShortBlock - 1], 0.5 * gain_at (2 * kShortBlock - 1), 1e-5);
+  EXPECT_FLOAT_EQ (second.right[0], -second.left[0]);
+}
+
+TEST_F (ClipPlaybackDataProviderTest, AudioStopFadesOutAtOnce)
+{
+  use_audio_provider ();
+  auto * clip = create_audio_clip (kBeat, 0.5f, -0.5f);
+  launch_audio (*clip);
+  process_audio (0, kRolling);
+  position_ = kBlock;
+
+  provider_->queue_stop_playback (ClipQuantizeOption::Immediate);
+  const auto out = process_audio (position_, kRolling);
+
+  // The fade-out starts at the start of the block and is 2 ms long.
+  EXPECT_NEAR (out.left[0], 0.5f, 1e-5f);
+  EXPECT_NEAR (out.left[44], kHalfGainMidFadeOut, 1e-5f);
+  EXPECT_FLOAT_EQ (out.left[kFade], 0.f);
+  EXPECT_FLOAT_EQ (out.right[kBlock - 1], 0.f);
+  EXPECT_FALSE (provider_->has_active_clip ());
+}
+
+TEST_F (ClipPlaybackDataProviderTest, AudioQuantizedStopFadesBeforeTheBoundary)
+{
+  use_audio_provider ();
+  auto * clip = create_audio_clip (kBeat, 0.5f, -0.5f);
+  position_ = 100;
+  launch_audio (*clip);
+  process_audio (position_, kRolling);
+  position_ += kBlock;
+
+  provider_->queue_stop_playback (ClipQuantizeOption::NextBeat);
+  const auto out = run_audio_to (kBeat);
+
+  ASSERT_EQ (position_, kBeatBlockStart);
+  const auto boundary = static_cast<size_t> (kBeatInBlock);
+  EXPECT_NEAR (out.left[boundary - kFade - 1], 0.5f, 1e-5f);
+  EXPECT_NEAR (out.left[boundary - kFade], 0.5f, 1e-5f);
+  EXPECT_NEAR (out.left[boundary - kFade / 2], kHalfGainMidFadeOut, 1e-5f);
+  EXPECT_FLOAT_EQ (out.left[boundary], 0.f);
+}
+
+TEST_F (
+  ClipPlaybackDataProviderTest,
+  AudioQuantizedSwitchStartsTheNewClipAtTheBoundary)
+{
+  use_audio_provider ();
+  auto * first = create_audio_clip (kBeat, 0.5f, -0.5f);
+  auto * second = create_audio_clip (kBeat, 0.25f, -0.25f);
+  position_ = 100;
+  launch_audio (*first);
+  process_audio (position_, kRolling);
+  position_ += kBlock;
+
+  const auto second_id = launch_audio (*second, ClipQuantizeOption::NextBeat);
+  const auto out = run_audio_to (kBeat);
+
+  ASSERT_EQ (position_, kBeatBlockStart);
+  const auto boundary = static_cast<size_t> (kBeatInBlock);
+  // The first clip fades out before the boundary.
+  EXPECT_NEAR (out.left[boundary - kFade / 2], kHalfGainMidFadeOut, 1e-5f);
+  // The second clip starts at the boundary with its built-in fade-in.
+  EXPECT_FLOAT_EQ (out.left[boundary], 0.f);
+  EXPECT_NEAR (out.left[boundary + 20], 0.25f, 1e-5f);
+  EXPECT_NEAR (out.right[boundary + 20], -0.25f, 1e-5f);
+  EXPECT_EQ (provider_->active_launch_id (), second_id);
+}
+
+TEST_F (
+  ClipPlaybackDataProviderTest,
+  AudioBoundaryAtTheBlockEndFadesTheEndOfTheBlock)
+{
+  use_audio_provider ();
+  auto * clip = create_audio_clip (kBeat, 0.5f, -0.5f);
+  position_ = kBeat - 2 * kBlock;
+  launch_audio (*clip);
+  process_audio (position_, kRolling);
+  position_ += kBlock;
+
+  provider_->queue_stop_playback (ClipQuantizeOption::NextBeat);
+  // This block ends at the boundary.
+  const auto out = process_audio (position_, kRolling);
+
+  ASSERT_EQ (position_ + kBlock, kBeat);
+  EXPECT_NEAR (out.left[kBlock - kFade], 0.5f, 1e-5f);
+  EXPECT_NEAR (out.left[kBlock - kFade / 2], kHalfGainMidFadeOut, 1e-5f);
+
+  position_ += kBlock;
+  EXPECT_EQ (process_audio (position_, kRolling).left, silence ());
+  EXPECT_FALSE (provider_->has_active_clip ());
+}
+
+TEST_F (ClipPlaybackDataProviderTest, AudioPlaysOnlyWhileTheTransportRolls)
+{
+  use_audio_provider ();
+  auto * clip = create_audio_clip (kBeat, 0.5f, -0.5f);
+  launch_audio (*clip);
+
+  EXPECT_EQ (process_audio (0, kPaused).left, silence ());
+  EXPECT_EQ (provider_->active_launch_id (), 0u);
+
+  EXPECT_NEAR (process_audio (0, kRolling).left[20], 0.5f, 1e-6f);
+}
+
+TEST_F (ClipPlaybackDataProviderTest, AudioFadesInWhenTheTransportResumes)
+{
+  use_audio_provider ();
+  auto * clip = create_audio_clip (kBeat, 0.5f, -0.5f);
+  launch_audio (*clip);
+  process_audio (0, kRolling);
+  position_ = kBlock;
+
+  EXPECT_EQ (process_audio (position_, kPaused).left, silence ());
+
+  const auto out = process_audio (position_, kRolling);
+
+  EXPECT_FLOAT_EQ (out.left[0], 0.f);
+  EXPECT_NEAR (out.left[kFade / 2], kHalfGainMidFadeIn, 1e-5f);
+  EXPECT_NEAR (out.left[kFade], 0.5f, 1e-5f);
+}
+
+TEST_F (ClipPlaybackDataProviderTest, AlignedAudioLaunchFadesIn)
+{
+  use_audio_provider ();
+  auto * clip = create_audio_clip (kBar, 0.5f, -0.5f);
+  position_ = kBeat / 2;
+  ClipPlaybackDataProvider::LaunchOptions options{
+    .quantize = ClipQuantizeOption::Immediate,
+    .aligned_timeline_start = units::samples (0)
+  };
+  ASSERT_NE (provider_->launch_audio_clip (*clip, options), 0u);
+
+  const auto out = process_audio (position_, kRolling);
+
+  EXPECT_FLOAT_EQ (out.left[0], 0.f);
+  EXPECT_NEAR (out.left[kFade / 2], kHalfGainMidFadeIn, 1e-5f);
+  EXPECT_NEAR (out.left[kFade], 0.5f, 1e-5f);
+  EXPECT_NEAR (out.right[kFade], -0.5f, 1e-5f);
+}
+
+TEST_F (
+  ClipPlaybackDataProviderTest,
+  RelaunchingAtAnEarlierPositionPlaysAtFullGain)
+{
+  use_audio_provider ();
+  auto * clip = create_audio_clip (kBeat, 0.5f, -0.5f);
+  // The clip is aligned to the timeline start, so it starts inside its
+  // content and fades in.
+  position_ = kBeat;
+  ClipPlaybackDataProvider::LaunchOptions aligned{
+    .quantize = ClipQuantizeOption::Immediate,
+    .aligned_timeline_start = units::samples (0)
+  };
+  ASSERT_NE (provider_->launch_audio_clip (*clip, aligned), 0u);
+  process_audio (position_, kRolling);
+  provider_->queue_stop_playback (ClipQuantizeOption::Immediate);
+  position_ += kBlock;
+  EXPECT_FLOAT_EQ (process_audio (position_, kRolling).left[kBlock - 1], 0.f);
+
+  // The clip starts at its beginning, before the position of the first
+  // launch.
+  ASSERT_NE (launch_audio (*clip), 0u);
+  position_ = 0;
+  const auto out = process_audio (position_, kRolling);
+  EXPECT_NEAR (out.left[20], 0.5f, 1e-6f);
+  EXPECT_NEAR (out.left[kBlock - 1], 0.5f, 1e-6f);
+}
+
+TEST_F (
+  ClipPlaybackDataProviderTest,
+  AudioStopInsideTheFadeLengthStopsAtTheBoundary)
+{
+  use_audio_provider ();
+  auto * clip = create_audio_clip (kBeat, 0.5f, -0.5f);
+  // The last block starts 20 samples before the beat at 22050.
+  position_ = kBeat - 20 - 2 * kBlock;
+  launch_audio (*clip);
+  process_audio (position_, kRolling);
+  position_ += kBlock;
+  process_audio (position_, kRolling);
+  position_ += kBlock;
+  ASSERT_EQ (position_, kBeat - 20);
+
+  provider_->queue_stop_playback (ClipQuantizeOption::NextBeat);
+  const auto out = process_audio (position_, kRolling);
+
+  // The fade-out lasts the 20 samples before the boundary. Its ramp has 19
+  // steps, so sample 10 of the ramp is at 9/19.
+  EXPECT_NEAR (out.left[0], 0.5f, 1e-5f);
+  EXPECT_NEAR (out.left[10], 0.5f * 9.f / 19.f, 1e-5f);
+  EXPECT_FLOAT_EQ (out.left[20], 0.f);
+  EXPECT_FLOAT_EQ (out.left[kBlock - 1], 0.f);
+}
+
+TEST_F (ClipPlaybackDataProviderTest, AudioImmediateSwitchCrossfadesTheClips)
+{
+  use_audio_provider ();
+  auto * first = create_audio_clip (kBeat, 0.5f, -0.5f);
+  auto * second = create_audio_clip (kBeat, 0.25f, -0.25f);
+  position_ = kBeat - 3 * kBlock;
+  launch_audio (*first);
+  process_audio (position_, kRolling);
+  position_ += kBlock;
+
+  launch_audio (*second);
+  const auto out = process_audio (position_, kRolling);
+
+  // The first clip fades out over the 2 milliseconds after the boundary.
+  // The second clip starts at the boundary.
+  EXPECT_NEAR (out.left[kFade / 2], kHalfGainMidFadeOut + 0.25f, 1e-5f);
+  EXPECT_NEAR (out.left[kFade], 0.25f, 1e-5f);
+  EXPECT_NEAR (out.left[kBlock - 1], 0.25f, 1e-5f);
+}
+
+TEST_F (ClipPlaybackDataProviderTest, RefusesAnAudioClipWithoutLength)
+{
+  use_audio_provider ();
+  auto * clip = create_audio_clip (kBeat, 0.5f, -0.5f);
+  // The length setter enforces a minimum length.
+  clip->length ()->set_ticks_without_constraint (0.0);
+
+  EXPECT_EQ (launch_audio (*clip), 0u);
+  EXPECT_TRUE (provider_->is_idle ());
+}
+
+}

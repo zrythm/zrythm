@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <ranges>
+#include <vector>
+
 #include "dsp/content_time_warp.h"
 #include "dsp/position.h"
 #include "dsp/tempo_map.h"
@@ -620,6 +623,98 @@ TEST_F (ContentTimeWarpTest, WarpedModeEmptyMarkersIsIdentity)
   // Only {0,0} and {length, length}
   EXPECT_EQ (wp.size (), 2u);
   EXPECT_TRUE (warp_->is_identity ());
+}
+
+//--- warp_points_up_to() tests ---
+
+TEST_F (ContentTimeWarpTest, WarpPointsUpToTheClipLengthEqualWarpPoints)
+{
+  tempo_map_wrapper_->addTempoEvent (
+    1920, 180.0, TempoEventWrapper::CurveType::Linear);
+  warp_->configure_as_project (units::bpm (120.0));
+  const auto all = warp_->warpPoints ();
+  ASSERT_GT (all.size (), 2u);
+
+  const auto points =
+    warp_->warp_points_up_to (ContentTick{ units::ticks (len_->ticks ()) });
+
+  ASSERT_EQ (points.size (), all.size ());
+  for (const auto i : std::views::iota (0uz, all.size ()))
+    {
+      EXPECT_DOUBLE_EQ (
+        points[i].content_ticks.asDouble (), all[i].content_ticks.asDouble ());
+      EXPECT_DOUBLE_EQ (
+        points[i].timeline_delta_ticks.asDouble (),
+        all[i].timeline_delta_ticks.asDouble ());
+    }
+}
+
+TEST_F (ContentTimeWarpTest, WarpPointsUpToEndAtTheRequestedLength)
+{
+  tempo_map_wrapper_->addTempoEvent (
+    480, 100.0, TempoEventWrapper::CurveType::Linear);
+  warp_->configure_as_project (units::bpm (120.0));
+
+  const auto points =
+    warp_->warp_points_up_to (ContentTick{ units::ticks (1920.0) });
+
+  ASSERT_GE (points.size (), 2u);
+  EXPECT_DOUBLE_EQ (points.front ().content_ticks.asDouble (), 0.0);
+  EXPECT_DOUBLE_EQ (points.back ().content_ticks.asDouble (), 1920.0);
+  for (const auto &point : points)
+    {
+      EXPECT_LE (point.content_ticks.asDouble (), 1920.0);
+    }
+}
+
+TEST_F (ContentTimeWarpTest, WarpPointsUpToLeaveOutMarkersBeyondTheLength)
+{
+  std::vector<ContentTimeWarp::WarpPoint> markers = {
+    { ContentTick{ units::ticks (0.0) },    TimelineTick{ units::ticks (0.0) } },
+    { ContentTick{ units::ticks (3840.0) },
+     TimelineTick{ units::ticks (7680.0) }                                     },
+  };
+  warp_->configure_as_warped (units::bpm (120.0), markers);
+
+  const auto points =
+    warp_->warp_points_up_to (ContentTick{ units::ticks (1920.0) });
+
+  ASSERT_EQ (points.size (), 2u);
+  EXPECT_DOUBLE_EQ (points.back ().content_ticks.asDouble (), 1920.0);
+  // The slope of the marker is 2.
+  EXPECT_DOUBLE_EQ (points.back ().timeline_delta_ticks.asDouble (), 3840.0);
+
+  const auto all =
+    warp_->warp_points_up_to (ContentTick{ units::ticks (len_->ticks ()) });
+  EXPECT_EQ (all.size (), warp_->warpPoints ().size ());
+}
+
+// A clip without a source BPM has no warp points in project mode, also over
+// a range shorter than the clip.
+TEST_F (ContentTimeWarpTest, WarpPointsUpToIsEmptyWithoutASourceBpm)
+{
+  warp_->configure_as_project ();
+
+  EXPECT_TRUE (
+    warp_->warp_points_up_to (ContentTick{ units::ticks (1920.0) }).empty ());
+}
+
+// The last warp point of a warped clip is left out when the point before it
+// lies within half a tick of the length.
+TEST_F (ContentTimeWarpTest, WarpPointsUpToLeavesOutTheLastPointNearTheLength)
+{
+  std::vector<ContentTimeWarp::WarpPoint> markers = {
+    { ContentTick{ units::ticks (0.0) },    TimelineTick{ units::ticks (0.0) } },
+    { ContentTick{ units::ticks (1919.8) },
+     TimelineTick{ units::ticks (1919.8) }                                     },
+  };
+  warp_->configure_as_warped (units::bpm (120.0), markers);
+
+  const auto points =
+    warp_->warp_points_up_to (ContentTick{ units::ticks (1920.0) });
+
+  ASSERT_EQ (points.size (), 2u);
+  EXPECT_DOUBLE_EQ (points.back ().content_ticks.asDouble (), 1919.8);
 }
 
 } // namespace zrythm::dsp

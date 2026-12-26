@@ -3,13 +3,18 @@
 
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
+#include <optional>
+#include <ranges>
 #include <thread>
 #include <vector>
 
+#include "dsp/audio_block_store.h"
 #include "dsp/content_time_warp.h"
 #include "dsp/file_audio_source.h"
 #include "dsp/position.h"
+#include "dsp/rendered_clip.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/tick_types.h"
@@ -18,9 +23,11 @@
 #include "structure/arrangement/audio_clip.h"
 #include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/audio_source_object.h"
+#include "utils/io_utils.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 #include "utils/units.h"
+#include "utils/utf8_string.h"
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -67,15 +74,56 @@ compute_peaks_linear (
   const juce::AudioSampleBuffer &buf,
   int                            canvas_width,
   qreal                          reference_width,
-  qreal                          reference_x,
-  int64_t                        loop_wrap_start = 0,
-  int64_t                        loop_wrap_length = 0,
-  bool                           has_loop = false)
+  qreal                          reference_x)
 {
   auto frames = compute_linear_frame_mapping (
     canvas_width, reference_width, reference_x, buf.getNumSamples ());
-  return compute_waveform_peaks (
-    buf, frames, canvas_width, loop_wrap_start, loop_wrap_length, has_loop);
+  return compute_waveform_peaks (buf, frames, canvas_width);
+}
+
+/**
+ * @brief Creates a rendered clip from @p buffer with an intro of @p
+ * intro_frames frames followed by a loop pass of @p loop_frames frames.
+ */
+std::shared_ptr<dsp::RenderedAudioClip>
+make_rendered_clip (
+  juce::AudioSampleBuffer buffer,
+  int64_t                 intro_frames,
+  int64_t                 loop_frames)
+{
+  auto clip = std::make_shared<dsp::RenderedAudioClip> ();
+  clip->samples = std::move (buffer);
+  clip->intro_length = units::samples (intro_frames);
+  clip->loop_length = units::samples (loop_frames);
+  return clip;
+}
+
+/**
+ * @brief Returns a rendered clip of 1100 samples that does not repeat. Block
+ * b of 100 samples holds the value b / 10, so a peak tells which block a
+ * pixel shows.
+ */
+std::shared_ptr<dsp::RenderedAudioClip>
+make_block_clip ()
+{
+  juce::AudioSampleBuffer buf (1, 1100);
+  for (const auto i : std::views::iota (0, 1100))
+    buf.setSample (0, i, static_cast<float> (i / 100) / 10.0f);
+  return make_rendered_clip (std::move (buf), 1100, 0);
+}
+
+/**
+ * @brief Returns a rendered clip whose first 500 frames are silent and whose
+ * last 500 frames hold +1.0. The clip repeats its last 500 frames.
+ */
+std::shared_ptr<dsp::RenderedAudioClip>
+make_repeating_clip ()
+{
+  juce::AudioSampleBuffer buf (1, 1000);
+  buf.clear ();
+  for (const auto i : std::views::iota (500, 1000))
+    buf.setSample (0, i, 1.0f);
+  return make_rendered_clip (std::move (buf), 500, 500);
 }
 
 } // namespace
@@ -232,37 +280,114 @@ TEST (WaveformPeakComputationTest, NoLoopCanvasWiderThanReference)
   EXPECT_FLOAT_EQ (peaks[0][199].max, 0.5f);
 }
 
-TEST (WaveformPeakComputationTest, LoopWrapWithinBounds)
+TEST (WaveformPeakComputationTest, RenderedClipRepeatsItsLoopPass)
 {
-  auto buf = make_mono_buffer (1000, 0.0f);
-  for (int i = 0; i < 500; ++i)
-    buf.setSample (0, i, 1.0f);
+  const auto clip = make_repeating_clip ();
 
-  auto peaks = compute_peaks_linear (
-    buf, 200, 100, 0, /*loop_wrap_start=*/0, /*loop_wrap_length=*/500, true);
+  // 1500 samples cover the first pass and two loop passes.
+  auto frames = compute_linear_frame_mapping (150, 150, 0, 1500);
+  auto peaks = compute_rendered_clip_peaks (*clip, frames, 150);
 
-  ASSERT_EQ (peaks[0].size (), 200u);
-  EXPECT_FLOAT_EQ (peaks[0][100].min, 1.0f);
-  EXPECT_FLOAT_EQ (peaks[0][100].max, 1.0f);
+  ASSERT_EQ (peaks.size (), 1u);
+  ASSERT_EQ (peaks[0].size (), 150u);
+  // The first pass is silent.
+  EXPECT_FLOAT_EQ (peaks[0][10].min, 0.5f);
+  EXPECT_FLOAT_EQ (peaks[0][10].max, 0.5f);
+  // The loop pass and the repeated pass show the loop audio.
+  EXPECT_FLOAT_EQ (peaks[0][60].min, 1.0f);
+  EXPECT_FLOAT_EQ (peaks[0][60].max, 1.0f);
+  EXPECT_FLOAT_EQ (peaks[0][120].min, 1.0f);
+  EXPECT_FLOAT_EQ (peaks[0][120].max, 1.0f);
 }
 
-TEST (WaveformPeakComputationTest, LoopEndExceedsBufferDoesNotCrash)
+TEST (WaveformPeakComputationTest, PixelsPastANonRepeatingClipAreSilent)
 {
-  auto buf = make_mono_buffer (1000, 0.0f);
+  auto       buf = make_mono_buffer (1000, 1.0f);
+  const auto clip = make_rendered_clip (std::move (buf), 1000, 0);
 
-  EXPECT_NO_THROW ({
-    auto peaks = compute_peaks_linear (
-      buf, 20, 10, 0,
-      /*loop_wrap_start=*/600, /*loop_wrap_length=*/1000, true);
-    for (const auto &channel : peaks)
-      for (const auto &p : channel)
-        {
-          EXPECT_GE (p.min, 0.0f);
-          EXPECT_LE (p.min, 1.0f);
-          EXPECT_GE (p.max, 0.0f);
-          EXPECT_LE (p.max, 1.0f);
-        }
-  });
+  // Pixels span 2000 samples, twice the length of the clip.
+  auto frames = compute_linear_frame_mapping (20, 20, 0, 2000);
+  auto peaks = compute_rendered_clip_peaks (*clip, frames, 20);
+  ASSERT_EQ (peaks.size (), 1u);
+  EXPECT_FLOAT_EQ (peaks[0][5].max, 1.0f);
+  EXPECT_FLOAT_EQ (peaks[0][15].min, 0.5f);
+  EXPECT_FLOAT_EQ (peaks[0][15].max, 0.5f);
+}
+
+TEST (WaveformPeakComputationTest, LoopRegionRepeatsPastANonRepeatingClip)
+{
+  const auto clip = make_block_clip ();
+  // The loop pass of the clip starts at sample 600 and plays [200, 600).
+  const WaveformLoopRegion loop_region{
+    .start = units::samples (200), .end = units::samples (600)
+  };
+
+  // 16 pixels of 100 samples: 11 lie inside the clip and 5 past its end.
+  auto frames = compute_linear_frame_mapping (16, 16, 0, 1600);
+  auto peaks = compute_rendered_clip_peaks (*clip, frames, 16, loop_region);
+
+  ASSERT_EQ (peaks.size (), 1u);
+  ASSERT_EQ (peaks[0].size (), 16u);
+  // Pixels inside the clip show the clip.
+  EXPECT_FLOAT_EQ (peaks[0][5].max, 0.75f);
+  EXPECT_FLOAT_EQ (peaks[0][10].max, 1.0f);
+  // The loop passes start at 600 and are 400 samples long. Position 1100
+  // lies 500 samples into them and plays sample 300 (block 3). Position
+  // 1200 plays sample 400, 1300 plays sample 500, 1400 plays sample 200 and
+  // 1500 plays sample 300 again.
+  EXPECT_FLOAT_EQ (peaks[0][11].max, 0.65f);
+  EXPECT_FLOAT_EQ (peaks[0][12].max, 0.70f);
+  EXPECT_FLOAT_EQ (peaks[0][13].max, 0.75f);
+  EXPECT_FLOAT_EQ (peaks[0][14].max, 0.60f);
+  EXPECT_FLOAT_EQ (peaks[0][15].max, 0.65f);
+}
+
+TEST (WaveformPeakComputationTest, LoopRegionJoinsThePartsOfAPixelAcrossALoopEnd)
+{
+  const auto               clip = make_block_clip ();
+  const WaveformLoopRegion loop_region{
+    .start = units::samples (200), .end = units::samples (600)
+  };
+
+  // The pixel covers [1350, 1450). Its first 50 samples play samples 550 to
+  // 600 of the loop and its last 50 samples play samples 200 to 250.
+  const std::vector<int64_t> frames{ 1350, 1450 };
+  auto peaks = compute_rendered_clip_peaks (*clip, frames, 1, loop_region);
+
+  ASSERT_EQ (peaks.size (), 1u);
+  ASSERT_EQ (peaks[0].size (), 1u);
+  EXPECT_FLOAT_EQ (peaks[0][0].min, 0.60f);
+  EXPECT_FLOAT_EQ (peaks[0][0].max, 0.75f);
+}
+
+TEST (WaveformPeakComputationTest, LoopRegionLeavesAClipThatRepeatsUnchanged)
+{
+  const auto clip = make_repeating_clip ();
+  // A region over the silent first pass would show silence past the end of
+  // the clip.
+  const WaveformLoopRegion loop_region{
+    .start = units::samples (0), .end = units::samples (100)
+  };
+
+  auto frames = compute_linear_frame_mapping (150, 150, 0, 1500);
+  auto peaks = compute_rendered_clip_peaks (*clip, frames, 150, loop_region);
+
+  ASSERT_EQ (peaks.size (), 1u);
+  ASSERT_EQ (peaks[0].size (), 150u);
+  EXPECT_FLOAT_EQ (peaks[0][120].min, 1.0f);
+  EXPECT_FLOAT_EQ (peaks[0][120].max, 1.0f);
+}
+
+TEST (WaveformPeakComputationTest, EmptyLoopRegionReturnsNoPeaks)
+{
+  const auto               clip = make_block_clip ();
+  const WaveformLoopRegion loop_region{
+    .start = units::samples (600), .end = units::samples (600)
+  };
+  auto frames = compute_linear_frame_mapping (16, 16, 0, 1600);
+
+  EXPECT_TRUE (
+    compute_rendered_clip_peaks (*clip, frames, 16, loop_region).empty ());
 }
 
 TEST (WaveformPeakComputationTest, EmptyBufferReturnsEmpty)
@@ -322,7 +447,7 @@ TEST (WaveformPeakComputationTest, NonLinearMappingPlacesPeakAtCorrectPixel)
   auto frames = compute_frame_mapping (100, 100, 0, [] (double f) {
     return static_cast<int64_t> (f * f * 1000);
   });
-  auto peaks = compute_waveform_peaks (buf, frames, 100, 0, 0, false);
+  auto peaks = compute_waveform_peaks (buf, frames, 100);
 
   ASSERT_EQ (peaks[0].size (), 100u);
 
@@ -660,7 +785,7 @@ TEST_F (
     AudioClipWaveformCanvasItem::DisplayMode::UnwoundContent);
   canvas.setAudioClip (clip.get ());
 
-  EXPECT_FALSE (canvas.hasLoop ());
+  EXPECT_EQ (canvas.renderedClip (), nullptr);
   ASSERT_NE (canvas.audioBuffer (), nullptr);
   EXPECT_EQ (canvas.audioBuffer ()->getNumSamples (), 44100);
 
@@ -677,14 +802,184 @@ TEST_F (
   canvas.setDisplayMode (AudioClipWaveformCanvasItem::DisplayMode::RenderedClip);
   EXPECT_EQ (mode_spy.size (), 1);
   EXPECT_GT (canvas.bufferGeneration (), gen_before);
-  EXPECT_TRUE (canvas.hasLoop ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  EXPECT_TRUE (canvas.renderedClip ()->repeats ());
+  EXPECT_EQ (canvas.audioBuffer (), &canvas.renderedClip ()->samples);
   ASSERT_NE (canvas.audioBuffer (), nullptr);
-  EXPECT_EQ (canvas.audioBuffer ()->getNumSamples (), 88200);
-  // At sample 500 (past built-in 10-frame fade), rendered clip reads from
-  // clipStart (11025) + 500 = 11525 scaled by gain 0.5.
+  EXPECT_EQ (canvas.audioBuffer ()->getNumSamples (), 33075);
+  EXPECT_EQ (canvas.renderedClip ()->intro_length, units::samples (11025));
+  EXPECT_EQ (canvas.renderedClip ()->loop_length, units::samples (22050));
+  // At sample 500, the rendered clip reads from clipStart (11025) + 500 =
+  // 11525, scaled by gain 0.5.
   EXPECT_NEAR (
     canvas.audioBuffer ()->getSample (0, 500), (11525.0f / 44100.0f) * 0.5f,
     1e-3f);
+}
+
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  LoopPreviewRegionCoversTheLoopOfAClipThatDoesNotRepeat)
+{
+  auto clip = make_ramp_clip ();
+  // One second at 120 BPM. The loop covers the whole clip.
+  clip->setTrackBounds (false);
+  clip->setLengthTicks (1920.0);
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_FALSE (canvas.renderedClip ()->repeats ());
+  // Without a loop preview, the positions past the clip stay silent.
+  EXPECT_EQ (canvas.loopPreviewRegion (), std::nullopt);
+
+  canvas.setLoopPreview (true);
+  const auto region = canvas.loopPreviewRegion ();
+  ASSERT_TRUE (region.has_value ());
+  EXPECT_EQ (region->start, units::samples (0));
+  EXPECT_EQ (region->end, units::samples (44100));
+
+  // The unwound content shows no loop.
+  canvas.setDisplayMode (
+    AudioClipWaveformCanvasItem::DisplayMode::UnwoundContent);
+  EXPECT_EQ (canvas.loopPreviewRegion (), std::nullopt);
+  canvas.setDisplayMode (AudioClipWaveformCanvasItem::DisplayMode::RenderedClip);
+  ASSERT_TRUE (canvas.loopPreviewRegion ().has_value ());
+
+  // A clip that repeats plays its loop pass past its end.
+  clip->loopEndPosition ()->setTicks (960.0);
+  QCoreApplication::processEvents ();
+  ASSERT_TRUE (canvas.renderedClip ()->repeats ());
+  EXPECT_EQ (canvas.loopPreviewRegion (), std::nullopt);
+}
+
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  LoopPreviewRegionLiesAfterTheIntroOfAClipThatDoesNotRepeat)
+{
+  auto clip = make_ramp_clip ();
+  // One second at 120 BPM. The loop covers its second three quarters and
+  // ends with the clip.
+  clip->setLengthTicks (1920.0);
+  clip->set_loop_range (
+    dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (480.0) },
+    dsp::ContentTick{ units::ticks (1920.0) });
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_FALSE (canvas.renderedClip ()->repeats ());
+  canvas.setLoopPreview (true);
+
+  const auto region = canvas.loopPreviewRegion ();
+  ASSERT_TRUE (region.has_value ());
+  EXPECT_EQ (region->start, units::samples (11025));
+  EXPECT_EQ (region->end, units::samples (44100));
+}
+
+// A clip that grew gets the audio of its new part from its own blocks of the
+// audio source. The first block of the source is missing here, so a render
+// of the whole clip fails.
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  AppendsTheNewPartWhenOnlyTheLengthOfTheClipGrew)
+{
+  constexpr int64_t block_frames =
+    dsp::AudioBlockStore::kTargetBlockPayloadBytes / (2 * sizeof (float));
+  const int64_t first_length = block_frames + 500;
+  const int64_t frames = 2 * block_frames + 1000;
+  auto clip = make_ramp_clip (units::bpm (0.0), static_cast<int> (frames));
+  clip->setLengthTicks (
+    tempo_map_->samples_to_tick (units::samples (first_length)).asDouble ());
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_EQ (canvas.renderedClip ()->samples.getNumSamples (), first_length);
+
+  auto &source =
+    clip
+      ->structure::arrangement::ArrangerObjectOwner<
+        structure::arrangement::AudioSourceObject>::get_children_view ()
+      .front ()
+      ->file_audio_source ();
+  const auto temp_dir = utils::io::make_tmp_dir ();
+  auto       store = std::make_shared<dsp::AudioBlockStore> (
+    utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "blocks");
+  source.set_store (store);
+  source.flush_tail ();
+  // The source signals its blocks, and the item renders the clip again
+  // while all blocks exist.
+  QCoreApplication::processEvents ();
+  ASSERT_GE (source.get_spans ().size (), 2u);
+  std::filesystem::remove (
+    store->get_blocks_directory () / source.get_spans ().front ().block.hex);
+
+  // The clip grows to the end of its source.
+  clip->setLengthTicks (
+    tempo_map_->samples_to_tick (units::samples (frames)).asDouble ());
+  QCoreApplication::processEvents ();
+
+  // The waveform shows the whole clip.
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  EXPECT_EQ (canvas.renderedClip ()->samples.getNumSamples (), frames);
+}
+
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  LoopPreviewRegionIsCountedFromTheClipStart)
+{
+  // The tempo drops to 60 BPM at tick 1440. The passes of the clip are
+  // stretched differently from there on, so the clip is rendered as one
+  // pass that does not repeat.
+  tempo_map_->add_tempo_event (
+    units::ticks (1440), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+  auto clip = make_ramp_clip ();
+  // The clip is two beats long. Its content starts at half a beat, where
+  // its loop also starts, and the loop ends at tick 1440.
+  clip->setLengthTicks (1920.0);
+  clip->set_loop_range (
+    dsp::ContentTick{ units::ticks (480.0) },
+    dsp::ContentTick{ units::ticks (480.0) },
+    dsp::ContentTick{ units::ticks (1440.0) });
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_FALSE (canvas.renderedClip ()->repeats ());
+  canvas.setLoopPreview (true);
+
+  // The rendered clip starts at the clip start marker, and its first pass
+  // is the loop: 960 ticks at 120 BPM.
+  const auto region = canvas.loopPreviewRegion ();
+  ASSERT_TRUE (region.has_value ());
+  EXPECT_EQ (region->start, units::samples (0));
+  EXPECT_EQ (region->end, units::samples (22050));
+}
+
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  LoopPreviewRegionNeedsTheLoopToStartAtTheClipStart)
+{
+  tempo_map_->add_tempo_event (
+    units::ticks (1440), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+  auto clip = make_ramp_clip ();
+  // The content starts at half a beat, inside a loop that starts with the
+  // content.
+  clip->setLengthTicks (1920.0);
+  clip->set_loop_range (
+    dsp::ContentTick{ units::ticks (480.0) },
+    dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (1440.0) });
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_FALSE (canvas.renderedClip ()->repeats ());
+  canvas.setLoopPreview (true);
+
+  // The first pass of the rendered clip holds only the end of the loop.
+  EXPECT_EQ (canvas.loopPreviewRegion (), std::nullopt);
 }
 
 TEST_F (

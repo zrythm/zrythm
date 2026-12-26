@@ -74,7 +74,13 @@ rematerialize_source (FileAudioSource &src, units::sample_rate_t target_rate)
           window.setSize (
             num_channels, static_cast<int> (count.in (units::samples)), false,
             false, true);
-          src.read_span (start, count, window);
+          if (!src.read_span (start, count, window))
+            {
+              throw ZrythmException (
+                fmt::format (
+                  "Could not read the frames at {} of the source '{}'",
+                  start.in (units::samples), src.get_name ().str ()));
+            }
           resampler.process (window, resampled);
           writer.append (resampled);
         }

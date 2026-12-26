@@ -707,7 +707,7 @@ FileAudioSource::replace_span (
   Q_EMIT samplesChanged ();
 }
 
-void
+bool
 FileAudioSource::read_span (
   units::sample_t            start_frame,
   units::sample_t            num_frames,
@@ -715,12 +715,39 @@ FileAudioSource::read_span (
 {
   const std::shared_lock lock (mutex_);
 
-  z_return_if_fail (channels_ > 0);
-  z_return_if_fail (
-    start_frame >= units::samples (0) && num_frames >= units::samples (0));
-  z_return_if_fail (start_frame + num_frames <= total_frames ());
-  z_return_if_fail (out.getNumChannels () == channels_);
-  z_return_if_fail (units::samples (out.getNumSamples ()) == num_frames);
+  if (channels_ <= 0)
+    {
+      z_warning ("Source '{}' has no channels", name_);
+      return false;
+    }
+  if (start_frame < units::samples (0) || num_frames < units::samples (0))
+    {
+      z_warning (
+        "Source '{}' cannot read the negative range [{}, {})", name_,
+        start_frame, start_frame + num_frames);
+      return false;
+    }
+  if (start_frame + num_frames > total_frames ())
+    {
+      z_warning (
+        "Source '{}' of {} frames cannot read the range [{}, {})", name_,
+        total_frames (), start_frame, start_frame + num_frames);
+      return false;
+    }
+  if (out.getNumChannels () != channels_)
+    {
+      z_warning (
+        "Source '{}' has {} channels, the buffer has {}", name_, channels_,
+        out.getNumChannels ());
+      return false;
+    }
+  if (units::samples (out.getNumSamples ()) != num_frames)
+    {
+      z_warning (
+        "Source '{}' cannot read {} frames into a buffer of {} frames", name_,
+        num_frames, out.getNumSamples ());
+      return false;
+    }
 
   // block spans
   for (const auto &span : spans_)
@@ -733,16 +760,43 @@ FileAudioSource::read_span (
           continue;
         }
 
-      z_return_if_fail (store_ != nullptr);
-      const auto block = store_->read_block (span.block);
-      z_return_if_fail (block->getNumChannels () == channels_);
+      if (store_ == nullptr)
+        {
+          z_warning ("Source '{}' has no block store", name_);
+          return false;
+        }
+      std::shared_ptr<const utils::audio::AudioBuffer> block;
+      try
+        {
+          block = store_->read_block (span.block);
+        }
+      catch (const std::exception &error)
+        {
+          z_warning (
+            "Source '{}' cannot read block '{}': {}", name_, span.block.hex,
+            error.what ());
+          throw;
+        }
+      if (block->getNumChannels () != channels_)
+        {
+          z_warning (
+            "Source '{}' reads block '{}' with {} channels instead of {}",
+            name_, span.block.hex, block->getNumChannels (), channels_);
+          return false;
+        }
       const auto src_start =
         span.src_start_frame + (overlap_start - span.dest_start_frame);
       const auto len = overlap_end - overlap_start;
-      z_return_if_fail (
+      if (
         src_start + len
-        <= units::samples (static_cast<int64_t> (block->getNumSamples ())));
-      for (int channel = 0; channel < channels_; ++channel)
+        > units::samples (static_cast<int64_t> (block->getNumSamples ())))
+        {
+          z_warning (
+            "Source '{}' reads up to frame {} of block '{}', which has {} frames",
+            name_, src_start + len, span.block.hex, block->getNumSamples ());
+          return false;
+        }
+      for (const auto channel : std::views::iota (0, channels_))
         {
           out.copyFrom (
             channel,
@@ -760,7 +814,7 @@ FileAudioSource::read_span (
   if (tail_read_end > tail_read_start)
     {
       const auto len = tail_read_end - tail_read_start;
-      for (int channel = 0; channel < channels_; ++channel)
+      for (const auto channel : std::views::iota (0, channels_))
         {
           out.copyFrom (
             channel,
@@ -771,6 +825,8 @@ FileAudioSource::read_span (
             static_cast<int> (len.in (units::samples)));
         }
     }
+
+  return true;
 }
 
 static constexpr auto kNameKey = "name"sv;

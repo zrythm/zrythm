@@ -235,7 +235,7 @@ TEST_F (ProjectLoaderTest, RoundtripWithAudioFiles)
 
   // Sample data reads back through the loaded project's block store
   utils::audio::AudioBuffer frames (num_channels, num_frames);
-  ASSERT_NO_THROW (loaded_clip.read_span (
+  ASSERT_TRUE (loaded_clip.read_span (
     units::samples (0), units::samples (num_frames), frames));
   EXPECT_FLOAT_EQ (frames.getSample (0, 0), 0.5f);
 }
@@ -309,7 +309,7 @@ TEST_F (ProjectLoaderTest, LoadsAudioFromAnotherProjectDirectory)
   EXPECT_TRUE (
     std::filesystem::exists (other_dir / pool_path / "blocks" / block_hex));
   utils::audio::AudioBuffer frames (2, 100);
-  ASSERT_NO_THROW (
+  ASSERT_TRUE (
     loaded_clip.read_span (units::samples (0), units::samples (100), frames));
   EXPECT_FLOAT_EQ (frames.getSample (0, 0), 0.5f);
 

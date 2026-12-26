@@ -70,6 +70,7 @@ target_sources(zrythm_dsp_lib
     processor_base.cpp
     recording_coordinator.cpp
     recording_session.cpp
+    rendered_clip_reader.cpp
     snap_grid.cpp
     speaker_arrangement.cpp
     timestretch_engine.cpp
@@ -161,6 +162,8 @@ target_sources(zrythm_dsp_lib
       recording_coordinator.h
       recording_midi_packet.h
       recording_session.h
+      rendered_clip.h
+      rendered_clip_reader.h
       snap_grid.h
       speaker_arrangement.h
       synth_voice.h

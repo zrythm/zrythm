@@ -1,11 +1,14 @@
 // SPDX-FileCopyrightText: © 2018-2022, 2024-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
+
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/audio_function.h"
 #include "utils/logger.h"
 #include "utils/serialization.h"
 
+#include <au/math.hh>
 #include <fmt/format.h>
 
 namespace zrythm::structure::arrangement
@@ -299,6 +302,101 @@ AudioClip::first_child_position () const
       ->position ()
       ->asTick ();
   return std::nullopt;
+}
+
+AudioClipFades
+get_clip_fades (const AudioClip &clip, units::sample_t start_sample)
+{
+  const auto &tempo_map = clip.get_tempo_map ();
+  const auto  clip_start_tick = clip.position ()->asTick ();
+  const auto  clip_start_sample =
+    tempo_map.tick_to_samples_rounded (clip_start_tick);
+  const auto clip_end_sample = clip.get_end_position_samples (true);
+  const auto clip_length = clip_end_sample - clip_start_sample;
+
+  // The fades lie at samples counted from the clip start.
+  AudioClipFades fades;
+  const auto     builtin_fade_length =
+    units::samples (AudioClip::BUILTIN_FADE_FRAMES);
+  if (clip_length > units::samples (0))
+    {
+      fades.at_start.push_back (
+        dsp::AudioFade{
+          .start = units::samples (0),
+          .end = min (clip_length, builtin_fade_length),
+          .curve = dsp::CurveOptions{},
+          .start_higher = false,
+        });
+      fades.at_end.push_back (
+        dsp::AudioFade{
+          .start = max (units::samples (0), clip_length - builtin_fade_length),
+          .end = clip_length,
+          .curve = dsp::CurveOptions{},
+          .start_higher = true,
+        });
+    }
+  if (auto * fade_range = clip.fadeRange (); fade_range != nullptr)
+    {
+      const auto fade_in_end =
+        tempo_map.tick_to_samples_rounded (
+          clip_start_tick
+          + dsp::TimelineTick{ units::ticks (
+            fade_range->fadeInLength ()->ticks ()) })
+        - clip_start_sample;
+      if (fade_in_end > units::samples (0))
+        {
+          fades.at_start.push_back (
+            dsp::AudioFade{
+              .start = units::samples (0),
+              .end = fade_in_end,
+              .curve =
+                dsp::CurveOptions{
+                                  fade_range->fadeInCurveOpts ()->curviness (),
+                                  fade_range->fadeInCurveOpts ()->algorithm (),
+                                  },
+              .start_higher = false,
+          });
+        }
+      const auto fade_out_ticks = dsp::TimelineTick{
+        units::ticks (fade_range->fadeOutLength ()->ticks ())
+      };
+      const auto clip_end_tick =
+        clip.contentWarp ()->contentToTimeline (clip.length ()->asTick ());
+      const auto fade_out_start_tick = clip_end_tick - fade_out_ticks;
+      // The fade-out has the length of its ticks at the clip end. A clip that
+      // ends within its fade-out length of the timeline start has the length
+      // of the timeline from its start to the fade-out length.
+      const auto fade_out_length =
+        fade_out_start_tick >= dsp::TimelineTick{ units::ticks (0.0) }
+          ? clip_end_sample
+              - tempo_map.tick_to_samples_rounded (fade_out_start_tick)
+          : tempo_map.tick_to_samples_rounded (fade_out_ticks);
+      if (fade_out_length > units::samples (0))
+        {
+          fades.at_end.push_back (
+            dsp::AudioFade{
+              .start = clip_length - fade_out_length,
+              .end = clip_length,
+              .curve =
+                dsp::CurveOptions{
+                                  fade_range->fadeOutCurveOpts ()->curviness (),
+                                  fade_range->fadeOutCurveOpts ()->algorithm (),
+                                  },
+              .start_higher = true,
+          });
+        }
+    }
+
+  // The fades move to the position the clip plays from.
+  for (auto * const fades_at_one_end : { &fades.at_start, &fades.at_end })
+    {
+      for (auto &fade : *fades_at_one_end)
+        {
+          fade.start += start_sample;
+          fade.end += start_sample;
+        }
+    }
+  return fades;
 }
 
 } // namespace zrythm::structure::arrangement

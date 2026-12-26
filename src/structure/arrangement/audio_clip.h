@@ -4,7 +4,9 @@
 #pragma once
 
 #include <span>
+#include <vector>
 
+#include "dsp/rendered_clip_reader.h"
 #include "dsp/tick_types.h"
 #include "dsp/timestretch_engine.h"
 #include "structure/arrangement/arranger_object_owner.h"
@@ -12,6 +14,7 @@
 #include "structure/arrangement/audio_source_object.h"
 #include "structure/arrangement/clip.h"
 #include "structure/arrangement/fadeable_object.h"
+#include "utils/units.h"
 
 #include <QMetaObject>
 
@@ -190,5 +193,32 @@ private:
 
   BOOST_DESCRIBE_CLASS (AudioClip, (Clip), (), (), (gain_, algorithm_))
 };
+
+/** The fades of an audio clip over its playback. */
+struct AudioClipFades
+{
+  /**
+   * @brief The built-in fade-in at the clip start and the fade-in of the
+   * clip's fade range.
+   */
+  std::vector<dsp::AudioFade> at_start;
+  /**
+   * @brief The built-in fade-out at the clip end and the fade-out of the
+   * clip's fade range.
+   */
+  std::vector<dsp::AudioFade> at_end;
+};
+
+/**
+ * @brief Returns the fades of @p clip when the clip plays from @p
+ * start_sample.
+ *
+ * A fade keeps its length when it is longer than the clip: a fade-in longer
+ * than the clip extends past the clip end, and a fade-out longer than the
+ * clip starts before the clip start. A clip without a length has no
+ * built-in fades.
+ */
+[[nodiscard]] AudioClipFades
+get_clip_fades (const AudioClip &clip, units::sample_t start_sample);
 
 } // namespace zrythm::structure::arrangement

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <concepts>
+#include <expected>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -330,8 +331,10 @@ entry_from_json (const nlohmann::json &j, Entry &entry);
  * sample space, independently of the clip's bounds and loop points. A
  * content tick maps to the same source frame the clip's own loop positions
  * map to.
+ *
+ * @return The window, or the reason why the source cannot be read.
  */
-utils::audio::AudioBuffer
+[[nodiscard]] std::expected<utils::audio::AudioBuffer, utils::Utf8String>
 audio_clip_content_window (const AudioClip &clip);
 
 /**

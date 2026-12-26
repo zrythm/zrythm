@@ -4,14 +4,135 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <ranges>
+#include <span>
+#include <vector>
 
 #include "frontends/gui/qquick/audio_clip_waveform_canvas_item.h"
 #include "frontends/gui/qquick/waveform_canvas_item.h"
 #include "frontends/gui/qquick/waveform_canvas_renderer.h"
+#include "utils/units.h"
+
+#include <au/math.hh>
 
 namespace zrythm::frontends::gui::qquick
 {
+
+namespace
+{
+
+/** Returns the height in the waveform of an audio value in [-1, 1]. */
+float
+to_peak (float value)
+{
+  return (std::clamp (value, -1.0f, 1.0f) + 1.0f) * 0.5f;
+}
+
+/** Minimum and maximum of each channel over the audio added so far. */
+struct ChannelExtrema
+{
+  std::span<float> min_values;
+  std::span<float> max_values;
+  /** Whether audio was added. The entries hold audio only then. */
+  bool has_audio{};
+};
+
+/**
+ * @brief Adds @p count samples of @p clip from the buffer index @p
+ * source_start to @p extrema.
+ *
+ * Samples outside the buffer are left out.
+ */
+void
+add_buffer_peaks (
+  const dsp::RenderedAudioClip &clip,
+  units::sample_t               source_start,
+  units::sample_t               count,
+  ChannelExtrema               &extrema)
+{
+  const auto total_frames =
+    units::samples (static_cast<int64_t> (clip.samples.getNumSamples ()));
+  const auto first = max (units::samples (0), source_start);
+  const auto last = min (total_frames, source_start + count);
+  if (first >= last)
+    return;
+  for (const auto ch : std::views::iota (0zu, extrema.min_values.size ()))
+    {
+      const auto * samples = clip.samples.getReadPointer (
+        static_cast<int> (ch), static_cast<int> (first.in (units::samples)));
+      const auto range = juce::FloatVectorOperations::findMinAndMax (
+        samples, static_cast<int> ((last - first).in (units::samples)));
+      extrema.min_values[ch] =
+        extrema.has_audio
+          ? std::min (extrema.min_values[ch], range.getStart ())
+          : range.getStart ();
+      extrema.max_values[ch] =
+        extrema.has_audio
+          ? std::max (extrema.max_values[ch], range.getEnd ())
+          : range.getEnd ();
+    }
+  extrema.has_audio = true;
+}
+
+/**
+ * @brief Returns the sample of @p region that plays @p position samples
+ * after the clip start.
+ *
+ * The loop passes of the clip start at the end of the region, and each pass
+ * plays the region from its start.
+ */
+units::sample_t
+map_to_loop_sample (const WaveformLoopRegion &region, units::sample_t position)
+{
+  const auto length = region.end - region.start;
+  auto       phase = (position - region.end) % length;
+  if (phase < units::samples (0))
+    phase += length;
+  return region.start + phase;
+}
+
+/**
+ * @brief Adds the audio that @p clip plays in [@p from, @p to) to @p
+ * extrema.
+ *
+ * Past the last pass of the clip, the positions play @p loop_wrap_region
+ * when it is set.
+ */
+void
+add_range_peaks (
+  const dsp::RenderedAudioClip     &clip,
+  units::sample_t                   from,
+  units::sample_t                   to,
+  std::optional<WaveformLoopRegion> loop_wrap_region,
+  ChannelExtrema                   &extrema)
+{
+  auto sample_pos = from;
+  while (sample_pos < to)
+    {
+      const auto pass = clip.pass_at (sample_pos);
+      if (pass.has_value ())
+        {
+          const auto piece_end = min (to, pass->end);
+          add_buffer_peaks (
+            clip, pass->source_start + (sample_pos - pass->start),
+            piece_end - sample_pos, extrema);
+          sample_pos = piece_end;
+          continue;
+        }
+      if (!loop_wrap_region.has_value ())
+        return;
+      const auto &region = *loop_wrap_region;
+      const auto  source = map_to_loop_sample (region, sample_pos);
+      const auto  piece_end = min (to, sample_pos + (region.end - source));
+      add_buffer_peaks (clip, source, piece_end - sample_pos, extrema);
+      sample_pos = piece_end;
+    }
+}
+
+} // namespace
 
 std::vector<int64_t>
 compute_frame_mapping (
@@ -104,10 +225,7 @@ std::vector<std::vector<WaveformPeak>>
 compute_waveform_peaks (
   const juce::AudioSampleBuffer &buffer,
   const std::vector<int64_t>    &pixel_frames,
-  int                            canvas_width,
-  int64_t                        loop_wrap_start,
-  int64_t                        loop_wrap_length,
-  bool                           has_loop)
+  int                            canvas_width)
 {
   const int     num_channels = buffer.getNumChannels ();
   const int64_t total_frames = buffer.getNumSamples ();
@@ -118,53 +236,23 @@ compute_waveform_peaks (
   if (static_cast<int> (pixel_frames.size ()) < canvas_width + 1)
     return {};
 
-  // Clamp the loop region to buffer bounds. Non-looped clips may have a
-  // loop_end that extends beyond the flat buffer — wrapping into that
-  // region would read out of bounds.
-  const int64_t eff_loop_start =
-    has_loop ? std::clamp (loop_wrap_start, int64_t{ 0 }, total_frames - 1) : 0;
-  const int64_t eff_loop_length =
-    has_loop ? std::min (loop_wrap_length, total_frames - eff_loop_start) : 0;
-  const bool can_wrap = has_loop && eff_loop_length > 0;
-
   std::vector<std::vector<WaveformPeak>> peaks (num_channels);
   for (auto &peak : peaks)
     peak.resize (canvas_width);
 
   for (const auto px : std::views::iota (0, canvas_width))
     {
-      int64_t start_frame = pixel_frames[static_cast<size_t> (px)];
-      int64_t end_frame = pixel_frames[static_cast<size_t> (px) + 1];
+      const int64_t start_frame = pixel_frames[static_cast<size_t> (px)];
+      int64_t       end_frame = pixel_frames[static_cast<size_t> (px) + 1];
 
-      // Left-side underflow: negative frame indices occur when reference_x is
-      // negative (resize-from-start drag). Treat as silence.
-      if (start_frame < 0)
+      // A pixel outside the buffer is silent.
+      if (start_frame < 0 || start_frame >= total_frames)
         {
           for (auto &peak : peaks)
             peak[px] = { .min = 0.5f, .max = 0.5f };
           continue;
         }
-
-      // Wrap into the loop region in the buffer if beyond the buffer end.
-      if (start_frame >= total_frames && can_wrap)
-        {
-          const int64_t pixel_width =
-            std::max (int64_t{ 1 }, end_frame - start_frame);
-          const int64_t excess = start_frame - total_frames;
-          start_frame = eff_loop_start + (excess % eff_loop_length);
-          end_frame = std::min (
-            eff_loop_start + eff_loop_length, start_frame + pixel_width);
-        }
-      else
-        {
-          if (start_frame >= total_frames)
-            {
-              for (auto &peak : peaks)
-                peak[px] = { .min = 0.5f, .max = 0.5f };
-              continue;
-            }
-          end_frame = std::min (end_frame, total_frames);
-        }
+      end_frame = std::min (end_frame, total_frames);
 
       const int64_t count = std::max (int64_t{ 1 }, end_frame - start_frame);
 
@@ -181,8 +269,73 @@ compute_waveform_peaks (
           const auto range = juce::FloatVectorOperations::findMinAndMax (
             samples, static_cast<int> (count));
           peaks[ch][px] = {
-            .min = (std::clamp (range.getStart (), -1.0f, 1.0f) + 1.0f) * 0.5f,
-            .max = (std::clamp (range.getEnd (), -1.0f, 1.0f) + 1.0f) * 0.5f,
+            .min = to_peak (range.getStart ()),
+            .max = to_peak (range.getEnd ()),
+          };
+        }
+    }
+
+  return peaks;
+}
+
+std::vector<std::vector<WaveformPeak>>
+compute_rendered_clip_peaks (
+  const dsp::RenderedAudioClip     &clip,
+  const std::vector<int64_t>       &pixel_frames,
+  int                               canvas_width,
+  std::optional<WaveformLoopRegion> loop_wrap_region)
+{
+  const auto &buffer = clip.samples;
+  const int   num_channels = buffer.getNumChannels ();
+  const auto  total_frames =
+    units::samples (static_cast<int64_t> (buffer.getNumSamples ()));
+
+  if (
+    num_channels == 0 || total_frames <= units::samples (0) || canvas_width <= 0)
+    return {};
+
+  if (static_cast<int> (pixel_frames.size ()) < canvas_width + 1)
+    return {};
+
+  if (
+    loop_wrap_region.has_value ()
+    && loop_wrap_region->end <= loop_wrap_region->start)
+    return {};
+
+  std::vector<std::vector<WaveformPeak>> peaks (num_channels);
+  for (auto &peak : peaks)
+    peak.resize (canvas_width);
+
+  std::vector<float> min_values (static_cast<size_t> (num_channels));
+  std::vector<float> max_values (static_cast<size_t> (num_channels));
+
+  for (const auto px : std::views::iota (0, canvas_width))
+    {
+      const auto start_frame = pixel_frames[static_cast<size_t> (px)];
+      const auto end_frame =
+        std::max (start_frame + 1, pixel_frames[static_cast<size_t> (px) + 1]);
+
+      // The pixel is silent when it lies before the clip.
+      if (start_frame < 0)
+        {
+          for (auto &peak : peaks)
+            peak[px] = { .min = 0.5f, .max = 0.5f };
+          continue;
+        }
+
+      std::ranges::fill (min_values, 0.f);
+      std::ranges::fill (max_values, 0.f);
+      ChannelExtrema extrema{
+        .min_values = min_values, .max_values = max_values
+      };
+      add_range_peaks (
+        clip, units::samples (start_frame), units::samples (end_frame),
+        loop_wrap_region, extrema);
+
+      for (const auto ch : std::views::iota (0, num_channels))
+        {
+          peaks[ch][px] = {
+            .min = to_peak (min_values[ch]), .max = to_peak (max_values[ch])
           };
         }
     }
@@ -212,51 +365,21 @@ WaveformCanvasRenderer::synchronizeData (QCanvasPainterItem * item)
     !qFuzzyCompare (prev_reference_width_, reference_width_)
     || !qFuzzyCompare (prev_reference_x_, reference_x_);
 
-  // Read loop info from AudioClipWaveformCanvasItem (if applicable).
-  // For looped clips the buffer is loop-expanded, so wrapping goes to the
-  // loop region AFTER the intro (loop_end - clip_start). For non-looped clips
-  // with loopPreview (loop-resize drag), the buffer is flat, so wrapping goes
-  // directly to loop_start_samples.
-  const bool want_loop_wrap = waveform_item->loopPreview ();
-  auto * audio_clip_item = qobject_cast<AudioClipWaveformCanvasItem *> (item);
-  if (
-    audio_clip_item != nullptr
-    && audio_clip_item->displayMode ()
-         == AudioClipWaveformCanvasItem::DisplayMode::RenderedClip)
-    {
-      const bool valid_loop =
-        audio_clip_item->loopEndFrame () > audio_clip_item->loopStartFrame ();
-      if (audio_clip_item->hasLoop ())
-        {
-          has_loop_ = valid_loop;
-          loop_wrap_start_ = audio_clip_item->loopRegionBufferStart ();
-        }
-      else if (want_loop_wrap && valid_loop)
-        {
-          has_loop_ = true;
-          loop_wrap_start_ = audio_clip_item->loopStartFrame ();
-        }
-      else
-        {
-          has_loop_ = false;
-        }
-      loop_wrap_length_ =
-        audio_clip_item->loopEndFrame () - audio_clip_item->loopStartFrame ();
-    }
-  else
-    {
-      has_loop_ = false;
-      loop_wrap_start_ = 0;
-      loop_wrap_length_ = 0;
-    }
-
-  // The raw pointer into the item's audio_buffer_ is valid only for the
-  // duration of synchronizeData() (the GUI thread is blocked during this call).
-  // compute_peaks() below copies the needed data into peaks_, so paint()
-  // never dereferences this pointer — do not read audio_buffer_ from paint().
+  // The raw pointers below are valid only for the duration of synchronizeData()
+  // (the GUI thread is blocked during this call). compute_peaks() copies the
+  // data into peaks_, which paint() reads.
   waveform_color_ = waveform_item->waveformColor ();
   outline_color_ = waveform_item->outlineColor ();
   audio_buffer_ = waveform_item->audioBuffer ();
+  const auto * audio_clip_item =
+    qobject_cast<const AudioClipWaveformCanvasItem *> (item);
+  rendered_clip_ =
+    audio_clip_item != nullptr ? audio_clip_item->renderedClip ().get () : nullptr;
+  const auto loop_wrap_region =
+    audio_clip_item != nullptr
+      ? audio_clip_item->loopPreviewRegion ()
+      : std::nullopt;
+  const bool loop_wrap_changed = loop_wrap_region != loop_wrap_region_;
 
   prev_generation_ = new_generation;
   prev_width_ = new_width;
@@ -265,8 +388,9 @@ WaveformCanvasRenderer::synchronizeData (QCanvasPainterItem * item)
   canvas_height_ = new_height;
   prev_reference_width_ = reference_width_;
   prev_reference_x_ = reference_x_;
+  loop_wrap_region_ = loop_wrap_region;
 
-  if (buffer_changed || size_changed || source_changed)
+  if (buffer_changed || size_changed || source_changed || loop_wrap_changed)
     {
       // Compute per-pixel frame mapping only when peaks need recomputation.
       // Audio clips dispatch between RenderedClip timeline mapping and
@@ -291,6 +415,15 @@ WaveformCanvasRenderer::synchronizeData (QCanvasPainterItem * item)
 void
 WaveformCanvasRenderer::compute_peaks ()
 {
+  if (rendered_clip_ != nullptr)
+    {
+      peaks_ = compute_rendered_clip_peaks (
+        *rendered_clip_, pixel_frames_, static_cast<int> (canvas_width_),
+        loop_wrap_region_);
+      num_channels_ = static_cast<int> (peaks_.size ());
+      return;
+    }
+
   if (audio_buffer_ == nullptr)
     {
       peaks_.clear ();
@@ -299,8 +432,7 @@ WaveformCanvasRenderer::compute_peaks ()
     }
 
   peaks_ = compute_waveform_peaks (
-    *audio_buffer_, pixel_frames_, static_cast<int> (canvas_width_),
-    loop_wrap_start_, loop_wrap_length_, has_loop_);
+    *audio_buffer_, pixel_frames_, static_cast<int> (canvas_width_));
   num_channels_ = static_cast<int> (peaks_.size ());
 }
 

@@ -272,15 +272,17 @@ TEST_F (
 
   // Rendered audio is inverted while pooled samples remain untouched.
   const auto window = AudioFunction::audio_clip_content_window (*clip);
-  EXPECT_FLOAT_EQ (window.getSample (0, 3), -3.f);
-  EXPECT_FLOAT_EQ (window.getSample (1, 7), -7.f);
+  ASSERT_TRUE (window.has_value ());
+  EXPECT_FLOAT_EQ (window->getSample (0, 3), -3.f);
+  EXPECT_FLOAT_EQ (window->getSample (1, 7), -7.f);
   {
     auto &source =
       clip->ArrangerObjectOwner<AudioSourceObject>::get_children_view ()
         .front ()
         ->file_audio_source ();
     utils::audio::AudioBuffer samples (source.get_num_channels (), 8);
-    source.read_span (units::samples (0), units::samples (8), samples);
+    ASSERT_TRUE (
+      source.read_span (units::samples (0), units::samples (8), samples));
     EXPECT_FLOAT_EQ (samples.getSample (0, 3), 3.f);
   }
 
@@ -979,7 +981,8 @@ TEST_F (
       .front ()
       ->file_audio_source ();
   utils::audio::AudioBuffer rendered (2, 8);
-  new_source.read_span (units::samples (0), units::samples (8), rendered);
+  ASSERT_TRUE (
+    new_source.read_span (units::samples (0), units::samples (8), rendered));
   EXPECT_FLOAT_EQ (rendered.getSample (0, 3), -3.f);
 
   undo_stack_->undo ();

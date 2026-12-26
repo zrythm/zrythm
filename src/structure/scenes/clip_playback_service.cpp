@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "structure/scenes/clip_launcher.h"
@@ -166,28 +166,15 @@ ClipPlaybackService::getClipPlaybackPosition (ClipSlot * clipSlot) const
           if (processor == nullptr)
             return -1.0;
 
-          // Get the internal buffer position from the event provider
-          auto internal_position =
-            processor->clip_playback_data_provider ()
-              .current_playback_position_in_clip ();
-
-          // Get the clip to determine its length
-          auto * clip = clipSlot->clip ();
-          if (clip == nullptr)
+          // The position is known once the clip plays
+          const auto  launch_id = launch_ids_.find (trackUuid);
+          const auto &provider = processor->clip_playback_data_provider ();
+          if (
+            launch_id == launch_ids_.end ()
+            || provider.active_launch_id () != launch_id->second)
             return -1.0;
 
-          // Clip duration in samples (warp-aware).
-          auto clip_length_samples = clip->get_sample_duration ();
-
-          // Calculate the position as a percentage
-          if (clip_length_samples > units::samples (0))
-            {
-              return static_cast<double> (internal_position.in (units::samples))
-                     / static_cast<double> (
-                       clip_length_samples.in (units::samples));
-            }
-
-          return 0.0;
+          return provider.playback_progress ();
         }
     }
 
@@ -255,28 +242,31 @@ ClipPlaybackService::scheduleClipLaunch (
   if (clip == nullptr)
     return;
 
-  // Update clip slot state to queued
+  // Queue the clip in the provider, which handles quantization. A clip
+  // with invalid data is refused there.
+  const auto launch_id = [&] {
+    if (auto * midi_clip = dynamic_cast<arrangement::MidiClip *> (clip))
+      return queueClipLaunch (track, *midi_clip, quantize);
+    if (auto * audio_clip = dynamic_cast<arrangement::AudioClip *> (clip))
+      return queueClipLaunch (track, *audio_clip, quantize);
+    return std::uint64_t{ 0 };
+  }();
+
+  // A refused launch changes nothing. The slot keeps the state of the launch
+  // that plays or waits on the track.
+  if (launch_id == 0)
+    return;
+
   updateClipSlotState (clipSlot, ClipSlot::ClipState::PlayQueued);
-
-  // Ensure track is in clip launcher mode
   setTrackToClipLauncherMode (track);
-
-  // Generate events using the clip launcher event provider
-  // The provider handles quantization internally
-  if (auto * midi_clip = dynamic_cast<arrangement::MidiClip *> (clip))
-    {
-      generateClipEvents (track, *midi_clip, quantize);
-    }
-  else if (auto * audio_clip = dynamic_cast<arrangement::AudioClip *> (clip))
-    {
-      generateClipEvents (track, *audio_clip, quantize);
-    }
 
   // Track the playing clip
   playing_clips_[track->get_uuid ()] = clipSlot;
+  launch_ids_[track->get_uuid ()] = launch_id;
 
   // Start monitoring for the actual playback state change
-  startPlaybackStateMonitor (track, clipSlot, ClipSlot::ClipState::Playing);
+  startPlaybackStateMonitor (
+    track, clipSlot, ClipSlot::ClipState::Playing, launch_id);
 
   // Emit signal
   Q_EMIT clipLaunched (track, clipSlot);
@@ -298,12 +288,16 @@ ClipPlaybackService::scheduleClipStop (
   if (processor == nullptr)
     return;
 
-  // Queue stop playback with quantization in the clip launcher event
-  // provider
-  processor->clip_playback_data_provider ().queue_stop_playback (quantize);
+  auto &provider = processor->clip_playback_data_provider ();
 
-  // Start monitoring for the actual playback state change
-  startPlaybackStateMonitor (track, clipSlot, ClipSlot::ClipState::Stopped);
+  // The stop ends the clip that plays on the track, so the Stopped state
+  // is reached once the provider no longer holds that clip. Without a clip
+  // that plays, the stop only cancels the launches that wait for their
+  // boundary, and the state is reached at the next check.
+  const auto active_launch_id = provider.active_launch_id ();
+  provider.queue_stop_playback (quantize);
+  startPlaybackStateMonitor (
+    track, clipSlot, ClipSlot::ClipState::Stopped, active_launch_id);
 
   // Emit signal
   Q_EMIT clipStopped (track, clipSlot);
@@ -324,7 +318,8 @@ void
 ClipPlaybackService::startPlaybackStateMonitor (
   tracks::Track *     track,
   ClipSlot *          clipSlot,
-  ClipSlot::ClipState targetState)
+  ClipSlot::ClipState targetState,
+  std::uint64_t       launchId)
 {
   if ((track == nullptr) || (clipSlot == nullptr))
     return;
@@ -336,17 +331,21 @@ ClipPlaybackService::startPlaybackStateMonitor (
   // Connect the timer's timeout signal to our check method
   QObject::connect (
     timer.get (), &QTimer::timeout, this,
-    [this, track, clipSlot, targetState] () {
+    [this, track, clipSlot, targetState, launchId] () {
       auto * processor = track->get_track_processor ();
       if (!processor)
         return;
 
-      // Check if the track processor has reached the target state
-      bool isPlaying = processor->clip_playback_data_provider ().playing ();
+      // A clip reaches the Playing state when the provider started it. A
+      // clip reaches the Stopped state when the provider no longer holds it.
+      const auto active_launch_id =
+        processor->clip_playback_data_provider ().active_launch_id ();
+      const bool reached =
+        targetState == ClipSlot::ClipState::Playing
+          ? active_launch_id == launchId
+          : (launchId == 0 || active_launch_id != launchId);
 
-      if (
-        (targetState == ClipSlot::ClipState::Playing && isPlaying)
-        || (targetState == ClipSlot::ClipState::Stopped && !isPlaying))
+      if (reached)
         {
           // Stop the timer
           auto it = playback_state_monitors_.find (track->get_uuid ());
@@ -362,6 +361,7 @@ ClipPlaybackService::startPlaybackStateMonitor (
           if (targetState == ClipSlot::ClipState::Stopped)
             {
               playing_clips_.erase (track->get_uuid ());
+              launch_ids_.erase (track->get_uuid ());
             }
         }
     });
@@ -406,6 +406,13 @@ ClipPlaybackService::cancelPendingClipOperations (tracks::Track * track)
       // Remove the monitor
       playback_state_monitors_.erase (it);
 
+      // Stop the clip of the track
+      if (auto * processor = track->get_track_processor (); processor != nullptr)
+        {
+          processor->clip_playback_data_provider ().queue_stop_playback (
+            structure::tracks::ClipQuantizeOption::Immediate);
+        }
+
       // If the clip is in a queued state, set it back to stopped
       if (
         (clipSlot != nullptr)
@@ -416,6 +423,8 @@ ClipPlaybackService::cancelPendingClipOperations (tracks::Track * track)
 
       // Remove from playing clips tracking if it was there
       playing_clips_.erase (trackUuid);
+      launch_ids_.erase (trackUuid);
     }
 }
-}
+
+} // namespace zrythm::structure::scenes

@@ -67,10 +67,9 @@ Located in [`src/dsp/timeline_data_cache.h`](src/dsp/timeline_data_cache.h)
 **Purpose**: Cache holder that manages event sequences for playback. A `QObject` that emits `cachedRangesChanged` when cache content changes, enabling debug visualization of cache coverage.
 
 **Key Features:**
-- Stores MIDI, audio and automation sequences by interval for efficient updates
-- Validates event boundaries and ensures note completeness
-- Merges sequences for final playback
-- Creates independent copies of audio data for thread safety
+- Stores rendered MIDI clips, rendered audio clips, and automation segments by interval for efficient updates
+- Validates intervals and end note-off times
+- Shares rendered clips by pointer, so audio buffers are never copied during playback
 - Removes data that overlaps with specified intervals
 - Uses Non-Virtual Interface (NVI) pattern for `clear()` and `finalize_changes()` — these are non-virtual public methods that call private virtual `_impl()` methods, then emit `cachedRangesChanged` with the current sample ranges
 
@@ -88,15 +87,69 @@ classDiagram
     }
 ```
 
-### 4. TimelineDataProvider
+The MIDI cache stores clip entries with the clip interval in samples, the timeline tick of the clip start, a shared pointer to the `RenderedMidiClip`, and the note-offs that release the notes sounding at the interval end. The audio cache stores clip entries with the interval, a shared pointer to the `RenderedAudioClip`, and the `AudioFade` list applied when the clip is read. The automation cache stores constant-tempo segments.
+
+### 4. Rendered Clips and Clip Reader
+
+Located in [`src/dsp/rendered_clip.h`](src/dsp/rendered_clip.h), [`src/dsp/rendered_clip_reader.h`](src/dsp/rendered_clip_reader.h) and [`src/dsp/rendered_clip_reader.cpp`](src/dsp/rendered_clip_reader.cpp)
+
+**Purpose**: One shared representation of a clip's playback data and one shared reader for the timeline and the clip launcher. The waveform display reads the rendered audio of a clip directly.
+
+**Key Features:**
+- `ClipRenderer::render_midi()` renders a MIDI or chord clip to a `RenderedMidiClip` in the layout of `ClipRenderMode`, with event times and pass lengths in ticks.
+- `ClipRenderer::render_audio()` renders an audio clip to a `RenderedAudioClip` in the layout of `ClipRenderMode`, in samples at the project sample rate with the clip gain applied. Its samples contain no fades.
+- `ClipRenderMode::Timeline` places every loop pass of the clip span where the tempo map puts it. The render holds an intro pass and one loop pass when every pass of the span has the same length. It holds one pass over the whole span when the span holds only the first pass or when a tempo change or ramp makes the passes differ. The timeline and the waveform display use this mode.
+- `ClipRenderMode::Launcher` always holds an intro pass and one loop pass, which repeat. The clip is rendered when it launches, so a tempo change or ramp after the loop pass leaves the repeat at its rendered length and the clip drifts against the tempo map.
+- Rendered clips are immutable and shared through `std::shared_ptr<const ...>`.
+- `read_midi_range()` and `read_audio_range()` add the part of a rendered clip that lies in a processing block to the block's MIDI events or stereo output. `read_midi_range()` returns whether it added a note-on. The providers release notes with all-notes-off only after a block added one.
+- A read range carries the timeline sample where the clip ends. The timeline sets it, so the last pass is cut there; the clip launcher leaves it unset and the clip repeats its loop pass without end.
+- Fades live at read time as `AudioFade` ramps with a curve and a direction. Before a ramp the gain is the ramp's start value, from the ramp end on it is its end value, and overlapping fades multiply.
+- `get_note_offs_at()` returns the note-offs of the notes that sound at a clip offset.
+
+`read_midi_range()` and `read_audio_range()` are real-time safe: they are `noexcept`, annotated `[[clang::nonblocking]]`, and do not allocate. `get_note_offs_at()` runs when a cache is built and allocates.
+
+```mermaid
+classDiagram
+    class ClipRenderer {
+        +render_midi(clip, mode) expected~shared_ptr~const RenderedMidiClip~~
+        +render_audio(clip, mode) expected~shared_ptr~const RenderedAudioClip~~
+        +serialize_to_points(clip, points)
+    }
+    class RenderedMidiClip {
+        +intro_events
+        +loop_events
+        +intro_length
+        +loop_length
+        +pass_at(clip_offset)
+    }
+    class RenderedAudioClip {
+        +samples
+        +intro_length
+        +loop_length
+        +repeats()
+        +pass_at(clip_offset)
+    }
+    class ClipReader {
+        +read_midi_range(clip, start_tick, tempo_map, range, block, out)
+        +read_audio_range(clip, start_sample, range, block, fades, out)
+        +get_note_offs_at(clip, clip_offset)
+    }
+    ClipRenderer --> RenderedMidiClip : produces
+    ClipRenderer --> RenderedAudioClip : produces
+    ClipReader --> RenderedMidiClip : reads
+    ClipReader --> RenderedAudioClip : reads
+```
+
+### 5. TimelineDataProvider
 
 Located in [`src/structure/arrangement/timeline_data_provider.h`](src/structure/arrangement/timeline_data_provider.h)
 
 **Purpose**: Bridge between the playback cache system and track processors (or automation tracks), providing events for real-time playback. Each provider is a `QObject` that owns a heap-allocated `TimelineDataCache` via `QObjectUniquePtr`.
 
 **Key Features:**
-- Generates MIDI event sequences from timeline regions
-- Generates audio region data from timeline regions
+- Renders MIDI, chord and audio clips with `ClipRenderer` and stores the rendered clips in the cache
+- Computes the audio fades of each clip and the end note-offs of MIDI clips at cache time
+- Reads cached clips block by block through the clip reader
 - Generates sample-accurate automation data from automation regions
 - Manages thread-safe access to cached events using `farbot::RealtimeObject`
 - Processes events for specific time ranges during audio processing
@@ -109,18 +162,19 @@ classDiagram
     class TimelineDataProvider {
         +generate_midi_events(tempo_map, midi_regions, affected_range)
         +generate_audio_events(tempo_map, audio_regions, affected_range)
-        +process_midi_events(time_info, output_buffer)
+        +process_midi_events(time_info, tempo_map, output_buffer)
         +process_audio_events(time_info, output_left, output_right)
         +get_base_cache() const
-        -set_midi_events(events)
-        -set_audio_regions(regions)
-        -farbot::RealtimeObject active_midi_playback_sequence_
-        -farbot::RealtimeObject active_audio_regions_
-        -QObjectUniquePtr~TimelineDataCache~ cache_
+        -set_midi_clips(clips)
+        -set_audio_clips(clips)
+        -farbot::RealtimeObject active_midi_clips_
+        -farbot::RealtimeObject active_audio_clips_
+        -QObjectUniquePtr~MidiTimelineDataCache~ midi_cache_
+        -QObjectUniquePtr~AudioTimelineDataCache~ audio_cache_
     }
 ```
 
-### 5. PlaybackCacheActivityTracker
+### 6. PlaybackCacheActivityTracker
 
 Located in [`src/structure/tracks/playback_cache_activity_tracker.h`](src/structure/tracks/playback_cache_activity_tracker.h)
 
@@ -161,7 +215,7 @@ classDiagram
     PlaybackCacheActivityTracker --> CachedTickRange : contains
 ```
 
-### 6. Track, TrackProcessor, and AutomationTrack Integration
+### 7. Track, TrackProcessor, and AutomationTrack Integration
 
 **Track** ([`src/structure/tracks/track.h`](src/structure/tracks/track.h)):
 - Owns the `TimelineDataProvider` instance
@@ -244,15 +298,16 @@ sequenceDiagram
     Track->>Provider: generate_midi_events(tempo_map, midi_regions, range)
     Track->>Provider: generate_audio_events(tempo_map, audio_regions, range)
     Provider->>Cache: remove_sequences_matching_interval(range)
-    Provider->>Provider: Process regions in range
-    Provider->>Cache: add_midi_sequence(interval, sequence)
-    Provider->>Cache: add_audio_region(interval, audio_buffer)
+    Provider->>Provider: Render clips in range with ClipRenderer
+    Provider->>Cache: add_midi_clip(interval, start_tick, clip, end_events)
+    Provider->>Cache: add_audio_clip(interval, clip, fades)
     Provider->>Cache: finalize_changes()
-    Provider->>Provider: set_midi_events(cached_events())
-    Provider->>Provider: set_audio_regions(cached_regions())
+    Provider->>Provider: set_midi_clips(cached_clips)
+    Provider->>Provider: set_audio_clips(cached_clips)
     Provider->>Provider: Swap realtime cache (thread-safe)
-    Processor->>Provider: process_midi_events(time_info, output_buffer)
+    Processor->>Provider: process_midi_events(time_info, tempo_map, output_buffer)
     Processor->>Provider: process_audio_events(time_info, output_left, output_right)
+    Provider->>Provider: read_midi_range() / read_audio_range()
     Provider->>Processor: Return events for playback
 ```
 
@@ -298,9 +353,9 @@ The architecture ensures real-time safety through:
 3. **Range-based Updates**: Only processes affected portions of the timeline
 4. **Separation of Concerns**: UI thread manages cache generation, audio thread uses cached data
 5. **Event Provider Pattern**: `TimelineDataProvider` abstracts the cache access pattern
-6. **Independent Copies**: Audio data is copied into the cache to prevent threading issues
+6. **Immutable Rendered Clips**: Audio buffers are never copied or mutated during playback
 7. **Unified Processing**: Both MIDI and audio use the same threading and caching patterns
-8. **Transport State Handling**: Providers detect transport state transitions and send all-notes-off when stopping
+8. **Transport State Handling**: Providers detect transport state transitions and send all-notes-off when the transport stops or the position jumps after a block added a note-on
 9. **Buffer Management**: Providers add to buffers rather than clearing them (caller's responsibility)
 
 ## Event Types Support
@@ -330,13 +385,13 @@ The architecture is designed to support additional event types:
 
 ## Error Handling
 
-- **Validation**: Events are validated to ensure they fit within specified intervals
-- **Note Completeness**: Ensures all note-on events have corresponding note-offs
-- **Tempo Awareness**: Properly handles tempo changes through tempo map integration
+- **Validation**: Intervals and end note-offs are validated to fit within the cache interval
+- **Note Completeness**: Note-offs at pass boundaries stay in the pass they start
+- **Tempo Awareness**: Timeline clips follow the tempo map over their whole span.
 - **Provider Safety**: `TimelineDataProvider` handles edge cases in event processing
-- **Audio Buffer Independence**: Ensures cached audio buffers are independent copies
+- **Render Failures**: A clip whose loop markers are invalid or whose audio source cannot be read is reported with a `ClipRenderError`; the provider logs it and leaves the clip out of the cache
 - **Cross-Type Validation**: Consistent error handling across MIDI and audio event types
-- **Transport State Safety**: Providers handle transport state transitions safely, sending all-notes-off on all 16 MIDI channels when transport stops
+- **Transport State Safety**: Providers handle transport state transitions safely, sending all-notes-off on all 16 MIDI channels when the transport stops or the position jumps after a block added a note-on
 - **Buffer Clearing**: Audio/MIDI buffers are properly cleared by the TrackProcessor at the start of every cycle to prevent stuck audio
 
 ## Usage Examples
@@ -377,6 +432,7 @@ automation_data_provider_->generate_automation_events(
 // In TrackProcessor::fill_midi_events
 timeline_data_provider_->process_midi_events(
     time_info,
+    tempo_map,
     output_buffer
 );
 ```
@@ -426,12 +482,12 @@ A key feature of the playback cache architecture is intelligent cache invalidati
 
 - **ArrangerObjectListModel**: Propagates change notifications with intelligent cache invalidation
 - **TrackLaneList**: Contains MIDI regions and triggers cache updates
-- **RegionRenderer**: Renders regions to plain data (MIDI sequences, audio buffers, sample-accurate automation)
+- **ClipRenderer**: Renders clips to immutable MIDI and audio playback data and automation control points
+- **Rendered clip reader**: Reads ranges of rendered clips for the timeline and the clip launcher
 - **TempoMap**: Provides timing conversion between ticks and samples
 - **TimelineDataProvider**: Bridge between cache system and track processors
-- **ClipLauncherEventProvider**: Handles clip-based MIDI and audio event processing
 - **ClipPlaybackDataProvider**: Provides unified MIDI and audio processing for clip launcher
 
 ## Conclusion
 
-This caching architecture provides a robust solution for thread-safe playback. The addition of specialized timeline data providers (`MidiTimelineDataProvider`, `AudioTimelineDataProvider`, and `AutomationTimelineDataProvider`) with their respective caches creates a clean separation between cache management and real-time event processing, improving maintainability and extensibility. The system balances performance, flexibility, and real-time safety while providing comprehensive support for MIDI, audio, and automation event caching. The AutomationTrack integration demonstrates the architecture's flexibility in handling specialized use cases with a more self-contained approach compared to the broader Track/TrackProcessor integration.
+This caching architecture provides thread-safe playback while the UI edits the project. Track edits regenerate only the affected ranges on the UI thread. The audio thread reads immutable rendered clips through the clip reader, without locking, allocation, or copying audio buffers. The timeline and the clip launcher share the rendered clips that their caches hold. The waveform display renders a clip of its own and reads its samples directly.

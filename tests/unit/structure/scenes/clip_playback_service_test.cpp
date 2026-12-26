@@ -1,16 +1,23 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <cstdint>
+
+#include "dsp/graph_node.h"
+#include "dsp/itransport.h"
+#include "dsp/midi_event_buffer.h"
 #include "structure/scenes/clip_playback_service.h"
 #include "structure/scenes/scene.h"
+#include "structure/tracks/clip_playback_data_provider.h"
 #include "structure/tracks/track_all.h"
 #include "structure/tracks/track_collection.h"
+#include "structure/tracks/track_processor.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
+#include "utils/units.h"
 
 #include <QSignalSpy>
 #include <QTest>
-#include <QTimer>
 
 #include "helpers/scoped_qcoreapplication.h"
 
@@ -106,6 +113,32 @@ protected:
     return scenes_.back ().get ();
   }
 
+  static constexpr units::sample_t kBlock{ units::samples (256) };
+  // One bar of 4/4 at 120 BPM and 44.1 kHz.
+  static constexpr units::sample_t kBar{ units::samples (88200) };
+
+  /**
+   * @brief Runs rolling blocks of @ref kBlock samples on @p provider, from
+   * the timeline position @p from up to @p to_exclusive.
+   */
+  static void run_blocks (
+    tracks::ClipPlaybackDataProvider &provider,
+    const dsp::TempoMap              &tempo_map,
+    units::sample_t                   from,
+    units::sample_t                   to_exclusive)
+  {
+    for (auto position = from; position < to_exclusive; position += kBlock)
+      {
+        dsp::graph::ProcessBlockInfo info{};
+        info.transport_position_ = au::rep_cast<uint64_t> (position);
+        info.buffer_offset_ = units::samples (0);
+        info.nframes_ = au::rep_cast<uint32_t> (kBlock);
+        auto buffer = dsp::MidiEventBuffer::make_reserved ();
+        provider.process_midi_events (
+          info, tempo_map, dsp::ITransport::PlayState::Rolling, buffer);
+      }
+  }
+
   test_helpers::ScopedQCoreApplication                  qapp_;
   std::unique_ptr<ClipPlaybackService>                  playback_service_;
   std::unique_ptr<tracks::TrackCollection>              track_collection_;
@@ -178,6 +211,37 @@ TEST_F (ClipPlaybackServiceTest, LaunchClipWithNoClip)
   EXPECT_FALSE (playback_service_->isClipPlaying (clipSlot.get ()));
 }
 
+// A launch that the provider refuses leaves the state of the slot as it is.
+TEST_F (ClipPlaybackServiceTest, RefusedLaunchKeepsTheStateOfTheSlot)
+{
+  auto * track = track_collection_->get_track_ref_at_index (0).get ();
+  auto   clipSlot = utils::make_qobject_unique<ClipSlot> (*registry_);
+  auto * clip = create_midi_clip ();
+  clipSlot->setClip (clip);
+  auto &provider = track->get_track_processor ()->clip_playback_data_provider ();
+
+  playback_service_->launchClip (
+    track, clipSlot.get (), structure::tracks::ClipQuantizeOption::Immediate);
+  run_blocks (provider, *tempo_map_, units::samples (0), kBlock);
+  ASSERT_TRUE (QTest::qWaitFor ([&] {
+    return clipSlot->state () == ClipSlot::ClipState::Playing;
+  }));
+
+  // The loop of the clip is empty, which its positions do not allow, so the
+  // next launch is refused.
+  clip->setTrackBounds (false);
+  clip->loopEndPosition ()->set_ticks_without_constraint (0.0);
+  QSignalSpy launched_spy (
+    playback_service_.get (), &ClipPlaybackService::clipLaunched);
+  playback_service_->launchClip (
+    track, clipSlot.get (), structure::tracks::ClipQuantizeOption::Immediate);
+
+  EXPECT_EQ (launched_spy.size (), 0);
+  // The first launch plays on.
+  EXPECT_EQ (clipSlot->state (), ClipSlot::ClipState::Playing);
+  EXPECT_EQ (playback_service_->getPlayingClips ().size (), 1);
+}
+
 TEST_F (ClipPlaybackServiceTest, StopClip)
 {
   // Get a track and create a clip slot with a clip
@@ -214,6 +278,66 @@ TEST_F (ClipPlaybackServiceTest, StopClip)
   // eventually change the clip state to Stopped. Since we can't simulate the
   // audio thread in tests, we can't test the actual state change, but we can
   // verify the timer was started and the initial queue state is correct.
+}
+
+// A clip plays while another clip of its track waits for its launch. The
+// slot of the playing clip shows Stopped once the provider stopped that
+// clip, at the stop boundary.
+TEST_F (
+  ClipPlaybackServiceTest,
+  StopWaitsForThePlayingClipWhileAnotherLaunchIsQueued)
+{
+  auto * track = track_collection_->get_track_ref_at_index (0).get ();
+  auto   playing_slot = utils::make_qobject_unique<ClipSlot> (*registry_);
+  auto   queued_slot = utils::make_qobject_unique<ClipSlot> (*registry_);
+  playing_slot->setClip (create_midi_clip ());
+  queued_slot->setClip (create_midi_clip ());
+  auto &provider = track->get_track_processor ()->clip_playback_data_provider ();
+
+  // The first clip starts at once.
+  playback_service_->launchClip (
+    track, playing_slot.get (),
+    structure::tracks::ClipQuantizeOption::Immediate);
+  run_blocks (provider, *tempo_map_, units::samples (0), kBlock);
+  const auto playing_launch_id = provider.active_launch_id ();
+  ASSERT_NE (playing_launch_id, 0u);
+  ASSERT_TRUE (QTest::qWaitFor ([&] {
+    return playing_slot->state () == ClipSlot::ClipState::Playing;
+  }));
+
+  // The second clip waits for the next bar. The first clip stops there.
+  playback_service_->launchClip (
+    track, queued_slot.get (), structure::tracks::ClipQuantizeOption::NextBar);
+  playback_service_->stopClip (
+    track, playing_slot.get (), structure::tracks::ClipQuantizeOption::NextBar);
+  EXPECT_EQ (playing_slot->state (), ClipSlot::ClipState::StopQueued);
+
+  // The service checks the provider on its timer. A slot of another track
+  // reaches Stopped at the first check of that timer, so its state shows
+  // that the timers of the service ran.
+  auto * other_track = track_collection_->get_track_ref_at_index (1).get ();
+  auto   stopped_slot = utils::make_qobject_unique<ClipSlot> (*registry_);
+  stopped_slot->setClip (create_midi_clip ());
+  playback_service_->stopClip (
+    other_track, stopped_slot.get (),
+    structure::tracks::ClipQuantizeOption::Immediate);
+  EXPECT_EQ (stopped_slot->state (), ClipSlot::ClipState::StopQueued);
+  ASSERT_TRUE (QTest::qWaitFor ([&] {
+    return stopped_slot->state () == ClipSlot::ClipState::Stopped;
+  }));
+
+  // The first clip plays up to the stop boundary, so its slot keeps the
+  // stop queued.
+  EXPECT_EQ (provider.active_launch_id (), playing_launch_id);
+  EXPECT_EQ (playing_slot->state (), ClipSlot::ClipState::StopQueued);
+
+  // The stop boundary at one bar lies in the block that starts at 88064.
+  run_blocks (provider, *tempo_map_, kBlock, kBar + kBlock);
+  EXPECT_EQ (provider.active_launch_id (), 0u);
+  ASSERT_TRUE (QTest::qWaitFor ([&] {
+    return playing_slot->state () == ClipSlot::ClipState::Stopped;
+  }));
+  EXPECT_TRUE (playback_service_->getPlayingClips ().empty ());
 }
 
 TEST_F (ClipPlaybackServiceTest, LaunchScene)

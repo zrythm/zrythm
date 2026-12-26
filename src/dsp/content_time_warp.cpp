@@ -209,55 +209,77 @@ void
 ContentTimeWarp::rebuild ()
 {
   warp_points_.clear ();
-
-  if (clip_position_ == nullptr || clip_length_ == nullptr)
+  if (clip_length_ == nullptr)
     return;
 
-  const auto length_ticks = clip_length_->asTick ();
+  warp_points_ = warp_points_up_to (clip_length_->asTick ());
+}
+
+std::vector<ContentTimeWarp::WarpPoint>
+ContentTimeWarp::warp_points_up_to (ContentTick length_ticks) const
+{
+  if (clip_position_ == nullptr)
+    return {};
+
+  std::vector<WarpPoint> points;
 
   if (mode_ == Mode::Warped)
     {
-      // Use user-supplied markers as canonical warp points.
-      warp_points_ = user_markers_;
+      // The user-supplied markers are the warp points. A marker beyond the
+      // range is left out, and the segment from the last point to it gives
+      // the slope of the terminal point.
+      auto markers = user_markers_;
+      std::ranges::sort (markers, {}, &WarpPoint::content_ticks);
+      const auto beyond = std::ranges::find_if (
+        markers, [&length_ticks] (const WarpPoint &point) {
+          return point.content_ticks > length_ticks;
+        });
+      points.assign (markers.begin (), beyond);
 
       // Ensure origin {0, 0} is present.
-      if (
-        warp_points_.empty ()
-        || warp_points_.front ().content_ticks.asDouble () > 0.0)
+      if (points.empty () || points.front ().content_ticks.asDouble () > 0.0)
         {
-          warp_points_.insert (
-            warp_points_.begin (),
+          points.insert (
+            points.begin (),
             { .content_ticks = ContentTick{ units::ticks (0.0) },
               .timeline_delta_ticks = TimelineTick{ units::ticks (0.0) } });
         }
 
       // Ensure terminal point at {length, extrapolated_delta}.
-      const auto last_ct = warp_points_.back ().content_ticks;
+      const auto last_ct = points.back ().content_ticks;
       if (last_ct.asDouble () < length_ticks.asDouble () - 0.5)
         {
-          double slope = 1.0; // identity fallback
-          if (warp_points_.size () >= 2)
+          double            slope = 1.0; // identity fallback
+          const WarpPoint * prev =
+            points.size () >= 2 ? &points[points.size () - 2] : nullptr;
+          const WarpPoint * last = &points.back ();
+          if (beyond != markers.end ())
             {
-              const auto &prev = warp_points_[warp_points_.size () - 2];
-              const auto &last = warp_points_.back ();
-              const auto  seg_len =
-                last.content_ticks.asDouble () - prev.content_ticks.asDouble ();
+              prev = last;
+              last = &*beyond;
+            }
+          if (prev != nullptr)
+            {
+              const auto seg_len =
+                last->content_ticks.asDouble ()
+                - prev->content_ticks.asDouble ();
               if (seg_len > 0.0)
-                slope =
-                  (last.timeline_delta_ticks.asDouble ()
-                   - prev.timeline_delta_ticks.asDouble ())
-                  / seg_len;
+                {
+                  slope =
+                    (last->timeline_delta_ticks.asDouble ()
+                     - prev->timeline_delta_ticks.asDouble ())
+                    / seg_len;
+                }
             }
           const auto terminal_delta = units::ticks (
-            warp_points_.back ().timeline_delta_ticks.asDouble ()
+            points.back ().timeline_delta_ticks.asDouble ()
             + slope * (length_ticks.asDouble () - last_ct.asDouble ()));
-          warp_points_.push_back (
+          points.push_back (
             { .content_ticks = length_ticks,
               .timeline_delta_ticks = TimelineTick{ terminal_delta } });
         }
 
-      std::ranges::sort (warp_points_, {}, &WarpPoint::content_ticks);
-      return;
+      return points;
     }
 
   // Shared boundary-enumeration path for Project (identity delta) and Source
@@ -266,7 +288,7 @@ ContentTimeWarp::rebuild ()
   // can derive per-segment sample-space stretch anchors that follow the
   // tempo curve.
   if (source_bpm_ <= units::bpm (0.0))
-    return;
+    return points;
 
   const auto &tempo_map = tempo_map_wrapper_.get_tempo_map ();
   const auto  clip_start_ticks = clip_position_->asTick ();
@@ -342,7 +364,7 @@ ContentTimeWarp::rebuild ()
   for (size_t i = 0; i < boundaries.size (); ++i)
     {
       const auto &b = boundaries[i];
-      warp_points_.push_back (
+      points.push_back (
         { .content_ticks = b.content_ticks,
           .timeline_delta_ticks =
             TimelineTick{ delta_for_content (b.content_ticks) } });
@@ -357,7 +379,7 @@ ContentTimeWarp::rebuild ()
             auto ct = b.content_ticks.asQuantity () + dense_stride;
             ct < next_ct.asQuantity () - units::ticks (0.5); ct += dense_stride)
             {
-              warp_points_.push_back (
+              points.push_back (
                 { .content_ticks = ContentTick{ ct },
                   .timeline_delta_ticks =
                     TimelineTick{ delta_for_content (ContentTick{ ct }) } });
@@ -366,12 +388,13 @@ ContentTimeWarp::rebuild ()
     }
 
   // Terminal warp point.
-  warp_points_.push_back (
+  points.push_back (
     { .content_ticks = length_ticks,
       .timeline_delta_ticks = TimelineTick{ delta_for_content (length_ticks) } });
 
   // Ensure sorted and strictly increasing.
-  std::ranges::sort (warp_points_, {}, &WarpPoint::content_ticks);
+  std::ranges::sort (points, {}, &WarpPoint::content_ticks);
+  return points;
 }
 
 bool

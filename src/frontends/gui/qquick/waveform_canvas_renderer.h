@@ -3,12 +3,16 @@
 
 #pragma once
 
+#include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 
 #include "dsp/content_time_warp.h"
+#include "dsp/rendered_clip.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tick_types.h"
+#include "utils/units.h"
 
 #include <QColor>
 #include <QtCanvasPainter/qcanvaspainter.h>
@@ -28,19 +32,20 @@ struct WaveformPeak
   float max;
 };
 
-/// Computes per-pixel buffer frame indices for waveform rendering.
-///
-/// For each pixel X (0 to @p canvas_width), maps to a content fraction
-/// via @p (X + reference_x) / reference_width, then applies
-/// @p content_fraction_to_frame to get the buffer frame index.
-///
-/// For constant tempo, the converter is linear (@p frac * total_frames).
-/// For tempo ramps, it follows the clip's ContentTimeWarp, producing a
-/// non-linear mapping so the waveform matches what plays at each timeline
-/// position.
-///
-/// @return Vector of @p canvas_width + 1 frame indices. Pixel X covers
-///         frames [result[X], result[X + 1]).
+/**
+ * @brief Computes per-pixel buffer frame indices for waveform rendering.
+ *
+ * For each pixel X (0 to @p canvas_width), maps to a content fraction via
+ * @p (X + reference_x) / reference_width, then applies
+ * @p content_fraction_to_frame to get the buffer frame index.
+ *
+ * For constant tempo, the converter is linear (@p frac * total_frames). For
+ * tempo ramps, it follows the clip's ContentTimeWarp, producing a non-linear
+ * mapping so the waveform matches what plays at each timeline position.
+ *
+ * @return Vector of @p canvas_width + 1 frame indices. Pixel X covers frames
+ * [result[X], result[X + 1]).
+ */
 std::vector<int64_t>
 compute_frame_mapping (
   int                             canvas_width,
@@ -48,9 +53,12 @@ compute_frame_mapping (
   double                          reference_x,
   std::function<int64_t (double)> content_fraction_to_frame);
 
-/// Convenience for the common case: linear mapping where each content
-/// fraction maps to @p frac * @p total_frames. Equivalent to calling
-/// @ref compute_frame_mapping with a linear converter.
+/**
+ * @brief Computes the mapping where each content fraction maps to
+ * @p frac * @p total_frames.
+ *
+ * This is @ref compute_frame_mapping with a linear converter.
+ */
 std::vector<int64_t>
 compute_linear_frame_mapping (
   int     canvas_width,
@@ -58,16 +66,18 @@ compute_linear_frame_mapping (
   double  reference_x,
   int64_t total_frames);
 
-/// Maps per-pixel content fractions to buffer frames using the tempo map's
-/// tick-to-sample conversion.
-///
-/// Each pixel X maps to a timeline tick via
-/// @p clip_start_tick + fraction * @p timeline_tick_duration, then to
-/// a buffer-relative sample via @p tempo_map.tick_to_samples_rounded().
-/// This produces a non-linear mapping when tempo changes within the clip,
-/// so the waveform visually aligns with what plays at each timeline position.
-///
-/// @return Vector of @p canvas_width + 1 frame indices.
+/**
+ * @brief Maps per-pixel content fractions to buffer frames using the tempo
+ * map's tick-to-sample conversion.
+ *
+ * Each pixel X maps to a timeline tick via
+ * @p clip_start_tick + fraction * @p timeline_tick_duration, then to a
+ * buffer-relative sample via @p tempo_map.tick_to_samples_rounded(). This
+ * produces a non-linear mapping when tempo changes within the clip, so the
+ * waveform visually aligns with what plays at each timeline position.
+ *
+ * @return Vector of @p canvas_width + 1 frame indices.
+ */
 std::vector<int64_t>
 compute_timeline_frame_mapping (
   int                  canvas_width,
@@ -77,15 +87,17 @@ compute_timeline_frame_mapping (
   dsp::TimelineTick    clip_start_tick,
   double               timeline_tick_duration);
 
-/// Maps per-pixel fractions across an unwound audio source to native source
-/// frames through @p warp.
-///
-/// Each pixel X maps to a clip-relative timeline tick via
-/// `fraction * source_timeline_ticks`, converts back to content ticks through
-/// @p warp, and scales from `[0, source_content_ticks]` to `[0, total_frames]`.
-/// Negative fractions map to `-1`.
-///
-/// @return Vector of @p canvas_width + 1 frame indices.
+/**
+ * @brief Maps per-pixel fractions across an unwound audio source to native
+ * source frames through @p warp.
+ *
+ * Each pixel X maps to a clip-relative timeline tick via
+ * `fraction * source_timeline_ticks`, converts back to content ticks through
+ * @p warp, and scales from `[0, source_content_ticks]` to `[0, total_frames]`.
+ * Negative fractions map to `-1`.
+ *
+ * @return Vector of @p canvas_width + 1 frame indices.
+ */
 std::vector<int64_t>
 compute_source_frame_mapping (
   int                         canvas_width,
@@ -96,30 +108,60 @@ compute_source_frame_mapping (
   dsp::TimelineTick           source_timeline_ticks,
   int64_t                     total_frames);
 
-/// Computes waveform peaks for an audio buffer using a precomputed
-/// per-pixel frame mapping.
-///
-/// @param buffer         Source audio (can have multiple channels).
-/// @param pixel_frames   Frame indices for each pixel boundary (size must be
-///                       at least @p canvas_width + 1). Pixel X covers
-///                       frames [pixel_frames[X], pixel_frames[X + 1]).
-/// @param canvas_width   Number of pixel columns to compute.
-/// @param loop_wrap_start  Where the loop region begins in the buffer
-///                         (buffer-relative index).
-/// @param loop_wrap_length Length of one loop iteration in the buffer.
-/// @param has_loop       Whether to wrap out-of-range pixels into the loop
-///                         region.
-///
-/// @return Peaks indexed as `[channel][pixel]` — outer dimension is one per
-///         audio channel, inner dimension is one per pixel column.
+/**
+ * @brief Computes waveform peaks for an audio buffer using a precomputed
+ * per-pixel frame mapping.
+ *
+ * @param buffer Source audio (can have multiple channels).
+ * @param pixel_frames Frame indices for each pixel boundary (size must be at
+ * least @p canvas_width + 1). Pixel X covers frames [pixel_frames[X],
+ * pixel_frames[X + 1]).
+ * @param canvas_width Number of pixel columns to compute.
+ *
+ * @return Peaks indexed as `[channel][pixel]`. The outer dimension has one
+ * entry per audio channel and the inner dimension one per pixel column.
+ */
 std::vector<std::vector<WaveformPeak>>
 compute_waveform_peaks (
   const juce::AudioSampleBuffer &buffer,
   const std::vector<int64_t>    &pixel_frames,
-  int                            canvas_width,
-  int64_t                        loop_wrap_start,
-  int64_t                        loop_wrap_length,
-  bool                           has_loop);
+  int                            canvas_width);
+
+/** The samples that the loop pass of a clip plays, in samples from the clip
+ * start. */
+struct WaveformLoopRegion
+{
+  units::sample_t start;
+  units::sample_t end;
+
+  friend bool
+  operator== (const WaveformLoopRegion &, const WaveformLoopRegion &) = default;
+};
+
+/**
+ * @brief Computes waveform peaks for a rendered clip.
+ *
+ * @param clip The rendered clip. Pixels past the end of a clip that repeats
+ * show the loop pass.
+ * @param pixel_frames Clip-relative sample indices for each pixel boundary
+ * (size must be at least @p canvas_width + 1). Pixel X covers frames
+ * [pixel_frames[X], pixel_frames[X + 1]).
+ * @param canvas_width Number of pixel columns to compute.
+ * @param loop_wrap_region The loop region of the clip, for a clip that does
+ * not repeat. Past the end of the clip, the loop pass of the clip continues
+ * in this region as it would at the clip end. A clip that repeats plays its
+ * own loop pass and does not use the region.
+ *
+ * @return Peaks indexed as `[channel][pixel]`. A pixel where no audio plays
+ * has zero amplitude. The vector is empty when @p loop_wrap_region is set
+ * and its end is not past its start.
+ */
+std::vector<std::vector<WaveformPeak>>
+compute_rendered_clip_peaks (
+  const dsp::RenderedAudioClip     &clip,
+  const std::vector<int64_t>       &pixel_frames,
+  int                               canvas_width,
+  std::optional<WaveformLoopRegion> loop_wrap_region = std::nullopt);
 
 /**
  * @brief Renders audio waveform peaks using QCanvasPainter.
@@ -149,13 +191,14 @@ private:
   double reference_width_ = 0;
   double reference_x_ = 0;
 
-  // Loop wrapping (from AudioClipWaveformCanvasItem)
-  bool    has_loop_ = false;
-  int64_t loop_wrap_start_ = 0;  // where loop region begins in buffer
-  int64_t loop_wrap_length_ = 0; // length of one loop iteration in buffer
-
-  // Cached pointer to the item's serialized audio buffer (owned by the item)
+  // Cached pointer to the audio buffer the item shows (owned by the item or
+  // by its rendered clip)
   const juce::AudioSampleBuffer * audio_buffer_ = nullptr;
+  // Cached rendered clip of the item, or nullptr
+  const dsp::RenderedAudioClip * rendered_clip_ = nullptr;
+  // Loop region that plays past the end of a clip that does not repeat, or
+  // nullopt when those positions are silent
+  std::optional<WaveformLoopRegion> loop_wrap_region_;
 
   // Precomputed per-pixel frame mapping (size = canvas_width + 1)
   std::vector<int64_t> pixel_frames_;

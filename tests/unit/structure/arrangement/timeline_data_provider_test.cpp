@@ -90,6 +90,23 @@ protected:
     return clip;
   }
 
+  // Helper function to add to a clip a note that still sounds at the end
+  // of the clip
+  void add_note_held_to_the_clip_end (
+    MidiClip * clip,
+    double     start_ticks,
+    double     length_ticks)
+  {
+    auto note_ref =
+      utils::create_object<MidiNote> (*obj_registry_, *tempo_map_wrapper_);
+    auto note = note_ref.get_object_as<MidiNote> ();
+    note->setPitch (64);
+    note->setVelocity (64);
+    note->position ()->setTicks (start_ticks);
+    note->length ()->setTicks (length_ticks);
+    clip->ArrangerObjectOwner<MidiNote>::add_object (note_ref);
+  }
+
   // Helper function to create a sine wave audio source
   ArrangerObjectUuidReference create_sine_wave_audio_source (
     int    num_samples,
@@ -142,6 +159,48 @@ protected:
     clip->setGain (gain);
 
     // Keep a reference to the clip to prevent it from being deleted
+    clip_refs.push_back (std::move (clip_ref));
+
+    return clip;
+  }
+
+  // Helper function to create a constant-value audio source
+  ArrangerObjectUuidReference create_constant_audio_source (
+    int    num_samples,
+    float  value,
+    double source_bpm = 120.0)
+  {
+    auto sample_buffer =
+      std::make_unique<utils::audio::AudioBuffer> (2, num_samples);
+    for (int i = 0; i < num_samples; ++i)
+      {
+        sample_buffer->setSample (0, i, value);
+        sample_buffer->setSample (1, i, value);
+      }
+
+    auto source_ref = utils::create_object<dsp::FileAudioSource> (
+      *obj_registry_, *sample_buffer, utils::audio::BitDepth::BIT_DEPTH_32,
+      units::sample_rate (44100), units::bpm (source_bpm),
+      u8"ConstantTestSource");
+
+    return utils::create_object<AudioSourceObject> (
+      *obj_registry_, *tempo_map_wrapper_, *obj_registry_, source_ref);
+  }
+
+  // Helper function to create an audio clip playing a constant value
+  AudioClip * create_constant_audio_clip (
+    double start_pos_ticks,
+    double end_pos_ticks,
+    float  value,
+    double source_bpm = 120.0)
+  {
+    auto clip_ref = utils::create_object<AudioClip> (
+      *obj_registry_, *tempo_map_wrapper_, *obj_registry_);
+    auto clip = clip_ref.get_object_as<AudioClip> ();
+    clip->set_source (create_constant_audio_source (16384, value, source_bpm));
+    clip->position ()->setTicks (start_pos_ticks);
+    clip->length ()->setTicks (end_pos_ticks - start_pos_ticks);
+
     clip_refs.push_back (std::move (clip_ref));
 
     return clip;
@@ -223,7 +282,7 @@ TEST_F (TimelineDataProviderTest, InitialState)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
   EXPECT_EQ (output_buffer.size (), 0);
 }
 
@@ -235,7 +294,7 @@ TEST_F (TimelineDataProviderTest, ProcessEventsWithNoEvents)
     units::samples (1000), units::samples (512));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
   EXPECT_EQ (output_buffer.size (), 0);
 }
 
@@ -254,7 +313,7 @@ TEST_F (TimelineDataProviderTest, GenerateEventsWithEmptyClips)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
   EXPECT_EQ (output_buffer.size (), 0);
 }
 
@@ -277,7 +336,7 @@ TEST_F (TimelineDataProviderTest, ProcessEventsWithMidiClip)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should have at least one event (the note on)
   EXPECT_GE (output_buffer.size (), 1);
@@ -314,10 +373,82 @@ TEST_F (TimelineDataProviderTest, ProcessEventsOutsideTimeRange)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should have no events since the note is outside the time range
   EXPECT_EQ (output_buffer.size (), 0);
+}
+
+TEST_F (TimelineDataProviderTest, ProcessMidiEventsAddsTheNoteOffsAtTheClipEnd)
+{
+  // A clip of 8193 ticks ends at sample 188183, inside the block of 256
+  // samples that starts at sample 188160.
+  auto clip = create_midi_clip (0.0, 8193.0);
+  add_note_held_to_the_clip_end (clip, 8100.0, 500.0);
+
+  std::vector<const MidiClip *> clips{ clip };
+  utils::ExpandableTickRange    range (std::pair (0.0, 8193.0));
+  midi_provider_->generate_midi_events (*tempo_map_, clips, range);
+
+  const auto end_sample = clip->get_end_position_samples (true);
+  const auto block_start = units::samples (188160);
+  const auto block_length = units::samples (256);
+  ASSERT_GT (end_sample, block_start);
+  ASSERT_LT (end_sample, block_start + block_length);
+
+  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
+  auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
+    block_start, block_length);
+  midi_provider_->process_midi_events (
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
+
+  // The only event is the note-off of the held note, at the end of the clip.
+  ASSERT_EQ (output_buffer.size (), 1u);
+  const auto &event = output_buffer.front ();
+  EXPECT_TRUE (utils::midi::midi_is_note_off (event.data ()));
+  EXPECT_EQ (utils::midi::midi_get_note_number (event.data ()), 64);
+  EXPECT_EQ (
+    event.time ().in (units::samples),
+    (end_sample - block_start).in (units::samples));
+}
+
+TEST_F (
+  TimelineDataProviderTest,
+  ProcessMidiEventsAddsTheNoteOffsWhenTheClipEndsAtTheEndOfABlock)
+{
+  // A clip of 8192 ticks ends at sample 188160, the end of a block of 256
+  // samples.
+  auto clip = create_midi_clip (0.0, 8192.0);
+  add_note_held_to_the_clip_end (clip, 8100.0, 500.0);
+
+  std::vector<const MidiClip *> clips{ clip };
+  utils::ExpandableTickRange    range (std::pair (0.0, 8192.0));
+  midi_provider_->generate_midi_events (*tempo_map_, clips, range);
+
+  const auto end_sample = clip->get_end_position_samples (true);
+  const auto block_length = units::samples (256);
+  ASSERT_EQ (end_sample, units::samples (188160));
+
+  auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
+  auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
+    end_sample - block_length, block_length);
+  midi_provider_->process_midi_events (
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
+
+  // The note-offs play at the last sample of the block.
+  ASSERT_EQ (output_buffer.size (), 1u);
+  const auto &event = output_buffer.front ();
+  EXPECT_TRUE (utils::midi::midi_is_note_off (event.data ()));
+  EXPECT_EQ (utils::midi::midi_get_note_number (event.data ()), 64);
+  EXPECT_EQ (event.time ().in (units::samples), int64_t{ 255 });
+
+  // The next block starts at the end of the clip and adds nothing.
+  auto next_buffer = dsp::MidiEventBuffer::make_reserved ();
+  auto next_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
+    end_sample, block_length);
+  midi_provider_->process_midi_events (
+    next_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, next_buffer);
+  EXPECT_EQ (next_buffer.size (), 0u);
 }
 
 TEST_F (TimelineDataProviderTest, ProcessEventsWithOffset)
@@ -343,7 +474,7 @@ TEST_F (TimelineDataProviderTest, ProcessEventsWithOffset)
   };
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should have no events since the note is at tick 0
   // and we're processing frames 10100-10356
@@ -383,7 +514,7 @@ TEST_F (TimelineDataProviderTest, MultipleEventsInSequence)
   };
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should have at least 3 events (the note ons)
   EXPECT_GE (output_buffer.size (), 3);
@@ -415,7 +546,7 @@ TEST_F (TimelineDataProviderTest, MidiBasicFunctionality)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Paused, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Paused, output_buffer);
   EXPECT_EQ (output_buffer.size (), 0);
 
   // Test that generate_midi_events can be called without crashing
@@ -426,7 +557,7 @@ TEST_F (TimelineDataProviderTest, MidiBasicFunctionality)
 
   // Process again to ensure no crash
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Paused, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Paused, output_buffer);
   EXPECT_EQ (output_buffer.size (), 0);
 }
 
@@ -453,7 +584,7 @@ TEST_F (TimelineDataProviderTest, GenerateCacheWithAffectedRange)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should have events from the MIDI clip
   EXPECT_GE (output_buffer.size (), 1);
@@ -499,7 +630,7 @@ TEST_F (TimelineDataProviderTest, GenerateCacheOutsideAffectedRange)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should have no events since clip is outside affected range
   EXPECT_EQ (output_buffer.size (), 0);
@@ -531,7 +662,7 @@ TEST_F (TimelineDataProviderTest, GenerateCachePartialOverlap)
     units::samples (0), units::samples (512));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should have events only from the first clip
   EXPECT_GT (output_buffer.size (), 0);
@@ -572,7 +703,7 @@ TEST_F (TimelineDataProviderTest, GenerateCacheWithMutedNote)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should have no events since the only note is muted
   EXPECT_EQ (output_buffer.size (), 0);
@@ -618,7 +749,7 @@ TEST_F (TimelineDataProviderTest, GenerateCacheMultipleRegions)
   };
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should have events from all clips
   EXPECT_GE (output_buffer.size (), 3);
@@ -670,7 +801,7 @@ TEST_F (TimelineDataProviderTest, GenerateCacheEdgeCaseZeroLengthRegion)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should still have events from the original clip, not the zero-length one
   EXPECT_GT (output_buffer.size (), 0);
@@ -724,7 +855,7 @@ TEST_F (TimelineDataProviderTest, AdjacentRegionCachePreservedOnDuplicate)
     r1_start_samples, r1_end_samples - r1_start_samples);
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
   const auto r1_event_count = output_buffer.size ();
   EXPECT_GT (r1_event_count, 0);
 
@@ -739,7 +870,7 @@ TEST_F (TimelineDataProviderTest, AdjacentRegionCachePreservedOnDuplicate)
   // jump; we only count note-on events.
   output_buffer.clear ();
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // R1 should still produce note events - its cache was NOT evicted
   int note_on_count_after = 0;
@@ -749,6 +880,47 @@ TEST_F (TimelineDataProviderTest, AdjacentRegionCachePreservedOnDuplicate)
         ++note_on_count_after;
     }
   EXPECT_EQ (note_on_count_after, 1); // R1 has one note
+}
+
+// A change to a clip generates the range of that clip again. A clip that
+// touches the range keeps its one entry.
+TEST_F (
+  TimelineDataProviderTest,
+  AdjacentClipsKeepOneEntryAfterAChangeToTheirNeighbor)
+{
+  // R0 ends where R1 starts, and R2 starts where R1 ends.
+  const double r1_start = 960.0;
+  const double r2_start = 1920.0;
+  auto         r0 = create_midi_clip (0.0, r1_start, 60);
+  auto         r1 = create_midi_clip (r1_start, r2_start, 62);
+  auto         r2 = create_midi_clip (r2_start, 2880.0, 64);
+
+  std::vector<const MidiClip *> clips{ r0, r1, r2 };
+  utils::ExpandableTickRange    full_range (std::pair (0.0, 2880.0));
+  midi_provider_->generate_midi_events (*tempo_map_, clips, full_range);
+
+  // A property of R1 changed, which generates the range of R1 again.
+  utils::ExpandableTickRange r1_range (std::make_pair (r1_start, r2_start));
+  midi_provider_->generate_midi_events (*tempo_map_, clips, r1_range);
+
+  // Each clip sounds its note once in the cycle that starts at the clip.
+  const auto note_ons_at = [this] (double from_tick, midi_byte_t pitch) {
+    const auto start = tempo_map_->tick_to_samples_rounded (
+      dsp::TimelineTick{ units::ticks (from_tick) });
+    auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
+      start, units::samples (256));
+    auto output_buffer = dsp::MidiEventBuffer::make_reserved ();
+    midi_provider_->process_midi_events (
+      time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling,
+      output_buffer);
+    return std::ranges::count_if (output_buffer, [pitch] (const auto &event) {
+      return utils::midi::midi_is_note_on (event.data ())
+             && utils::midi::midi_get_note_number (event.data ()) == pitch;
+    });
+  };
+  EXPECT_EQ (note_ons_at (0.0, 60), 1);
+  EXPECT_EQ (note_ons_at (r1_start, 62), 1);
+  EXPECT_EQ (note_ons_at (r2_start, 64), 1);
 }
 
 TEST_F (TimelineDataProviderTest, GenerateCacheWithExistingCache)
@@ -770,7 +942,7 @@ TEST_F (TimelineDataProviderTest, GenerateCacheWithExistingCache)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
   const auto initial_event_count = output_buffer.size ();
   EXPECT_GT (initial_event_count, 0);
 
@@ -784,7 +956,7 @@ TEST_F (TimelineDataProviderTest, GenerateCacheWithExistingCache)
   // Test processing events again
   output_buffer.clear ();
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should still have events
   EXPECT_GT (output_buffer.size (), 0);
@@ -816,7 +988,7 @@ TEST_F (TimelineDataProviderTest, PreciseTimingVerification)
     clip_start_samples, units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should have events from the MIDI clip
   EXPECT_GE (output_buffer.size (), 1);
@@ -1433,6 +1605,97 @@ TEST_F (TimelineDataProviderTest, AudioBasicFunctionality)
     }
 }
 
+// A fade-in longer than the clip keeps its length: the clip ends before the
+// fade reaches full gain.
+TEST_F (TimelineDataProviderTest, UserFadeInLongerThanTheClipKeepsItsRamp)
+{
+  auto * clip = create_constant_audio_clip (0.0, 50.0, 0.5f);
+  clip->fadeRange ()->fadeInLength ()->setTicks (100.0);
+
+  std::vector<const AudioClip *> clips{ clip };
+  utils::ExpandableTickRange     range (std::pair (0.0, 50.0));
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+
+  std::vector<float> output_left (256, 0.0f);
+  std::vector<float> output_right (256, 0.0f);
+  const auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
+    units::samples (0), units::samples (256));
+  audio_provider_->process_audio_events (
+    time_info, dsp::ITransport::PlayState::Rolling, output_left, output_right);
+
+  // 50 ticks are 1148 samples. The fade-in ends at sample 2297, past the
+  // clip end, and its ramp has 2296 steps.
+  EXPECT_NEAR (output_left[100], 0.5f * 100.f / 2296.f, 1e-5f);
+  EXPECT_NEAR (output_left[200], 0.5f * 200.f / 2296.f, 1e-5f);
+  EXPECT_NEAR (output_right[100], output_left[100], 1e-6f);
+}
+
+// A fade-out longer than the clip keeps its length: the clip starts partway
+// down its ramp and fades out at its end.
+TEST_F (TimelineDataProviderTest, UserFadeOutLongerThanTheClipStartsAttenuated)
+{
+  auto * clip = create_constant_audio_clip (0.0, 50.0, 0.5f);
+  clip->fadeRange ()->fadeOutLength ()->setTicks (100.0);
+
+  std::vector<const AudioClip *> clips{ clip };
+  utils::ExpandableTickRange     range (std::pair (0.0, 50.0));
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+
+  std::vector<float> output_left (256, 0.0f);
+  std::vector<float> output_right (256, 0.0f);
+  const auto time_info = dsp::graph::ProcessBlockInfo::from_position_and_nframes (
+    units::samples (0), units::samples (256));
+  audio_provider_->process_audio_events (
+    time_info, dsp::ITransport::PlayState::Rolling, output_left, output_right);
+
+  // The clip ends at sample 1148. The fade-out is 2297 samples long and
+  // ends there, so it starts at sample -1149 and its ramp has 2296 steps.
+  EXPECT_NEAR (output_left[100], 0.5f * 1047.f / 2296.f, 1e-5f);
+  EXPECT_NEAR (output_left[200], 0.5f * 947.f / 2296.f, 1e-5f);
+  EXPECT_NEAR (output_right[100], output_left[100], 1e-6f);
+}
+
+// The fade-out lasts the samples of its ticks at the end of the clip, so a
+// tempo before the clip does not change it.
+TEST_F (TimelineDataProviderTest, UserFadeOutUsesTheTempoAtTheClipEnd)
+{
+  // 60 BPM from bar 2, where a tick is 45.9375 samples.
+  tempo_map_wrapper_->addTempoEvent (
+    3840, 60.0, dsp::TempoEventWrapper::CurveType::Constant);
+  // The clip spans 200 ticks from bar 2.
+  // The source has 60 BPM, so the clip is not stretched.
+  auto * clip = create_constant_audio_clip (3840.0, 4040.0, 0.5f, 60.0);
+  clip->fadeRange ()->fadeOutLength ()->setTicks (50.0);
+
+  std::vector<const AudioClip *> clips{ clip };
+  utils::ExpandableTickRange     range (std::pair (0.0, 4040.0));
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+
+  const auto read_left = [&] (int64_t start) {
+    std::vector<float> left (256, 0.0f);
+    std::vector<float> right (256, 0.0f);
+    audio_provider_->process_audio_events (
+      dsp::graph::ProcessBlockInfo::from_position_and_nframes (
+        units::samples (start), units::samples (256)),
+      dsp::ITransport::PlayState::Rolling, left, right);
+    return left;
+  };
+  // The clip plays at full gain before the fade-out.
+  const auto full = read_left (94000);
+  const auto faded = read_left (96000);
+
+  // The fade-out covers 50 ticks at 60 BPM from tick 3990 to the clip end at
+  // tick 4040: 2297 samples from sample 95091 to sample 97388.
+  const auto fade_start = tempo_map_->tick_to_samples_rounded (
+    dsp::TimelineTick{ units::ticks (3990.0) });
+  const auto clip_end = tempo_map_->tick_to_samples_rounded (
+    dsp::TimelineTick{ units::ticks (4040.0) });
+  ASSERT_EQ (clip_end - fade_start, units::samples (2297));
+  // The ramp has 2296 steps. Sample 96091 lies 1000 steps after its start.
+  ASSERT_NEAR (full[91], 0.5f, 1e-6f);
+  EXPECT_NEAR (faded[91], full[91] * 1296.f / 2296.f, 1e-5f);
+}
+
 // ========== Automation Provider Tests ==========
 
 TEST_F (TimelineDataProviderTest, AutomationProviderInitialState)
@@ -1596,7 +1859,7 @@ TEST_F (TimelineDataProviderTest, ChordClipInitialState)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
   EXPECT_EQ (output_buffer.size (), 0);
 }
 
@@ -1626,7 +1889,7 @@ TEST_F (TimelineDataProviderTest, ProcessChordClip)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should have some events from the chord clip
   EXPECT_GE (output_buffer.size (), 0);
@@ -1667,7 +1930,7 @@ TEST_F (TimelineDataProviderTest, ProcessChordClipOutsideRange)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should have no events since the chord clip is outside the time range
   EXPECT_EQ (output_buffer.size (), 0);
@@ -1697,7 +1960,7 @@ TEST_F (TimelineDataProviderTest, ProcessMutedMidiClip)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should have no events since the entire clip is muted
   EXPECT_EQ (output_buffer.size (), 0);
@@ -1765,7 +2028,7 @@ TEST_F (TimelineDataProviderTest, ProcessMutedChordClip)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should have no events since the entire chord clip is muted
   EXPECT_EQ (output_buffer.size (), 0);
@@ -1806,7 +2069,7 @@ TEST_F (TimelineDataProviderTest, ProcessPartiallyMutedRegion)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should have events from the unmuted note (pitch 64) but not from the muted
   // note (pitch 60)
@@ -1856,7 +2119,7 @@ TEST_F (TimelineDataProviderTest, MidiBuffersClearedWhenTransportStops)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
   EXPECT_GT (output_buffer.size (), 0);
 
   // Clear the queued events for next test
@@ -1864,7 +2127,7 @@ TEST_F (TimelineDataProviderTest, MidiBuffersClearedWhenTransportStops)
 
   // Now process with transport stopped - should send all-notes-off
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Paused, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Paused, output_buffer);
 
   // Verify exactly 16 events were generated: the all-notes-off events
   EXPECT_EQ (output_buffer.size (), 16);
@@ -1946,7 +2209,7 @@ TEST_F (TimelineDataProviderTest, MidiBuffersClearedWhenTransportJumps)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info1, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info1, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
   EXPECT_GT (output_buffer.size (), 0);
 
   // Clear the queued events for next test
@@ -1960,7 +2223,7 @@ TEST_F (TimelineDataProviderTest, MidiBuffersClearedWhenTransportJumps)
   };
 
   midi_provider_->process_midi_events (
-    time_info2, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info2, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Verify exactly 16 events were generated: the all-notes-off events
   EXPECT_EQ (output_buffer.size (), 16);
@@ -1968,6 +2231,50 @@ TEST_F (TimelineDataProviderTest, MidiBuffersClearedWhenTransportJumps)
   // Verify it's the all-notes-off event
   const auto &event = output_buffer.front ();
   EXPECT_TRUE (utils::midi::midi_is_all_notes_off (event.data ()));
+}
+
+// All-notes-off is sent at a stop or a jump only after a note-on was added
+// since the last release.
+TEST_F (TimelineDataProviderTest, MidiNotesAreReleasedOnlyAfterANoteOn)
+{
+  // The note lies at tick 100, in the second block that plays.
+  auto clip = create_midi_clip (100.0, 500.0);
+
+  std::vector<const MidiClip *> clips;
+  clips.push_back (clip);
+  midi_provider_->generate_midi_events (
+    *tempo_map_, clips, utils::ExpandableTickRange{});
+
+  auto       output_buffer = dsp::MidiEventBuffer::make_reserved ();
+  const auto sample_of_tick = [this] (double ticks) {
+    return tempo_map_
+      ->tick_to_samples_rounded (dsp::TimelineTick{ units::ticks (ticks) })
+      .in (units::samples);
+  };
+  const auto process = [&] (int64_t position, dsp::ITransport::PlayState state) {
+    output_buffer.clear ();
+    const auto time_info =
+      dsp::graph::ProcessBlockInfo::from_position_and_nframes (
+        units::samples (position), units::samples (256));
+    midi_provider_->process_midi_events (
+      time_info, *tempo_map_, state, output_buffer);
+    return output_buffer.size ();
+  };
+
+  // The first block lies before the note, so the stop has nothing to
+  // release.
+  EXPECT_EQ (process (0, dsp::ITransport::PlayState::Rolling), 0u);
+  EXPECT_EQ (process (0, dsp::ITransport::PlayState::Paused), 0u);
+
+  // The second block holds the note-on, so the stop releases it.
+  const auto note_on_block = sample_of_tick (100.0) - 100;
+  EXPECT_EQ (process (note_on_block, dsp::ITransport::PlayState::Rolling), 1u);
+  EXPECT_EQ (process (note_on_block, dsp::ITransport::PlayState::Paused), 16u);
+
+  // The third block starts after the note-off and adds no note-on.
+  const auto after_the_note = sample_of_tick (150.0) + 50;
+  EXPECT_EQ (process (after_the_note, dsp::ITransport::PlayState::Rolling), 0u);
+  EXPECT_EQ (process (after_the_note, dsp::ITransport::PlayState::Paused), 0u);
 }
 
 TEST_F (TimelineDataProviderTest, ContinuousTransportPositionWorks)
@@ -1990,7 +2297,7 @@ TEST_F (TimelineDataProviderTest, ContinuousTransportPositionWorks)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info1, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info1, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
   EXPECT_GT (output_buffer.size (), 0);
 
   // Clear the queued events for next test
@@ -2004,7 +2311,7 @@ TEST_F (TimelineDataProviderTest, ContinuousTransportPositionWorks)
   };
 
   midi_provider_->process_midi_events (
-    time_info2, dsp::ITransport::PlayState::Rolling, output_buffer);
+    time_info2, *tempo_map_, dsp::ITransport::PlayState::Rolling, output_buffer);
 
   // Should have no events (no all-notes-off since position is continuous)
   EXPECT_EQ (output_buffer.size (), 0);
@@ -2034,7 +2341,7 @@ TEST_F (TimelineDataProviderTest, NoEventsWhenTransportStopped)
 
   // Process with transport stopped (initial state) - should have no events
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Paused, output_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Paused, output_buffer);
 
   // Should have no events since transport was never rolling
   EXPECT_EQ (output_buffer.size (), 0);
@@ -2088,7 +2395,7 @@ TEST_F (TimelineDataProviderTest, BasicFunctionality)
     units::samples (0), units::samples (256));
 
   midi_provider_->process_midi_events (
-    time_info, dsp::ITransport::PlayState::Paused, midi_buffer);
+    time_info, *tempo_map_, dsp::ITransport::PlayState::Paused, midi_buffer);
   EXPECT_EQ (midi_buffer.size (), 0);
 
   audio_provider_->process_audio_events (

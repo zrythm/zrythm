@@ -3,245 +3,202 @@
 
 #pragma once
 
-#include <atomic>
+#include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
-#include <utility>
-#include <vector>
 
 #include "dsp/graph_node.h"
-#include "dsp/midi_event.h"
+#include "dsp/itransport.h"
 #include "dsp/midi_event_buffer.h"
+#include "dsp/port_fwd.h"
 #include "dsp/tempo_map.h"
-#include "structure/arrangement/audio_clip.h"
-#include "structure/arrangement/midi_clip.h"
+#include "structure/tracks/clip_quantization.h"
 #include "structure/tracks/track_fwd.h"
 #include "utils/units.h"
 
-#include <farbot/RealtimeObject.hpp>
-#include <juce_audio_basics/juce_audio_basics.h>
+namespace zrythm::structure::arrangement
+{
+class AudioClip;
+class MidiClip;
+}
 
 namespace zrythm::structure::tracks
 {
 
 /**
- * @brief Event provider for clip launcher-based MIDI and audio events.
+ * @brief Plays the clips launched on one track, with quantized starts,
+ * switches and stops.
+ *
+ * One clip plays at a time. A thread other than the realtime thread launches
+ * clips and queues stops. The realtime thread takes those requests at their
+ * quantization boundaries and renders the playing clip on each processing
+ * cycle, while the transport rolls.
+ *
+ * The position inside the playing clip follows the timeline position: the
+ * clip starts at its launch boundary and repeats its loop region from there.
+ * At a timeline position before its launch boundary, the clip plays its loop
+ * region.
+ *
+ * A clip is rendered when it launches. The first pass and one loop pass lie
+ * where the tempo map puts them at that moment, and every later pass repeats
+ * that loop pass at the length it was rendered with. A tempo change or a
+ * ramp after the loop pass therefore leaves the clip playing at its launch
+ * tempo and out of step with the tempo map. This holds for the samples of an
+ * audio clip and for the tick lengths of a source-mode MIDI clip; the events
+ * of a musical-mode MIDI clip follow the live tempo map.
+ *
+ * Each processing cycle is passed to process_midi_events() on a MIDI track
+ * and to process_audio_events() on an audio track.
  */
 class ClipPlaybackDataProvider final
 {
-  struct MidiCache
-  {
-    MidiCache (
-      std::vector<dsp::SampleBasedMidiEvent> &&midi_events,
-      structure::tracks::ClipQuantizeOption    quantize_opt,
-      units::precise_tick_t                    end_position)
-        : midi_events_ (std::move (midi_events)), quantize_opt_ (quantize_opt),
-          end_position_ (end_position)
-    {
-    }
-    std::vector<dsp::SampleBasedMidiEvent> midi_events_;
-    structure::tracks::ClipQuantizeOption  quantize_opt_;
-
-    /**
-     * @brief End position to loop at.
-     */
-    units::precise_tick_t end_position_;
-  };
-
-  struct AudioCache
-  {
-    AudioCache (
-      juce::AudioSampleBuffer               audio_buffer,
-      structure::tracks::ClipQuantizeOption quantize_opt,
-      units::precise_tick_t                 end_position)
-        : audio_buffer_ (std::move (audio_buffer)),
-          quantize_opt_ (quantize_opt), end_position_ (end_position)
-    {
-    }
-
-    juce::AudioSampleBuffer               audio_buffer_;
-    structure::tracks::ClipQuantizeOption quantize_opt_;
-
-    /**
-     * @brief End position to loop at.
-     */
-    units::precise_tick_t end_position_;
-  };
-
 public:
-  ClipPlaybackDataProvider () = default;
-
   /**
-   * @brief Generate the MIDI event sequence to be used during realtime
-   * processing.
+   * @brief Creates a provider for a track that carries @p signal_type.
    *
-   * To be called as needed from the UI thread when a new cache is requested.
-   *
-   * @param midi_clip The clip, whose tempo map turns the ticks of its
-   * events into samples.
-   * @param quantize_option When playback starts.
+   * The provider plays MIDI clips on a MIDI track and audio clips on an audio
+   * track, and refuses the other kind.
    */
-  void generate_midi_events (
-    const arrangement::MidiClip          &midi_clip,
-    structure::tracks::ClipQuantizeOption quantize_option);
+  explicit ClipPlaybackDataProvider (dsp::PortType signal_type);
+  ~ClipPlaybackDataProvider ();
+
+  ClipPlaybackDataProvider (const ClipPlaybackDataProvider &) = delete;
+  ClipPlaybackDataProvider &
+  operator= (const ClipPlaybackDataProvider &) = delete;
+
+  struct LaunchOptions
+  {
+    /** When the clip starts. */
+    ClipQuantizeOption quantize = ClipQuantizeOption::NextBar;
+    /**
+     * @brief Timeline position that the start of the clip is aligned to.
+     *
+     * The clip starts at the position it has at its launch boundary when it
+     * started at @p aligned_timeline_start. Without a value, the clip starts
+     * from its beginning at the launch boundary.
+     */
+    std::optional<units::sample_t> aligned_timeline_start;
+  };
 
   /**
-   * @brief Generate the audio buffer to be used during realtime processing.
+   * @brief Queues @p clip to start playing.
    *
-   * To be called as needed from the UI thread when a new cache is requested.
+   * The clip that plays keeps playing until the launch boundary of @p clip.
+   * A launch replaces a launch that waits for its boundary and cancels a stop
+   * that waits for its boundary.
    *
-   * @param audio_clip The clip to render.
-   * @param quantize_option When playback starts.
+   * The clip is refused with a warning when its length or its loop markers
+   * are invalid, when the provider belongs to an audio track, or when every
+   * slot of the request table holds a request.
+   *
+   * @return The launch id, or 0 when the clip was refused.
    */
-  void generate_audio_events (
-    const arrangement::AudioClip         &audio_clip,
-    structure::tracks::ClipQuantizeOption quantize_option);
+  std::uint64_t launch_midi_clip (
+    const arrangement::MidiClip &clip,
+    const LaunchOptions         &options);
 
   /**
-   * @brief Requests that playback is stopped at the next quantization point.
+   * @brief Queues @p clip to start playing, with the behavior of
+   * launch_midi_clip().
    *
-   * @param quantize_option
+   * The clip is refused with a warning when the provider belongs to a MIDI
+   * track.
+   *
+   * @return The launch id, or 0 when the clip was refused.
    */
-  void
-  queue_stop_playback (structure::tracks::ClipQuantizeOption quantize_option);
+  std::uint64_t launch_audio_clip (
+    const arrangement::AudioClip &clip,
+    const LaunchOptions          &options);
 
   /**
-   * @brief Fills @p output_buffer with the MIDI events of the cycle.
+   * @brief Queues the playing clip to stop at a boundary of @p quantize.
+   *
+   * The stop cancels a launch that waits for its boundary. Nothing is queued
+   * when no clip plays or fades out and no launch waits. A stop replaces the
+   * oldest waiting request when every slot of the request table is taken.
+   * The stop applies at once while the transport does not roll.
+   */
+  void queue_stop_playback (ClipQuantizeOption quantize);
+
+  /**
+   * @brief Adds the MIDI events of the cycle to @p output_buffer.
+   *
+   * All notes are released with all-notes-off when the transport stops
+   * rolling, when the timeline position does not continue from the previous
+   * cycle, and when the playing clip stops or is replaced.
    *
    * @param time_nfo The block of the cycle.
    * @param tempo_map The tempo map version of the cycle.
+   * @param play_state The play state of the cycle.
    * @param output_buffer The buffer to fill.
    */
   void process_midi_events (
     const dsp::graph::ProcessBlockInfo &time_nfo,
     const dsp::TempoMap                &tempo_map,
+    dsp::ITransport::PlayState          play_state,
     dsp::MidiEventBuffer &output_buffer) noexcept [[clang::nonblocking]];
 
   /**
-   * @brief Process audio events for clip launcher playback.
+   * @brief Adds the audio of the cycle to the stereo output buffers.
+   *
+   * The cycle adds no audio while the transport does not roll. The clip's
+   * audio starts with the built-in fade-in and the fade-in of its fade range
+   * at the clip start. Its fade-outs do not apply: the clip repeats its loop
+   * region and never ends. The audio also fades in over 2 milliseconds when
+   * the clip starts inside its content and after the timeline position
+   * changed. A stop or switch fades the audio out over the 2 milliseconds
+   * before its boundary. The fade is shorter when the boundary lies less
+   * than 2 milliseconds after the start of the cycle in which the request
+   * arrived. A boundary at the start of a cycle, which every immediate
+   * request has, fades the audio out over the 2 milliseconds after the
+   * boundary, so a switch at that boundary overlaps the two clips for 2
+   * milliseconds.
    *
    * @param time_nfo The block of the cycle.
    * @param tempo_map The tempo map version of the cycle.
+   * @param play_state The play state of the cycle.
    * @param left_buffer The left channel buffer to fill.
    * @param right_buffer The right channel buffer to fill.
    */
   void process_audio_events (
     const dsp::graph::ProcessBlockInfo &time_nfo,
     const dsp::TempoMap                &tempo_map,
+    dsp::ITransport::PlayState          play_state,
     std::span<float>                    left_buffer,
     std::span<float> right_buffer) noexcept [[clang::nonblocking]];
 
   /**
-   * @brief Whether currently playing any part of the clip.
+   * @brief Returns the launch id of the clip that the realtime thread has
+   * started, or 0 when there is none.
+   *
+   * A launch that still waits for its boundary is not returned.
    */
-  auto playing () const { return playing_.load (); }
+  [[nodiscard]] std::uint64_t active_launch_id () const noexcept;
 
-  auto current_playback_position_in_clip () const
-  {
-    return internal_clip_buffer_position_.load ();
-  }
+  /**
+   * @brief Returns how far the playing clip is through its current pass, from
+   * 0.0 at the start of the pass to 1.0 at its end.
+   *
+   * Returns 0.0 when no clip plays.
+   */
+  [[nodiscard]] double playback_progress () const noexcept;
+
+  /**
+   * @brief Returns whether the realtime thread has started a clip that still
+   * plays.
+   */
+  [[nodiscard]] bool has_active_clip () const noexcept;
+
+  /**
+   * @brief Returns whether no clip plays or fades out and no request waits
+   * for the realtime thread.
+   */
+  [[nodiscard]] bool is_idle () const noexcept [[clang::nonblocking]];
 
 private:
-  /**
-   * @brief Common logic for updating playback position based on timeline
-   * changes.
-   */
-  void update_playback_position (
-    const dsp::graph::ProcessBlockInfo &time_nfo,
-    units::sample_t                     clip_loop_end_samples);
-
-  /**
-   * @brief Common logic for handling quantization and playback start.
-   */
-  std::pair<units::sample_t, units::sample_t> handle_quantization_and_start (
-    const dsp::graph::ProcessBlockInfo   &time_nfo,
-    const dsp::TempoMap                  &tempo_map,
-    units::sample_t                       clip_loop_end_samples,
-    structure::tracks::ClipQuantizeOption quantize_opt);
-
-  /**
-   * @brief Template method for processing chunks with looping.
-   */
-  template <typename ProcessFunc>
-  void process_chunks_with_looping (
-    units::sample_t internal_buffer_start_offset,
-    units::sample_t samples_to_process,
-    units::sample_t clip_loop_end_samples,
-    units::sample_t output_buffer_timestamp_offset,
-    ProcessFunc     process_chunk);
-
-  /**
-   * @brief Clears the active buffers that are used for realtime playback.
-   *
-   * This will result in playback getting stopped on the next processing cycle.
-   */
-  void clear_active_buffers ();
-
-private:
-  /** Active MIDI playback sequence for realtime access. */
-  farbot::RealtimeObject<
-    std::optional<MidiCache>,
-    farbot::RealtimeObjectOptions::nonRealtimeMutatable>
-    active_midi_playback_sequence_;
-
-  /** Active audio playback buffer for realtime access. */
-  farbot::RealtimeObject<
-    std::optional<AudioCache>,
-    farbot::RealtimeObjectOptions::nonRealtimeMutatable>
-    active_audio_playback_buffer_;
-
-  /**
-   * @brief Whether currently playing.
-   *
-   * If false, we are currently queued or stopped.
-   *
-   * This is atomic because it may be accessed from the UI thread to update
-   * the clip launcher visuals (e.g., to show play/pause state).
-   */
-  std::atomic<bool> playing_{ false };
-
-  /**
-   * @brief Last known playing status to detect transitions from playing to
-   * stopped during processing.
-   *
-   * This is used to detect when we need to send all-notes-off when a clip stops
-   * playing.
-   */
-  bool was_playing_{ false };
-
-  /**
-   * @brief Current internal buffer position (offset within the clip)
-   *
-   * This is atomic because it may be accessed from the UI thread to update
-   * the clip launcher visuals (e.g., to show playback progress within the clip).
-   */
-  std::atomic<units::sample_t> internal_clip_buffer_position_{
-    units::samples (0)
-  };
-
-  /**
-   * @brief Last timeline position we've seen
-   *
-   * Accessed from both the RT audio thread and the non-RT thread
-   * (via queue_stop_playback), so must be atomic.
-   */
-  std::atomic<units::sample_t> last_seen_timeline_position_{
-    units::samples (0)
-  };
-
-  /**
-   * @brief Timeline position where the clip was launched
-   *
-   * Accessed from both the RT audio thread and the non-RT thread
-   * (via queue_stop_playback), so must be atomic.
-   */
-  std::atomic<units::sample_t> clip_launch_timeline_position_{
-    units::samples (0)
-  };
-
-  static_assert (decltype (internal_clip_buffer_position_)::is_always_lock_free);
-  static_assert (decltype (last_seen_timeline_position_)::is_always_lock_free);
-  static_assert (decltype (clip_launch_timeline_position_)::is_always_lock_free);
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
 };
 
 }

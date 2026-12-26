@@ -3,6 +3,10 @@
 
 #pragma once
 
+#include <cstdint>
+#include <optional>
+#include <unordered_map>
+
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/scenes/clip_slot.h"
 #include "structure/scenes/scene.h"
@@ -107,11 +111,13 @@ public:
   Q_INVOKABLE bool isClipPlaying (ClipSlot * clipSlot) const;
 
   /**
-   * @brief Get the current playback position of a clip, in.
+   * @brief Get how far a playing clip is through its current pass.
+   *
+   * The pass is the loop pass once the clip loops.
    *
    * @param clipSlot The clip slot to get the position for
-   * @return Position in the clip as a percentage (0.0 to 1.0), or -1 if not
-   * playing
+   * @return The progress from 0.0 at the start of the pass to 1.0 at its end,
+   * or -1 if the clip is not playing
    */
   Q_INVOKABLE double getClipPlaybackPosition (ClipSlot * clipSlot) const;
 
@@ -141,12 +147,13 @@ public:
   Q_INVOKABLE void setTrackToTimelineMode (tracks::Track * track);
 
   /**
-   * @brief Cancel any pending clip operations for a track.
+   * @brief Stops the clip of @p track at once and ends the wait for a state
+   * of its slot.
    *
-   * This is called when switching modes to ensure clips don't get stuck in
-   * queued state.
+   * The provider of the track receives a stop request that takes effect at
+   * once. A slot of the track that waits to play or to stop shows Stopped.
    *
-   * @param track The track to cancel operations for
+   * @param track The track whose clip is stopped.
    */
   void cancelPendingClipOperations (tracks::Track * track);
 
@@ -193,31 +200,39 @@ private:
     structure::tracks::ClipQuantizeOption quantize);
 
   /**
-   * @brief Generate events for a clip (clip).
+   * @brief Queue the launch of @p clip on @p track.
+   *
+   * @return The launch id, or 0 when the clip was refused.
    */
   template <arrangement::ClipObject ClipT>
-  void generateClipEvents (
+  std::uint64_t queueClipLaunch (
     tracks::Track *                       track,
     const ClipT                          &clip,
     structure::tracks::ClipQuantizeOption quantize)
   {
     if (track == nullptr)
-      return;
+      return 0;
 
     auto * processor = track->get_track_processor ();
     if (processor == nullptr)
-      return;
+      return 0;
 
-    // Generate events using the clip launcher event provider
+    const tracks::ClipPlaybackDataProvider::LaunchOptions launch_options{
+      .quantize = quantize, .aligned_timeline_start = std::nullopt
+    };
     if constexpr (std::is_same_v<ClipT, arrangement::MidiClip>)
       {
-        processor->clip_playback_data_provider ().generate_midi_events (
-          clip, quantize);
+        return processor->clip_playback_data_provider ().launch_midi_clip (
+          clip, launch_options);
       }
     else if constexpr (std::is_same_v<ClipT, arrangement::AudioClip>)
       {
-        processor->clip_playback_data_provider ().generate_audio_events (
-          clip, quantize);
+        return processor->clip_playback_data_provider ().launch_audio_clip (
+          clip, launch_options);
+      }
+    else
+      {
+        return 0;
       }
   }
 
@@ -227,12 +242,22 @@ private:
   void updateClipSlotState (ClipSlot * clipSlot, ClipSlot::ClipState newState);
 
   /**
-   * @brief Start a timer to monitor playback state changes.
+   * @brief Starts a timer that sets @p clipSlot to @p targetState once the
+   * clip playback provider of @p track reached that state.
+   *
+   * A clip reaches the Playing state when the provider of @p track started
+   * it. A clip reaches the Stopped state when the provider no longer holds
+   * it, and at the first check of the timer when @p launchId is 0.
+   *
+   * @param launchId For Playing, the launch id of the clip of @p clipSlot.
+   * For Stopped, the launch id of the clip that plays on @p track, or 0
+   * when no clip plays there.
    */
   void startPlaybackStateMonitor (
     tracks::Track *     track,
     ClipSlot *          clipSlot,
-    ClipSlot::ClipState targetState);
+    ClipSlot::ClipState targetState,
+    std::uint64_t       launchId);
 
   /**
    * @brief Check if the track processor has reached the target state.
@@ -247,6 +272,11 @@ private:
    * @brief Track of currently playing clips by track UUID.
    */
   std::unordered_map<tracks::Track::Uuid, ClipSlot *> playing_clips_;
+
+  /**
+   * @brief Launch id of the queued or playing clip of each track.
+   */
+  std::unordered_map<tracks::Track::Uuid, std::uint64_t> launch_ids_;
 
   /**
    * @brief Timers for monitoring playback state changes.

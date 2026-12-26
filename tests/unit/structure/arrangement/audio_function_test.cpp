@@ -331,10 +331,11 @@ protected:
   std::unique_ptr<AudioClip>            clip;
 };
 
-TEST_F (AudioFunctionClipTest, ContentWindowOfSourcelessClipIsEmpty)
+TEST_F (AudioFunctionClipTest, ContentWindowOfSourcelessClipFails)
 {
   const auto window = AudioFunction::audio_clip_content_window (*clip);
-  EXPECT_EQ (window.getNumSamples (), 0);
+  ASSERT_FALSE (window.has_value ());
+  EXPECT_FALSE (window.error ().empty ());
 }
 
 TEST_F (AudioFunctionClipTest, NormalizeGainOfSourcelessClipIsUnity)
@@ -415,11 +416,12 @@ TEST_F (
                            .start = tail_start, .end = tail_end, .kind = AudioFunction::Invert{} }
   });
   const auto window = AudioFunction::audio_clip_content_window (*clip);
-  ASSERT_EQ (window.getNumSamples (), kFrames);
-  EXPECT_FLOAT_EQ (window.getSample (0, 999), 999.f);
-  EXPECT_FLOAT_EQ (window.getSample (0, 1000), -1000.f);
-  EXPECT_FLOAT_EQ (window.getSample (0, 1499), -1499.f);
-  EXPECT_FLOAT_EQ (window.getSample (0, 1500), 1500.f);
+  ASSERT_TRUE (window.has_value ());
+  EXPECT_EQ (window->getNumSamples (), kFrames);
+  EXPECT_FLOAT_EQ (window->getSample (0, 999), 999.f);
+  EXPECT_FLOAT_EQ (window->getSample (0, 1000), -1000.f);
+  EXPECT_FLOAT_EQ (window->getSample (0, 1499), -1499.f);
+  EXPECT_FLOAT_EQ (window->getSample (0, 1500), 1500.f);
 }
 
 } // namespace zrythm::structure::arrangement

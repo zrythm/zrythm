@@ -3,9 +3,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
+#include <memory>
+#include <ranges>
+#include <utility>
 #include <vector>
 
 #include "dsp/curve.h"
+#include "dsp/midi_event.h"
+#include "dsp/rendered_clip_reader.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tick_types.h"
 #include "structure/arrangement/arranger_object_all.h"
@@ -13,30 +19,82 @@
 #include "structure/arrangement/clip.h"
 #include "structure/arrangement/timeline_data_provider.h"
 #include "utils/logger.h"
+#include "utils/units.h"
 
 namespace zrythm::structure::arrangement
 {
 
 // ========== MidiTimelineDataProvider Implementation ==========
 
-void
-MidiTimelineDataProvider::set_midi_events (
-  std::span<const dsp::SampleBasedMidiEvent> events)
+namespace
 {
-  decltype (active_midi_playback_sequence_)::ScopedAccess<
-    farbot::ThreadType::nonRealtime>
-    rt_events{ active_midi_playback_sequence_ };
-  rt_events->assign (events.begin (), events.end ());
+
+/** Renders @p clip and adds it to @p cache. */
+template <typename ClipT>
+void
+add_midi_clip_to_cache (
+  dsp::MidiTimelineDataCache &cache,
+  const ClipT                &clip,
+  const dsp::TempoMap        &tempo_map)
+{
+  try
+    {
+      const auto rendered =
+        ClipRenderer::render_midi (clip, ClipRenderMode::Timeline);
+      if (!rendered.has_value ())
+        {
+          z_warning (
+            "Cannot cache the MIDI clip {}: {}", clip.get_uuid (),
+            to_string (rendered.error ()));
+          return;
+        }
+
+      const auto start_tick = clip.position ()->asTick ();
+      const auto [start_sample, end_sample] =
+        TimelineDataProvider::get_cache_interval (clip, tempo_map);
+
+      // The note-offs of the notes that sound at the end of the clip.
+      const auto clip_end =
+        dsp::TimelineTick{ units::ticks (clip.timelineLengthTicks ()) };
+      auto end_events =
+        dsp::get_note_offs_at (**rendered, clip_end)
+        | std::views::transform (
+          [end_sample] (const dsp::TickBasedMidiEvent &event) {
+            const auto data = event.data ();
+            return dsp::midi_event::make_note_off_with_default_velocity (
+              static_cast<midi_byte_t> (data[0] & 0x0F), data[1], end_sample);
+          })
+        | std::ranges::to<std::vector> ();
+
+      cache.add_midi_clip (
+        { start_sample, end_sample }, start_tick, *rendered,
+        std::move (end_events));
+    }
+  catch (const std::exception &error)
+    {
+      z_warning (
+        "Cannot cache the MIDI clip {}: {}", clip.get_uuid (), error.what ());
+    }
+}
+
+} // namespace
+
+void
+MidiTimelineDataProvider::set_midi_clips (
+  std::span<const dsp::MidiTimelineDataCache::MidiClipEntry> clips)
+{
+  decltype (active_midi_clips_)::ScopedAccess<farbot::ThreadType::nonRealtime>
+    rt_clips{ active_midi_clips_ };
+  rt_clips->assign (clips.begin (), clips.end ());
 }
 
 void
 MidiTimelineDataProvider::clear_all_caches ()
 {
   midi_cache_->clear ();
-  decltype (active_midi_playback_sequence_)::ScopedAccess<
-    farbot::ThreadType::nonRealtime>
-    rt_events{ active_midi_playback_sequence_ };
-  rt_events->clear ();
+  decltype (active_midi_clips_)::ScopedAccess<farbot::ThreadType::nonRealtime>
+    rt_clips{ active_midi_clips_ };
+  rt_clips->clear ();
 }
 
 void
@@ -46,15 +104,26 @@ MidiTimelineDataProvider::remove_sequences_matching_interval_from_all_caches (
   midi_cache_->remove_sequences_matching_interval (interval);
 }
 
-std::span<const dsp::SampleBasedMidiEvent>
-MidiTimelineDataProvider::midi_events () const
+void
+MidiTimelineDataProvider::cache_midi_clip (
+  const arrangement::MidiClip &clip,
+  const dsp::TempoMap         &tempo_map)
 {
-  return midi_cache_->midi_events ();
+  add_midi_clip_to_cache (*midi_cache_, clip, tempo_map);
+}
+
+void
+MidiTimelineDataProvider::cache_midi_clip (
+  const arrangement::ChordClip &clip,
+  const dsp::TempoMap          &tempo_map)
+{
+  add_midi_clip_to_cache (*midi_cache_, clip, tempo_map);
 }
 
 void
 MidiTimelineDataProvider::process_midi_events (
   const dsp::graph::ProcessBlockInfo &time_nfo,
+  const dsp::TempoMap                &tempo_map,
   dsp::ITransport::PlayState          transport_state,
   dsp::MidiEventBuffer               &output_buffer) noexcept
 {
@@ -72,11 +141,11 @@ MidiTimelineDataProvider::process_midi_events (
     last_seen_transport_state_ == dsp::ITransport::PlayState::Rolling
     && !transport_rolling;
 
-  // Send all-notes-off if transport stopped or position jumped
-  // TODO: keep track of current note-ons and send note offs instead
+  // Release the notes at a stop or a jump once a note-on was added since
+  // the notes were released last.
   if (
-    transport_stopped_rolling
-    || (transport_rolling && transport_position_jumped))
+    midi_notes_may_be_on_
+    && (transport_stopped_rolling || (transport_rolling && transport_position_jumped)))
     {
       for (const auto channel : std::views::iota (0, 16))
         {
@@ -84,27 +153,38 @@ MidiTimelineDataProvider::process_midi_events (
             static_cast<midi_byte_t> (channel), time_nfo.buffer_offset_);
           output_buffer.push_back (ev.time_, ev.data ());
         }
+      midi_notes_may_be_on_ = false;
     }
 
   // Only process MIDI events if transport is rolling
   if (transport_rolling)
     {
-      decltype (active_midi_playback_sequence_)::ScopedAccess<
-        farbot::ThreadType::realtime>
-           midi_events_rt{ active_midi_playback_sequence_ };
-      auto it = std::ranges::lower_bound (
-        *midi_events_rt, current_transport_position, {},
-        &dsp::SampleBasedMidiEvent::time_);
-      for (; it != midi_events_rt->end (); ++it)
+      const auto block = dsp::ReadBlock::from (time_nfo);
+      decltype (active_midi_clips_)::ScopedAccess<farbot::ThreadType::realtime>
+        midi_clips{ active_midi_clips_ };
+      for (const auto &entry : *midi_clips)
         {
-          if (it->time_ >= time_nfo.end_position ())
-            break;
-
-          const auto local_timestamp =
-            time_nfo.buffer_offset_ + (it->time_ - current_transport_position);
-          const auto ts =
-            au::floor_as<uint32_t> (units::samples, local_timestamp);
-          output_buffer.push_back (ts, it->data ());
+          if (entry.end_sample <= block.start || entry.start_sample >= block.end)
+            continue;
+          const auto from = max (block.start, entry.start_sample);
+          const auto to = min (block.end, entry.end_sample);
+          if (to <= from)
+            continue;
+          const auto emitted_note_on = dsp::read_midi_range (
+            *entry.clip, entry.start_tick, tempo_map,
+            dsp::ReadRange{ .from = from, .to = to, .end = entry.end_sample },
+            block, output_buffer);
+          midi_notes_may_be_on_ = midi_notes_may_be_on_ || emitted_note_on;
+          // The note-offs of the notes that sound at the end of the clip
+          // play in the last block that holds the clip. When the end of the
+          // clip is the first sample of the next block, they play at the
+          // last sample of this block.
+          if (entry.end_sample > block.start && entry.end_sample <= block.end)
+            {
+              const auto timestamp = block.get_timestamp_at (entry.end_sample);
+              for (const auto &event : entry.end_events)
+                output_buffer.push_back (timestamp, event.data ());
+            }
         }
     }
 
@@ -137,28 +217,36 @@ AudioTimelineDataProvider::clear_all_caches ()
 void
 AudioTimelineDataProvider::cache_audio_clip (const arrangement::AudioClip &clip)
 {
-  // Audio clip processing
-  auto audio_buffer = std::make_unique<juce::AudioSampleBuffer> ();
-
-  // Serialize the audio clip. A missing or corrupt block file skips the
-  // clip: the cache builder keeps running with the rest of the clips.
+  // A clip that cannot be rendered is left out.
+  std::shared_ptr<const dsp::RenderedAudioClip> rendered_clip;
   try
     {
-      arrangement::ClipRenderer::serialize_to_buffer (clip, *audio_buffer);
+      auto rendered = arrangement::ClipRenderer::render_audio (
+        clip, ClipRenderMode::Timeline);
+      if (!rendered.has_value ())
+        {
+          z_warning (
+            "Cannot cache the audio clip {}: {}", clip.get_uuid (),
+            to_string (rendered.error ()));
+          return;
+        }
+      rendered_clip = std::move (*rendered);
     }
-  catch (const std::exception &e)
+  catch (const std::exception &error)
     {
       z_warning (
-        "Failed to cache audio clip {}: {}", clip.get_uuid (), e.what ());
+        "Cannot cache the audio clip {}: {}", clip.get_uuid (), error.what ());
       return;
     }
 
-  // Add to cache with proper timing
+  const auto [start_sample, end_sample] =
+    get_cache_interval (clip, clip.get_tempo_map ());
+
+  auto fades = get_clip_fades (clip, start_sample);
+  fades.at_start.append_range (fades.at_end);
   audio_cache_->add_audio_clip (
-    std::make_pair (
-      clip.get_tempo_map ().tick_to_samples_rounded (clip.position ()->asTick ()),
-      clip.get_end_position_samples (true)),
-    *audio_buffer);
+    { start_sample, end_sample }, std::move (rendered_clip),
+    std::move (fades.at_start));
 }
 
 void
@@ -181,15 +269,10 @@ AudioTimelineDataProvider::process_audio_events (
   std::span<float>                    output_left,
   std::span<float>                    output_right) noexcept
 {
-  // Set to true to enable debug logging for timeline data provider
-  static constexpr bool TIMELINE_DATA_PROVIDER_DEBUG = false;
-
-  const bool transport_rolling =
-    transport_state == dsp::ITransport::PlayState::Rolling;
   const auto current_transport_position = time_nfo.transport_position_;
 
   // Only process audio events if transport is rolling
-  if (!transport_rolling)
+  if (transport_state != dsp::ITransport::PlayState::Rolling)
     {
       // Update tracking for next time
       next_expected_transport_position_ =
@@ -197,190 +280,23 @@ AudioTimelineDataProvider::process_audio_events (
       return;
     }
 
+  const auto block = dsp::ReadBlock::from (time_nfo);
   decltype (active_audio_clips_)::ScopedAccess<farbot::ThreadType::realtime>
     audio_clips{ active_audio_clips_ };
 
-  const auto start_frame = time_nfo.transport_position_;
-  const auto end_frame = start_frame + time_nfo.nframes_;
-
-  if constexpr (TIMELINE_DATA_PROVIDER_DEBUG)
+  for (const auto &entry : *audio_clips)
     {
-      z_debug (
-        "process_audio_events: start_frame={}, end_frame={}, nframes_={}",
-        start_frame, end_frame, time_nfo.nframes_);
-      z_debug ("Processing {} audio clips", audio_clips->size ());
-    }
-
-  // Process each audio clip that overlaps with the current time range
-  for (const auto &clip : *audio_clips)
-    {
-      if constexpr (TIMELINE_DATA_PROVIDER_DEBUG)
-        {
-          z_debug (
-            "Clip: start_sample={}, end_sample={}, buffer_size={}",
-            clip.start_sample, clip.end_sample,
-            clip.audio_buffer.getNumSamples ());
-        }
-
-      // Check if clip overlaps with current time range
-      if (clip.end_sample <= start_frame || clip.start_sample >= end_frame)
-        {
-          if constexpr (TIMELINE_DATA_PROVIDER_DEBUG)
-            z_debug ("Clip does not overlap with time range, skipping");
-          continue;
-        }
-
-      // Calculate the overlap range
-      const auto overlap_start = au::max (clip.start_sample, start_frame);
-      const auto overlap_end = au::min (clip.end_sample, end_frame);
-      const auto overlap_length = overlap_end - overlap_start;
-
-      if constexpr (TIMELINE_DATA_PROVIDER_DEBUG)
-        {
-          z_debug (
-            "Overlap: overlap_start={}, overlap_end={}, overlap_length={}",
-            overlap_start, overlap_end, overlap_length);
-        }
-
-      if (overlap_length <= units::samples (0))
-        {
-          if constexpr (TIMELINE_DATA_PROVIDER_DEBUG)
-            z_debug ("Non-positive overlap length, skipping");
-          continue;
-        }
-
-      // Calculate the offset into the audio buffer
-      const auto buffer_offset = overlap_start - clip.start_sample;
-      const auto output_offset = overlap_start - start_frame;
-
-      if constexpr (TIMELINE_DATA_PROVIDER_DEBUG)
-        {
-          z_debug (
-            "Offsets: buffer_offset={}, output_offset={}", buffer_offset,
-            output_offset);
-        }
-
-      // Get the audio buffer from the clip
-      const auto &audio_buffer = clip.audio_buffer;
-      if (audio_buffer.getNumSamples () == 0)
-        {
-          if constexpr (TIMELINE_DATA_PROVIDER_DEBUG)
-            z_debug ("Empty audio buffer, skipping");
-          continue;
-        }
-
-      // Mix the audio into the output buffers
-      const auto num_channels =
-        std::min (audio_buffer.getNumChannels (), 2); // Max 2 channels
-      const auto buffer_samples =
-        units::samples (static_cast<int64_t> (audio_buffer.getNumSamples ()));
-
-      if constexpr (TIMELINE_DATA_PROVIDER_DEBUG)
-        {
-          z_debug (
-            "Buffer info: num_channels={}, buffer_samples={}", num_channels,
-            buffer_samples);
-        }
-
-      for (int channel = 0; channel < num_channels; ++channel)
-        {
-          const auto * channel_data = audio_buffer.getReadPointer (channel);
-          auto &output_data = (channel == 0) ? output_left : output_right;
-
-          // Copy samples with bounds checking
-          // Calculate the actual number of samples we can process
-          // Ensure we don't exceed either the input buffer or output buffer
-          // bounds
-          const auto input_buffer_limit =
-            au::max (buffer_samples - buffer_offset, units::samples (0));
-          const auto output_buffer_limit =
-            au::max (time_nfo.nframes_ - output_offset, units::samples (0));
-
-          // Also ensure we don't exceed the actual span size
-          const auto actual_output_span_size =
-            units::samples (static_cast<int64_t> (output_data.size ()));
-          const auto span_based_limit =
-            (output_offset >= actual_output_span_size)
-              ? units::samples (static_cast<uint64_t> (0))
-              : actual_output_span_size - output_offset;
-
-          const auto actual_overlap_length = std::min (
-            { overlap_length, input_buffer_limit, output_buffer_limit,
-              span_based_limit });
-
-          if (actual_overlap_length <= units::samples (0))
-            {
-              if constexpr (TIMELINE_DATA_PROVIDER_DEBUG)
-                z_debug ("Non-positive actual overlap length, skipping");
-              continue;
-            }
-
-          if (TIMELINE_DATA_PROVIDER_DEBUG)
-            {
-              z_debug (
-                "Adjusted overlap length: {} -> {} (buffer_offset={}, buffer_samples={}, output_offset={}, nframes_={}, span_size={})",
-                overlap_length, actual_overlap_length, buffer_offset,
-                buffer_samples, output_offset, time_nfo.nframes_,
-                actual_output_span_size);
-              z_debug (
-                "Limits: input_buffer_limit={}, output_buffer_limit={}, span_based_limit={}",
-                input_buffer_limit, output_buffer_limit, span_based_limit);
-
-              // Check if output access would exceed buffer bounds
-              if (output_offset + actual_overlap_length > time_nfo.nframes_)
-                {
-                  z_debug (
-                    "WARNING: Output access would exceed buffer bounds! {} + {} > {}",
-                    output_offset, actual_overlap_length, time_nfo.nframes_);
-                }
-
-              if (
-                output_offset + actual_overlap_length > actual_output_span_size)
-                {
-                  z_debug (
-                    "WARNING: Output access would exceed span bounds! {} + {} > {}",
-                    output_offset, actual_overlap_length,
-                    actual_output_span_size);
-                }
-            }
-
-          for (
-            const auto i :
-            std::views::iota (0zu, actual_overlap_length.in (units::samples)))
-            {
-              const auto i_samples = units::samples (i);
-              const auto buffer_idx = buffer_offset + i_samples;
-              const auto output_idx = output_offset + i_samples;
-
-              if (TIMELINE_DATA_PROVIDER_DEBUG && i < 5)
-                {
-                  z_debug (
-                    "Sample {}: buffer_idx={}, output_idx={}, buffer_samples={}, nframes_={}",
-                    i, buffer_idx, output_idx, buffer_samples,
-                    time_nfo.nframes_);
-                }
-
-              // Ensure we're within both buffer bounds
-              if (
-                buffer_idx >= units::samples (0) && buffer_idx < buffer_samples
-                && output_idx >= units::samples (0)
-                && output_idx < time_nfo.nframes_)
-                {
-                  output_data[output_idx.in (units::samples)] +=
-                    channel_data[buffer_idx.in (units::samples)];
-                }
-              else
-                {
-                  if (TIMELINE_DATA_PROVIDER_DEBUG && i < 5)
-                    {
-                      z_debug (
-                        "Skipping sample {}: buffer_idx={}, output_idx={}, buffer_samples={}, nframes_={}",
-                        i, buffer_idx, output_idx, buffer_samples,
-                        time_nfo.nframes_);
-                    }
-                }
-            }
-        }
+      if (entry.end_sample <= block.start || entry.start_sample >= block.end)
+        continue;
+      const auto from = max (block.start, entry.start_sample);
+      const auto to = min (block.end, entry.end_sample);
+      if (to <= from)
+        continue;
+      dsp::read_audio_range (
+        *entry.clip, entry.start_sample,
+        dsp::ReadRange{ .from = from, .to = to, .end = entry.end_sample },
+        block, entry.fades,
+        dsp::StereoOutput{ .left = output_left, .right = output_right });
     }
 
   // Update tracking for next time
@@ -712,9 +628,7 @@ AutomationTimelineDataProvider::cache_automation_clip (
   const arrangement::AutomationClip &clip,
   const dsp::TempoMap               &tempo_map)
 {
-  const auto start_sample =
-    tempo_map.tick_to_samples_rounded (clip.position ()->asTick ());
-  const auto end_sample = clip.get_end_position_samples (true);
+  const auto [start_sample, end_sample] = get_cache_interval (clip, tempo_map);
 
   dsp::AutomationTimelineDataCache::AutomationCacheEntry entry;
 

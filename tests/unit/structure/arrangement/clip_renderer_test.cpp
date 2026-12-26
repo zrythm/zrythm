@@ -1,13 +1,32 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <filesystem>
 #include <map>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <utility>
+#include <vector>
 
+#include "dsp/audio_block_store.h"
+#include "dsp/curve.h"
+#include "dsp/midi_event.h"
+#include "dsp/rendered_clip.h"
+#include "dsp/rendered_clip_reader.h"
+#include "dsp/tick_types.h"
 #include "dsp/timebase.h"
 #include "structure/arrangement/clip_renderer.h"
+#include "utils/io_utils.h"
+#include "utils/midi.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
+#include "utils/units.h"
+#include "utils/utf8_string.h"
 
 #include <gtest/gtest.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -213,97 +232,253 @@ protected:
   std::unique_ptr<AudioClip>            audio_clip;
   std::unique_ptr<AutomationClip>       automation_clip;
   std::unique_ptr<ChordClip>            chord_clip;
-  juce::AudioSampleBuffer               test_audio_buffer;
 };
+
+namespace
+{
+
+/**
+ * @brief Returns the events of @p clip over @p clip_length ticks of
+ * playback, in ticks from the clip start. The note-offs of the notes that
+ * sound at the clip end are appended at @p clip_length.
+ */
+std::vector<dsp::TickBasedMidiEvent>
+unroll_midi_events (
+  const dsp::RenderedMidiClip &clip,
+  dsp::TimelineTick            clip_length)
+{
+  std::vector<dsp::TickBasedMidiEvent> events;
+  auto                                 position = dsp::TimelineTick{};
+  while (position < clip_length)
+    {
+      const auto pass = clip.pass_at (position);
+      if (!pass.has_value ())
+        break;
+      const auto piece_end = std::min (clip_length, pass->end);
+      const auto from_in_pass = position - pass->start;
+      const auto to_in_pass = piece_end - pass->start;
+      const auto from_time = from_in_pass.asQuantity ();
+      const auto to_time = to_in_pass.asQuantity ();
+      auto       it = std::ranges::lower_bound (
+        pass->events, from_time, {}, &dsp::TickBasedMidiEvent::time_);
+      for (; it != pass->events.end () && it->time_ < to_time; ++it)
+        {
+          dsp::TickBasedMidiEvent event = *it;
+          event.time_ = pass->start.asQuantity () + it->time_;
+          events.push_back (event);
+        }
+      position = piece_end;
+    }
+  for (const auto &note_off : dsp::get_note_offs_at (clip, clip_length))
+    events.push_back (note_off);
+  return events;
+}
+
+/// Copies @p events into JUCE messages at their tick timestamps.
+std::vector<juce::MidiMessage>
+to_messages (const std::vector<dsp::TickBasedMidiEvent> &events)
+{
+  std::vector<juce::MidiMessage> messages;
+  messages.reserve (events.size ());
+  for (const auto &event : events)
+    {
+      const auto data = event.data ();
+      messages.push_back (
+        juce::MidiMessage (
+          data.data (), static_cast<int> (data.size ()),
+          event.time_.in (units::ticks)));
+    }
+  return messages;
+}
+
+/// Renders @p clip and returns its messages over its timeline length.
+template <typename ClipT>
+std::vector<juce::MidiMessage>
+render_midi_messages (const ClipT &clip)
+{
+  const auto rendered =
+    ClipRenderer::render_midi (clip, ClipRenderMode::Timeline);
+  if (!rendered.has_value ())
+    {
+      ADD_FAILURE () << "The clip cannot be rendered";
+      return {};
+    }
+  return to_messages (unroll_midi_events (
+    **rendered,
+    dsp::TimelineTick{ units::ticks (clip.timelineLengthTicks ()) }));
+}
+
+/**
+ * @brief Reads @p clip over its whole timeline span through its rendered
+ * audio, with the built-in fades of timeline playback applied.
+ */
+juce::AudioSampleBuffer
+read_clip_playback (const AudioClip &clip)
+{
+  const auto rendered =
+    ClipRenderer::render_audio (clip, ClipRenderMode::Timeline);
+  if (!rendered.has_value ())
+    {
+      ADD_FAILURE () << "The clip cannot be rendered";
+      return {};
+    }
+
+  const auto &tempo_map = clip.get_tempo_map ();
+  const auto  start_sample =
+    tempo_map.tick_to_samples_rounded (clip.position ()->asTick ());
+  const auto end_sample = clip.get_end_position_samples (true);
+  const auto total_frames =
+    static_cast<std::size_t> ((end_sample - start_sample).in (units::samples));
+  juce::AudioSampleBuffer buffer (2, static_cast<int> (total_frames));
+  buffer.clear ();
+
+  // The built-in fades at the clip start and end.
+  std::vector<dsp::AudioFade> fades;
+  const auto                  fade_length =
+    units::samples (static_cast<int64_t> (AudioClip::BUILTIN_FADE_FRAMES));
+  if (end_sample > start_sample)
+    {
+      fades.push_back (
+        dsp::AudioFade{
+          .start = start_sample,
+          .end = min (end_sample, start_sample + fade_length),
+          .curve = dsp::CurveOptions{},
+          .start_higher = false,
+        });
+      fades.push_back (
+        dsp::AudioFade{
+          .start = max (start_sample, end_sample - fade_length),
+          .end = end_sample,
+          .curve = dsp::CurveOptions{},
+          .start_higher = true,
+        });
+    }
+
+  const auto block = dsp::ReadBlock{
+    .start = start_sample,
+    .end = end_sample,
+    .buffer_offset = units::samples (0),
+  };
+  const auto left = std::span (buffer.getWritePointer (0), total_frames);
+  const auto right = std::span (buffer.getWritePointer (1), total_frames);
+  dsp::read_audio_range (
+    **rendered, start_sample,
+    dsp::ReadRange{ .from = start_sample, .to = end_sample, .end = end_sample },
+    block, fades, dsp::StereoOutput{ .left = left, .right = right });
+  return buffer;
+}
+
+} // namespace
 
 // ========== MIDI Clip Tests ==========
 
-TEST_F (ClipRendererTest, SerializeMidiEventsSimple)
+TEST_F (ClipRendererTest, RenderMidiEventsSimple)
 {
   // Add a note within the clip
   add_midi_note (60, 90, 100, 50);
 
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (*midi_clip, events, std::nullopt);
-  events.addTimeToMessages (midi_clip->position ()->ticks ());
+  const auto messages = render_midi_messages (*midi_clip);
 
-  // Verify events
-  EXPECT_EQ (events.getNumEvents (), 2); // Note on + note off
+  // The note-off at the loop end sounds again when the loop pass begins.
+  ASSERT_EQ (messages.size (), 3u);
 
   // First event should be note on
-  auto note_on_event = events.getEventPointer (0);
-  EXPECT_TRUE (note_on_event->message.isNoteOn ());
-  EXPECT_EQ (note_on_event->message.getNoteNumber (), 60);
-  EXPECT_EQ (note_on_event->message.getVelocity (), 90);
-  EXPECT_EQ (note_on_event->message.getTimeStamp (), 200); // 100 (position) +
-                                                           // 100 (clip start)
+  EXPECT_TRUE (messages[0].isNoteOn ());
+  EXPECT_EQ (messages[0].getNoteNumber (), 60);
+  EXPECT_EQ (messages[0].getVelocity (), 90);
+  EXPECT_EQ (messages[0].getTimeStamp (), 100); // Note position
 
-  // Second event should be note off
-  auto note_off_event = events.getEventPointer (1);
-  EXPECT_TRUE (note_off_event->message.isNoteOff ());
-  EXPECT_EQ (note_off_event->message.getNoteNumber (), 60);
-  EXPECT_EQ (note_off_event->message.getVelocity (), 90);
-  EXPECT_EQ (
-    note_off_event->message.getTimeStamp (),
-    250); // 100 (position) + 50 (length) + 100 (clip start)
+  // The note off
+  EXPECT_TRUE (messages[1].isNoteOff ());
+  EXPECT_EQ (messages[1].getNoteNumber (), 60);
+  EXPECT_EQ (messages[1].getVelocity (), 90);
+  EXPECT_EQ (messages[1].getTimeStamp (), 150); // Note position + length
+  EXPECT_TRUE (messages[2].isNoteOff ());
+  EXPECT_EQ (messages[2].getTimeStamp (), 150);
 }
 
-TEST_F (ClipRendererTest, SerializeMidiEventsWithLooping)
+TEST_F (ClipRendererTest, RenderMidiEventsWithLooping)
 {
   // Add a note within the loop range
   add_midi_note (60, 90, 50, 50);
 
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (*midi_clip, events);
-  events.addTimeToMessages (midi_clip->position ()->ticks ());
+  const auto messages = render_midi_messages (*midi_clip);
 
   // Should create multiple events due to looping
-  // Loop length = 100 ticks (150-50)
-  // Clip length = 200 ticks
-  // Number of repeats = ceil((200 - 50 + 0) / 100) = ceil(150/100) = 2
-  EXPECT_EQ (events.getNumEvents (), 4); // Two sets of note on/off
+  ASSERT_EQ (messages.size (), 4u);
 
   // First occurrence
-  auto first_note_on = events.getEventPointer (0);
-  EXPECT_TRUE (first_note_on->message.isNoteOn ());
-  EXPECT_EQ (first_note_on->message.getTimeStamp (), 150); // 50 + 100 clip start
+  EXPECT_TRUE (messages[0].isNoteOn ());
+  EXPECT_EQ (messages[0].getTimeStamp (), 50);
 
   // Second occurrence (loop repeat)
-  auto second_note_on = events.getEventPointer (2);
-  EXPECT_TRUE (second_note_on->message.isNoteOn ());
-  EXPECT_EQ (
-    second_note_on->message.getTimeStamp (),
-    250); // 150 (first loop end) + 100 clip start
+  EXPECT_TRUE (messages[2].isNoteOn ());
+  EXPECT_EQ (messages[2].getTimeStamp (), 150);
 }
 
-#if 0
-TEST_F (ClipRendererTest, SerializeMidiEventsWithStartEndConstraints)
+TEST_F (
+  ClipRendererTest,
+  RenderMidiAdjacentSamePitchNotesReleaseBeforeTheNextNoteOn)
 {
-  // Add a note
+  // The clip ends at the loop end, so no loop pass plays.
+  midi_clip->length ()->setTicks (150);
+  add_midi_note (60, 90, 50, 50);
+  add_midi_note (60, 90, 100, 40);
+
+  const auto messages = render_midi_messages (*midi_clip);
+
+  // Two notes with two events each, without a note-off that belongs to no
+  // note.
+  ASSERT_EQ (messages.size (), 4u);
+  EXPECT_TRUE (messages[0].isNoteOn ());
+  EXPECT_EQ (messages[0].getTimeStamp (), 50);
+  // The first note is released before the second one starts.
+  EXPECT_TRUE (messages[1].isNoteOff ());
+  EXPECT_EQ (messages[1].getTimeStamp (), 100);
+  EXPECT_TRUE (messages[2].isNoteOn ());
+  EXPECT_EQ (messages[2].getTimeStamp (), 100);
+  EXPECT_TRUE (messages[3].isNoteOff ());
+  EXPECT_EQ (messages[3].getTimeStamp (), 140);
+}
+
+TEST_F (ClipRendererTest, RenderMidiAdjacentSamePitchNotesAtTheLoopBoundary)
+{
+  // The clip holds the first pass and one loop pass. Setting the length
+  // moves the loop markers to the whole clip, so they are set after it.
+  midi_clip->length ()->setTicks (250);
+  midi_clip->loopStartPosition ()->setTicks (50);
+  midi_clip->loopEndPosition ()->setTicks (150);
+  add_midi_note (60, 90, 50, 50);
   add_midi_note (60, 90, 100, 50);
 
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (
-    *midi_clip, events,
-    std::make_pair (
-      dsp::TimelineTick{ units::ticks (150.0) },
-      dsp::TimelineTick{ units::ticks (250.0) }));
-  events.addTimeToMessages (midi_clip->position ()->ticks ());
+  const auto messages = render_midi_messages (*midi_clip);
 
-  // Verify events
-  EXPECT_EQ (events.getNumEvents (), 2); // Note on and note off
-
-  auto note_on_event = events.getEventPointer (0);
-  EXPECT_TRUE (note_on_event->message.isNoteOn ());
-  EXPECT_EQ (
-    note_on_event->message.getTimeStamp (), 50); // 200 - 150 (start constraint)
-
-  auto note_off_event = events.getEventPointer (1);
-  EXPECT_TRUE (note_off_event->message.isNoteOff ());
-  EXPECT_EQ (note_off_event->message.getTimeStamp (), 100); // 250 - 150 (start
-                                                            // constraint)
+  // Each note starts when the previous one ends, also at the loop boundary.
+  // The note held to the end of a pass is released when the next pass
+  // begins, and the clip releases the note that sounds at its end.
+  const std::array<double, 9> expected_times{
+    50, 100, 100, 150, 150, 150, 200, 200, 250
+  };
+  const std::array<bool, 9> expected_note_ons{
+    true, false, true, false, false, true, false, true, false
+  };
+  ASSERT_EQ (messages.size (), expected_times.size ());
+  for (
+    const auto i : std::views::iota (std::size_t{ 0 }, expected_times.size ()))
+    {
+      EXPECT_EQ (messages[i].getNoteNumber (), 60) << "Event " << i;
+      EXPECT_EQ (messages[i].getTimeStamp (), expected_times[i])
+        << "Event " << i;
+      EXPECT_EQ (messages[i].isNoteOn (), expected_note_ons[i]) << "Event " << i;
+      // A release never follows a start at the same tick.
+      if (
+        i > 0 && messages[i].getTimeStamp () == messages[i - 1].getTimeStamp ())
+        {
+          EXPECT_FALSE (messages[i - 1].isNoteOn () && messages[i].isNoteOff ())
+            << "Event " << i;
+        }
+    }
 }
-#endif
 
 TEST_F (ClipRendererTest, MutedMidiNoteNotSerialized)
 {
@@ -313,12 +488,10 @@ TEST_F (ClipRendererTest, MutedMidiNoteNotSerialized)
     ->mute ()
     ->setMuted (true);
 
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (*midi_clip, events);
-  events.addTimeToMessages (midi_clip->position ()->ticks ());
+  const auto messages = render_midi_messages (*midi_clip);
 
   // No events should be added for muted note
-  EXPECT_EQ (events.getNumEvents (), 0);
+  EXPECT_TRUE (messages.empty ());
 }
 
 TEST_F (ClipRendererTest, MidiNoteOutsideLoopRangeNotSerialized)
@@ -329,52 +502,41 @@ TEST_F (ClipRendererTest, MidiNoteOutsideLoopRangeNotSerialized)
   // Add note before clip start and loop range
   add_midi_note (60, 90, 40, 10); // At 40-50 ticks, loop starts at 50
 
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (*midi_clip, events);
-  events.addTimeToMessages (midi_clip->position ()->ticks ());
+  const auto messages = render_midi_messages (*midi_clip);
 
-  // Should not be added when full=true
-  EXPECT_EQ (events.getNumEvents (), 0);
+  EXPECT_TRUE (messages.empty ());
 }
 
-TEST_F (ClipRendererTest, SerializeMultipleMidiNotes)
+TEST_F (ClipRendererTest, RenderMultipleMidiNotes)
 {
   // Add multiple notes
   add_midi_note (60, 90, 50, 30);
   add_midi_note (64, 80, 80, 40);
   add_midi_note (67, 100, 120, 20);
 
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (*midi_clip, events);
-  events.addTimeToMessages (midi_clip->position ()->ticks ());
+  const auto messages = render_midi_messages (*midi_clip);
 
   // Should have events for all notes, including looped ones
-  EXPECT_GT (events.getNumEvents (), 6); // At least 3 notes * 2 events each
+  EXPECT_GT (messages.size (), 6u);
 
   // Verify note ordering (should be sorted by timestamp)
-  for (int i = 1; i < events.getNumEvents (); ++i)
+  for (size_t i = 1; i < messages.size (); ++i)
     {
-      EXPECT_LE (
-        events.getEventPointer (i - 1)->message.getTimeStamp (),
-        events.getEventPointer (i)->message.getTimeStamp ());
+      EXPECT_LE (messages[i - 1].getTimeStamp (), messages[i].getTimeStamp ());
     }
 }
 
-TEST_F (ClipRendererTest, SerializeMidiWithoutClipStart)
+TEST_F (ClipRendererTest, RenderMidiWithoutClipStart)
 {
   // Add a note
   add_midi_note (60, 90, 100, 50);
 
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (*midi_clip, events);
+  const auto messages = render_midi_messages (*midi_clip);
 
   // Verify positions are relative to clip start (not global)
-  auto note_on_event = events.getEventPointer (0);
-  EXPECT_EQ (note_on_event->message.getTimeStamp (), 100); // Just note position
-
-  auto note_off_event = events.getEventPointer (1);
-  EXPECT_EQ (
-    note_off_event->message.getTimeStamp (), 150); // Note position + length
+  ASSERT_GE (messages.size (), 2u);
+  EXPECT_EQ (messages[0].getTimeStamp (), 100); // Just note position
+  EXPECT_EQ (messages[1].getTimeStamp (), 150); // Note position + length
 }
 
 TEST_F (ClipRendererTest, MidiNoteChannelRendered)
@@ -383,29 +545,27 @@ TEST_F (ClipRendererTest, MidiNoteChannelRendered)
   midi_clip->ArrangerObjectOwner<MidiNote>::get_children_view ()[0]
     ->setMidiChannel (4);
 
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (*midi_clip, events);
+  const auto messages = render_midi_messages (*midi_clip);
 
-  ASSERT_GE (events.getNumEvents (), 2);
-  EXPECT_EQ (events.getEventPointer (0)->message.getChannel (), 5)
+  ASSERT_GE (messages.size (), 2u);
+  EXPECT_EQ (messages[0].getChannel (), 5)
     << "MIDI channel should be stored value + 1";
-  EXPECT_EQ (events.getEventPointer (1)->message.getChannel (), 5);
+  EXPECT_EQ (messages[1].getChannel (), 5);
 }
 
 // ========== Chord Clip Tests ==========
 
 namespace
 {
-// Collects note-off timestamps keyed by pitch from a MIDI sequence.
+// Collects note-off timestamps keyed by pitch from rendered messages.
 std::map<int, double>
-collect_note_off_times (const juce::MidiMessageSequence &events)
+collect_note_off_times (const std::vector<juce::MidiMessage> &messages)
 {
   std::map<int, double> note_off_times;
-  for (const auto &ev : events)
+  for (const auto &message : messages)
     {
-      if (ev->message.isNoteOff ())
-        note_off_times[ev->message.getNoteNumber ()] =
-          ev->message.getTimeStamp ();
+      if (message.isNoteOff ())
+        note_off_times[message.getNoteNumber ()] = message.getTimeStamp ();
     }
   return note_off_times;
 }
@@ -421,10 +581,9 @@ TEST_F (ClipRendererTest, ChordNotesStopAtNextChordStart)
   // A Minor at tick 100 -> pitches {57, 60, 64}
   add_chord_object (dsp::MusicalNote::A, dsp::ChordType::Minor, 100);
 
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (*chord_clip, events);
+  const auto messages = render_midi_messages (*chord_clip);
 
-  const auto note_off_times = collect_note_off_times (events);
+  const auto note_off_times = collect_note_off_times (messages);
 
   // C Major notes must stop at tick 100 (start of the next chord), not at the
   // clip end (200).
@@ -450,15 +609,12 @@ TEST_F (ClipRendererTest, ChordNotesStopAtNextChordStart)
 
 // ========== Audio Clip Tests ==========
 
-TEST_F (ClipRendererTest, SerializeAudioClipSimple)
+TEST_F (ClipRendererTest, RenderAudioClipSimple)
 {
-  juce::AudioSampleBuffer buffer;
+  const auto buffer = read_clip_playback (*audio_clip);
 
-  // Serialize the audio clip
-  ClipRenderer::serialize_to_buffer (*audio_clip, buffer);
-
-  // Verify buffer was created and has content
-  EXPECT_GT (buffer.getNumSamples (), 0);
+  // The clip timeline length is 500 samples.
+  EXPECT_EQ (buffer.getNumSamples (), 500);
   EXPECT_EQ (buffer.getNumChannels (), 2);
 
   // Verify the buffer contains our sine wave pattern with built-in fades
@@ -474,184 +630,85 @@ TEST_F (ClipRendererTest, SerializeAudioClipSimple)
   EXPECT_NEAR (left_channel[last_sample], 0.0f, 0.1f);  // Affected by fade out
   EXPECT_NEAR (right_channel[last_sample], 0.0f, 0.1f); // Affected by fade out
 
-  // Check a sample in the middle that should match the original sine wave
-  if (buffer.getNumSamples () > AudioClip::BUILTIN_FADE_FRAMES * 2)
-    {
-      const int middle_sample = buffer.getNumSamples () / 2;
-      // Get expected values at this sample position
-      auto [expected_left, expected_right] =
-        get_expected_sine_values (middle_sample);
+  // A sample in the middle matches the original sine wave.
+  const int middle_sample = buffer.getNumSamples () / 2;
+  auto [expected_left, expected_right] =
+    get_expected_sine_values (middle_sample);
+  EXPECT_NEAR (left_channel[middle_sample], expected_left, 0.01f);
+  EXPECT_NEAR (right_channel[middle_sample], expected_right, 0.01f);
 
-      // The sample should match the original sine wave (after gain and fades)
-      EXPECT_NEAR (left_channel[middle_sample], expected_left, 0.01f);
-      EXPECT_NEAR (right_channel[middle_sample], expected_right, 0.01f);
-    }
-
-  // Verify the sine wave pattern is consistent (only check the audio part,
-  // excluding fades)
-  const int start_check = AudioClip::BUILTIN_FADE_FRAMES;
-  const int end_check = last_sample - AudioClip::BUILTIN_FADE_FRAMES;
-  if (end_check > start_check)
+  // The sine wave pattern repeats every 100 samples away from the fades.
+  const int     start_check = AudioClip::BUILTIN_FADE_FRAMES;
+  const int     end_check = last_sample - AudioClip::BUILTIN_FADE_FRAMES;
+  constexpr int samples_per_period = 100;
+  if (end_check > start_check + samples_per_period)
     {
-      // Check a few samples to verify the sine wave pattern
-      for (int i = start_check; i < std::min (start_check + 10, end_check); ++i)
+      for (
+        int i = start_check;
+        i < std::min (start_check + 10, end_check - samples_per_period); ++i)
         {
-          auto [expected_left, expected_right] = get_expected_sine_values (i);
-          EXPECT_NEAR (left_channel[i], expected_left, 0.01f)
+          auto [el, er] = get_expected_sine_values (i);
+          EXPECT_NEAR (left_channel[i], el, 0.01f) << "At sample " << i;
+          EXPECT_NEAR (right_channel[i], er, 0.01f) << "At sample " << i;
+          EXPECT_NEAR (
+            left_channel[i], left_channel[i + samples_per_period], 0.01f)
             << "At sample " << i;
-          EXPECT_NEAR (right_channel[i], expected_right, 0.01f)
+          EXPECT_NEAR (
+            right_channel[i], right_channel[i + samples_per_period], 0.01f)
             << "At sample " << i;
         }
-
-      // Also check that the pattern repeats by comparing samples a period apart
-      const int samples_per_period =
-        100; // 44100 Hz / 441 Hz = 100 samples per period
-      if (end_check > start_check + samples_per_period)
-        {
-          for (
-            int i = start_check;
-            i < std::min (start_check + 5, end_check - samples_per_period); ++i)
-            {
-
-              // Values should be approximately the same (sine wave repeats)
-              EXPECT_NEAR (
-                left_channel[i], left_channel[i + samples_per_period], 0.01f)
-                << "At sample " << i << " and " << (i + samples_per_period);
-              EXPECT_NEAR (
-                right_channel[i], right_channel[i + samples_per_period], 0.01f)
-                << "At sample " << i << " and " << (i + samples_per_period);
-            }
-        }
     }
 }
 
-#if 0
-TEST_F (ClipRendererTest, SerializeAudioClipWithConstraints)
+TEST_F (ClipRendererTest, RenderAudioClipWithLooping)
 {
-  juce::AudioSampleBuffer buffer;
+  const auto rendered =
+    ClipRenderer::render_audio (*audio_clip, ClipRenderMode::Launcher);
+  ASSERT_TRUE (rendered.has_value ());
 
-  // Get the clip's position in ticks to create appropriate constraints
-  const auto clip_pos_ticks = audio_clip->position ()->ticks ();
+  // The first pass is 500 samples long and the loop pass 250 samples.
+  EXPECT_EQ ((*rendered)->intro_length, units::samples (500));
+  EXPECT_EQ ((*rendered)->loop_length, units::samples (250));
 
-  // Create constraints that overlap with the clip
-  // Start at clip position, end at clip position + 50 ticks
-  const double constraint_start = clip_pos_ticks;
-  const double constraint_end = clip_pos_ticks + 50.0;
+  // Read twice the loop region so that the loop repeats.
+  constexpr int           kFrames = 1000;
+  juce::AudioSampleBuffer buffer (2, kFrames);
+  buffer.clear ();
+  const auto block = dsp::ReadBlock{
+    .start = units::samples (0),
+    .end = units::samples (kFrames),
+    .buffer_offset = units::samples (0),
+  };
+  const auto left =
+    std::span (buffer.getWritePointer (0), static_cast<std::size_t> (kFrames));
+  const auto right =
+    std::span (buffer.getWritePointer (1), static_cast<std::size_t> (kFrames));
+  dsp::read_audio_range (
+    **rendered, units::samples (0),
+    dsp::ReadRange{
+      .from = units::samples (0),
+      .to = units::samples (kFrames),
+      .end = std::nullopt },
+    block, {}, dsp::StereoOutput{ .left = left, .right = right });
 
-  ClipRenderer::serialize_to_buffer (
-    *audio_clip, buffer,
-    std::make_pair (
-      dsp::TimelineTick{ units::ticks (constraint_start) },
-      dsp::TimelineTick{ units::ticks (constraint_end) }));
-
-  // Buffer should be created
-  EXPECT_GT (buffer.getNumSamples (), 0);
-  EXPECT_EQ (buffer.getNumChannels (), 2);
-
-  // Calculate expected sample count: 100 ticks at 120 BPM = 0.5 seconds
-  // At 44100 Hz, that's 22050 samples
-  const int expected_samples = static_cast<int> (
-    tempo_map
-      ->tick_to_samples_rounded (dsp::TimelineTick{ units::ticks (constraint_end - constraint_start) })
-      .in (units::samples));
-  EXPECT_EQ (buffer.getNumSamples (), expected_samples);
-
-  // Verify the pattern starts at the correct position in our test buffer
-  auto * left_channel = buffer.getReadPointer (0);
-  auto * right_channel = buffer.getReadPointer (1);
-
-  // First sample is 0 due to built-in fade in
-  EXPECT_FLOAT_EQ (left_channel[0], 0.0f);
-  EXPECT_FLOAT_EQ (right_channel[0], 0.0f);
-
-  // After the built-in fade, we should see the sine wave pattern
-  if (buffer.getNumSamples () > AudioClip::BUILTIN_FADE_FRAMES)
+  // The loop pass reads from the loop start of the source and repeats.
+  for (const auto i : std::views::iota (0, 250))
     {
-      // Get expected values at this sample position
-      auto [expected_left, expected_right] =
-        get_expected_sine_values (AudioClip::BUILTIN_FADE_FRAMES);
-
-      // The value should be close to the expected sine wave value
-      EXPECT_NEAR (
-        left_channel[AudioClip::BUILTIN_FADE_FRAMES], expected_left, 0.05f);
-      EXPECT_NEAR (
-        right_channel[AudioClip::BUILTIN_FADE_FRAMES], expected_right, 0.05f);
-    }
-}
-#endif
-
-TEST_F (ClipRendererTest, SerializeAudioClipWithLooping)
-{
-  juce::AudioSampleBuffer buffer;
-
-  // Serialize with full looping enabled
-  ClipRenderer::serialize_to_buffer (*audio_clip, buffer);
-
-  // With looping, buffer should contain the looped pattern
-  EXPECT_GT (buffer.getNumSamples (), 0);
-  EXPECT_EQ (buffer.getNumChannels (), 2);
-
-  // The loop range is 50-150 ticks (100 ticks)
-  // With clip length of 200 ticks, we should get 2 full loops
-  // Verify the pattern repeats
-  auto *    left_channel = buffer.getReadPointer (0);
-  auto *    right_channel = buffer.getReadPointer (1);
-  const int loop_length_samples = static_cast<int> (
-    tempo_map
-      ->tick_to_samples_rounded (dsp::TimelineTick{ units::ticks (100.0) })
-      .in (units::samples));
-
-  // First sample of second loop should match first sample of first loop
-  // But both will be affected by built-in fade in
-  if (buffer.getNumSamples () > loop_length_samples)
-    {
-      // Both samples should be 0 due to built-in fade in
-      EXPECT_FLOAT_EQ (left_channel[loop_length_samples], 0.0f);
-      EXPECT_FLOAT_EQ (right_channel[loop_length_samples], 0.0f);
-      EXPECT_FLOAT_EQ (left_channel[0], 0.0f);
-      EXPECT_FLOAT_EQ (right_channel[0], 0.0f);
-
-      // Check samples after the built-in fade - they should match due to looping
-      if (
-        buffer.getNumSamples ()
-        > loop_length_samples + AudioClip::BUILTIN_FADE_FRAMES)
-        {
-          const int sample_in_first_loop = AudioClip::BUILTIN_FADE_FRAMES;
-          const int sample_in_second_loop =
-            loop_length_samples + AudioClip::BUILTIN_FADE_FRAMES;
-
-          // Get expected values for both positions
-          auto [expected_first, expected_first_right] =
-            get_expected_sine_values (sample_in_first_loop);
-          auto [expected_second, expected_second_right] =
-            get_expected_sine_values (sample_in_second_loop);
-
-          // The actual values should match their respective expected values
-          EXPECT_NEAR (
-            left_channel[sample_in_first_loop], expected_first, 0.01f);
-          EXPECT_NEAR (
-            right_channel[sample_in_first_loop], expected_first_right, 0.01f);
-          EXPECT_NEAR (
-            left_channel[sample_in_second_loop], expected_second, 0.01f);
-          EXPECT_NEAR (
-            right_channel[sample_in_second_loop], expected_second_right, 0.01f);
-
-          // And the second loop should match the first loop pattern
-          EXPECT_NEAR (
-            left_channel[sample_in_second_loop],
-            left_channel[sample_in_first_loop], 0.01f);
-          EXPECT_NEAR (
-            right_channel[sample_in_second_loop],
-            right_channel[sample_in_first_loop], 0.01f);
-        }
+      EXPECT_FLOAT_EQ (
+        buffer.getSample (0, 500 + i), buffer.getSample (0, 250 + i));
+      EXPECT_FLOAT_EQ (
+        buffer.getSample (1, 500 + i), buffer.getSample (1, 250 + i));
+      EXPECT_FLOAT_EQ (
+        buffer.getSample (0, 750 + i), buffer.getSample (0, 250 + i));
+      EXPECT_FLOAT_EQ (
+        buffer.getSample (1, 750 + i), buffer.getSample (1, 250 + i));
     }
 }
 
-TEST_F (ClipRendererTest, SerializeAudioClipAppliesWholeClipInvertEntry)
+TEST_F (ClipRendererTest, RenderAudioClipAppliesWholeClipInvertEntry)
 {
   // Baseline without entries
-  juce::AudioSampleBuffer base;
-  ClipRenderer::serialize_to_buffer (*audio_clip, base);
+  const auto base = read_clip_playback (*audio_clip);
 
   // Invert the clip's audible span; the entry applies before gain and
   // fades, which are all multiplicative, so every sample negates exactly
@@ -664,8 +721,7 @@ TEST_F (ClipRendererTest, SerializeAudioClipAppliesWholeClipInvertEntry)
   };
   audio_clip->set_transform_entries ({ entry });
 
-  juce::AudioSampleBuffer transformed;
-  ClipRenderer::serialize_to_buffer (*audio_clip, transformed);
+  const auto transformed = read_clip_playback (*audio_clip);
 
   ASSERT_EQ (transformed.getNumSamples (), base.getNumSamples ());
   for (const auto ch : std::views::iota (0, 2))
@@ -679,11 +735,10 @@ TEST_F (ClipRendererTest, SerializeAudioClipAppliesWholeClipInvertEntry)
     }
 }
 
-TEST_F (ClipRendererTest, SerializeAudioClipSkipsDisabledEntries)
+TEST_F (ClipRendererTest, RenderAudioClipSkipsDisabledEntries)
 {
   // Baseline without entries
-  juce::AudioSampleBuffer base;
-  ClipRenderer::serialize_to_buffer (*audio_clip, base);
+  const auto base = read_clip_playback (*audio_clip);
 
   // The same whole-clip invert as the test above, disabled
   AudioFunction::Entry entry{
@@ -696,8 +751,7 @@ TEST_F (ClipRendererTest, SerializeAudioClipSkipsDisabledEntries)
   };
   audio_clip->set_transform_entries ({ entry });
 
-  juce::AudioSampleBuffer transformed;
-  ClipRenderer::serialize_to_buffer (*audio_clip, transformed);
+  const auto transformed = read_clip_playback (*audio_clip);
 
   ASSERT_EQ (transformed.getNumSamples (), base.getNumSamples ());
   for (const auto ch : std::views::iota (0, 2))
@@ -710,7 +764,7 @@ TEST_F (ClipRendererTest, SerializeAudioClipSkipsDisabledEntries)
     }
 }
 
-TEST_F (ClipRendererTest, SerializeAudioClipRangedReverseRepeatsPerLoopIteration)
+TEST_F (ClipRendererTest, RenderAudioClipRangedReverseRepeatsPerLoopIteration)
 {
   // A dedicated clip long enough for two loop legs: first leg plays
   // [clip start, loop end), then the [loop start, loop end) region repeats
@@ -728,8 +782,7 @@ TEST_F (ClipRendererTest, SerializeAudioClipRangedReverseRepeatsPerLoopIteration
     tempo_map->samples_to_tick (units::samples (750)).asDouble ());
 
   // Baseline without entries
-  juce::AudioSampleBuffer base;
-  ClipRenderer::serialize_to_buffer (*looped_clip, base);
+  const auto base = read_clip_playback (*looped_clip);
 
   // Reverse the window up to the loop end. The first leg plays
   // [clip start, loop end) of the reversed window; every loop iteration
@@ -744,8 +797,7 @@ TEST_F (ClipRendererTest, SerializeAudioClipRangedReverseRepeatsPerLoopIteration
   };
   looped_clip->set_transform_entries ({ entry });
 
-  juce::AudioSampleBuffer transformed;
-  ClipRenderer::serialize_to_buffer (*looped_clip, transformed);
+  const auto transformed = read_clip_playback (*looped_clip);
 
   // First leg (away from the builtin fades): sample i of the reversed
   // window is window[loop end - 1 - i]
@@ -770,13 +822,12 @@ TEST_F (ClipRendererTest, SerializeAudioClipRangedReverseRepeatsPerLoopIteration
     }
 }
 
-TEST_F (ClipRendererTest, SerializeAudioClipWithGain)
+TEST_F (ClipRendererTest, RenderAudioClipWithGain)
 {
   // Set gain to 0.5
   audio_clip->setGain (0.5f);
 
-  juce::AudioSampleBuffer buffer;
-  ClipRenderer::serialize_to_buffer (*audio_clip, buffer);
+  const auto buffer = read_clip_playback (*audio_clip);
 
   // Verify gain was applied
   auto * left_channel = buffer.getReadPointer (0);
@@ -807,20 +858,20 @@ TEST_F (ClipRendererTest, SerializeAudioClipWithGain)
     }
 }
 
-TEST_F (ClipRendererTest, SerializeAudioClipWithClipStart)
+TEST_F (ClipRendererTest, RenderAudioClipWithClipStart)
 {
   // Set clip start to 50 samples
   audio_clip->clipStartPosition ()->setTicks (
     tempo_map->samples_to_tick (units::samples (50)).asDouble ());
 
-  juce::AudioSampleBuffer buffer;
-  ClipRenderer::serialize_to_buffer (*audio_clip, buffer);
+  const auto buffer = read_clip_playback (*audio_clip);
 
   // Buffer should be created with clip start offset applied
-  EXPECT_GT (buffer.getNumSamples (), 0);
+  EXPECT_EQ (buffer.getNumSamples (), 500);
   EXPECT_EQ (buffer.getNumChannels (), 2);
 
-  // With clip start at 50 ticks, playback should start 50 ticks into our buffer
+  // With clip start at 50 samples, playback should start 50 samples into our
+  // buffer
   auto * left_channel = buffer.getReadPointer (0);
   auto * right_channel = buffer.getReadPointer (1);
 
@@ -844,99 +895,14 @@ TEST_F (ClipRendererTest, SerializeAudioClipWithClipStart)
     }
 }
 
-#if 0
-TEST_F (ClipRendererTest, SerializeAudioClipWithNegativeConstraints)
-{
-  juce::AudioSampleBuffer buffer;
-
-  // Serialize with constraints that don't overlap the clip
-  // Clip is at ~43.5 ticks, so -100 to -50 should definitely not overlap
-  ClipRenderer::serialize_to_buffer (
-    *audio_clip, buffer,
-    std::make_pair (
-      dsp::TimelineTick{ units::ticks (-100.0) },
-      dsp::TimelineTick{ units::ticks (-50.0) }));
-
-  // Buffer should be empty since constraints don't include the clip
-  EXPECT_EQ (buffer.getNumSamples (), 0);
-}
-
-TEST_F (ClipRendererTest, SerializeAudioClipLargeConstraints)
-{
-  juce::AudioSampleBuffer buffer;
-
-  // Get the clip's position to create appropriate constraints
-  const auto clip_pos_ticks = audio_clip->position ()->ticks ();
-  const auto clip_length_ticks = audio_clip->length ()->ticks ();
-
-  // Serialize with large constraints that fully include the clip
-  // Start before the clip and end after the clip
-  ClipRenderer::serialize_to_buffer (
-    *audio_clip, buffer,
-    std::make_pair (
-      dsp::TimelineTick{ units::ticks (clip_pos_ticks - 10.0) },
-      dsp::TimelineTick{ units::ticks (clip_pos_ticks + clip_length_ticks + 10.0) }));
-
-  // Buffer should contain the full clip
-  EXPECT_GT (buffer.getNumSamples (), 0);
-  EXPECT_EQ (buffer.getNumChannels (), 2);
-
-  // Should contain our complete test pattern
-  auto * left_channel = buffer.getReadPointer (0);
-  auto * right_channel = buffer.getReadPointer (1);
-
-  // First sample should be very quiet due to built-in fade in
-  EXPECT_LT (std::abs (left_channel[0]), 0.1f);
-  EXPECT_LT (std::abs (right_channel[0]), 0.1f);
-
-  // Last sample should be near 0 due to built-in fade out
-  const int last_sample = buffer.getNumSamples () - 1;
-  EXPECT_NEAR (left_channel[last_sample], 0.0f, 0.1f);
-  EXPECT_NEAR (right_channel[last_sample], 0.0f, 0.1f);
-
-  // Check a sample in the middle that should be at full value
-  if (buffer.getNumSamples () > AudioClip::BUILTIN_FADE_FRAMES * 2)
-    {
-      const auto middle_sample = buffer.getNumSamples () / 2;
-
-      // For constraints, we need to account for the offset where the clip
-      // audio starts The constraint starts before the clip, so there's
-      // silence at the beginning
-      const auto clip_start_offset =
-        tempo_map
-          ->tick_to_samples_rounded (
-            units::ticks (clip_pos_ticks - (clip_pos_ticks - 10.0)))
-          .in (units::samples);
-
-      // Calculate the actual sample position in the audio source
-      const auto actual_sample_pos = middle_sample - clip_start_offset;
-
-      if (actual_sample_pos >= 0)
-        {
-          auto [expected_left, expected_right] =
-            get_expected_sine_values (static_cast<int> (actual_sample_pos));
-          EXPECT_NEAR (left_channel[middle_sample], expected_left, 0.01f);
-          EXPECT_NEAR (right_channel[middle_sample], expected_right, 0.01f);
-        }
-      else
-        {
-          // This should be silence (before the clip starts)
-          EXPECT_NEAR (left_channel[middle_sample], 0.0f, 0.01f);
-          EXPECT_NEAR (right_channel[middle_sample], 0.0f, 0.01f);
-        }
-    }
-}
-#endif
-
 // ========== Ported FillStereoPorts Tests ==========
 
-TEST_F (ClipRendererTest, SerializeAudioClipGainAndFades)
+TEST_F (ClipRendererTest, RenderAudioClipGainAndFades)
 {
   // Set gain to 0.5
   audio_clip->setGain (0.5f);
 
-  juce::AudioSampleBuffer buffer;
-  ClipRenderer::serialize_to_buffer (*audio_clip, buffer);
+  const auto buffer = read_clip_playback (*audio_clip);
 
   // Verify gain was applied to our test pattern
   auto * left_channel = buffer.getReadPointer (0);
@@ -966,197 +932,17 @@ TEST_F (ClipRendererTest, SerializeAudioClipGainAndFades)
   EXPECT_NEAR (right_channel[last_sample], 0.0f, 0.1f); // Affected by fade out
 }
 
-TEST_F (ClipRendererTest, SerializeAudioClipWithBuiltinFadeIn)
-{
-  // Create a small clip to test built-in fade in
-  // Create a new audio source with sine wave pattern
-  auto audio_source_object_ref = create_sine_wave_audio_source (5000);
-
-  auto small_clip =
-    std::make_unique<AudioClip> (*tempo_map_wrapper, registry, nullptr);
-  small_clip->set_source (audio_source_object_ref);
-
-  // Set small clip length (less than built-in fade frames)
-  small_clip->position ()->setTicks (0);
-  small_clip->length ()->setTicks (100);
-
-  juce::AudioSampleBuffer buffer;
-  ClipRenderer::serialize_to_buffer (*audio_clip, buffer);
-
-  // Verify built-in fade in was applied
-  auto * left_channel = buffer.getReadPointer (0);
-  auto * right_channel = buffer.getReadPointer (1);
-
-  // First sample should be very quiet (near 0 due to fade in)
-  EXPECT_LT (std::abs (left_channel[0]), 0.1f);
-  EXPECT_LT (std::abs (right_channel[0]), 0.1f);
-
-  // Last sample should be louder
-  const int last_sample = buffer.getNumSamples () - 1;
-  EXPECT_GT (std::abs (left_channel[last_sample]), std::abs (left_channel[0]));
-  EXPECT_GT (std::abs (right_channel[last_sample]), std::abs (right_channel[0]));
-}
-
-TEST_F (ClipRendererTest, SerializeAudioClipWithBuiltinFadeOut)
-{
-  // Create a clip positioned near the end to test built-in fade out
-  // Create a new audio source with sine wave pattern
-  auto audio_source_object_ref = create_sine_wave_audio_source (5000);
-
-  auto fade_out_clip =
-    std::make_unique<AudioClip> (*tempo_map_wrapper, registry, nullptr);
-  fade_out_clip->set_source (audio_source_object_ref);
-
-  // Set clip length to be just a bit more than built-in fade frames
-  fade_out_clip->position ()->setTicks (0);
-  fade_out_clip->length ()->setTicks (200);
-
-  juce::AudioSampleBuffer buffer;
-  ClipRenderer::serialize_to_buffer (*fade_out_clip, buffer);
-
-  // Verify built-in fade out was applied
-  auto * left_channel = buffer.getReadPointer (0);
-  auto * right_channel = buffer.getReadPointer (1);
-
-  // First sample after fade in should be loud
-  // (The very first sample is 0 due to built-in fade in)
-  if (buffer.getNumSamples () > AudioClip::BUILTIN_FADE_FRAMES)
-    {
-      EXPECT_GT (std::abs (left_channel[AudioClip::BUILTIN_FADE_FRAMES]), 0.1f);
-      EXPECT_GT (std::abs (right_channel[AudioClip::BUILTIN_FADE_FRAMES]), 0.1f);
-    }
-
-  // Last sample should be very quiet (near 0 due to fade out)
-  const int last_sample = buffer.getNumSamples () - 1;
-
-  // The built-in fade out should bring the last sample very close to zero
-  // We allow a small tolerance since the fade out is linear and the original
-  // sine wave value might be high. With a 10-sample linear fade, the last
-  // sample should be multiplied by approximately 0.1 (or less).
-  EXPECT_NEAR (left_channel[last_sample], 0.0f, 0.1f);
-  EXPECT_NEAR (right_channel[last_sample], 0.0f, 0.1f);
-
-  // Also check that the fade out is working by comparing a sample before
-  // the fade out with the last sample
-  const int fade_out_start =
-    buffer.getNumSamples () - AudioClip::BUILTIN_FADE_FRAMES;
-  if (fade_out_start > 0)
-    {
-      // The sample at the start of fade out should be louder than the last sample
-      EXPECT_GT (
-        std::abs (left_channel[fade_out_start]),
-        std::abs (left_channel[last_sample]));
-      EXPECT_GT (
-        std::abs (right_channel[fade_out_start]),
-        std::abs (right_channel[last_sample]));
-    }
-}
-
-TEST_F (ClipRendererTest, SerializeAudioClipWithCustomFades)
-{
-  // Set custom fade positions
-  audio_clip->fadeRange ()->fadeInLength ()->setTicks (
-    tempo_map->samples_to_tick (units::samples (100)).asDouble ());
-  audio_clip->fadeRange ()->fadeOutLength ()->setTicks (
-    tempo_map->samples_to_tick (units::samples (100)).asDouble ());
-
-  juce::AudioSampleBuffer buffer;
-  ClipRenderer::serialize_to_buffer (*audio_clip, buffer);
-
-  // Verify custom fades were applied
-  auto * left_channel = buffer.getReadPointer (0);
-  auto * right_channel = buffer.getReadPointer (1);
-
-  // First audio sample should be affected by fade in
-  EXPECT_LT (std::abs (left_channel[0]), 0.5f);
-  EXPECT_LT (std::abs (right_channel[0]), 0.5f);
-
-  // Middle samples should be at full volume
-  const int middle_sample = buffer.getNumSamples () / 2;
-  EXPECT_GT (std::abs (left_channel[middle_sample]), 0.4f);
-  EXPECT_GT (std::abs (right_channel[middle_sample]), 0.4f);
-
-  // Last sample should be affected by fade out
-  const int last_sample = buffer.getNumSamples () - 1;
-  EXPECT_LT (std::abs (left_channel[last_sample]), 0.5f);
-  EXPECT_LT (std::abs (right_channel[last_sample]), 0.5f);
-}
-
-TEST_F (ClipRendererTest, SerializeAudioClipFadesCombinedWithGain)
-{
-  // Set gain and custom fades
-  audio_clip->setGain (0.7f);
-  audio_clip->fadeRange ()->fadeInLength ()->setTicks (
-    tempo_map->samples_to_tick (units::samples (50)).asDouble ());
-  audio_clip->fadeRange ()->fadeOutLength ()->setTicks (
-    tempo_map->samples_to_tick (units::samples (50)).asDouble ());
-
-  juce::AudioSampleBuffer buffer;
-  ClipRenderer::serialize_to_buffer (*audio_clip, buffer);
-
-  // Verify both gain and fades were applied
-  auto * left_channel = buffer.getReadPointer (0);
-  auto * right_channel = buffer.getReadPointer (1);
-
-  // First audio sample: original value * fade in * gain
-  // Should be very quiet due to both fade in and gain reduction
-  EXPECT_LT (std::abs (left_channel[0]), 0.35f); // 0.5 * 1.0 * 0.7 = 0.35 max
-  EXPECT_LT (std::abs (right_channel[0]), 0.35f);
-
-  // Middle sample: original value * gain (no fade)
-  const int middle_sample = buffer.getNumSamples () / 2;
-  auto [expected_left, expected_right] =
-    get_expected_sine_values (middle_sample);
-
-  // Values should be the original sine wave values multiplied by gain
-  EXPECT_NEAR (left_channel[middle_sample], expected_left * 0.7f, 0.01f);
-  EXPECT_NEAR (right_channel[middle_sample], expected_right * 0.7f, 0.01f);
-}
-
 // ========== Edge Case Tests ==========
 
-TEST_F (ClipRendererTest, SerializeEmptyMidiClip)
+TEST_F (ClipRendererTest, RenderEmptyMidiClip)
 {
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (*midi_clip, events);
+  const auto messages = render_midi_messages (*midi_clip);
 
   // No events should be added for empty clip
-  EXPECT_EQ (events.getNumEvents (), 0);
+  EXPECT_TRUE (messages.empty ());
 }
 
-#if 0
-TEST_F (ClipRendererTest, SerializeMidiClipWithNegativeConstraints)
-{
-  add_midi_note (60, 90, 100, 50);
-
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (
-    *midi_clip, events,
-    std::make_pair (
-      dsp::TimelineTick{ units::ticks (-50.0) },
-      dsp::TimelineTick{ units::ticks (50.0) }));
-
-  // Should not include any events as they're outside the constraint range
-  EXPECT_EQ (events.getNumEvents (), 0);
-}
-
-TEST_F (ClipRendererTest, SerializeMidiClipWithLargeConstraints)
-{
-  add_midi_note (60, 90, 100, 50);
-
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (
-    *midi_clip, events,
-    std::make_pair (
-      dsp::TimelineTick{ units::ticks (0.0) },
-      dsp::TimelineTick{ units::ticks (1000.0) }));
-
-  // Should include all events as they're within the large constraint range
-  EXPECT_EQ (events.getNumEvents (), 2);
-}
-#endif
-
-TEST_F (ClipRendererTest, SerializeAudioClipBeyondSourceLength)
+TEST_F (ClipRendererTest, RenderAudioClipBeyondSourceLength)
 {
   // Create a small audio source with sine wave (100 samples)
   auto audio_source_object_ref = create_sine_wave_audio_source (100);
@@ -1171,11 +957,10 @@ TEST_F (ClipRendererTest, SerializeAudioClipBeyondSourceLength)
     tempo_map->samples_to_tick (units::samples (200))
       .asDouble ()); // 200 samples > 100 source
 
-  juce::AudioSampleBuffer buffer;
-  ClipRenderer::serialize_to_buffer (*large_clip, buffer);
+  const auto buffer = read_clip_playback (*large_clip);
 
   // Buffer should be created
-  EXPECT_GT (buffer.getNumSamples (), 0);
+  EXPECT_EQ (buffer.getNumSamples (), 200);
   EXPECT_EQ (buffer.getNumChannels (), 2);
 
   auto * left_channel = buffer.getReadPointer (0);
@@ -1187,10 +972,7 @@ TEST_F (ClipRendererTest, SerializeAudioClipBeyondSourceLength)
       // First samples are affected by built-in fade in
       if (i < AudioClip::BUILTIN_FADE_FRAMES)
         {
-          // With sine wave starting at 45 degrees, the first sample is ~0.707
-          // The built-in fade in reduces this, but it may still be > 0.5 for
-          // early samples We'll check that the fade is being applied (values
-          // should be less than the original)
+          // The built-in fade in reduces the amplitude of the first samples.
           auto [expected_left, expected_right] = get_expected_sine_values (i);
           EXPECT_LT (
             std::abs (left_channel[i]), std::abs (expected_left) + 0.01f);
@@ -1217,7 +999,7 @@ TEST_F (ClipRendererTest, SerializeAudioClipBeyondSourceLength)
 // 100 and project tempo 120, a 1 s clip (44100 samples) is sped up to match 120
 // BPM: its musical length is 1600 ticks, which at 120 BPM is 0.833 s = 36750
 // samples. Non-musical mode plays at the native 1 s duration instead.
-TEST_F (ClipRendererTest, SerializeAudioClipMusicalModeStretchesToTempo)
+TEST_F (ClipRendererTest, RenderAudioClipMusicalModeStretchesToTempo)
 {
   // 1 s sine source at source_bpm 100 (≠ project tempo 120).
   constexpr int             kFrames = 44100;
@@ -1243,8 +1025,7 @@ TEST_F (ClipRendererTest, SerializeAudioClipMusicalModeStretchesToTempo)
     tempo_map->samples_to_tick (units::samples (0)).asDouble ());
 
   // Musical mode: 1600 ticks @ 120 BPM = 36750 samples (sped up 100 -> 120).
-  juce::AudioSampleBuffer buffer;
-  ClipRenderer::serialize_to_buffer (*clip, buffer);
+  const auto buffer = read_clip_playback (*clip);
   EXPECT_EQ (buffer.getNumChannels (), 2);
   EXPECT_EQ (buffer.getNumSamples (), 36750);
   // Sped-up content should still carry energy (not silent).
@@ -1253,108 +1034,14 @@ TEST_F (ClipRendererTest, SerializeAudioClipMusicalModeStretchesToTempo)
 
   // Non-musical mode: native duration (no stretch).
   clip->timebaseProvider ()->setOverride (dsp::Timebase::Absolute);
-  ClipRenderer::serialize_to_buffer (*clip, buffer);
-  EXPECT_EQ (buffer.getNumSamples (), kFrames);
-}
-
-// A sub-range render (the path used for per-frame recording waveform updates)
-// must produce the same audio as the corresponding slice of a full render.
-// The fixture's clip has source_bpm 120 == project tempo 120, so this
-// exercises the cheap O(range) no-stretch path.
-TEST_F (ClipRendererTest, SerializeAudioClipRangeMatchesFullSlice)
-{
-  juce::AudioSampleBuffer full_buf;
-  ClipRenderer::serialize_to_buffer (*audio_clip, full_buf);
-
-  const auto rs = audio_clip->position ()->asTick ();
-  const auto re = timeline_end_ticks (*audio_clip);
-  const auto range_start = dsp::TimelineTick{
-    units::ticks (rs.asDouble () + (re.asDouble () - rs.asDouble ()) * 0.25)
-  };
-  const auto range_end = dsp::TimelineTick{
-    units::ticks (rs.asDouble () + (re.asDouble () - rs.asDouble ()) * 0.75)
-  };
-  juce::AudioSampleBuffer range_buf;
-  ClipRenderer::serialize_to_buffer (
-    *audio_clip, range_buf, std::make_pair (range_start, range_end));
-
-  ASSERT_EQ (range_buf.getNumChannels (), 2);
-  ASSERT_GT (range_buf.getNumSamples (), 0);
-
-  // Sample offset of the range within the clip.
-  const auto clip_start_sample = tempo_map->tick_to_samples_rounded (rs);
-  const auto range_start_sample =
-    tempo_map->tick_to_samples_rounded (range_start);
-  const int off = static_cast<int> (
-    (range_start_sample - clip_start_sample).in (units::samples));
-
-  // Compare the interior (skip builtin-fade edges on both buffers).
-  const int fade = AudioClip::BUILTIN_FADE_FRAMES;
-  const int j_end = std::min (
-    range_buf.getNumSamples () - fade, full_buf.getNumSamples () - off - fade);
-  for (int j = fade; j < j_end; ++j)
-    {
-      EXPECT_NEAR (
-        range_buf.getSample (0, j), full_buf.getSample (0, off + j), 1e-6f)
-        << "At range sample " << j;
-      EXPECT_NEAR (
-        range_buf.getSample (1, j), full_buf.getSample (1, off + j), 1e-6f)
-        << "At range sample " << j;
-    }
-}
-
-// A sub-range render of a MUSICAL (stretched) clip must produce the same
-// audio as the corresponding slice of a full render.  The stretch path renders
-// the full clip offline then slices, so the two must agree sample-for-sample.
-TEST_F (ClipRendererTest, SerializeAudioClipMusicalModeRangeMatchesFullSlice)
-{
-  auto clip = create_musical_test_clip (units::bpm (100.0));
-
-  // Full render: 1600 musical ticks @ 120 BPM = 36750 samples.
-  juce::AudioSampleBuffer full_buf;
-  ClipRenderer::serialize_to_buffer (*clip, full_buf);
-  ASSERT_EQ (full_buf.getNumSamples (), 36750);
-
-  // Range render: middle 50 % of the clip.
-  const auto rs = clip->position ()->asTick ();
-  const auto re = timeline_end_ticks (*clip);
-  const auto range_start = dsp::TimelineTick{
-    units::ticks (rs.asDouble () + (re.asDouble () - rs.asDouble ()) * 0.25)
-  };
-  const auto range_end = dsp::TimelineTick{
-    units::ticks (rs.asDouble () + (re.asDouble () - rs.asDouble ()) * 0.75)
-  };
-  juce::AudioSampleBuffer range_buf;
-  ClipRenderer::serialize_to_buffer (
-    *clip, range_buf, std::make_pair (range_start, range_end));
-  ASSERT_GT (range_buf.getNumSamples (), 0);
-
-  // Expected offset of the range within the clip (in output samples).
-  const auto clip_start_sample = tempo_map->tick_to_samples_rounded (rs);
-  const auto range_start_sample =
-    tempo_map->tick_to_samples_rounded (range_start);
-  const int off = static_cast<int> (
-    (range_start_sample - clip_start_sample).in (units::samples));
-
-  // Compare interior (skip builtin-fade edges on both buffers).
-  const int fade = AudioClip::BUILTIN_FADE_FRAMES;
-  const int j_end = std::min (
-    range_buf.getNumSamples () - fade, full_buf.getNumSamples () - off - fade);
-  for (int j = fade; j < j_end; ++j)
-    {
-      EXPECT_NEAR (
-        range_buf.getSample (0, j), full_buf.getSample (0, off + j), 1e-6f)
-        << "At range sample " << j;
-      EXPECT_NEAR (
-        range_buf.getSample (1, j), full_buf.getSample (1, off + j), 1e-6f)
-        << "At range sample " << j;
-    }
+  const auto native_buffer = read_clip_playback (*clip);
+  EXPECT_EQ (native_buffer.getNumSamples (), kFrames);
 }
 
 // Looping + musical mode: a clip extended beyond the clip via looping is
 // stretched to the correct output length and carries energy in the looped
 // portion (not silence).
-TEST_F (ClipRendererTest, SerializeAudioClipMusicalModeWithLooping)
+TEST_F (ClipRendererTest, RenderAudioClipMusicalModeWithLooping)
 {
   auto clip = create_musical_test_clip (units::bpm (100.0));
   // Default length after set_source: 1600 musical ticks (full clip).
@@ -1363,8 +1050,7 @@ TEST_F (ClipRendererTest, SerializeAudioClipMusicalModeWithLooping)
   clip->loopStartPosition ()->setTicks (800);
   clip->loopEndPosition ()->setTicks (1200);
 
-  juce::AudioSampleBuffer buf;
-  ClipRenderer::serialize_to_buffer (*clip, buf);
+  const auto buf = read_clip_playback (*clip);
 
   // 2400 musical ticks @ 120 BPM => tick_to_samples(2400) output samples.
   const int expected = static_cast<int> (
@@ -1387,79 +1073,14 @@ TEST_F (ClipRendererTest, SerializeAudioClipMusicalModeWithLooping)
   EXPECT_TRUE (has_energy);
 }
 
-// A musical-mode clip at a non-zero timeline position, rendered with a range
-// that starts before the clip, must have leading silence followed by the
-// stretched audio at the correct offset.
-TEST_F (ClipRendererTest, SerializeAudioClipMusicalModeNonZeroPosition)
-{
-  // Clip at bar 2 (1920 ticks @ 120 BPM).
-  constexpr double kPosTicks = 1920.0;
-  auto clip = create_musical_test_clip (units::bpm (100.0), 44100, 2, kPosTicks);
-
-  // Range covers [0, 3840] ticks (2 bars).
-  juce::AudioSampleBuffer buf;
-  ClipRenderer::serialize_to_buffer (
-    *clip, buf,
-    std::make_pair (
-      dsp::TimelineTick{ units::ticks (0.0) },
-      dsp::TimelineTick{ units::ticks (3840.0) }));
-
-  const auto clip_start_sample = tempo_map->tick_to_samples_rounded (
-    dsp::TimelineTick{ units::ticks (kPosTicks) });
-  const int off = static_cast<int> (clip_start_sample.in (units::samples));
-
-  // Leading silence before the clip start.
-  for (int i = 0; i < off; ++i)
-    {
-      EXPECT_FLOAT_EQ (buf.getSample (0, i), 0.0f)
-        << "Expected silence before clip at sample " << i;
-    }
-
-  // Stretched audio starts at 'off'.
-  // 1600 musical ticks @ 120 BPM = 36750 samples.
-  ASSERT_GE (buf.getNumSamples (), off + 36750 - 1);
-  // Check a sample well inside the clip (past any fade).
-  EXPECT_GT (std::abs (buf.getSample (0, off + 100)), 0.001f);
-}
-
-// Custom object fades applied to a stretched buffer must align with the
-// stretched (output) dimensions, not the native (pre-stretch) dimensions.
-TEST_F (ClipRendererTest, SerializeAudioClipMusicalModeFades)
-{
-  auto clip = create_musical_test_clip (units::bpm (100.0));
-  clip->fadeRange ()->fadeInLength ()->setTicks (
-    tempo_map->samples_to_tick (units::samples (500)).asDouble ());
-  clip->fadeRange ()->fadeOutLength ()->setTicks (
-    tempo_map->samples_to_tick (units::samples (500)).asDouble ());
-
-  juce::AudioSampleBuffer buf;
-  ClipRenderer::serialize_to_buffer (*clip, buf);
-
-  // Stretched length: 1600 ticks @ 120 BPM = 36750 samples.
-  EXPECT_EQ (buf.getNumSamples (), 36750);
-
-  // Fade-in clip: first 500 samples should ramp up (not full amplitude).
-  EXPECT_LT (std::abs (buf.getSample (0, 50)), 0.3f);
-
-  // A sample just past the fade-in should be near full sine amplitude.
-  EXPECT_GT (std::abs (buf.getSample (0, 600)), 0.3f);
-
-  // Fade-out clip: last sample should be very quiet.
-  const int last = buf.getNumSamples () - 1;
-  EXPECT_LT (std::abs (buf.getSample (0, last)), 0.1f);
-  // A sample just before the fade-out should have normal amplitude.
-  EXPECT_GT (std::abs (buf.getSample (0, last - 600)), 0.3f);
-}
-
 // Unknown source BPM (0): musical mode is inert — no stretch, no crash,
 // native duration.  With no DSP in the path the output is an exact copy of
 // the source sine, so we verify sample-level correctness.
-TEST_F (ClipRendererTest, SerializeAudioClipUnknownSourceBpm)
+TEST_F (ClipRendererTest, RenderAudioClipUnknownSourceBpm)
 {
   auto clip = create_musical_test_clip (units::bpm (0.0));
 
-  juce::AudioSampleBuffer buf;
-  ClipRenderer::serialize_to_buffer (*clip, buf);
+  const auto buf = read_clip_playback (*clip);
 
   // Native duration: 44100 samples (1 s @ 44.1 kHz), no stretch.
   EXPECT_EQ (buf.getNumSamples (), 44100);
@@ -1480,13 +1101,12 @@ TEST_F (ClipRendererTest, SerializeAudioClipUnknownSourceBpm)
 }
 
 // Mono source + musical mode: stretch must handle mono input correctly.
-TEST_F (ClipRendererTest, SerializeAudioClipMusicalModeMono)
+TEST_F (ClipRendererTest, RenderAudioClipMusicalModeMono)
 {
   auto clip =
     create_musical_test_clip (units::bpm (100.0), 44100, /*channels=*/1);
 
-  juce::AudioSampleBuffer buf;
-  ClipRenderer::serialize_to_buffer (*clip, buf);
+  const auto buf = read_clip_playback (*clip);
 
   // Stretched length: 1600 ticks @ 120 BPM = 36750 samples.
   EXPECT_EQ (buf.getNumSamples (), 36750);
@@ -1501,14 +1121,13 @@ TEST_F (ClipRendererTest, SerializeAudioClipMusicalModeMono)
 // in a correct stretch (44100→36750, ratio 0.833), the amplitude at 75% of the
 // output corresponds to ~75% of the source ramp, whereas a truncation would
 // show only ~62.5%.
-TEST_F (ClipRendererTest, SerializeAudioClipMusicalModeStretchContent)
+TEST_F (ClipRendererTest, RenderAudioClipMusicalModeStretchContent)
 {
   // 441 Hz sine with linear amplitude ramp, source_bpm 100 (≠ project 120).
   auto clip = create_musical_test_clip (
     units::bpm (100.0), 44100, 2, 0.0, /*amplitude_ramp=*/true);
 
-  juce::AudioSampleBuffer buf;
-  ClipRenderer::serialize_to_buffer (*clip, buf);
+  const auto buf = read_clip_playback (*clip);
   ASSERT_EQ (buf.getNumSamples (), 36750);
 
   // Helper: find the peak amplitude in a ±half-period window around a
@@ -1538,140 +1157,6 @@ TEST_F (ClipRendererTest, SerializeAudioClipMusicalModeStretchContent)
   const float peak_25 = peak_around (buf.getNumSamples () / 4);
   EXPECT_GT (peak_25, 0.23f)
     << "Amplitude at 25% too low — stretch likely didn't happen (truncated?)";
-}
-
-// ========== Sub-range rendering at non-zero position ==========
-
-// Sub-range render at a non-zero position must match the corresponding portion
-// of the full render (excluding builtin fade edges). This is the contract the
-// waveform fast-path relies on.
-TEST_F (ClipRendererTest, SubRangeMatchesFullRenderAtNonZeroPosition)
-{
-  auto clip = create_musical_test_clip (units::bpm (120.0), 44100, 2, 1920.0);
-  // Disable object fades so only the 10-sample builtin edges differ.
-  clip->fadeRange ()->fadeInLength ()->setTicks (
-    tempo_map->samples_to_tick (units::samples (0)).asDouble ());
-  clip->fadeRange ()->fadeOutLength ()->setTicks (
-    tempo_map->samples_to_tick (units::samples (0)).asDouble ());
-
-  juce::AudioSampleBuffer full_buf;
-  ClipRenderer::serialize_to_buffer (*clip, full_buf);
-  ASSERT_GT (full_buf.getNumSamples (), 0);
-
-  // Render only the second half via an absolute tick range.
-  const auto clip_start_tick = clip->position ()->asTick ();
-  const auto clip_end_tick = timeline_end_ticks (*clip);
-  const auto mid_tick = dsp::TimelineTick{ units::ticks (
-    (clip_start_tick.asDouble () + clip_end_tick.asDouble ()) / 2.0) };
-
-  juce::AudioSampleBuffer half_buf;
-  ClipRenderer::serialize_to_buffer (
-    *clip, half_buf, std::make_pair (mid_tick, clip_end_tick));
-  ASSERT_GT (half_buf.getNumSamples (), 0);
-
-  // The sub-range should match the second half of the full render, skipping
-  // the builtin fade edges (first/last AudioClip::BUILTIN_FADE_FRAMES).
-  constexpr int kSkip = AudioClip::BUILTIN_FADE_FRAMES;
-  const int     offset = full_buf.getNumSamples () - half_buf.getNumSamples ();
-  ASSERT_GE (offset, 0);
-  for (int c = 0; c < 2; ++c)
-    {
-      for (int i = kSkip; i < half_buf.getNumSamples () - kSkip; ++i)
-        {
-          EXPECT_NEAR (
-            half_buf.getSample (c, i), full_buf.getSample (c, offset + i), 1e-4f)
-            << "Mismatch at channel " << c << " sample " << i;
-        }
-    }
-}
-
-// Sub-range render with BPM automation at a non-zero position. The tempo
-// change makes the tick→sample mapping non-linear, so absolute tick
-// computation is critical.
-TEST_F (ClipRendererTest, SubRangeWithTempoChangesAtNonZeroPosition)
-{
-  // Add a tempo change in the middle of the timeline.
-  tempo_map->add_tempo_event (
-    units::ticks (3840), units::bpm (240.0), dsp::TempoMap::CurveType::Constant);
-
-  // Clip at tick 1920, source BPM 120, 1 second of audio.
-  auto clip = create_musical_test_clip (units::bpm (120.0), 44100, 2, 1920.0);
-  clip->fadeRange ()->fadeInLength ()->setTicks (
-    tempo_map->samples_to_tick (units::samples (0)).asDouble ());
-  clip->fadeRange ()->fadeOutLength ()->setTicks (
-    tempo_map->samples_to_tick (units::samples (0)).asDouble ());
-
-  juce::AudioSampleBuffer full_buf;
-  ClipRenderer::serialize_to_buffer (*clip, full_buf);
-  ASSERT_GT (full_buf.getNumSamples (), 0);
-
-  // Render the second half via absolute ticks.
-  const auto clip_start_tick = clip->position ()->asTick ();
-  const auto clip_end_tick = timeline_end_ticks (*clip);
-  const auto mid_tick = dsp::TimelineTick{ units::ticks (
-    (clip_start_tick.asDouble () + clip_end_tick.asDouble ()) / 2.0) };
-
-  juce::AudioSampleBuffer half_buf;
-  ClipRenderer::serialize_to_buffer (
-    *clip, half_buf, std::make_pair (mid_tick, clip_end_tick));
-  ASSERT_GT (half_buf.getNumSamples (), 0);
-
-  // Second half of full render should match sub-range render (skip edges).
-  constexpr int kSkip = AudioClip::BUILTIN_FADE_FRAMES;
-  const int     offset = full_buf.getNumSamples () - half_buf.getNumSamples ();
-  ASSERT_GE (offset, 0);
-  for (int i = kSkip; i < half_buf.getNumSamples () - kSkip; ++i)
-    {
-      EXPECT_NEAR (
-        half_buf.getSample (0, i), full_buf.getSample (0, offset + i), 1e-4f)
-        << "Mismatch at sample " << i;
-    }
-}
-
-// Simulates the waveform fast-path: render the full clip, then ask for only
-// the "grown tail" via an absolute tick range. The tail must match the
-// corresponding portion of the full render. This is the test that would have
-// caught the original bug (treating relative samples as absolute).
-TEST_F (ClipRendererTest, SubRangeGrownTailMatchesFullRender)
-{
-  // Clip at tick 9600 (well past tick 0), source BPM 120, 1s audio.
-  auto clip = create_musical_test_clip (units::bpm (120.0), 44100, 2, 9600.0);
-  clip->fadeRange ()->fadeInLength ()->setTicks (
-    tempo_map->samples_to_tick (units::samples (0)).asDouble ());
-  clip->fadeRange ()->fadeOutLength ()->setTicks (
-    tempo_map->samples_to_tick (units::samples (0)).asDouble ());
-
-  juce::AudioSampleBuffer full_buf;
-  ClipRenderer::serialize_to_buffer (*clip, full_buf);
-  ASSERT_GT (full_buf.getNumSamples (), 0);
-
-  // Compute absolute ticks for the second half, as the waveform fast path
-  // should: clip_start_samples + prev_samples → absolute tick.
-  const auto clip_start_samples =
-    tempo_map->tick_to_samples_rounded (clip->position ()->asTick ())
-      .in (units::samples);
-  const auto half_samples = full_buf.getNumSamples () / 2;
-  const auto full_samples = full_buf.getNumSamples ();
-
-  const auto prev_end_tick = tempo_map->samples_to_tick (
-    units::precise_sample_t (units::samples (clip_start_samples + half_samples)));
-  const auto new_end_tick = tempo_map->samples_to_tick (
-    units::precise_sample_t (units::samples (clip_start_samples + full_samples)));
-
-  juce::AudioSampleBuffer tail_buf;
-  ClipRenderer::serialize_to_buffer (
-    *clip, tail_buf, std::make_pair (prev_end_tick, new_end_tick));
-  ASSERT_GT (tail_buf.getNumSamples (), 0);
-
-  // The tail should match the second half of the full render (skip edges).
-  constexpr int kSkip = AudioClip::BUILTIN_FADE_FRAMES;
-  for (int i = kSkip; i < tail_buf.getNumSamples () - kSkip; ++i)
-    {
-      EXPECT_NEAR (
-        tail_buf.getSample (0, i), full_buf.getSample (0, half_samples + i),
-        1e-4f)
-        << "Mismatch at sample " << i;
-    }
 }
 
 // ========== Automation Clip Tests ==========
@@ -2058,126 +1543,6 @@ TEST_F (ClipRendererTest, SerializeAutomationClipLoopStartMidCurve)
     EXPECT_LE (p.position.asDouble (), 300.0);
 }
 
-// ========== MIDI Control Event Rendering Tests ==========
-
-TEST_F (ClipRendererTest, SerializeMidiControlChange)
-{
-  auto ev_ref =
-    utils::create_object<MidiControlEvent> (registry, *tempo_map_wrapper);
-  auto * ev = ev_ref.get_object_as<MidiControlEvent> ();
-  ev->setControlType (MidiControlEvent::EventType::ControlChange);
-  ev->setChannel (2);
-  ev->setController (74);
-  ev->setValue (100);
-  ev->position ()->setTicks (120);
-  midi_clip->ArrangerObjectOwner<MidiControlEvent>::add_object (ev_ref);
-
-  add_midi_note (60, 90, 100, 50);
-
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (*midi_clip, events, std::nullopt);
-  events.addTimeToMessages (midi_clip->position ()->ticks ());
-
-  // Note on, CC, note off = 3 events
-  EXPECT_EQ (events.getNumEvents (), 3);
-
-  auto cc_event = events.getEventPointer (1);
-  EXPECT_TRUE (cc_event->message.isController ());
-  EXPECT_EQ (cc_event->message.getControllerNumber (), 74);
-  EXPECT_EQ (cc_event->message.getControllerValue (), 100);
-}
-
-TEST_F (ClipRendererTest, SerializeMidiPitchBend)
-{
-  auto ev_ref =
-    utils::create_object<MidiControlEvent> (registry, *tempo_map_wrapper);
-  auto * ev = ev_ref.get_object_as<MidiControlEvent> ();
-  ev->setControlType (MidiControlEvent::EventType::PitchBend);
-  ev->setChannel (0);
-  ev->setValue (8192);
-  ev->position ()->setTicks (110);
-  midi_clip->ArrangerObjectOwner<MidiControlEvent>::add_object (ev_ref);
-
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (*midi_clip, events, std::nullopt);
-  events.addTimeToMessages (midi_clip->position ()->ticks ());
-
-  EXPECT_EQ (events.getNumEvents (), 1);
-
-  auto pb_event = events.getEventPointer (0);
-  EXPECT_TRUE (pb_event->message.isPitchWheel ());
-  EXPECT_EQ (pb_event->message.getPitchWheelValue (), 8192);
-}
-
-TEST_F (ClipRendererTest, SerializeMidiChannelPressure)
-{
-  auto ev_ref =
-    utils::create_object<MidiControlEvent> (registry, *tempo_map_wrapper);
-  auto * ev = ev_ref.get_object_as<MidiControlEvent> ();
-  ev->setControlType (MidiControlEvent::EventType::ChannelPressure);
-  ev->setChannel (3);
-  ev->setValue (64);
-  ev->position ()->setTicks (130);
-  midi_clip->ArrangerObjectOwner<MidiControlEvent>::add_object (ev_ref);
-
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (*midi_clip, events, std::nullopt);
-  events.addTimeToMessages (midi_clip->position ()->ticks ());
-
-  EXPECT_EQ (events.getNumEvents (), 1);
-
-  auto cp_event = events.getEventPointer (0);
-  EXPECT_TRUE (cp_event->message.isChannelPressure ());
-  EXPECT_EQ (cp_event->message.getChannelPressureValue (), 64);
-}
-
-TEST_F (ClipRendererTest, SerializeMidiProgramChange)
-{
-  auto ev_ref =
-    utils::create_object<MidiControlEvent> (registry, *tempo_map_wrapper);
-  auto * ev = ev_ref.get_object_as<MidiControlEvent> ();
-  ev->setControlType (MidiControlEvent::EventType::ProgramChange);
-  ev->setChannel (0);
-  ev->setValue (42);
-  ev->position ()->setTicks (100);
-  midi_clip->ArrangerObjectOwner<MidiControlEvent>::add_object (ev_ref);
-
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (*midi_clip, events, std::nullopt);
-  events.addTimeToMessages (midi_clip->position ()->ticks ());
-
-  EXPECT_EQ (events.getNumEvents (), 1);
-
-  auto pc_event = events.getEventPointer (0);
-  EXPECT_TRUE (pc_event->message.isProgramChange ());
-  EXPECT_EQ (pc_event->message.getProgramChangeNumber (), 42);
-}
-
-TEST_F (ClipRendererTest, SerializeMidiNotesAndControlEventsTogether)
-{
-  add_midi_note (60, 90, 100, 50);
-
-  auto cc_ref =
-    utils::create_object<MidiControlEvent> (registry, *tempo_map_wrapper);
-  auto * cc = cc_ref.get_object_as<MidiControlEvent> ();
-  cc->setControlType (MidiControlEvent::EventType::ControlChange);
-  cc->setChannel (0);
-  cc->setController (1);
-  cc->setValue (127);
-  cc->position ()->setTicks (105);
-  midi_clip->ArrangerObjectOwner<MidiControlEvent>::add_object (cc_ref);
-
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (*midi_clip, events, std::nullopt);
-  events.addTimeToMessages (midi_clip->position ()->ticks ());
-
-  // Note on, CC, note off = 3 events
-  EXPECT_EQ (events.getNumEvents (), 3);
-  EXPECT_TRUE (events.getEventPointer (0)->message.isNoteOn ());
-  EXPECT_TRUE (events.getEventPointer (1)->message.isController ());
-  EXPECT_TRUE (events.getEventPointer (2)->message.isNoteOff ());
-}
-
 // When an automation point sits exactly at the loop-start position, the
 // second loop iteration starts playback at that AP's virtual tick. Because
 // eval_at_virt_tick returns the AP directly on an exact match (no synthetic
@@ -2224,6 +1589,112 @@ TEST_F (ClipRendererTest, SerializeAutomationClipPointAtLoopBoundary)
     }
 }
 
+// ========== MIDI Control Event Rendering Tests ==========
+
+TEST_F (ClipRendererTest, RenderMidiControlChange)
+{
+  auto ev_ref =
+    utils::create_object<MidiControlEvent> (registry, *tempo_map_wrapper);
+  auto * ev = ev_ref.get_object_as<MidiControlEvent> ();
+  ev->setControlType (MidiControlEvent::EventType::ControlChange);
+  ev->setChannel (2);
+  ev->setController (74);
+  ev->setValue (100);
+  ev->position ()->setTicks (120);
+  midi_clip->ArrangerObjectOwner<MidiControlEvent>::add_object (ev_ref);
+
+  add_midi_note (60, 90, 100, 50);
+
+  const auto messages = render_midi_messages (*midi_clip);
+
+  // Note on, CC, and the note-offs at the loop end.
+  ASSERT_EQ (messages.size (), 4u);
+  EXPECT_TRUE (messages[0].isNoteOn ());
+
+  const auto &cc_event = messages[1];
+  EXPECT_TRUE (cc_event.isController ());
+  EXPECT_EQ (cc_event.getControllerNumber (), 74);
+  EXPECT_EQ (cc_event.getControllerValue (), 100);
+  EXPECT_TRUE (messages[2].isNoteOff ());
+}
+
+TEST_F (ClipRendererTest, RenderMidiPitchBend)
+{
+  auto ev_ref =
+    utils::create_object<MidiControlEvent> (registry, *tempo_map_wrapper);
+  auto * ev = ev_ref.get_object_as<MidiControlEvent> ();
+  ev->setControlType (MidiControlEvent::EventType::PitchBend);
+  ev->setChannel (0);
+  ev->setValue (8192);
+  ev->position ()->setTicks (110);
+  midi_clip->ArrangerObjectOwner<MidiControlEvent>::add_object (ev_ref);
+
+  const auto messages = render_midi_messages (*midi_clip);
+
+  ASSERT_EQ (messages.size (), 1u);
+  EXPECT_TRUE (messages[0].isPitchWheel ());
+  EXPECT_EQ (messages[0].getPitchWheelValue (), 8192);
+}
+
+TEST_F (ClipRendererTest, RenderMidiChannelPressure)
+{
+  auto ev_ref =
+    utils::create_object<MidiControlEvent> (registry, *tempo_map_wrapper);
+  auto * ev = ev_ref.get_object_as<MidiControlEvent> ();
+  ev->setControlType (MidiControlEvent::EventType::ChannelPressure);
+  ev->setChannel (3);
+  ev->setValue (64);
+  ev->position ()->setTicks (130);
+  midi_clip->ArrangerObjectOwner<MidiControlEvent>::add_object (ev_ref);
+
+  const auto messages = render_midi_messages (*midi_clip);
+
+  ASSERT_EQ (messages.size (), 1u);
+  EXPECT_TRUE (messages[0].isChannelPressure ());
+  EXPECT_EQ (messages[0].getChannelPressureValue (), 64);
+}
+
+TEST_F (ClipRendererTest, RenderMidiProgramChange)
+{
+  auto ev_ref =
+    utils::create_object<MidiControlEvent> (registry, *tempo_map_wrapper);
+  auto * ev = ev_ref.get_object_as<MidiControlEvent> ();
+  ev->setControlType (MidiControlEvent::EventType::ProgramChange);
+  ev->setChannel (0);
+  ev->setValue (42);
+  ev->position ()->setTicks (100);
+  midi_clip->ArrangerObjectOwner<MidiControlEvent>::add_object (ev_ref);
+
+  const auto messages = render_midi_messages (*midi_clip);
+
+  ASSERT_EQ (messages.size (), 1u);
+  EXPECT_TRUE (messages[0].isProgramChange ());
+  EXPECT_EQ (messages[0].getProgramChangeNumber (), 42);
+}
+
+TEST_F (ClipRendererTest, RenderMidiNotesAndControlEventsTogether)
+{
+  add_midi_note (60, 90, 100, 50);
+
+  auto cc_ref =
+    utils::create_object<MidiControlEvent> (registry, *tempo_map_wrapper);
+  auto * cc = cc_ref.get_object_as<MidiControlEvent> ();
+  cc->setControlType (MidiControlEvent::EventType::ControlChange);
+  cc->setChannel (0);
+  cc->setController (1);
+  cc->setValue (127);
+  cc->position ()->setTicks (105);
+  midi_clip->ArrangerObjectOwner<MidiControlEvent>::add_object (cc_ref);
+
+  const auto messages = render_midi_messages (*midi_clip);
+
+  // Note on, CC, and the note-offs at the loop end.
+  ASSERT_EQ (messages.size (), 4u);
+  EXPECT_TRUE (messages[0].isNoteOn ());
+  EXPECT_TRUE (messages[1].isController ());
+  EXPECT_TRUE (messages[2].isNoteOff ());
+}
+
 // Source-mode clip with a tempo change: loop iterations must have non-uniform
 // timeline spacing because the same source-BPM duration maps to different tick
 // counts at different tempo positions.
@@ -2235,7 +1706,7 @@ TEST_F (ClipRendererTest, SerializeAutomationClipPointAtLoopBoundary)
 // Expected: note at content tick 960 appears at delta 960 (first iteration,
 // before tempo change) and delta 2400 (second iteration, after tempo change).
 // Spacing = 1440, NOT 1920 (which the old uniform-spacing bug would produce).
-TEST_F (ClipRendererTest, SerializeMidiClipSourceModeWithTempoChangeAndLoop)
+TEST_F (ClipRendererTest, RenderMidiClipSourceModeWithTempoChangeAndLoop)
 {
   tempo_map->add_tempo_event (
     units::ticks (1920), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
@@ -2250,13 +1721,12 @@ TEST_F (ClipRendererTest, SerializeMidiClipSourceModeWithTempoChangeAndLoop)
 
   add_midi_note (60, 100, 960, 100);
 
-  juce::MidiMessageSequence events;
-  ClipRenderer::serialize_to_sequence (*midi_clip, events);
+  const auto messages = render_midi_messages (*midi_clip);
 
   std::vector<double> note_ons;
-  for (int i = 0; i < events.getNumEvents (); ++i)
-    if (events.getEventPointer (i)->message.isNoteOn ())
-      note_ons.push_back (events.getEventPointer (i)->message.getTimeStamp ());
+  for (const auto &message : messages)
+    if (message.isNoteOn ())
+      note_ons.push_back (message.getTimeStamp ());
 
   ASSERT_EQ (note_ons.size (), 2u)
     << "Note should appear once per loop iteration";
@@ -2269,6 +1739,641 @@ TEST_F (ClipRendererTest, SerializeMidiClipSourceModeWithTempoChangeAndLoop)
   const auto spacing = note_ons[1] - note_ons[0];
   EXPECT_NEAR (spacing, 1440.0, 1.0)
     << "Non-uniform spacing (1440, not 1920) proves tempo change is respected";
+}
+
+// ========== First pass and loop pass ==========
+
+namespace
+{
+
+// Returns the note-ons of @p events as (time, pitch), in order.
+std::vector<std::pair<double, int>>
+get_note_ons (const std::vector<dsp::TickBasedMidiEvent> &events)
+{
+  return events | std::views::filter ([] (const dsp::TickBasedMidiEvent &event) {
+           return utils::midi::midi_is_note_on (event.data ());
+         })
+         | std::views::transform ([] (const dsp::TickBasedMidiEvent &event) {
+             return std::make_pair (
+               event.time_.in (units::ticks),
+               static_cast<int> (
+                 utils::midi::midi_get_note_number (event.data ())));
+           })
+         | std::ranges::to<std::vector> ();
+}
+
+} // namespace
+
+// The MIDI clip of the fixture is 200 ticks long and loops over ticks 50 to
+// 150. Its first pass covers ticks 0 to 150 and its loop pass ticks 50 to
+// 150.
+TEST_F (ClipRendererTest, RenderLoopingEvents)
+{
+  // Held across the loop start, ends at tick 140.
+  add_midi_note (64, 90, 40, 100);
+  // Ends at the loop end.
+  add_midi_note (60, 90, 100, 50);
+
+  const auto rendered =
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Timeline);
+
+  ASSERT_TRUE (rendered.has_value ());
+  const auto &looping = **rendered;
+  EXPECT_DOUBLE_EQ (looping.intro_length.asDouble (), 150.0);
+  EXPECT_DOUBLE_EQ (looping.loop_length.asDouble (), 100.0);
+  EXPECT_EQ (
+    get_note_ons (looping.intro_events),
+    (std::vector<std::pair<double, int>>{
+      { 40.0,  64 },
+      { 100.0, 60 }
+  }));
+  // In the loop pass, the note held across the loop start starts at tick 0.
+  EXPECT_EQ (
+    get_note_ons (looping.loop_events),
+    (std::vector<std::pair<double, int>>{
+      { 0.0,  64 },
+      { 50.0, 60 }
+  }));
+
+  // The note-offs of the ends of both passes sound at tick 0 of the loop
+  // pass, before the note-ons of that tick.
+  ASSERT_EQ (looping.loop_events.size (), 5u);
+  EXPECT_FALSE (utils::midi::midi_is_note_on (looping.loop_events[0].data ()));
+  EXPECT_FALSE (utils::midi::midi_is_note_on (looping.loop_events[1].data ()));
+  EXPECT_TRUE (utils::midi::midi_is_note_on (looping.loop_events[2].data ()));
+  EXPECT_EQ (
+    utils::midi::midi_get_note_number (looping.loop_events[2].data ()), 64);
+}
+
+TEST_F (ClipRendererTest, RenderLoopingEventsRefusesInvalidBounds)
+{
+  // The length setter enforces a minimum length.
+  midi_clip->length ()->set_ticks_without_constraint (0.0);
+
+  const auto rendered =
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Timeline);
+  ASSERT_FALSE (rendered.has_value ());
+  EXPECT_EQ (rendered.error (), ClipRenderError::InvalidLoopMarkers);
+}
+
+// A clip shorter than one tick is refused.
+TEST_F (ClipRendererTest, RenderLoopingEventsRefusesAClipShorterThanOneTick)
+{
+  // The length setter enforces a minimum length.
+  midi_clip->length ()->set_ticks_without_constraint (0.5);
+  audio_clip->length ()->set_ticks_without_constraint (0.5);
+
+  const auto midi_rendered =
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Timeline);
+  ASSERT_FALSE (midi_rendered.has_value ());
+  EXPECT_EQ (midi_rendered.error (), ClipRenderError::InvalidLoopMarkers);
+  const auto audio_rendered =
+    ClipRenderer::render_audio (*audio_clip, ClipRenderMode::Timeline);
+  ASSERT_FALSE (audio_rendered.has_value ());
+  EXPECT_EQ (audio_rendered.error (), ClipRenderError::InvalidLoopMarkers);
+}
+
+// A clip of one tick is long enough to hold its loop.
+TEST_F (ClipRendererTest, RenderLoopingEventsRendersAClipOfOneTick)
+{
+  midi_clip->setTrackBounds (false);
+  midi_clip->loopEndPosition ()->setTicks (1);
+  midi_clip->loopStartPosition ()->setTicks (0);
+  // The length setter enforces a minimum length.
+  midi_clip->length ()->set_ticks_without_constraint (1.0);
+
+  const auto rendered =
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Launcher);
+
+  ASSERT_TRUE (rendered.has_value ());
+  EXPECT_DOUBLE_EQ ((*rendered)->loop_length.asDouble (), 1.0);
+}
+
+// A loop that lies before the clip start is refused.
+TEST_F (ClipRendererTest, RenderLoopingEventsRefusesALoopBeforeTheClipStart)
+{
+  midi_clip->setTrackBounds (false);
+  midi_clip->clipStartPosition ()->setTicks (150);
+  midi_clip->loopEndPosition ()->set_ticks_without_constraint (100.0);
+  midi_clip->loopStartPosition ()->set_ticks_without_constraint (0.0);
+
+  EXPECT_FALSE (
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Timeline)
+      .has_value ());
+}
+
+// The first pass and the loop pass of an audio clip equal the source.
+TEST_F (ClipRendererTest, RenderLoopingBuffer)
+{
+  // The clip is 1000 samples long and loops over samples 250 to 750 of its
+  // source.
+  audio_clip->setTrackBounds (false);
+  audio_clip->length ()->setTicks (
+    tempo_map->samples_to_tick (units::samples (1000)).asDouble ());
+  audio_clip->loopEndPosition ()->setTicks (
+    tempo_map->samples_to_tick (units::samples (750)).asDouble ());
+  audio_clip->loopStartPosition ()->setTicks (
+    tempo_map->samples_to_tick (units::samples (250)).asDouble ());
+
+  const auto rendered =
+    ClipRenderer::render_audio (*audio_clip, ClipRenderMode::Timeline);
+
+  ASSERT_TRUE (rendered.has_value ());
+  const auto &looping = **rendered;
+  EXPECT_EQ (looping.intro_length, units::samples (750));
+  EXPECT_EQ (looping.loop_length, units::samples (500));
+  EXPECT_EQ (looping.samples.getNumSamples (), 1250);
+
+  EXPECT_FLOAT_EQ (
+    looping.samples.getSample (0, 500), get_expected_sine_values (500).first);
+  EXPECT_FLOAT_EQ (
+    looping.samples.getSample (1, 749), get_expected_sine_values (749).second);
+  EXPECT_FLOAT_EQ (
+    looping.samples.getSample (0, 750), get_expected_sine_values (250).first);
+  EXPECT_FLOAT_EQ (
+    looping.samples.getSample (1, 1249), get_expected_sine_values (749).second);
+}
+
+// A clip whose loop covers the whole clip repeats that loop.
+TEST_F (ClipRendererTest, RenderLoopingBufferRepeatsAWholeClipLoop)
+{
+  // 44100 frames at 100 BPM are 1600 ticks of content.
+  auto clip = create_musical_test_clip (units::bpm (100.0), 44100);
+  clip->length ()->setTicks (1600.0);
+  ASSERT_FALSE (clip->looped ());
+
+  const auto rendered =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Launcher);
+
+  ASSERT_TRUE (rendered.has_value ());
+  // 1600 ticks at the project tempo of 120 BPM are 36750 samples.
+  EXPECT_EQ ((*rendered)->intro_length, units::samples (36750));
+  EXPECT_EQ ((*rendered)->loop_length, units::samples (36750));
+  EXPECT_EQ ((*rendered)->samples.getNumSamples (), 73500);
+}
+
+// A clip whose span holds only its first pass has no loop pass on the
+// timeline.
+TEST_F (ClipRendererTest, RenderAudioClipWithoutALoopPassRendersOnePass)
+{
+  // 44100 frames at 100 BPM are 1600 ticks of content.
+  auto clip = create_musical_test_clip (units::bpm (100.0), 44100);
+  clip->length ()->setTicks (1600.0);
+  ASSERT_FALSE (clip->looped ());
+
+  const auto rendered =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+
+  ASSERT_TRUE (rendered.has_value ());
+  // 1600 ticks at the project tempo of 120 BPM are 36750 samples.
+  EXPECT_EQ ((*rendered)->intro_length, units::samples (36750));
+  EXPECT_EQ ((*rendered)->loop_length, units::samples (0));
+  EXPECT_EQ ((*rendered)->samples.getNumSamples (), 36750);
+}
+
+// On the timeline a looped audio clip lies where the tempo map puts every
+// pass of its span: one pass when the passes are stretched differently.
+TEST_F (
+  ClipRendererTest,
+  RenderAudioClipRendersTheSpanAsOnePassAcrossATempoChange)
+{
+  // 44100 frames at 100 BPM are 1600 ticks of content.
+  auto clip = create_musical_test_clip (units::bpm (100.0), 44100);
+  clip->length ()->setTicks (4800.0);
+  clip->loopStartPosition ()->setTicks (0.0);
+  clip->loopEndPosition ()->setTicks (1600.0);
+  clip->clipStartPosition ()->setTicks (0.0);
+  // The third pass starts at tick 3200, where the tempo drops to 60 BPM.
+  tempo_map_wrapper->addTempoEvent (
+    3200, 60.0, dsp::TempoEventWrapper::CurveType::Constant);
+
+  const auto rendered =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+
+  ASSERT_TRUE (rendered.has_value ());
+  // The first two passes are 1600 ticks at 120 BPM each: 36750 samples.
+  // The third pass is 1600 ticks at 60 BPM: 73500 samples.
+  EXPECT_EQ ((*rendered)->intro_length, units::samples (36750 + 36750 + 73500));
+  EXPECT_EQ ((*rendered)->loop_length, units::samples (0));
+  EXPECT_EQ ((*rendered)->samples.getNumSamples (), 147000);
+}
+
+// A clip that grew keeps the audio of its render and gets the audio of the
+// new part. The result is the render of the whole clip.
+TEST_F (ClipRendererTest, ExtendAudioRenderOfAClipThatGrew)
+{
+  auto clip = create_musical_test_clip (
+    units::bpm (0.0), 88200, 2, 0.0, /*amplitude_ramp=*/true);
+  clip->length ()->setTicks (1920.0);
+  ASSERT_FALSE (clip->looped ());
+  const auto shorter =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (shorter.has_value ());
+  ASSERT_EQ ((*shorter)->samples.getNumSamples (), 44100);
+
+  // The clip grows to the length of its source.
+  clip->length ()->setTicks (3840.0);
+  const auto whole =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (whole.has_value ());
+
+  const auto extended = ClipRenderer::extend_audio_render (*clip, **shorter);
+
+  ASSERT_TRUE (extended.has_value ());
+  EXPECT_EQ ((*extended)->intro_length, units::samples (88200));
+  EXPECT_EQ ((*extended)->loop_length, units::samples (0));
+  ASSERT_EQ ((*extended)->samples.getNumSamples (), 88200);
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      for (const auto i : std::views::iota (0, 88200))
+        {
+          EXPECT_FLOAT_EQ (
+            (*extended)->samples.getSample (channel, i),
+            (*whole)->samples.getSample (channel, i))
+            << "Channel " << channel << ", sample " << i;
+        }
+    }
+  // The render of the shorter clip is unchanged.
+  EXPECT_EQ ((*shorter)->samples.getNumSamples (), 44100);
+}
+
+// The new part of a clip that grew is read from its own blocks of the audio
+// source. The first block of the source is missing here, so a read of the
+// whole source fails.
+TEST_F (ClipRendererTest, ExtendAudioRenderReadsOnlyTheNewPartOfTheSource)
+{
+  constexpr int64_t block_frames =
+    dsp::AudioBlockStore::kTargetBlockPayloadBytes / (2 * sizeof (float));
+  const int64_t first_length = block_frames + 500;
+  const int64_t frames = 2 * block_frames + 1000;
+  auto          clip = create_musical_test_clip (units::bpm (0.0), frames);
+  clip->length ()->setTicks (
+    tempo_map->samples_to_tick (units::samples (first_length)).asDouble ());
+  ASSERT_FALSE (clip->looped ());
+  const auto shorter =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (shorter.has_value ());
+  ASSERT_EQ ((*shorter)->samples.getNumSamples (), first_length);
+
+  auto &source =
+    clip->ArrangerObjectOwner<AudioSourceObject>::get_children_view ()
+      .front ()
+      ->file_audio_source ();
+  const auto temp_dir = utils::io::make_tmp_dir ();
+  auto       store = std::make_shared<dsp::AudioBlockStore> (
+    utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "blocks");
+  source.set_store (store);
+  source.flush_tail ();
+  ASSERT_GE (source.get_spans ().size (), 2u);
+  std::filesystem::remove (
+    store->get_blocks_directory () / source.get_spans ().front ().block.hex);
+
+  // The clip grows to the end of the source.
+  clip->length ()->setTicks (
+    tempo_map->samples_to_tick (units::samples (frames)).asDouble ());
+  const auto extended = ClipRenderer::extend_audio_render (*clip, **shorter);
+
+  ASSERT_TRUE (extended.has_value ());
+  ASSERT_EQ ((*extended)->samples.getNumSamples (), frames);
+  // The appended part holds the source: a 441 Hz sine that starts at 0.
+  for (const auto i : { first_length + 25, first_length + 125, frames - 26 })
+    {
+      EXPECT_NEAR (
+        (*extended)->samples.getSample (0, static_cast<int> (i)),
+        static_cast<float> (std::sin (2.0 * M_PI * 441.0 * i / 44100.0)), 1e-4f)
+        << "Sample " << i;
+    }
+}
+
+// A clip whose span holds a loop pass after it grew is rendered again.
+TEST_F (ClipRendererTest, ExtendAudioRenderOfAClipThatLoopsAfterItGrew)
+{
+  auto clip = create_musical_test_clip (units::bpm (0.0), 88200);
+  clip->length ()->setTicks (1920.0);
+  const auto shorter =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (shorter.has_value ());
+
+  // The clip grows and repeats its first second.
+  clip->length ()->setTicks (3840.0);
+  clip->loopStartPosition ()->setTicks (0.0);
+  clip->loopEndPosition ()->setTicks (960.0);
+  const auto extended = ClipRenderer::extend_audio_render (*clip, **shorter);
+
+  ASSERT_TRUE (extended.has_value ());
+  // The render holds the first pass and one loop pass.
+  EXPECT_EQ ((*extended)->intro_length, units::samples (22050));
+  EXPECT_EQ ((*extended)->loop_length, units::samples (22050));
+  EXPECT_EQ ((*extended)->samples.getNumSamples (), 44100);
+}
+
+// A stretched clip is rendered again after it grew, because the stretch of
+// its new part depends on the audio before it.
+TEST_F (ClipRendererTest, ExtendAudioRenderOfAStretchedClip)
+{
+  // 44100 frames at 100 BPM are 1600 ticks of content.
+  auto clip = create_musical_test_clip (units::bpm (100.0), 44100);
+  clip->length ()->setTicks (1600.0);
+  ASSERT_FALSE (clip->looped ());
+  const auto shorter =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (shorter.has_value ());
+  ASSERT_EQ ((*shorter)->samples.getNumSamples (), 36750);
+
+  clip->length ()->setTicks (3200.0);
+  const auto extended = ClipRenderer::extend_audio_render (*clip, **shorter);
+
+  ASSERT_TRUE (extended.has_value ());
+  // 3200 ticks at the project tempo of 120 BPM are 73500 samples.
+  EXPECT_EQ ((*extended)->intro_length, units::samples (73500));
+  EXPECT_EQ ((*extended)->loop_length, units::samples (0));
+  EXPECT_EQ ((*extended)->samples.getNumSamples (), 73500);
+}
+
+// A launched clip repeats its first loop pass, also when the tempo stretches
+// the passes of its span differently.
+TEST_F (
+  ClipRendererTest,
+  RenderLauncherAudioClipKeepsItsLoopPassAcrossATempoChange)
+{
+  // 44100 frames at 100 BPM are 1600 ticks of content.
+  auto clip = create_musical_test_clip (units::bpm (100.0), 44100);
+  clip->length ()->setTicks (3200.0);
+  clip->loopStartPosition ()->setTicks (0.0);
+  clip->loopEndPosition ()->setTicks (1600.0);
+  clip->clipStartPosition ()->setTicks (0.0);
+  // The loop pass starts at tick 1600, where the tempo drops to 60 BPM.
+  tempo_map_wrapper->addTempoEvent (
+    1600, 60.0, dsp::TempoEventWrapper::CurveType::Constant);
+
+  const auto rendered =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Launcher);
+
+  ASSERT_TRUE (rendered.has_value ());
+  // The first pass is 1600 ticks at 120 BPM: 36750 samples. The loop pass
+  // is 1600 ticks at 60 BPM: 73500 samples.
+  EXPECT_EQ ((*rendered)->intro_length, units::samples (36750));
+  EXPECT_EQ ((*rendered)->loop_length, units::samples (73500));
+  EXPECT_EQ ((*rendered)->samples.getNumSamples (), 36750 + 73500);
+}
+
+// The clip starts at tick 100 and loops over ticks 100 to 180. Its first
+// pass is 80 ticks long and starts at the clip start.
+TEST_F (ClipRendererTest, RenderLoopingEventsStartsAtTheClipStart)
+{
+  midi_clip->setTrackBounds (false);
+  midi_clip->loopEndPosition ()->setTicks (180);
+  midi_clip->loopStartPosition ()->setTicks (100);
+  midi_clip->clipStartPosition ()->setTicks (100);
+  // Before the clip start.
+  add_midi_note (60, 90, 40, 20);
+  add_midi_note (61, 90, 120, 20);
+  // Ends beyond the loop end.
+  add_midi_note (62, 90, 175, 20);
+
+  const auto rendered =
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Timeline);
+
+  ASSERT_TRUE (rendered.has_value ());
+  const auto &looping = **rendered;
+  EXPECT_DOUBLE_EQ (looping.intro_length.asDouble (), 80.0);
+  EXPECT_DOUBLE_EQ (looping.loop_length.asDouble (), 80.0);
+  EXPECT_EQ (
+    get_note_ons (looping.intro_events),
+    (std::vector<std::pair<double, int>>{
+      { 20.0, 61 },
+      { 75.0, 62 }
+  }));
+  EXPECT_EQ (
+    get_note_ons (looping.loop_events),
+    (std::vector<std::pair<double, int>>{
+      { 20.0, 61 },
+      { 75.0, 62 }
+  }));
+  ASSERT_EQ (looping.loop_events.size (), 5u);
+  EXPECT_FALSE (utils::midi::midi_is_note_on (looping.loop_events[0].data ()));
+  EXPECT_FALSE (utils::midi::midi_is_note_on (looping.loop_events[1].data ()));
+}
+
+// The first loop pass of a clip in source mode lasts as long as its content
+// takes on the timeline.
+TEST_F (ClipRendererTest, RenderLoopingEventsMeasuresTheFirstLoopPass)
+{
+  tempo_map->add_tempo_event (
+    units::ticks (1920), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+  midi_clip->position ()->setTicks (0);
+  midi_clip->length ()->setTicks (3840);
+  midi_clip->setTrackBounds (false);
+  midi_clip->loopStartPosition ()->setTicks (0);
+  midi_clip->loopEndPosition ()->setTicks (1920);
+  midi_clip->clipStartPosition ()->setTicks (0);
+  midi_clip->contentWarp ()->configure_as_source (units::bpm (120.0));
+  add_midi_note (60, 100, 480, 100);
+
+  const auto rendered =
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Launcher);
+
+  ASSERT_TRUE (rendered.has_value ());
+  const auto &looping = **rendered;
+  // The first pass is one second at 120 BPM. The loop pass is one second of
+  // content at 60 BPM.
+  EXPECT_DOUBLE_EQ (looping.intro_length.asDouble (), 1920.0);
+  EXPECT_DOUBLE_EQ (looping.loop_length.asDouble (), 960.0);
+  EXPECT_EQ (
+    get_note_ons (looping.intro_events),
+    (std::vector<std::pair<double, int>>{
+      { 480.0, 60 }
+  }));
+  EXPECT_EQ (
+    get_note_ons (looping.loop_events),
+    (std::vector<std::pair<double, int>>{
+      { 240.0, 60 }
+  }));
+}
+
+// On the timeline a source-mode MIDI clip lies where the tempo map puts
+// every pass of its span: one pass when the passes have different lengths.
+TEST_F (ClipRendererTest, RenderMidiClipRendersTheSpanAsOnePassAcrossATempoChange)
+{
+  tempo_map->add_tempo_event (
+    units::ticks (1920), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+  midi_clip->position ()->setTicks (0);
+  midi_clip->length ()->setTicks (3840);
+  midi_clip->setTrackBounds (false);
+  midi_clip->loopStartPosition ()->setTicks (0);
+  midi_clip->loopEndPosition ()->setTicks (1920);
+  midi_clip->clipStartPosition ()->setTicks (0);
+  midi_clip->contentWarp ()->configure_as_source (units::bpm (120.0));
+  add_midi_note (60, 100, 480, 100);
+
+  const auto rendered =
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Timeline);
+
+  ASSERT_TRUE (rendered.has_value ());
+  const auto &unrolled = **rendered;
+  // The first pass is one second at 120 BPM: 1920 ticks. The loop pass is
+  // one second of content at 60 BPM: 960 ticks.
+  EXPECT_DOUBLE_EQ (unrolled.intro_length.asDouble (), 2880.0);
+  EXPECT_DOUBLE_EQ (unrolled.loop_length.asDouble (), 0.0);
+  EXPECT_TRUE (unrolled.loop_events.empty ());
+  // The note of the loop pass lies 240 ticks after the tempo change.
+  EXPECT_EQ (
+    get_note_ons (unrolled.intro_events),
+    (std::vector<std::pair<double, int>>{
+      { 480.0,  60 },
+      { 2160.0, 60 }
+  }));
+}
+
+// A source-mode MIDI clip whose passes all have the same length keeps the
+// first pass and one loop pass on the timeline.
+TEST_F (
+  ClipRendererTest,
+  RenderMidiClipKeepsItsLoopPassInSourceModeWithoutATempoChange)
+{
+  midi_clip->position ()->setTicks (0);
+  midi_clip->length ()->setTicks (3840);
+  midi_clip->setTrackBounds (false);
+  midi_clip->loopStartPosition ()->setTicks (0);
+  midi_clip->loopEndPosition ()->setTicks (1920);
+  midi_clip->clipStartPosition ()->setTicks (0);
+  midi_clip->contentWarp ()->configure_as_source (units::bpm (120.0));
+
+  const auto rendered =
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Timeline);
+
+  ASSERT_TRUE (rendered.has_value ());
+  EXPECT_DOUBLE_EQ ((*rendered)->intro_length.asDouble (), 1920.0);
+  EXPECT_DOUBLE_EQ ((*rendered)->loop_length.asDouble (), 1920.0);
+}
+
+// A MIDI clip whose span holds only its first pass plays its span once.
+TEST_F (ClipRendererTest, RenderMidiClipWithoutALoopPassRendersOnePass)
+{
+  add_chord_object (dsp::MusicalNote::C, dsp::ChordType::Major, 0);
+
+  const auto rendered =
+    ClipRenderer::render_midi (*chord_clip, ClipRenderMode::Timeline);
+
+  ASSERT_TRUE (rendered.has_value ());
+  EXPECT_DOUBLE_EQ ((*rendered)->intro_length.asDouble (), 200.0);
+  EXPECT_DOUBLE_EQ ((*rendered)->loop_length.asDouble (), 0.0);
+  EXPECT_TRUE ((*rendered)->loop_events.empty ());
+}
+
+// A loop of less than a tick is lengthened to a tick.
+TEST_F (ClipRendererTest, RenderLoopingEventsKeepsALoopOfOneTick)
+{
+  midi_clip->setTrackBounds (false);
+  midi_clip->loopStartPosition ()->setTicks (100);
+  midi_clip->loopEndPosition ()->setTicks (101);
+  midi_clip->length ()->set_ticks_without_constraint (100.5);
+
+  const auto rendered =
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Launcher);
+
+  ASSERT_TRUE (rendered.has_value ());
+  EXPECT_DOUBLE_EQ ((*rendered)->loop_length.asDouble (), 1.0);
+}
+
+// A loop that starts at the end of the clip is refused.
+TEST_F (ClipRendererTest, RenderLoopingEventsRefusesALoopAtTheClipEnd)
+{
+  midi_clip->setTrackBounds (false);
+  midi_clip->length ()->set_ticks_without_constraint (3840.0);
+  midi_clip->loopEndPosition ()->setTicks (3840);
+  midi_clip->loopStartPosition ()->set_ticks_without_constraint (3840.0);
+
+  EXPECT_FALSE (
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Timeline)
+      .has_value ());
+}
+
+// A loop that ends before it starts is refused. Both loop markers lie
+// inside the 200 ticks of the clip.
+TEST_F (ClipRendererTest, RenderLoopingEventsRefusesAReversedLoop)
+{
+  midi_clip->setTrackBounds (false);
+  midi_clip->loopEndPosition ()->set_ticks_without_constraint (100.0);
+  midi_clip->loopStartPosition ()->set_ticks_without_constraint (150.0);
+
+  EXPECT_FALSE (
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Timeline)
+      .has_value ());
+}
+
+// A loop end beyond the clip length ends at the clip length.
+TEST_F (ClipRendererTest, RenderLoopingEventsLimitsTheLoopEndToTheClipLength)
+{
+  midi_clip->setTrackBounds (false);
+  midi_clip->length ()->set_ticks_without_constraint (3840.0);
+  midi_clip->loopEndPosition ()->setTicks (5000);
+  midi_clip->loopStartPosition ()->setTicks (2000);
+
+  const auto rendered =
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Launcher);
+
+  ASSERT_TRUE (rendered.has_value ());
+  EXPECT_DOUBLE_EQ ((*rendered)->intro_length.asDouble (), 3840.0);
+  EXPECT_DOUBLE_EQ ((*rendered)->loop_length.asDouble (), 1840.0);
+}
+
+// A loop of less than a tick at the end of the clip starts one tick earlier.
+TEST_F (ClipRendererTest, RenderLoopingEventsLengthensAShortLoopAtTheClipEnd)
+{
+  midi_clip->setTrackBounds (false);
+  midi_clip->length ()->set_ticks_without_constraint (3840.0);
+  midi_clip->loopEndPosition ()->setTicks (3840);
+  midi_clip->loopStartPosition ()->setTicks (3839.5);
+
+  const auto rendered =
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Launcher);
+
+  ASSERT_TRUE (rendered.has_value ());
+  EXPECT_DOUBLE_EQ ((*rendered)->intro_length.asDouble (), 3840.0);
+  EXPECT_DOUBLE_EQ ((*rendered)->loop_length.asDouble (), 1.0);
+}
+
+// The loop end of the clip of the fixture lies beyond its length of 500
+// samples. The loop ends at the clip length.
+TEST_F (ClipRendererTest, RenderLoopingBufferKeepsTheLoopInsideTheClip)
+{
+  const auto rendered =
+    ClipRenderer::render_audio (*audio_clip, ClipRenderMode::Launcher);
+
+  ASSERT_TRUE (rendered.has_value ());
+  EXPECT_EQ ((*rendered)->intro_length, units::samples (500));
+  EXPECT_EQ ((*rendered)->loop_length, units::samples (250));
+  EXPECT_EQ ((*rendered)->samples.getNumSamples (), 750);
+  // The loop pass reads from sample 250 of the source.
+  EXPECT_FLOAT_EQ (
+    (*rendered)->samples.getSample (0, 520),
+    get_expected_sine_values (270).first);
+  EXPECT_FLOAT_EQ (
+    (*rendered)->samples.getSample (1, 749),
+    get_expected_sine_values (499).second);
+}
+
+// The loop pass of a partial loop repeats the content of the loop region.
+TEST_F (ClipRendererTest, RenderLoopingBufferRepeatsAPartialLoop)
+{
+  const auto rendered =
+    ClipRenderer::render_audio (*audio_clip, ClipRenderMode::Launcher);
+
+  ASSERT_TRUE (rendered.has_value ());
+  const auto &looping = **rendered;
+  EXPECT_EQ (looping.intro_length, units::samples (500));
+  EXPECT_EQ (looping.loop_length, units::samples (250));
+  ASSERT_EQ (looping.samples.getNumSamples (), 750);
+  for (const auto i : std::views::iota (0, 250))
+    {
+      EXPECT_FLOAT_EQ (
+        looping.samples.getSample (0, 500 + i),
+        looping.samples.getSample (0, 250 + i));
+      EXPECT_FLOAT_EQ (
+        looping.samples.getSample (1, 500 + i),
+        looping.samples.getSample (1, 250 + i));
+    }
 }
 
 } // namespace zrythm::structure::arrangement

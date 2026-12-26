@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <concepts>
+#include <exception>
 #include <limits>
 #include <optional>
 #include <ranges>
@@ -372,17 +373,18 @@ native_mapping_for (const AudioClip &clip, const dsp::FileAudioSource &fs)
 
 } // namespace
 
-utils::audio::AudioBuffer
+std::expected<utils::audio::AudioBuffer, utils::Utf8String>
 audio_clip_content_window (const AudioClip &clip)
 {
-  z_return_val_if_fail (
-    !clip.get_children_view ().empty (), utils::audio::AudioBuffer{});
+  if (clip.get_children_view ().empty ())
+    return std::unexpected (
+      utils::Utf8String (u8"The clip has no audio source"));
   auto      &fs = clip.get_children_view ().front ()->file_audio_source ();
   const int  channels = fs.get_num_channels ();
   const auto clip_frames = fs.get_num_frames ();
-  z_return_val_if_fail (
-    clip_frames <= units::samples ((std::numeric_limits<int32_t>::max) ()),
-    utils::audio::AudioBuffer{});
+  if (clip_frames > units::samples ((std::numeric_limits<int32_t>::max) ()))
+    return std::unexpected (
+      utils::Utf8String (u8"The source is too long for a buffer"));
   if (clip_frames <= units::samples (0))
     return utils::audio::AudioBuffer{ channels, 0 };
 
@@ -390,7 +392,17 @@ audio_clip_content_window (const AudioClip &clip)
     channels, clip_frames.in<int> (units::samples)
   };
 
-  fs.read_span (units::samples (0), clip_frames, window);
+  try
+    {
+      if (!fs.read_span (units::samples (0), clip_frames, window))
+        return std::unexpected (
+          utils::Utf8String (u8"The source cannot be read"));
+    }
+  catch (const std::exception &error)
+    {
+      z_warning ("Cannot read the audio source of the clip: {}", error.what ());
+      return std::unexpected (utils::Utf8String (u8"The source cannot be read"));
+    }
 
   const auto mapping = native_mapping_for (clip, fs);
   for (const auto &entry : clip.transform_entries ())
@@ -422,7 +434,14 @@ normalize_gain (
 {
   z_return_val_if_fail (!clip.get_children_view ().empty (), 1.0);
   const auto window = audio_clip_content_window (clip);
-  const auto frames = units::samples (window.getNumSamples ());
+  if (!window.has_value ())
+    {
+      z_warning (
+        "Cannot normalize the gain of clip {}: {}", clip.get_uuid (),
+        window.error ());
+      return 1.0;
+    }
+  const auto frames = units::samples (window->getNumSamples ());
   auto      &fs = clip.get_children_view ().front ()->file_audio_source ();
   const auto mapping = native_mapping_for (clip, fs);
   const auto range_start =
@@ -435,14 +454,14 @@ normalize_gain (
   float  peak = 0.F;
   double sum_of_squares = 0.0;
   size_t sample_count = 0;
-  for (const auto ch : std::views::iota (0, window.getNumChannels ()))
+  for (const auto ch : std::views::iota (0, window->getNumChannels ()))
     {
       for (
         const auto i : std::views::iota (
           range_start.in<int64_t> (units::samples),
           range_end.in<int64_t> (units::samples)))
         {
-          const auto sample = window.getSample (ch, static_cast<int> (i));
+          const auto sample = window->getSample (ch, static_cast<int> (i));
           peak = std::max (peak, std::abs (sample));
           sum_of_squares +=
             static_cast<double> (sample) * static_cast<double> (sample);
@@ -470,7 +489,14 @@ bake_audio_clip (const AudioClip &clip, utils::IObjectRegistry &registry)
   fs.flush_tail ();
 
   const auto window = audio_clip_content_window (clip);
-  const auto window_frames = units::samples (window.getNumSamples ());
+  if (!window.has_value ())
+    {
+      z_warning (
+        "Cannot bake the audio of clip {}: {}", clip.get_uuid (),
+        window.error ());
+      return dsp::FileAudioSourceUuidReference{ registry };
+    }
+  const auto window_frames = units::samples (window->getNumSamples ());
 
   // The baked range is the union of the enabled entry ranges: entries
   // compose in list order, and audio between disjoint entries is
@@ -509,7 +535,7 @@ bake_audio_clip (const AudioClip &clip, utils::IObjectRegistry &registry)
       for (const auto ch : std::views::iota (0, baked_frames.getNumChannels ()))
         {
           baked_frames.copyFrom (
-            ch, 0, window, ch,
+            ch, 0, *window, ch,
             static_cast<int> (baked->first.in (units::samples)),
             static_cast<int> (num.in (units::samples)));
         }

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
@@ -37,9 +37,26 @@ public:
   ~TimelineDataProvider () override;
 
   /**
-   * @brief Generate the event sequence to be used during realtime processing.
+   * @brief Returns the interval of the cache entry of @p clip, from the
+   * start of the clip to its end, in samples.
+   */
+  template <ClipObject ClipType>
+  static IntervalType
+  get_cache_interval (const ClipType &clip, const dsp::TempoMap &tempo_map)
+  {
+    return {
+      tempo_map.tick_to_samples_rounded (clip.position ()->asTick ()),
+      clip.get_end_position_samples (true)
+    };
+  }
+
+  /**
+   * @brief Renders @p clips into the cache of @p self for @p affected_range.
    *
    * To be called as needed from the UI thread when a new cache is requested.
+   * The cache entries that overlap the range are removed first, and each clip
+   * whose entry overlaps the range is rendered again. A clip that only
+   * touches the range keeps its entry.
    *
    * @tparam ClipType Either MidiClip, AudioClip, ChordClip, or
    * AutomationClip
@@ -86,11 +103,12 @@ public:
       }
 
     const auto clips_inside_interval_filter_func =
-      [&affected_range, sample_interval] (const auto &clip) {
+      [&affected_range, sample_interval, &tempo_map] (const auto &clip) {
         if (affected_range.is_full_content ())
           return true;
 
-        return clip->is_hit_by_range (sample_interval);
+        return dsp::TimelineDataCache::intervals_overlap (
+          get_cache_interval (*clip, tempo_map), sample_interval);
       };
 
     const auto cache_clip = [&] (const auto * r) {
@@ -142,8 +160,8 @@ protected:
 /**
  * @brief MIDI-specific timeline data provider.
  *
- * Handles caching of MIDI sequences with thread-safe access and
- * range-based updates.
+ * Caches rendered MIDI clips with thread-safe access and range-based
+ * updates.
  */
 class MidiTimelineDataProvider : public TimelineDataProvider
 {
@@ -158,10 +176,15 @@ public:
   }
 
   /**
-   * Process MIDI events for the given time range.
+   * @brief Adds the MIDI events of the cycle to @p output_buffer.
+   *
+   * The notes are released with all-notes-off when the transport stops
+   * rolling and when the timeline position does not continue from the
+   * previous cycle. A release happens only after a cycle added a note-on.
    */
   void process_midi_events (
     const dsp::graph::ProcessBlockInfo &time_nfo,
+    const dsp::TempoMap                &tempo_map,
     dsp::ITransport::PlayState          transport_state,
     dsp::MidiEventBuffer &output_buffer) noexcept [[clang::nonblocking]];
 
@@ -169,11 +192,8 @@ public:
   void remove_sequences_matching_interval_from_all_caches (
     IntervalType interval) override;
 
-  std::span<const dsp::SampleBasedMidiEvent> midi_events () const;
-
   /**
-   * @brief Generate the MIDI event sequence to be used during realtime
-   * processing.
+   * @brief Caches the MIDI clips whose samples overlap @p affected_range.
    *
    * To be called as needed from the UI thread when a new cache is requested.
    *
@@ -188,12 +208,11 @@ public:
   {
     generate_events<arrangement::MidiClip> (
       tempo_map, midi_clips, affected_range);
-    set_midi_events (midi_cache_->midi_events ());
+    set_midi_clips (midi_cache_->midi_clips ());
   }
 
   /**
-   * @brief Generate the MIDI event sequence to be used during realtime
-   * processing.
+   * @brief Caches the chord clips whose samples overlap @p affected_range.
    *
    * To be called as needed from the UI thread when a new cache is requested.
    *
@@ -208,7 +227,7 @@ public:
   {
     generate_events<arrangement::ChordClip> (
       tempo_map, chord_clips, affected_range);
-    set_midi_events (midi_cache_->midi_events ());
+    set_midi_clips (midi_cache_->midi_clips ());
   }
 
 protected:
@@ -218,56 +237,33 @@ protected:
   }
 
 private:
-  /**
-   * Caches a MIDI-like clip (MidiClip or ChordClip) to the MIDI cache.
-   */
-  template <typename MidiClipType>
-  void
-  cache_midi_clip (const MidiClipType &clip, const dsp::TempoMap &tempo_map)
-  {
-    // MIDI clip processing
-    juce::MidiMessageSequence clip_seq;
+  /** Caches a MIDI clip to the MIDI cache. */
+  void cache_midi_clip (
+    const arrangement::MidiClip &clip,
+    const dsp::TempoMap         &tempo_map);
 
-    // Serialize clip (timings in timeline ticks)
-    arrangement::ClipRenderer::serialize_to_sequence (clip, clip_seq);
-    clip_seq.addTimeToMessages (clip.position ()->ticks ());
-
-    // Convert JUCE sequence to native events with sample timestamps
-    std::vector<dsp::SampleBasedMidiEvent> native_events;
-    native_events.reserve (clip_seq.getNumEvents ());
-    for (const auto &event : clip_seq)
-      {
-        const auto sample_time = tempo_map.tick_to_samples_rounded (
-          dsp::TimelineTick{ units::ticks (event->message.getTimeStamp ()) });
-        const auto * raw = event->message.getRawData ();
-        const auto   raw_size =
-          static_cast<size_t> (event->message.getRawDataSize ());
-        native_events.push_back (
-          dsp::midi_event::make_raw (
-            std::span<const midi_byte_t>{ raw, raw_size }, sample_time));
-      }
-
-    // Add to cache
-    midi_cache_->add_midi_sequence (
-      std::make_pair (
-        tempo_map.tick_to_samples_rounded (clip.position ()->asTick ()),
-        clip.get_end_position_samples (true)),
-      native_events);
-  }
+  /** Caches a chord clip to the MIDI cache. */
+  void cache_midi_clip (
+    const arrangement::ChordClip &clip,
+    const dsp::TempoMap          &tempo_map);
 
   /**
-   * @brief Set the MIDI events for realtime access.
+   * @brief Set the MIDI clip entries for realtime access.
    *
-   * @param events The MIDI events sequence.
+   * @param clips The MIDI clip entries.
    */
-  void set_midi_events (std::span<const dsp::SampleBasedMidiEvent> events);
+  void set_midi_clips (
+    std::span<const dsp::MidiTimelineDataCache::MidiClipEntry> clips);
 
   utils::QObjectUniquePtr<dsp::MidiTimelineDataCache> midi_cache_;
 
+  /** Whether a cycle added a note-on since the notes were released last. */
+  bool midi_notes_may_be_on_{};
+
   farbot::RealtimeObject<
-    std::vector<dsp::SampleBasedMidiEvent>,
+    std::vector<dsp::MidiTimelineDataCache::MidiClipEntry>,
     farbot::RealtimeObjectOptions::nonRealtimeMutatable>
-    active_midi_playback_sequence_;
+    active_midi_clips_;
 };
 
 /**
@@ -305,8 +301,7 @@ public:
   audio_clips () const;
 
   /**
-   * @brief Generate the audio event sequence to be used during realtime
-   * processing.
+   * @brief Caches the audio clips whose samples overlap @p affected_range.
    *
    * To be called as needed from the UI thread when a new cache is requested.
    *
@@ -355,8 +350,8 @@ private:
 /**
  * @brief Automation-specific timeline data provider.
  *
- * Handles caching of automation sequences with thread-safe access and
- * range-based updates.
+ * Caches rendered automation clips with thread-safe access and range-based
+ * updates.
  */
 class AutomationTimelineDataProvider : public TimelineDataProvider
 {
@@ -396,8 +391,8 @@ public:
   automation_sequences () const;
 
   /**
-   * @brief Generate the automation event sequence to be used during realtime
-   * processing.
+   * @brief Caches the automation clips whose samples overlap
+   * @p affected_range.
    *
    * To be called as needed from the UI thread when a new cache is requested.
    *

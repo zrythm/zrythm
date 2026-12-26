@@ -13,6 +13,7 @@
 #include "dsp/midi_event.h"
 #include "dsp/tempo_map.h"
 #include "structure/arrangement/arranger_object_all.h"
+#include "structure/tracks/clip_playback_data_provider.h"
 #include "structure/tracks/track_processor.h"
 #include "utils/midi.h"
 #include "utils/object_registry.h"
@@ -172,12 +173,70 @@ protected:
       };
   }
 
+  /** A processor prepared for processing and the graph that wires it. */
+  struct PreparedProcessor
+  {
+    dsp::graph::FinalizedGraph graph;
+    TrackProcessor            &processor;
+  };
+
+  /** Prepares @p processor for processing while the transport rolls. */
+  PreparedProcessor prepare_processor (TrackProcessor &processor)
+  {
+    ON_CALL (*transport_, play_state ())
+      .WillByDefault (::testing::Return (dsp::ITransport::PlayState::Rolling));
+    processor.prepare_for_processing (sample_rate_, block_length_);
+    return PreparedProcessor{
+      .graph = test_helpers::make_processor_graph (processor),
+      .processor = processor
+    };
+  }
+
+  /** Processes one cycle of @ref block_length_ samples at @p position. */
+  void process_cycle (const PreparedProcessor &prepared, int64_t position)
+  {
+    const auto time_nfo = dsp::graph::ProcessBlockInfo::
+      from_position_and_nframes (units::samples (position), block_length_);
+    prepared.processor.process_block (
+      test_helpers::wiring_of (prepared.graph, prepared.processor), time_nfo,
+      *transport_, *tempo_map_);
+  }
+
+  /**
+   * @brief Launches a MIDI clip at once through the clip launcher provider
+   * of @p processor and switches that provider on.
+   *
+   * The clip lies at the timeline start and is one second long. Its one
+   * note lasts from the start of the clip to sample @p note_end.
+   *
+   * @return The launch id, or 0 when the clip was refused.
+   */
+  auto launch_midi_clip (TrackProcessor &processor, int64_t note_end)
+  {
+    auto   clip_ref = create_region<arrangement::MidiClip> (0, 44100);
+    auto * clip = clip_ref.get_object_as<arrangement::MidiClip> ();
+    add_midi_note (clip, 60, 100, 0, note_end);
+    clip_refs_.push_back (std::move (clip_ref));
+
+    const auto launch_id =
+      processor.clip_playback_data_provider ().launch_midi_clip (
+        *clip,
+        ClipPlaybackDataProvider::LaunchOptions{
+          .quantize = ClipQuantizeOption::Immediate,
+          .aligned_timeline_start = std::nullopt });
+    processor.set_midi_providers_active (
+      TrackProcessor::ActiveMidiEventProviders::ClipLauncher, true);
+    return launch_id;
+  }
+
   std::unique_ptr<dsp::TempoMap>                  tempo_map_;
   std::unique_ptr<dsp::TempoMapWrapper>           tempo_map_wrapper_;
   std::unique_ptr<dsp::graph_test::MockTransport> transport_;
   std::unique_ptr<utils::ObjectRegistry>          registry_;
   units::sample_rate_t sample_rate_{ units::sample_rate (44100) };
   units::sample_u32_t  block_length_{ units::samples (256u) };
+  /** Keeps the clips that the tests launch alive. */
+  std::vector<arrangement::ArrangerObjectUuidReference> clip_refs_;
 };
 
 TEST_F (TrackProcessorTest, AudioTrackInitialState)
@@ -2169,6 +2228,61 @@ TEST_F (TrackProcessorTest, MidiOutputSortedNoteOffBeforeNoteOnAtSameTimestamp)
   EXPECT_TRUE (is_note_on (*it)) << "Third event at t=10 should be note-on";
   ++it;
   EXPECT_TRUE (is_note_on (*it)) << "Fourth event at t=10 should be note-on";
+}
+
+// ========== Clip launcher provider ==========
+
+/** Returns the note-on and all-notes-off counts of the MIDI output. */
+std::pair<size_t, size_t>
+count_output_notes (TrackProcessor &processor)
+{
+  const auto &buffer = processor.get_midi_out_port ().buffer_;
+  const auto  count = [&buffer] (auto is_kind) {
+    return static_cast<size_t> (std::ranges::count_if (
+      buffer, [is_kind] (const dsp::MidiEventView &event) {
+        return is_kind (event.data ());
+      }));
+  };
+  return {
+    count (utils::midi::midi_is_note_on),
+    count (utils::midi::midi_is_all_notes_off)
+  };
+}
+
+TEST_F (TrackProcessorTest, LaunchedClipPlaysThroughTheClipLauncherProvider)
+{
+  TrackProcessor processor (
+    dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll, *registry_);
+  const auto prepared = prepare_processor (processor);
+
+  const auto launch_id = launch_midi_clip (processor, 4000);
+  ASSERT_NE (launch_id, 0u);
+
+  process_cycle (prepared, 0);
+  EXPECT_EQ (count_output_notes (processor), std::make_pair (1u, 0u));
+  EXPECT_EQ (
+    processor.clip_playback_data_provider ().active_launch_id (), launch_id);
+}
+
+TEST_F (TrackProcessorTest, SwitchingTheClipLauncherProviderOffStopsTheClip)
+{
+  TrackProcessor processor (
+    dsp::PortType::Midi, TrackProcessor::Capabilities::PianoRoll, *registry_);
+  const auto prepared = prepare_processor (processor);
+
+  ASSERT_NE (launch_midi_clip (processor, 44100), 0u);
+  process_cycle (prepared, 0);
+  EXPECT_EQ (count_output_notes (processor), std::make_pair (1u, 0u));
+
+  // The notes are released in the block after the switch.
+  processor.set_midi_providers_active (
+    TrackProcessor::ActiveMidiEventProviders::ClipLauncher, false);
+  process_cycle (prepared, 256);
+  EXPECT_EQ (count_output_notes (processor), std::make_pair (0u, 16u));
+
+  process_cycle (prepared, 512);
+  EXPECT_EQ (count_output_notes (processor), std::make_pair (0u, 0u));
+  EXPECT_TRUE (processor.clip_playback_data_provider ().is_idle ());
 }
 
 } // namespace zrythm::structure::tracks
