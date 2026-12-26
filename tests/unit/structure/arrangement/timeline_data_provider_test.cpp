@@ -247,11 +247,11 @@ protected:
   }
 
   // Helper function to get expected sine wave value at a specific sample
-  std::pair<float, float> get_expected_sine_values (
+  static std::pair<float, float> get_expected_sine_values (
     int    sample_index,
     double frequency_hz = 441.0, // 441 Hz divides evenly into 44100 Hz (100
                                  // samples per period)
-    double phase_offset = M_PI / 4.0) const
+    double phase_offset = M_PI / 4.0)
   {
     const double sample_rate = 44100.0;
     const double phase_increment = 2.0 * M_PI * frequency_hz / sample_rate;

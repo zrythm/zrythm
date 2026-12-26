@@ -137,7 +137,7 @@ protected:
   }
 
   // Helper function to create a MIDI event provider from a MIDI sequence
-  TrackProcessor::MidiEventProviderProcessFunc
+  static TrackProcessor::MidiEventProviderProcessFunc
   create_midi_event_provider_from_sequence (const juce::MidiMessageSequence &seq)
   {
     return
@@ -319,7 +319,8 @@ TEST_F (TrackProcessorTest, DisabledTrackProcessing)
   // Verify output buffers are cleared (no processing occurred)
   auto &stereo_out = processor.get_stereo_out_port ();
   for (
-    const auto i : std::views::iota (0u, time_nfo.nframes_.in (units::samples)))
+    const auto i :
+    std::views::iota (0, time_nfo.nframes_.in<int> (units::samples)))
     {
       EXPECT_EQ (stereo_out.buffers ()->getSample (0, i), 0.0f);
       EXPECT_EQ (stereo_out.buffers ()->getSample (1, i), 0.0f);
@@ -346,7 +347,8 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithMonitoringOff)
   // Fill input buffers with test data
   auto &stereo_in = processor.get_stereo_in_port ();
   for (
-    const auto i : std::views::iota (0u, time_nfo.nframes_.in (units::samples)))
+    const auto i :
+    std::views::iota (0, time_nfo.nframes_.in<int> (units::samples)))
     {
       stereo_in.buffers ()->setSample (0, i, 0.8f);
       stereo_in.buffers ()->setSample (1, i, 0.5f);
@@ -359,7 +361,8 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithMonitoringOff)
   // Verify output is empty
   auto &stereo_out = processor.get_stereo_out_port ();
   for (
-    const auto i : std::views::iota (0u, time_nfo.nframes_.in (units::samples)))
+    const auto i :
+    std::views::iota (0, time_nfo.nframes_.in<int> (units::samples)))
     {
       EXPECT_NEAR (
         stereo_out.buffers ()->getSample (0, i), 0.f,
@@ -397,7 +400,8 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithInputGain)
   // Fill input buffers with test data
   auto &stereo_in = processor.get_stereo_in_port ();
   for (
-    const auto i : std::views::iota (0u, time_nfo.nframes_.in (units::samples)))
+    const auto i :
+    std::views::iota (0, time_nfo.nframes_.in<int> (units::samples)))
     {
       stereo_in.buffers ()->setSample (0, i, 1.0f);
       stereo_in.buffers ()->setSample (1, i, 0.5f);
@@ -410,7 +414,8 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithInputGain)
   // Verify output is scaled by input gain
   auto &stereo_out = processor.get_stereo_out_port ();
   for (
-    const auto i : std::views::iota (0u, time_nfo.nframes_.in (units::samples)))
+    const auto i :
+    std::views::iota (0, time_nfo.nframes_.in<int> (units::samples)))
     {
       EXPECT_NEAR (
         stereo_out.buffers ()->getSample (0, i), 2.0f,
@@ -445,7 +450,8 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithMono)
   // Fill input buffers with different data
   auto &stereo_in = processor.get_stereo_in_port ();
   for (
-    const auto i : std::views::iota (0u, time_nfo.nframes_.in (units::samples)))
+    const auto i :
+    std::views::iota (0, time_nfo.nframes_.in<int> (units::samples)))
     {
       stereo_in.buffers ()->setSample (0, i, 0.8f);
       stereo_in.buffers ()->setSample (1, i, 0.5f);
@@ -458,7 +464,8 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithMono)
   // Verify both outputs use left channel data
   auto &stereo_out = processor.get_stereo_out_port ();
   for (
-    const auto i : std::views::iota (0u, time_nfo.nframes_.in (units::samples)))
+    const auto i :
+    std::views::iota (0, time_nfo.nframes_.in<int> (units::samples)))
     {
       EXPECT_NEAR (
         stereo_out.buffers ()->getSample (0, i), 0.8f,
@@ -509,7 +516,8 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithOutputGain)
   // Verify output is scaled by output gain
   auto &stereo_out = processor.get_stereo_out_port ();
   for (
-    const auto i : std::views::iota (0u, time_nfo.nframes_.in (units::samples)))
+    const auto i :
+    std::views::iota (0, time_nfo.nframes_.in<int> (units::samples)))
     {
       EXPECT_NEAR (
         stereo_out.buffers ()->getSample (0, i), 0.4f,
@@ -551,7 +559,8 @@ TEST_P (MonitorModeAutoTest, DependsOnRecordingArmed)
 
   auto &stereo_in = processor.get_stereo_in_port ();
   for (
-    const auto i : std::views::iota (0u, time_nfo.nframes_.in (units::samples)))
+    const auto i :
+    std::views::iota (0, time_nfo.nframes_.in<int> (units::samples)))
     {
       stereo_in.buffers ()->setSample (0, i, 0.9f);
       stereo_in.buffers ()->setSample (1, i, 0.6f);
@@ -788,7 +797,7 @@ TEST_F (TrackProcessorTest, RecordingCallback)
 {
   bool                                               recording_called = false;
   units::sample_t                                    recorded_timeline_position;
-  int64_t                                            recorded_nframes = 0;
+  uint64_t                                           recorded_nframes = 0;
   const dsp::MidiEventBuffer *                       recorded_midi_events;
   std::optional<TrackProcessor::ConstStereoPortPair> recorded_stereo_ports;
 
@@ -912,7 +921,8 @@ TEST_F (TrackProcessorTest, AudioTrackProcessingWithRecording)
   // Fill input buffers with test pattern
   auto &stereo_in = processor.get_stereo_in_port ();
   for (
-    const auto i : std::views::iota (0u, time_nfo.nframes_.in (units::samples)))
+    const auto i :
+    std::views::iota (0, time_nfo.nframes_.in<int> (units::samples)))
     {
       stereo_in.buffers ()->setSample (
         0, i, 0.8f + 0.2f * std::sin (static_cast<float> (i) * 0.1f));
@@ -980,7 +990,8 @@ TEST_F (TrackProcessorTest, AudioBusTrackProcessingWithLargeBuffer)
 
   auto &stereo_in = processor.get_stereo_in_port ();
   for (
-    const auto i : std::views::iota (0u, time_nfo.nframes_.in (units::samples)))
+    const auto i :
+    std::views::iota (0, time_nfo.nframes_.in<int> (units::samples)))
     {
       stereo_in.buffers ()->setSample (0, i, 0.5f);
       stereo_in.buffers ()->setSample (1, i, 0.3f);
