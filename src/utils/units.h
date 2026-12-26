@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <QMetaType>
+
 #include <au/au.hh>
 #include <au/units/minutes.hh>
 #include <fmt/format.h>
@@ -96,6 +98,8 @@ using precise_sample_rate_t = au::QuantityD<SampleRate>;
 constexpr auto seconds = au::seconds;
 using precise_second_t = au::QuantityD<au::Seconds>;
 } // namespace zrythm::units
+
+Q_DECLARE_METATYPE (zrythm::units::sample_t)
 
 // Formatter for Au quantities
 template <typename U, typename R>

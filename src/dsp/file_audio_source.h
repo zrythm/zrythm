@@ -4,6 +4,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <shared_mutex>
 #include <vector>
 
@@ -217,9 +218,19 @@ public:
   // ========================================================================
 
   /**
-   * @brief Emitted when the source samples change.
+   * @brief Emitted when the samples of the source change. What was read
+   * from the source before is then no longer valid. Appended frames emit
+   * @ref framesAppended instead.
    */
   Q_SIGNAL void samplesChanged ();
+
+  /**
+   * @brief Emitted after frames were appended to the source.
+   *
+   * @param first_new_frame The number of frames of the source before the
+   * append. The frames before it did not change.
+   */
+  Q_SIGNAL void framesAppended (units::sample_t first_new_frame);
 
   // ========================================================================
 
@@ -267,13 +278,15 @@ public:
    * @brief Appends frames to the end of the source.
    *
    * Full blocks are written as they accumulate; the remaining partial
-   * block stays in memory until flush_tail().
+   * block stays in memory until flush_tail(). Emits @ref framesAppended
+   * with the number of frames of the source before the append.
    */
   void append_frames (const utils::audio::AudioBuffer &frames);
 
   /**
    * @brief Writes all pending tail frames (including the partial block) to
-   * the store.
+   * the store. The samples of the source stay the same, and no signal is
+   * emitted.
    */
   void flush_tail ();
 
@@ -379,6 +392,16 @@ private:
 
   /** Total frames covered by spans plus pending tail frames. */
   [[nodiscard]] units::sample_t total_frames () const;
+
+  /**
+   * @brief Appends @p frames to the end of the source and writes the blocks
+   * that are full afterwards.
+   *
+   * @return The number of frames of the source before the append, or
+   * std::nullopt when the source has no store.
+   */
+  std::optional<units::sample_t> append_frames_returning_first_new_frame (
+    const utils::audio::AudioBuffer &frames);
 
 private:
   /** Name of the clip. */
