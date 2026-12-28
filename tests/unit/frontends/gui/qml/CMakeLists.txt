@@ -9,15 +9,19 @@ qt_add_qml_module(zrythm_frontends_gui_qml_unit_tests
   IMPORTS
     TARGET zrythm_docking
     TARGET zrythm_frontends_gui_qml_lib
+    TARGET zrythm_style
   SOURCES
     arranger_object_test_fixture.h
     arranger_object_test_fixture.cpp
     project_session_test_fixture.h
     project_session_test_fixture.cpp
+    test_utils.h
+    test_utils.cpp
 )
 
 target_link_libraries(zrythm_frontends_gui_qml_unit_tests PRIVATE
   Qt6::QuickTest
+  ZLIB::ZLIB
   zrythm_arrangement_lib
   zrythm_bootstrap_lib
   zrythm_dsp_lib
@@ -58,8 +62,7 @@ if(WIN32)
   # paths relative to that directory rather than the real Qt installation.
   # Point Qt back at the installation so it finds the offscreen plugin and
   # Qt-provided QML modules (e.g. QtTest) that `zrythm` doesn't deploy.
-  # QT_QUICK_BACKEND=software avoids GPU/D3D access in headless environments.
   set_tests_properties(zrythm_frontends_gui_qml_unit_tests PROPERTIES
-    ENVIRONMENT "QT_PLUGIN_PATH=${QT6_INSTALL_PREFIX}/${QT6_INSTALL_PLUGINS};QML_IMPORT_PATH=${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML};QT_QUICK_BACKEND=software"
+    ENVIRONMENT "QT_PLUGIN_PATH=${QT6_INSTALL_PREFIX}/${QT6_INSTALL_PLUGINS};QML_IMPORT_PATH=${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
   )
 endif()

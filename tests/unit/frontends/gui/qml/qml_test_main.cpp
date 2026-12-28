@@ -2,15 +2,12 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <chrono>
-#include <condition_variable>
 #include <expected>
 #include <filesystem>
 #include <fstream>
 #include <functional>
-#include <map>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -29,22 +26,25 @@
 #include "utils/utf8_string.h"
 
 #include <QByteArray>
-#include <QClipboard>
-#include <QGuiApplication>
 #include <QObject>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QString>
 #include <QTemporaryDir>
 #include <QtEnvironmentVariables>
+#include <QtLogging>
 #include <QtQuickTest>
 
 #include "helpers/in_memory_settings_backend.h"
 
+#include "test_utils.h"
 #include <juce_events/juce_events.h>
 
 namespace
 {
+using zrythm::frontends::gui::qml_tests::PluginScanGate;
+using zrythm::frontends::gui::qml_tests::TestUtils;
+
 // An endpoint the tests put in a state by hand. Exposed to the tests as
 // the context property "testMcpEndpoint".
 class FakeMcpEndpoint final : public zrythm::frontends::mcp::McpEndpoint
@@ -70,16 +70,6 @@ public:
     set_error_text (reason);
     set_state (State::Failed);
   }
-};
-
-struct PluginScanGate
-{
-  mutable std::mutex      mutex;
-  std::condition_variable cv;
-  bool                    pause_next_scan{ false };
-  bool                    released{ true };
-  bool                    fail_scan{ false };
-  int                     scan_count{};
 };
 
 class GatedPluginScanner final : public zrythm::plugins::discovery::PluginScanner
@@ -146,91 +136,23 @@ private:
   std::shared_ptr<PluginScanGate> gate_;
 };
 
-// Exposed to the tests as the context property "testUtils".
+/**
+ * @brief The setup of the run of the QML tests.
+ *
+ * Creates the fixtures of the tests and gives them to the QML engine: the
+ * settings, the MCP endpoint and the plugin manager as context properties,
+ * and the helpers as the TestUtils singleton.
+ */
 class QmlTestSetup final : public QObject
 {
   Q_OBJECT
 
-public:
-  Q_INVOKABLE static QString clipboardText ()
-  {
-    return QGuiApplication::clipboard ()->text ();
-  }
-
-  Q_INVOKABLE static void
-  setEnvironmentVariable (const QString &name, const QString &value)
-  {
-    const auto name_bytes = name.toUtf8 ();
-    qputenv (name_bytes.constData (), value.toUtf8 ());
-  }
-
-  Q_INVOKABLE static void unsetEnvironmentVariable (const QString &name)
-  {
-    qunsetenv (name.toUtf8 ().constData ());
-  }
-
-  Q_INVOKABLE void saveEnvironmentVariable (const QString &name)
-  {
-    const auto name_bytes = name.toUtf8 ();
-    if (qEnvironmentVariableIsSet (name_bytes.constData ()))
-      saved_env_vars_[name] = qgetenv (name_bytes.constData ());
-    else
-      saved_env_vars_[name] = std::nullopt;
-  }
-
-  Q_INVOKABLE void restoreEnvironmentVariable (const QString &name)
-  {
-    const auto it = saved_env_vars_.find (name);
-    if (it == saved_env_vars_.end ())
-      return;
-    const auto name_bytes = name.toUtf8 ();
-    if (it->second.has_value ())
-      qputenv (name_bytes.constData (), *it->second);
-    else
-      qunsetenv (name_bytes.constData ());
-    saved_env_vars_.erase (it);
-  }
-
-  Q_INVOKABLE void pauseNextPluginScan ()
-  {
-    if (plugin_scan_gate_ == nullptr)
-      return;
-    std::lock_guard lock (plugin_scan_gate_->mutex);
-    plugin_scan_gate_->pause_next_scan = true;
-    plugin_scan_gate_->released = false;
-  }
-
-  Q_INVOKABLE void releasePluginScan ()
-  {
-    if (plugin_scan_gate_ == nullptr)
-      return;
-    {
-      std::lock_guard lock (plugin_scan_gate_->mutex);
-      plugin_scan_gate_->pause_next_scan = false;
-      plugin_scan_gate_->released = true;
-    }
-    plugin_scan_gate_->cv.notify_all ();
-  }
-
-  Q_INVOKABLE void setPluginScanFail (bool fail)
-  {
-    if (plugin_scan_gate_ == nullptr)
-      return;
-    std::lock_guard lock (plugin_scan_gate_->mutex);
-    plugin_scan_gate_->fail_scan = fail;
-  }
-
-  Q_INVOKABLE int pluginScanCount () const
-  {
-    if (plugin_scan_gate_ == nullptr)
-      return 0;
-    std::lock_guard lock (plugin_scan_gate_->mutex);
-    return plugin_scan_gate_->scan_count;
-  }
-
 private Q_SLOTS:
   void applicationAvailable ()
   {
+    // The visual tests capture pixels from the software renderer of Qt Quick.
+    // The scene graph reads the variable when the first window is created.
+    qputenv ("QT_QUICK_BACKEND", QByteArrayLiteral ("software"));
     juce_init_ = std::make_unique<juce::ScopedJuceInitialiser_GUI> ();
     plugin_tmp_dir_ =
       zrythm::utils::io::make_tmp_dir ("qml_plugin_manager_test_XXXXXX");
@@ -243,11 +165,11 @@ private Q_SLOTS:
       std::ofstream file (vst3_dir / "qml_test.vst3");
       file << "placeholder";
     }
+    test_utils_ = zrythm::utils::make_qobject_unique<TestUtils> (this);
     auto plugin_user_dirs =
       zrythm::utils::UserDirectories::make_private (root / "user");
     if (plugin_user_dirs.has_value ())
       {
-        plugin_scan_gate_ = std::make_shared<PluginScanGate> ();
         plugin_manager_ = zrythm::utils::make_qobject_unique<
           zrythm::bootstrap::PluginManager> (
           [vst3_dir] (zrythm::plugins::Protocol::ProtocolType protocol) {
@@ -257,7 +179,8 @@ private Q_SLOTS:
             return list;
           },
           *plugin_user_dirs, dir_manager_,
-          std::make_unique<GatedPluginScanner> (plugin_scan_gate_), this);
+          std::make_unique<GatedPluginScanner> (test_utils_->plugin_scan_gate ()),
+          this);
       }
   }
 
@@ -273,17 +196,20 @@ private Q_SLOTS:
       "testMcpEndpoint", endpoint_.get ());
     engine->rootContext ()->setContextProperty (
       "testPluginManager", plugin_manager_.get ());
-    engine->rootContext ()->setContextProperty ("testUtils", this);
+    // The tests reach the helpers through this singleton.
+    if (!engine->setExternalSingletonInstance (
+          "QmlTests", "TestUtils", test_utils_.get ()))
+      qFatal ("Cannot give the TestUtils singleton to the QML engine");
   }
 
   void cleanupTestCase ()
   {
-    releasePluginScan ();
+    test_utils_->releasePluginScan ();
     plugin_manager_.reset ();
     endpoint_.reset ();
     settings_.reset ();
     plugin_tmp_dir_.reset ();
-    plugin_scan_gate_.reset ();
+    test_utils_.reset ();
     juce_init_.reset ();
   }
 
@@ -293,10 +219,9 @@ private:
   std::unique_ptr<FakeMcpEndpoint>                 endpoint_;
   std::unique_ptr<QTemporaryDir>                   plugin_tmp_dir_;
   TestingDirectoryManager                          dir_manager_;
-  std::shared_ptr<PluginScanGate>                  plugin_scan_gate_;
+  zrythm::utils::QObjectUniquePtr<TestUtils>       test_utils_;
   zrythm::utils::QObjectUniquePtr<zrythm::bootstrap::PluginManager>
-                                               plugin_manager_;
-  std::map<QString, std::optional<QByteArray>> saved_env_vars_;
+    plugin_manager_;
 };
 }
 

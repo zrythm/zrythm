@@ -5,6 +5,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtTest
+import QmlTests
 import Zrythm
 
 TestCase {
@@ -31,11 +32,11 @@ TestCase {
     testAppSettings.reset_mcpPort();
     testAppSettings.reset_mcpTokens();
     testMcpEndpoint.turnOff();
-    testUtils.unsetEnvironmentVariable("ZRYTHM_MCP_TOKEN");
+    TestUtils.unsetEnvironmentVariable("ZRYTHM_MCP_TOKEN");
   }
 
   function cleanup(): void {
-    testUtils.unsetEnvironmentVariable("ZRYTHM_MCP_TOKEN");
+    TestUtils.unsetEnvironmentVariable("ZRYTHM_MCP_TOKEN");
   }
 
   // Every item below item, depth first, in declaration order.
@@ -98,7 +99,7 @@ TestCase {
     verify(/^[0-9a-f]+$/.test(secret));
 
     copyButton.clicked();
-    compare(testUtils.clipboardText(), secret);
+    compare(TestUtils.clipboardText(), secret);
 
     doneButton.clicked();
     tryVerify(() => !secretDialog.visible);
@@ -219,7 +220,7 @@ TestCase {
   // With the token in the environment and no token in the settings, the
   // subtitle names the address while the endpoint listens
   function test_environment_override_names_the_address_while_listening() {
-    testUtils.setEnvironmentVariable("ZRYTHM_MCP_TOKEN", "ci:full:hunter2");
+    TestUtils.setEnvironmentVariable("ZRYTHM_MCP_TOKEN", "ci:full:hunter2");
     const page = makePage(testMcpEndpoint);
     const row = findChild(page, "mcpEnabledRow");
     verify(row);
@@ -334,7 +335,7 @@ TestCase {
     verify(plainNotice);
     verify(!plainNotice.visible);
 
-    testUtils.setEnvironmentVariable("ZRYTHM_MCP_TOKEN", "ci:full:hunter2");
+    TestUtils.setEnvironmentVariable("ZRYTHM_MCP_TOKEN", "ci:full:hunter2");
     const activePage = makePage();
     const activeNotice = findChild(activePage, "mcpOverrideNotice");
     const activeLabel = findChild(activePage, "mcpOverrideLabel");
@@ -346,7 +347,7 @@ TestCase {
     compare(findChild(activePage, "mcpPortField").enabled, false);
     compare(findChild(activePage, "addTokenButton").enabled, false);
 
-    testUtils.setEnvironmentVariable("ZRYTHM_MCP_TOKEN", "ci:full:");
+    TestUtils.setEnvironmentVariable("ZRYTHM_MCP_TOKEN", "ci:full:");
     const malformedPage = makePage();
     verify(findChild(malformedPage, "mcpOverrideNotice").visible);
     verify(findChild(malformedPage, "mcpOverrideLabel").text.includes("stays off"));

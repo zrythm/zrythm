@@ -68,6 +68,7 @@ class Zrythm(ConanFile):
         self.tool_requires("cmake/[>=4.3]")
         self.test_requires("gtest/[~1.18]")
         self.test_requires("benchmark/[>=1.9.5]")
+        self.test_requires("zlib/[>=1.2.11 <2]")
         if self.settings_build.os == "Linux":
             self.tool_requires("ninja/[>=1]")
 

@@ -304,6 +304,7 @@ When editing or creating [developer documentation](doc/dev/), focus on high leve
 - [mcp_server.md](doc/dev/mcp_server.md): MCP server library architecture (layers, life cycle, protocol revisions, request flow, state and limits)
 - [mcp_frontend.md](doc/dev/mcp_frontend.md): MCP frontend of a project session (service, worker, tools, tokens and grants, configuration, environment override)
 - [scripting_frontend.md](doc/dev/scripting_frontend.md): Scripting frontend (script surface, expected revision, interruption)
+- [visual_testing.md](doc/dev/visual_testing.md): Visual tests of the QML controls (paint contracts, golden images, capture rules)
 
 ---
 
@@ -470,6 +471,7 @@ Some arranger objects are [loopable](src/structure/arrangement/loopable_object.h
 - If a header is needed (to make qmoc happy for example when defining test QObjects), put it in `_test.h`
 - Enclose the unit test classes and functions inside the namespace of the class being tested (avoid `using namespace`)
 - QML (Qt Quick Test) tests live flat in `tests/unit/frontends/gui/qml/` (auto-discovered `tst_*.qml`, one `QmlTests` module) and are named by kind: component tests after the component (`tst_DestructiveButton.qml`), style-template tests after the stock control (`tst_Menu.qml`), and theme/derivation contract tests (pure-function contracts on `ZrythmTheme` and the values in DESIGN.md) go in `tst_ZrythmTheme.qml`
+- A visual test checks the pixels that a control draws. Its root is `VisualTestCase`, it hosts the control in `VisualTestWindow`, and it goes in `tst_<Name>Visual.qml` (`tst_StyleTemplatesVisual.qml` for the style templates). The rules and the golden image format are in [doc/dev/visual_testing.md](doc/dev/visual_testing.md)
 
 ### Flaky Test Prevention
 
@@ -507,4 +509,4 @@ Some arranger objects are [loopable](src/structure/arrangement/loopable_object.h
 
 ---
 
-*This document is maintained by the Zrythm development team. Last updated: 2026-12-06*
+*This document is maintained by the Zrythm development team. Last updated: 2026-12-27*

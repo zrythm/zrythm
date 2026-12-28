@@ -5,6 +5,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtTest
+import QmlTests
 import Zrythm
 
 TestCase {
@@ -33,11 +34,11 @@ TestCase {
   }
 
   function cleanup() {
-    testUtils.releasePluginScan();
+    TestUtils.releasePluginScan();
     if (testPluginManager !== null)
       tryVerify(() => !testPluginManager.scanning);
-    testUtils.setPluginScanFail(false);
-    testUtils.restoreEnvironmentVariable("ZRYTHM_SKIP_PLUGIN_SCAN");
+    TestUtils.setPluginScanFail(false);
+    TestUtils.restoreEnvironmentVariable("ZRYTHM_SKIP_PLUGIN_SCAN");
   }
 
   function test_rescan_button_disabled_without_plugin_manager() {
@@ -66,25 +67,25 @@ TestCase {
 
     scanFinishedSpy.target = testPluginManager;
     scanFinishedSpy.clear();
-    testUtils.saveEnvironmentVariable("ZRYTHM_SKIP_PLUGIN_SCAN");
-    testUtils.unsetEnvironmentVariable("ZRYTHM_SKIP_PLUGIN_SCAN");
+    TestUtils.saveEnvironmentVariable("ZRYTHM_SKIP_PLUGIN_SCAN");
+    TestUtils.unsetEnvironmentVariable("ZRYTHM_SKIP_PLUGIN_SCAN");
 
     // First fail an incremental scan so the test plugin is blacklisted.
-    testUtils.setPluginScanFail(true);
+    TestUtils.setPluginScanFail(true);
     testPluginManager.beginScan();
     tryCompare(scanFinishedSpy, "count", 1);
-    const countAfterFailedScan = testUtils.pluginScanCount();
+    const countAfterFailedScan = TestUtils.pluginScanCount();
 
     // Next incremental scan skips the blacklisted plugin.
     scanFinishedSpy.clear();
-    testUtils.setPluginScanFail(false);
+    TestUtils.setPluginScanFail(false);
     testPluginManager.beginScan();
     tryCompare(scanFinishedSpy, "count", 1);
-    compare(testUtils.pluginScanCount(), countAfterFailedScan);
+    compare(TestUtils.pluginScanCount(), countAfterFailedScan);
 
     // Clicking Rescan All clears the blacklist and scans while updating the UI.
     scanFinishedSpy.clear();
-    testUtils.pauseNextPluginScan();
+    TestUtils.pauseNextPluginScan();
     button.clicked();
     tryVerify(() => testPluginManager.scanning);
     verify(!button.enabled);
@@ -92,12 +93,12 @@ TestCase {
     verify(statusLabel.visible);
     tryVerify(() => statusLabel.text.includes("qml_test.vst3"));
 
-    testUtils.releasePluginScan();
+    TestUtils.releasePluginScan();
     tryCompare(scanFinishedSpy, "count", 1);
     tryVerify(() => !testPluginManager.scanning);
     verify(button.enabled);
     compare(button.text, "Rescan All");
     verify(!statusLabel.visible);
-    compare(testUtils.pluginScanCount(), countAfterFailedScan + 1);
+    compare(TestUtils.pluginScanCount(), countAfterFailedScan + 1);
   }
 }

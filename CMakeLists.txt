@@ -947,6 +947,11 @@ if(ZRYTHM_TESTS)
   find_package(GTest REQUIRED)
 endif()
 
+if(ZRYTHM_QML_TESTS)
+  # zlib compresses the golden images that the QML tests write
+  find_package(ZLIB REQUIRED)
+endif()
+
 if(ZRYTHM_BENCHMARKS)
   find_package(benchmark REQUIRED)
 endif()
