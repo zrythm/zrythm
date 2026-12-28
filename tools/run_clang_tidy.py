@@ -7,8 +7,10 @@
 Without options, checks every source file under src/ and tests/ that the
 build directory compiles. With --changed-since REVISION, checks only the
 source files that differ from REVISION, including uncommitted changes.
-With --files PATH [PATH ...], checks only the named source files; the
-paths are relative to the project root or absolute.
+With --files PATH [PATH ...], checks only the named files, sources or
+headers; the paths are relative to the project root or absolute. A
+header is checked with the compile command of the first compiled source
+that includes it, and the report holds the findings of the header only.
 With --fix, applies the fixes that the checks which count as errors
 suggest, formats the changed files with clang-format, and then checks
 the result.
@@ -31,14 +33,24 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_DIR = ROOT / "conanbuild" / "Debug"
 SOURCE_DIRS = ("src", "tests")
 SOURCE_SUFFIXES = (".c", ".cc", ".cpp", ".cxx")
 HEADER_SUFFIXES = (".h", ".hh", ".hpp", ".hxx")
+# #include directive of a source: the quote character and the spelled path
+INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*([<"])([^>"\n]+)[>"]', re.MULTILINE)
+# Option of a compile command that adds an include directory
+INCLUDE_OPTION = re.compile(r"^-(I|iquote|isystem)(.*)$")
+# Lines of the include log of clang-tidy (-H): one dot per nesting level,
+# a space, and the path clang gives the file
+INCLUDE_LOG_LINE = re.compile(r"^\.+ .*\n", re.MULTILINE)
+INCLUDE_LOG_PATH = re.compile(r"^\.+ (.*)$", re.MULTILINE)
 # File CMake generates to compile a unity build batch
 UNITY_SOURCE = re.compile(r"[\\/]Unity[\\/]unity_\d+_\w+\.\w+$")
 # Line of clang-apply-replacements that names the file of two fixes that
@@ -58,6 +70,21 @@ OUTPUT_LOCK = threading.Lock()
 
 class CheckError(Exception):
     """A problem that stops the check."""
+
+
+class Check(NamedTuple):
+    """A file to check.
+
+    path is the file and entry its compile database entry: the entry of
+    the file for a source, and the entry of the first compiled source
+    that includes the file for a header. name is the path clang gives a
+    header in the diagnostics of its including source; it is None for a
+    source.
+    """
+
+    path: Path
+    entry: dict
+    name: str | None = None
 
 
 def config_file():
@@ -85,8 +112,17 @@ def is_source(path):
     return relative.parts[0] in SOURCE_DIRS and path.suffix in SOURCE_SUFFIXES
 
 
+def is_project_file(path):
+    """Return whether path is a C or C++ source or header under src/ or tests/."""
+    try:
+        relative = path.relative_to(ROOT)
+    except ValueError:
+        return False
+    return relative.parts[0] in SOURCE_DIRS and path.suffix in SOURCE_SUFFIXES + HEADER_SUFFIXES
+
+
 def project_compile_commands(build_dir):
-    """Return (source path, compile database entry) for each project source.
+    """Return a Check for each project source the build directory compiles.
 
     A source compiled by several targets is listed once.
     """
@@ -106,17 +142,17 @@ def project_compile_commands(build_dir):
                 "-DZRYTHM_UNITY_BUILD=OFF."
             )
         if is_source(path):
-            commands.setdefault(path, entry)
+            commands.setdefault(path, Check(path, entry))
     if not commands:
         raise CheckError(
             f"{database} lists no C or C++ source under {' or '.join(SOURCE_DIRS)}."
         )
-    return list(commands.items())
+    return list(commands.values())
 
 
 def compiled_sources(build_dir):
     """Return the project sources the build directory compiles, each once."""
-    return [path for path, _ in project_compile_commands(build_dir)]
+    return [check.path for check in project_compile_commands(build_dir)]
 
 
 def changed_sources(revision):
@@ -139,12 +175,12 @@ def changed_sources(revision):
     return [ROOT / name for name in (tracked + untracked).split("\0") if name]
 
 
-def requested_source(name):
-    """Return the resolved path of a source named on the command line.
+def requested_file(name):
+    """Return the resolved path of a source or header named on the command line.
 
     The path may be relative to the project root or absolute. Raise
     CheckError when the file does not exist or is not a C or C++ source
-    under src/ or tests/.
+    or header under src/ or tests/.
     """
     path = Path(name)
     if not path.is_absolute():
@@ -152,23 +188,274 @@ def requested_source(name):
     if not path.is_file():
         raise CheckError(f"{name} does not exist")
     path = path.resolve()
-    if not is_source(path):
-        raise CheckError(f"{name} is not a C or C++ source under {' or '.join(SOURCE_DIRS)}")
+    if not is_project_file(path):
+        raise CheckError(
+            f"{name} is not a C or C++ source or header under {' or '.join(SOURCE_DIRS)}"
+        )
     return path
 
 
-def code_generating_targets(build_dir, sources):
-    """Return the build targets that generate code included by sources.
+def spelled_path(directory, name):
+    """Return the path clang builds from a directory and a file name.
+
+    Both keep their spelling; one separator stands between them.
+    """
+    if directory.endswith(os.sep):
+        return directory + name
+    return directory + os.sep + name
+
+
+def include_directories(entry):
+    """Return the include directories of a compile command in search order.
+
+    Each is a pair of whether only a quoted include searches the
+    directory, and the directory as the command spells it; a relative
+    directory is relative to the directory the command runs in. The
+    -iquote directories come first, then -I, then -isystem.
+    """
+    arguments = compile_arguments(entry)
+    groups = {"iquote": [], "I": [], "isystem": []}
+    index = 0
+    while index < len(arguments):
+        match = INCLUDE_OPTION.match(arguments[index])
+        if match is None:
+            index += 1
+            continue
+        kind, value = match.group(1), match.group(2)
+        if value == "":
+            index += 1
+            if index >= len(arguments):
+                break
+            value = arguments[index]
+        groups[kind].append(value)
+        index += 1
+    return [(True, directory) for directory in groups["iquote"]] + [
+        (False, directory) for directory in groups["I"] + groups["isystem"]
+    ]
+
+
+def main_file_directory(entry):
+    """Return the directory of the compiled file as the compile command spells it."""
+    file = entry["file"]
+    separator = file.rfind(os.sep)
+    return file[:separator] if separator != -1 else "."
+
+
+def spelled_file(entry, name):
+    """Return the path of the file a spelled path names in the unit of entry.
+
+    A relative spelled path is relative to the directory the compile
+    command runs in.
+    """
+    path = Path(name)
+    return path if path.is_absolute() else Path(entry["directory"]) / path
+
+
+def include_spelling(entry, directory, quote, spelled):
+    """Return the path clang gives an #include directive in the unit of entry, or None.
+
+    The path is the directory clang finds the file in, as the compile
+    command spells it, joined with the include as spelled. directory is
+    the directory of the including file as clang names it; a quoted
+    include searches it first. Every include then searches the include
+    directories of the compile command. Return None when no directory
+    holds a file the include names.
+    """
+    for quoted_only, candidate_directory in [(True, directory), *include_directories(entry)]:
+        if quoted_only and quote != '"':
+            continue
+        candidate = spelled_path(candidate_directory, spelled)
+        if spelled_file(entry, candidate).is_file():
+            return candidate
+    return None
+
+
+def includes_of(path):
+    """Return the #include directives of a file: the quote character and the spelled path of each."""
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return []
+    return INCLUDE.findall(text)
+
+
+def includes_file(source, entry, header, directives=None):
+    """Return the path clang gives header in source, or None when source does not include it.
+
+    The path is the one clang prints in the diagnostics of source.
+    directives holds the #include directives of source when the caller
+    read them.
+    """
+    if directives is None:
+        directives = includes_of(source)
+    directory = main_file_directory(entry)
+    for quote, spelled in directives:
+        if Path(spelled).name != header.name:
+            continue
+        name = include_spelling(entry, directory, quote, spelled)
+        if name is not None and spelled_file(entry, name).resolve() == header:
+            return name
+    return None
+
+
+def project_files():
+    """Return the C and C++ sources and headers under src/ and tests/, in path order."""
+    return sorted(
+        path
+        for directory in SOURCE_DIRS
+        if (ROOT / directory).is_dir()
+        for path in (ROOT / directory).rglob("*")
+        if path.suffix in SOURCE_SUFFIXES + HEADER_SUFFIXES and path.is_file()
+    )
+
+
+def resolve_include(quote, spelled, includer, directories):
+    """Return the file that an #include directive of includer names, or None when it names none.
+
+    A quoted include is searched in the directory of includer first. Every
+    include is then searched in directories, in order.
+    """
+    for quoted_only, directory in [(True, str(includer.parent)), *directories]:
+        if quoted_only and quote != '"':
+            continue
+        candidate = Path(spelled_path(directory, spelled))
+        if candidate.is_file():
+            return candidate.resolve()
+    return None
+
+
+def include_includers(project):
+    """Return, for each project file, the #include directives of project files that name it.
+
+    Each directive is (including file, quote character, spelled path). An
+    include is searched in the directory of the including file (for a
+    quoted include) and in the include directories of every compile
+    command of project, which stands in for those of one translation unit.
+    """
+    directories = []
+    for check in project:
+        for _, directory in include_directories(check.entry):
+            if directory not in directories:
+                directories.append(directory)
+    includers = {}
+    for file in project_files():
+        for quote, spelled in includes_of(file):
+            target = resolve_include(quote, spelled, file, [(False, d) for d in directories])
+            if target is not None:
+                includers.setdefault(target, []).append((file, quote, spelled))
+    return includers
+
+
+def transitive_includer(compiled, includers, header):
+    """Return the first compiled source that includes header through other headers.
+
+    compiled maps each compiled source to its Check. The search starts at
+    the files that include header directly and goes up to the files that
+    include them. The result is (Check, the #include directives from the
+    source to header), or None when no compiled source includes header.
+    Each directive is (including file, quote character, spelled path).
+    """
+    pending = deque([(header, [])])
+    seen = {header}
+    while pending:
+        file, chain = pending.popleft()
+        if file in compiled and chain:
+            return compiled[file], chain[::-1]
+        for directive in includers.get(file, []):
+            if directive[0] not in seen:
+                seen.add(directive[0])
+                pending.append((directive[0], [*chain, directive]))
+    return None
+
+
+def include_names(entry, chain, header):
+    """Return the path clang gives each file of a chain of #include directives in the unit of entry.
+
+    chain lists the directives from the compiled source down, each as
+    (including file, quote character, spelled path). Each file is named
+    as clang names it: the directory of the file that includes it, for a
+    quoted include, or an include directory of the compile command, both
+    as the command spells them. Return None when a directive names
+    another file in the unit than the chain says.
+    """
+    directory = main_file_directory(entry)
+    names = []
+    for index, (_, quote, spelled) in enumerate(chain):
+        target = chain[index + 1][0] if index + 1 < len(chain) else header
+        name = include_spelling(entry, directory, quote, spelled)
+        if name is None or spelled_file(entry, name).resolve() != target.resolve():
+            return None
+        names.append(name)
+        separator = name.rfind(os.sep)
+        directory = name[:separator] if separator != -1 else "."
+    return names
+
+
+def direct_header_check(project, header, directives):
+    """Return the Check of a header that a compiled source includes directly, or None.
+
+    The header is checked with the compile command of the first source
+    that includes it. directives holds the #include directives of each
+    compiled source.
+    """
+    target = header.resolve()
+    for check in project:
+        if check.path not in directives:
+            directives[check.path] = includes_of(check.path)
+        name = includes_file(check.path, check.entry, target, directives[check.path])
+        if name is not None:
+            return Check(header, check.entry, name)
+    return None
+
+
+def transitive_header_check(compiled, includers, header):
+    """Return the Check of a header that a compiled source includes through other headers, or None."""
+    target = header.resolve()
+    source = transitive_includer(compiled, includers, target)
+    if source is None:
+        return None
+    check, chain = source
+    names = include_names(check.entry, chain, target)
+    return None if names is None else Check(header, check.entry, names[-1])
+
+
+def header_checks(project, headers):
+    """Return the checks of the headers and the headers that no compiled source includes.
+
+    project is the checks of the compiled sources, in order. A header is
+    checked with the compile command of the first source that includes it
+    directly and, when no source does, of the first source that includes
+    it through other headers.
+    """
+    compiled = {check.path: check for check in project}
+    directives = {}
+    includers = None
+    checks = []
+    missing = []
+    for header in headers:
+        check = direct_header_check(project, header, directives)
+        if check is None:
+            if includers is None:
+                includers = include_includers(project)
+            check = transitive_header_check(compiled, includers, header)
+        if check is None:
+            missing.append(header)
+        else:
+            checks.append(check)
+    return checks, missing
+
+
+def code_generating_targets(checks):
+    """Return the build targets that generate code included by the files to check.
 
     A target with a Qt code generator has an include directory named after
     it (<target>_autogen/include). Its generated files, such as moc files,
     exist only after the target's build step ran.
+
+    checks holds a Check per file to check.
     """
-    wanted = set(sources)
     targets = set()
-    for path, entry in project_compile_commands(build_dir):
-        if path not in wanted:
-            continue
+    for entry in [check.entry for check in checks]:
         command = entry.get("command") or " ".join(entry.get("arguments", []))
         match = CODE_GENERATING_TARGET.search(command)
         if match:
@@ -176,9 +463,9 @@ def code_generating_targets(build_dir, sources):
     return sorted(targets)
 
 
-def generate_code(build_dir, sources):
-    """Run the build steps that produce the code and the headers sources include."""
-    targets = [*code_generating_targets(build_dir, sources), GENERATED_HEADERS_TARGET]
+def generate_code(build_dir, checks):
+    """Run the build steps that produce the code and the headers the files to check include."""
+    targets = [*code_generating_targets(checks), GENERATED_HEADERS_TARGET]
     run(["cmake", "--build", str(build_dir), "--target", *targets], "the code generators of the build")
 
 
@@ -209,47 +496,82 @@ def without_pch_load(arguments):
     return kept
 
 
-def write_compile_commands(directory, build_dir):
+def write_compile_commands(directory, build_dir, checks=None):
     """Write to directory the compile database for clang-tidy to use.
 
     The database holds the project sources of the build directory without
-    the load of the precompiled header. clang-tidy takes the directory as
-    its -p argument in place of the build directory.
+    the load of the precompiled header: one entry per file to check. A
+    header gets the entry of the source that includes it, with the path
+    of the header. clang-tidy takes the directory as its -p argument in
+    place of the build directory. Without checks, the database holds
+    every project source of the build directory.
     """
+    if checks is None:
+        checks = project_compile_commands(build_dir)
     database = [
         {
-            "directory": entry["directory"],
-            "file": str(path),
-            "arguments": without_pch_load(compile_arguments(entry)),
+            "directory": check.entry["directory"],
+            "file": str(check.path),
+            "arguments": without_pch_load(compile_arguments(check.entry)),
         }
-        for path, entry in project_compile_commands(build_dir)
+        for check in checks
     ]
     (directory / "compile_commands.json").write_text(json.dumps(database))
 
 
-def check_file(command, report):
+def check_file(check, command, report):
     """Run one clang-tidy command and return its exit status.
 
-    With report, the output of the command is printed as one block.
+    With report, the output of the command is printed as one block. For a
+    header, the command logs the files clang opens and limits the report
+    to the path of its line filter, so the log must name the header as
+    the filter does; the lines of the log are left out of the output.
     """
     try:
         result = subprocess.run(command, capture_output=True, text=True, errors="replace")
     except OSError as error:
         raise CheckError(f"cannot run clang-tidy: {error}") from error
+    stderr = result.stderr
+    if check.name is not None:
+        named = [path for path in INCLUDE_LOG_PATH.findall(stderr) if path.endswith(os.sep + check.path.name)]
+        if check.name not in named:
+            raise CheckError(
+                f"clang-tidy does not open {check.path.relative_to(ROOT)} under the name {check.name}"
+                + (f" but under {', '.join(named)}" if named else "")
+                + "; the header was not checked"
+            )
+        stderr = INCLUDE_LOG_LINE.sub("", stderr)
     if report:
         # The processes finish in any order; each output is printed as one block
         with OUTPUT_LOCK:
             sys.stdout.write(result.stdout)
-            sys.stderr.write(result.stderr)
+            sys.stderr.write(stderr)
             sys.stdout.flush()
             sys.stderr.flush()
     return result.returncode
 
 
-def run_checks(sources, database_dir, jobs, arguments=(), export_dir=None):
-    """Run clang-tidy on each source; return the exit status of each run.
+def check_arguments(check, export_dir):
+    """Return the clang-tidy arguments of one file to check.
 
-    The statuses are in the order of the sources. arguments is added to
+    A header is checked through its including source, so the report is
+    limited to the path clang gives the header. With export_dir, the run
+    writes the fixes it suggests to a new file of that directory.
+    """
+    arguments = []
+    if check.name is not None:
+        arguments += ["--extra-arg=-H", "--line-filter", json.dumps([{"name": check.name}])]
+    if export_dir is not None:
+        descriptor, export_file = tempfile.mkstemp(suffix=".yaml", dir=export_dir)
+        os.close(descriptor)
+        arguments += ["--export-fixes", export_file]
+    return arguments
+
+
+def run_checks(checks, database_dir, jobs, arguments=(), export_dir=None):
+    """Run clang-tidy on each file to check; return the exit status of each run.
+
+    The statuses are in the order of the checks. arguments is added to
     every clang-tidy command. With export_dir, each run also writes the
     fixes it suggests to export_dir, and the outputs are not printed: the
     check that follows reports what remains.
@@ -264,16 +586,15 @@ def run_checks(sources, database_dir, jobs, arguments=(), export_dir=None):
         *arguments,
     ]
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        futures = []
-        for source in sources:
-            source_arguments = []
-            if export_dir is not None:
-                descriptor, export_file = tempfile.mkstemp(suffix=".yaml", dir=export_dir)
-                os.close(descriptor)
-                source_arguments = ["--export-fixes", export_file]
-            futures.append(
-                pool.submit(check_file, [*command, *source_arguments, str(source)], export_dir is None)
+        futures = [
+            pool.submit(
+                check_file,
+                check,
+                [*command, *check_arguments(check, export_dir), str(check.path)],
+                export_dir is None,
             )
+            for check in checks
+        ]
         return [future.result() for future in futures]
 
 
@@ -403,29 +724,26 @@ def format_files(files):
         run(["clang-format", "--style=file", "-i", *formatted], "clang-format")
 
 
-def fix_errors(sources, database_dir, build_dir, jobs):
+def fix_errors(checks, database_dir, build_dir, jobs):
     """Apply the fixes of the checks that count as errors, then format the changed files.
 
     Return (the files whose fixes conflict, the output of
     clang-apply-replacements). A file whose fixes conflict keeps its
     contents. The output is empty when every fix was applied.
+
+    checks holds a Check per file to check.
     """
     yaml = fix_yaml()
-    checks = error_checks(yaml)
-    print(f"Applying the fixes of the checks that count as errors: {', '.join(checks)}")
-    wanted = set(sources)
-    directories = {
-        str(path): entry["directory"]
-        for path, entry in project_compile_commands(build_dir)
-        if path in wanted
-    }
+    checks_with_fixes = error_checks(yaml)
+    print(f"Applying the fixes of the checks that count as errors: {', '.join(checks_with_fixes)}")
+    directories = {str(check.path): check.entry["directory"] for check in checks}
     with tempfile.TemporaryDirectory() as fixes_dir:
         fixes_dir = Path(fixes_dir)
         run_checks(
-            sources,
+            checks,
             database_dir,
             jobs,
-            arguments=["-checks", "-*," + ",".join(checks)],
+            arguments=["-checks", "-*," + ",".join(checks_with_fixes)],
             export_dir=fixes_dir,
         )
         # clang-apply-replacements reads every fix file of the directory it
@@ -450,21 +768,24 @@ def fix_errors(sources, database_dir, build_dir, jobs):
     return conflicted, output
 
 
-def check(sources, build_dir, jobs, fix=False):
-    """Run clang-tidy on each source.
+def check(checks, build_dir, jobs, fix=False):
+    """Run clang-tidy on each file to check.
 
     Return ((source, exit status) of the failed runs, the files whose
     fixes conflict, the output of clang-apply-replacements). With fix, the
     fixes of the checks that count as errors are applied and formatted
     first, and the full check runs on the result.
+
+    checks holds a Check per file to check.
     """
+    sources = [check.path for check in checks]
     conflicted, output = [], ""
     with tempfile.TemporaryDirectory() as database_dir:
         database_path = Path(database_dir)
-        write_compile_commands(database_path, build_dir)
+        write_compile_commands(database_path, build_dir, checks)
         if fix:
-            conflicted, output = fix_errors(sources, database_path, build_dir, jobs)
-        statuses = run_checks(sources, database_path, jobs)
+            conflicted, output = fix_errors(checks, database_path, build_dir, jobs)
+        statuses = run_checks(checks, database_path, jobs)
     failed = [
         (source, status) for source, status in zip(sources, statuses) if status != 0
     ]
@@ -500,7 +821,7 @@ def main(argv=None):
         "--files",
         nargs="+",
         metavar="PATH",
-        help="check only these source files (paths relative to the project root or absolute)",
+        help="check only these files, sources or headers (paths relative to the project root or absolute)",
     )
     parser.add_argument(
         "-j",
@@ -522,31 +843,44 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     try:
-        sources = compiled_sources(args.build_dir)
+        project = project_compile_commands(args.build_dir)
+        compiled = {check.path: check for check in project}
         if args.changed_since:
             changed = set(changed_sources(args.changed_since))
             for path in sorted(changed):
-                if is_source(path) and path not in sources:
+                if is_source(path) and path not in compiled:
                     print(f"Not compiled by this build, so not checked: {path.relative_to(ROOT)}")
-            sources = [source for source in sources if source in changed]
+            checks = [check for check in project if check.path in changed]
         elif args.files:
-            wanted = [requested_source(name) for name in args.files]
+            wanted = [requested_file(name) for name in args.files]
+            checks = []
+            headers = []
             for path in wanted:
-                if path not in sources:
-                    print(f"Not compiled by this build, so not checked: {path.relative_to(ROOT)}")
-            wanted_set = set(wanted)
-            sources = [source for source in sources if source in wanted_set]
+                if is_source(path):
+                    if path in compiled:
+                        checks.append(compiled[path])
+                    else:
+                        print(f"Not compiled by this build, so not checked: {path.relative_to(ROOT)}")
+                else:
+                    headers.append(path)
+            included, missing = header_checks(project, headers)
+            checks += included
+            for path in missing:
+                print(f"No compiled source includes {path.relative_to(ROOT)}, so it is not checked")
+        else:
+            checks = project
+        sources = [check.path for check in checks]
         if not sources:
-            print("No source files to check.")
+            print("No files to check.")
             return 0
-        print(f"Checking {len(sources)} source files")
+        print(f"Checking {len(sources)} files")
         if args.dry_run:
             for source in sources:
                 print(source.relative_to(ROOT))
             return 0
-        generate_code(args.build_dir, sources)
+        generate_code(args.build_dir, checks)
         failed, conflicted, output = check(
-            sources, args.build_dir, args.jobs, fix=args.fix
+            checks, args.build_dir, args.jobs, fix=args.fix
         )
     except (CheckError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
