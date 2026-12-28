@@ -6,6 +6,7 @@
 #include <span>
 #include <vector>
 
+#include "dsp/file_audio_source.h"
 #include "dsp/rendered_clip_reader.h"
 #include "dsp/tick_types.h"
 #include "dsp/timestretch_engine.h"
@@ -194,6 +195,15 @@ private:
 
   BOOST_DESCRIBE_CLASS (AudioClip, (Clip), (), (), (gain_, algorithm_))
 };
+
+/**
+ * @brief Returns the tempo at which @p source plays in @p clip, in BPM.
+ *
+ * A source with a BPM plays at its BPM. A source without one plays at the
+ * tempo of the project at the start of @p clip.
+ */
+[[nodiscard]] units::bpm_t
+effective_source_bpm (const AudioClip &clip, const dsp::FileAudioSource &source);
 
 /** The fades of an audio clip over its playback. */
 struct AudioClipFades

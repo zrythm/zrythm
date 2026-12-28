@@ -13,6 +13,7 @@ add_executable(zrythm_structure_arrangement_unit_tests
   audio_function_test.cpp
   audio_source_object_test.cpp
   audio_transform_entry_list_model_test.cpp
+  audio_render_worker_test.cpp
   automation_function_test.cpp
   automation_point_test.cpp
   automation_clip_test.cpp

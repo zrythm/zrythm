@@ -26,6 +26,7 @@
 #include "dsp/time_warp_map.h"
 #include "dsp/timestretch_engine.h"
 #include "structure/arrangement/audio_clip.h"
+#include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/automation_clip.h"
 #include "structure/arrangement/chord_clip.h"
 #include "structure/arrangement/clip_renderer.h"
@@ -593,24 +594,45 @@ ClipRenderer::serialize_to_points (
   std::ranges::sort (points, {}, &RenderedAutomationPoint::position);
 }
 
-/**
- * Reads a range of a clip's playback stream at the speed of the audio
- * source.
- *
- * A clip with transform entries reads its whole content window. Otherwise
- * only the source frames that the range plays are read.
- */
+ClipRenderer::NativeLoopLayout
+ClipRenderer::make_native_layout (
+  const LoopParameters        &bounds,
+  dsp::ContentTick             position,
+  units::bpm_t                 bpm,
+  units::precise_sample_rate_t sample_rate,
+  bool                         loop)
+{
+  // Converts a position in the content of the clip to a frame of the source.
+  const auto native_offset = [&] (dsp::ContentTick ticks) -> units::sample_t {
+    return au::round_as<int64_t> (
+      units::samples, ((ticks - position).asQuantity () / bpm * sample_rate));
+  };
+
+  const units::sample_t one_sample{ units::samples (1) };
+  NativeLoopLayout      layout;
+  // The pass lengths follow the content positions of the clip. A source that
+  // starts after a pass starts is silent until its position, and a source
+  // that ends before a pass ends is silent for the rest of the pass.
+  layout.clip_start = native_offset (bounds.clip_start);
+  layout.loop_start = native_offset (bounds.loop_start);
+  layout.loop_end =
+    max (native_offset (bounds.loop_end), layout.loop_start + one_sample);
+  layout.loop = loop;
+  return layout;
+}
+
 std::optional<ClipRenderer::NativeLoopRead>
 ClipRenderer::read_native_looped_buffer (
-  const AudioClip      &clip,
-  const LoopParameters &bounds,
-  units::sample_t       out_start,
-  units::sample_t       out_end,
-  bool                  force_loop)
+  const AudioClip         &clip,
+  const AudioSourceObject &source,
+  const LoopParameters    &bounds,
+  units::sample_t          out_start,
+  units::sample_t          out_end,
+  bool                     force_loop,
+  units::sample_t          readable_frames)
 {
-  auto      &fs = clip.get_children_view ().front ()->file_audio_source ();
-  const int  channels = fs.get_num_channels ();
-  const auto total_frames = fs.get_num_frames ();
+  auto     &fs = source.file_audio_source ();
+  const int channels = fs.get_num_channels ();
 
   // Transform entries are already folded into the content window (in
   // source sample space, before loop expansion), so ranged entries
@@ -618,10 +640,13 @@ ClipRenderer::read_native_looped_buffer (
   const bool                has_entries = !clip.transform_entries ().empty ();
   utils::audio::AudioBuffer entry_window;
   // The first source frame that holds no audio.
-  units::sample_t readable_end = total_frames;
+  const auto readable_end = min (fs.get_num_frames (), readable_frames);
   if (has_entries)
     {
-      auto content_window = AudioFunction::audio_clip_content_window (clip);
+      // The window holds the frames of the source before readable_end,
+      // with the transform entries applied.
+      auto content_window = AudioFunction::audio_clip_content_window (
+        clip, source, readable_frames);
       if (!content_window.has_value ())
         {
           z_warning (
@@ -630,39 +655,18 @@ ClipRenderer::read_native_looped_buffer (
           return std::nullopt;
         }
       entry_window = std::move (*content_window);
-      readable_end = units::samples (entry_window.getNumSamples ());
     }
 
-  const auto source_bpm = fs.source_bpm ();
   const auto sr = clip.get_tempo_map ().get_sample_rate ();
-  const auto effective_bpm =
-    source_bpm > units::bpm (0.0)
-      ? source_bpm
-      : clip.get_tempo_map ().tempo_at_tick (
-          units::ticks (static_cast<int64_t> (clip.position ()->ticks ())));
-
-  // Convert a clip-internal position (in musical ticks) to a native sample
-  // offset, using the clip's source BPM (or project tempo fallback).
-  const auto native_offset = [&] (dsp::ContentTick ticks) -> units::sample_t {
-    return au::round_as<int64_t> (
-      units::samples, (ticks.asQuantity () / effective_bpm * sr));
-  };
-
-  const units::sample_t no_samples{ units::samples (0) };
-  const units::sample_t one_sample{ units::samples (1) };
-  NativeLoopLayout      layout;
-  // The pass lengths follow the content positions of the clip. A source that
-  // ends before a pass ends is silent for the rest of the pass.
-  layout.clip_start = max (native_offset (bounds.clip_start), no_samples);
-  layout.loop_start = max (native_offset (bounds.loop_start), no_samples);
-  layout.loop_end =
-    max (native_offset (bounds.loop_end), layout.loop_start + one_sample);
-  layout.loop = force_loop || clip.looped ();
+  const auto layout = make_native_layout (
+    bounds, source.position ()->asTick (), effective_source_bpm (clip, fs), sr,
+    force_loop || clip.looped ());
 
   const auto out0 = max (units::samples (0), out_start);
   const auto out1 = max (out0, out_end);
   const auto out_len = out1 - out0;
 
+  const units::sample_t no_samples{ units::samples (0) };
   // The parts of the range that hold audio: where each part starts on the
   // stream, the source position it reads, and its length.
   struct StreamPart
@@ -687,12 +691,16 @@ ClipRenderer::read_native_looped_buffer (
       const auto this_len = this_end - read_pos;
       if (this_len <= units::samples (0))
         break;
+      // The frames of this part of the stream that lie in the source.
+      const auto part_start = max (read_pos, no_samples);
       const auto copy_len =
-        max (no_samples, min (this_end, readable_end) - read_pos);
+        max (no_samples, min (this_end, readable_end) - part_start);
       if (copy_len > no_samples)
         {
           parts.push_back (
-            { .stream = write_pos, .source = read_pos, .length = copy_len });
+            { .stream = write_pos + (part_start - read_pos),
+              .source = part_start,
+              .length = copy_len });
         }
       write_pos += this_len;
       read_pos += this_len;
@@ -739,55 +747,31 @@ ClipRenderer::read_native_looped_buffer (
     }
   const auto &read_buffer = has_entries ? entry_window : raw_window;
 
-  utils::audio::AudioBuffer b1 (channels, out_len.in<int> (units::samples));
+  // The stream from its first sample that holds audio to its last one.
+  const auto stream_start =
+    out0 + (parts.empty () ? no_samples : parts.front ().stream);
+  const auto stream_end =
+    out0
+    + (parts.empty () ? no_samples : parts.back ().stream + parts.back ().length);
+
+  utils::audio::AudioBuffer b1 (
+    channels, (stream_end - stream_start).in<int> (units::samples));
   b1.clear ();
   for (const auto &part : parts)
     {
       for (const auto c : std::views::iota (0, channels))
         b1.copyFrom (
-          c, part.stream.in<int> (units::samples), read_buffer, c,
-          (part.source - window_start).in<int> (units::samples),
+          c, (out0 + part.stream - stream_start).in<int> (units::samples),
+          read_buffer, c, (part.source - window_start).in<int> (units::samples),
           part.length.in<int> (units::samples));
     }
-  return NativeLoopRead{ .buffer = std::move (b1), .layout = layout };
+  return NativeLoopRead{
+    .buffer = std::move (b1), .stream_start = stream_start
+  };
 }
 
 namespace
 {
-
-/**
- * Returns the output position of a source position of a warp map, by linear
- * interpolation between its anchors.
- */
-units::sample_t
-output_frame_at (const dsp::TimeWarpMap &warp, units::sample_t source_frame)
-{
-  const auto &anchors = warp.anchors;
-  if (anchors.empty ())
-    return source_frame;
-  if (source_frame <= anchors.front ().source_frame)
-    return anchors.front ().output_frame;
-  const auto upper = std::ranges::upper_bound (
-    anchors, source_frame, {}, &dsp::WarpAnchor::source_frame);
-  if (upper == anchors.end ())
-    return anchors.back ().output_frame;
-  const auto &lower = *std::ranges::prev (upper);
-  const auto  source_span = static_cast<units::precise_sample_t> (
-    upper->source_frame - lower.source_frame);
-  const auto output_span = static_cast<units::precise_sample_t> (
-    upper->output_frame - lower.output_frame);
-  // The fraction of the source span that lies before @p source_frame.
-  const auto fraction =
-    source_span > units::samples (0.0)
-      ? au::as_raw_number (
-          static_cast<units::precise_sample_t> (source_frame - lower.source_frame)
-          / source_span)
-      : 0.0;
-  return au::round_as<int64_t> (
-    units::samples,
-    static_cast<units::precise_sample_t> (lower.output_frame)
-      + output_span * fraction);
-}
 
 /** Returns whether @p warp scales source to output samples by one factor. */
 bool
@@ -810,23 +794,20 @@ is_uniform_scale (const dsp::TimeWarpMap &warp) noexcept
     });
 }
 
-/** Stretches @p native according to @p plan, or returns it unchanged. */
-template <typename PlanT>
+/** Stretches @p native through @p warp, or returns it unchanged. */
 utils::audio::AudioBuffer
 stretch_native_audio (
-  const AudioClip          &clip,
-  utils::audio::AudioBuffer native,
-  const PlanT              &plan)
+  utils::audio::AudioBuffer    native,
+  const dsp::TimeWarpMap      &warp,
+  bool                         needs_stretch,
+  const dsp::StretchOptions   &stretch_opts,
+  units::precise_sample_rate_t sample_rate)
 {
-  if (!plan.needs_stretch)
+  if (!needs_stretch)
     return native;
-  dsp::StretchOptions stretch_opts;
-  stretch_opts.algorithm = clip.effectiveStretchAlgorithm ();
   auto engine = dsp::create_default_timestretch_engine (
-    stretch_opts,
-    au::round_as<int> (
-      units::sample_rate, clip.get_tempo_map ().get_sample_rate ()));
-  return engine->stretch (native, plan.warp, stretch_opts);
+    stretch_opts, au::round_as<int> (units::sample_rate, sample_rate));
+  return engine->stretch (native, warp, stretch_opts);
 }
 
 /**
@@ -860,25 +841,54 @@ make_rendered_clip (
   });
 }
 
+/**
+ * Applies gain to the entire audio buffer as a separate pass.
+ */
+void
+apply_gain (juce::AudioSampleBuffer &buffer, float gain)
+{
+  if constexpr (CLIP_SERIALIZER_DEBUG)
+    {
+      z_debug ("apply_gain: gain={}", gain);
+    }
+
+  if (!utils::math::floats_equal (gain, 1.f))
+    {
+      buffer.applyGain (gain);
+    }
+  else
+    {
+      if constexpr (CLIP_SERIALIZER_DEBUG)
+        {
+          z_debug ("Gain is 1.0, skipping gain pass");
+        }
+    }
+}
+
 } // anonymous namespace
 
 /**
  * Plans the audio render of a clip up to @p render_end of unwound content.
  */
 ClipRenderer::AudioRenderPlan
-ClipRenderer::plan_audio_render (
+ClipRenderer::plan_source_render (
   const AudioClip &clip,
   dsp::ContentTick render_end)
 {
+  return plan_source_render (
+    clip, clip.get_children_view ().front ()->file_audio_source (), render_end);
+}
+
+ClipRenderer::AudioRenderPlan
+ClipRenderer::plan_source_render (
+  const AudioClip            &clip,
+  const dsp::FileAudioSource &source,
+  dsp::ContentTick            render_end)
+{
   const auto &tempo_map = clip.get_tempo_map ();
   const auto  clip_start_tick = clip.position ()->asTick ();
-  auto       &fs = clip.get_children_view ().front ()->file_audio_source ();
-  const auto  source_bpm = fs.source_bpm ();
-  const auto  effective_bpm =
-    source_bpm > units::bpm (0.0)
-      ? source_bpm
-      : tempo_map.tempo_at_tick (
-          units::ticks (static_cast<int64_t> (clip.position ()->ticks ())));
+  const auto  source_bpm = source.source_bpm ();
+  const auto  effective_bpm = effective_source_bpm (clip, source);
 
   // Length of the rendered content at the speed of the audio source.
   const auto native_length = max (
@@ -921,6 +931,18 @@ ClipRenderer::plan_audio_render (
 std::expected<std::shared_ptr<const dsp::RenderedAudioClip>, ClipRenderError>
 ClipRenderer::render_audio (const AudioClip &clip, ClipRenderMode mode)
 {
+  auto inputs = plan_audio_render (clip, mode);
+  if (!inputs.has_value ())
+    return std::unexpected (inputs.error ());
+  auto prepared = prepare_audio_render (clip, *inputs);
+  if (!prepared.has_value ())
+    return std::unexpected (prepared.error ());
+  return finish_audio_render (std::move (*prepared));
+}
+
+std::expected<AudioRenderInputs, ClipRenderError>
+ClipRenderer::plan_audio_render (const AudioClip &clip, ClipRenderMode mode)
+{
   if (clip.get_children_view ().empty ())
     return std::unexpected (ClipRenderError::SourceUnreadable);
 
@@ -928,32 +950,188 @@ ClipRenderer::render_audio (const AudioClip &clip, ClipRenderMode mode)
   if (!bounds.has_value ())
     return std::unexpected (ClipRenderError::InvalidLoopMarkers);
 
-  if (mode == ClipRenderMode::Launcher)
-    return render_audio_looping (clip, *bounds);
-
   // The timeline places every pass of the clip where the tempo map puts
   // it. One pass covers the whole span when the span holds no loop pass or
   // when the tempo stretches the passes of the span differently.
   const bool loop_pass_in_span =
     bounds->first_pass_length () < bounds->clip_length;
-  if (
-    loop_pass_in_span
-    && is_uniform_scale (plan_audio_render (clip, bounds->clip_length).warp))
-    return render_audio_looping (clip, *bounds);
-  return render_audio_unrolled (clip, *bounds);
+  const bool looping =
+    mode == ClipRenderMode::Launcher
+    || (loop_pass_in_span
+        && is_uniform_scale (
+          plan_source_render (clip, bounds->clip_length).warp));
+
+  // The first source sets the speed of the content of the clip, and with
+  // it the lengths of the render.
+  const auto &reference =
+    clip.get_children_view ().front ()->file_audio_source ();
+  AudioRenderInputs inputs;
+  inputs.looping = looping;
+  inputs.clip_start = bounds->clip_start;
+  inputs.loop_start = bounds->loop_start;
+  inputs.loop_end = bounds->loop_end;
+  inputs.algorithm = clip.effectiveStretchAlgorithm ();
+  inputs.sample_rate = clip.get_tempo_map ().get_sample_rate ();
+  inputs.gain = clip.gain ();
+  inputs.transform_entries =
+    clip.transform_entries () | std::ranges::to<std::vector> ();
+
+  if (looping)
+    {
+      // Stretch the first pass and two loop passes, so that the loop pass
+      // has the audio of the following pass as context at its end, then cut
+      // it after the first loop pass. The plan covers one tick more, so that
+      // the native lengths of the passes round cleanly.
+      inputs.render_end =
+        bounds->passes_length () + bounds->loop_length
+        + dsp::ContentTick{ units::ticks (1.0) };
+      const auto plan = plan_source_render (clip, inputs.render_end);
+      const auto layout = make_native_layout (
+        *bounds, dsp::ContentTick{}, effective_source_bpm (clip, reference),
+        inputs.sample_rate, true);
+      inputs.intro_length =
+        dsp::get_output_frame_at (plan.warp, layout.first_pass_length ());
+      // The loop pass is at least one sample long.
+      inputs.loop_length = max (
+        units::samples (1),
+        dsp::get_output_frame_at (
+          plan.warp, layout.first_pass_length () + layout.loop_length ())
+          - inputs.intro_length);
+      inputs.length = inputs.intro_length + inputs.loop_length;
+    }
+  else
+    {
+      inputs.render_end = clip.length ()->asTick ();
+      const auto plan = plan_source_render (clip, inputs.render_end);
+      inputs.intro_length = plan.timeline_length;
+      inputs.loop_length = units::samples (0);
+      inputs.length = plan.timeline_length;
+    }
+
+  for (const auto * source : clip.get_children_view ())
+    {
+      auto      &fs = source->file_audio_source ();
+      const auto plan = plan_source_render (clip, fs, inputs.render_end);
+      inputs.sources.push_back (
+        AudioRenderInputs::Source{
+          .source_id = source->audio_source_ref ().id (),
+          .frames = fs.get_num_frames (),
+          .content_version = fs.content_version (),
+          .position = source->position ()->asTick (),
+          .native_length = plan.native_length,
+          .warp = plan.warp,
+          .needs_stretch = plan.needs_stretch });
+    }
+  return inputs;
+}
+
+std::expected<PreparedAudioRender, ClipRenderError>
+ClipRenderer::prepare_audio_render (
+  const AudioClip         &clip,
+  const AudioRenderInputs &inputs)
+{
+  LoopParameters bounds;
+  bounds.clip_start = inputs.clip_start;
+  bounds.loop_start = inputs.loop_start;
+  bounds.loop_end = inputs.loop_end;
+
+  PreparedAudioRender prepared;
+  prepared.algorithm = inputs.algorithm;
+  prepared.sample_rate = inputs.sample_rate;
+  prepared.gain = inputs.gain;
+  prepared.length = inputs.length;
+  prepared.intro_length = inputs.intro_length;
+  prepared.loop_length = inputs.loop_length;
+
+  assert (clip.get_children_view ().size () == inputs.sources.size ());
+  assert (
+    std::ranges::equal (clip.transform_entries (), inputs.transform_entries));
+  for (
+    const auto &[source, plan] :
+    std::views::zip (clip.get_children_view (), inputs.sources))
+    {
+      assert (source->audio_source_ref ().id () == plan.source_id);
+      assert (source->position ()->asTick () == plan.position);
+      auto native = read_native_looped_buffer (
+        clip, *source, bounds, units::samples (0), plan.native_length,
+        inputs.looping, plan.frames);
+      if (!native.has_value ())
+        return std::unexpected (ClipRenderError::SourceUnreadable);
+      const auto frames = units::samples (native->buffer.getNumSamples ());
+      // A source without frames in the render is silent.
+      if (frames <= units::samples (0))
+        continue;
+
+      PreparedAudioRender::Source prepared_source;
+      prepared_source.native = std::move (native->buffer);
+      prepared_source.needs_stretch = plan.needs_stretch;
+      prepared_source.timeline_offset =
+        dsp::get_output_frame_at (plan.warp, native->stream_start);
+      if (!plan.warp.anchors.empty ())
+        {
+          prepared_source.warp =
+            dsp::slice_time_warp_map (plan.warp, native->stream_start, frames);
+          // A source that takes less than one sample on the timeline is
+          // silent.
+          if (prepared_source.warp.output_length <= units::samples (0))
+            continue;
+        }
+      prepared.sources.push_back (std::move (prepared_source));
+    }
+  return prepared;
+}
+
+std::shared_ptr<const dsp::RenderedAudioClip>
+ClipRenderer::finish_audio_render (PreparedAudioRender &&prepared)
+{
+  utils::audio::AudioBuffer mix (2, prepared.length.in<int> (units::samples));
+  mix.clear ();
+  dsp::StretchOptions stretch_opts;
+  stretch_opts.algorithm = prepared.algorithm;
+  const auto mix_frames = units::samples (mix.getNumSamples ());
+  for (auto &source : prepared.sources)
+    {
+      auto stretched = stretch_native_audio (
+        std::move (source.native), source.warp, source.needs_stretch,
+        stretch_opts, prepared.sample_rate);
+      apply_gain (stretched, prepared.gain);
+      const auto offset =
+        min (max (source.timeline_offset, units::samples (0)), mix_frames);
+      const auto count = max (
+        units::samples (0),
+        min (units::samples (stretched.getNumSamples ()), mix_frames - offset));
+      const int channels =
+        (std::min) (mix.getNumChannels (), stretched.getNumChannels ());
+      for (const auto channel : std::views::iota (0, channels))
+        {
+          mix.addFrom (
+            channel, offset.in<int> (units::samples), stretched, channel, 0,
+            count.in<int> (units::samples));
+        }
+    }
+  return make_rendered_clip (
+    std::move (mix), prepared.intro_length, prepared.loop_length);
 }
 
 bool
 ClipRenderer::plays_the_source_once (const AudioClip &clip)
 {
-  if (clip.get_children_view ().empty ())
+  // The render of a clip with several sources sums their streams.
+  const auto sources = clip.get_children_view ();
+  if (sources.empty () || std::ranges::next (sources.begin ()) != sources.end ())
     return false;
+  // A source that starts inside the content of the clip leaves the
+  // samples before its position silent.
+  if (sources.front ()->position ()->asTick () != dsp::ContentTick{})
+    {
+      return false;
+    }
 
   const auto bounds = get_loop_bounds (clip);
   if (!bounds.has_value ())
     return false;
 
-  const auto plan = plan_audio_render (clip, clip.length ()->asTick ());
+  const auto plan = plan_source_render (clip, clip.length ()->asTick ());
   return plays_the_source_once (clip, *bounds, plan);
 }
 
@@ -1004,8 +1182,8 @@ ClipRenderer::render_audio_keeping_stream_start (
   if (!bounds.has_value ())
     return std::unexpected (ClipRenderError::InvalidLoopMarkers);
 
-  const auto plan = plan_audio_render (clip, clip.length ()->asTick ());
-  if (!plays_the_source_once (clip, *bounds, plan))
+  const auto plan = plan_source_render (clip, clip.length ()->asTick ());
+  if (!plays_the_source_once (clip))
     return render_audio (clip, ClipRenderMode::Timeline);
 
   // The kept samples end at the first frame to read again, at the end of
@@ -1014,108 +1192,35 @@ ClipRenderer::render_audio_keeping_stream_start (
     keep_from,
     min (
       units::samples (rendered.samples.getNumSamples ()), plan.timeline_length));
-  auto tail =
-    read_native_looped_buffer (clip, *bounds, keep, plan.native_length, false);
+  const auto &source = *clip.get_children_view ().front ();
+  auto        tail = read_native_looped_buffer (
+    clip, source, *bounds, keep, plan.native_length, false,
+    source.file_audio_source ().get_num_frames ());
   if (!tail.has_value ())
     return std::unexpected (ClipRenderError::SourceUnreadable);
-  apply_gain_pass (clip, tail->buffer);
+  apply_gain (tail->buffer, clip.gain ());
 
   utils::audio::AudioBuffer content (
     2, plan.timeline_length.in<int> (units::samples));
   content.clear ();
+  // The stream of a clip that is not stretched lies on the timeline sample
+  // by sample, so the tail starts on the timeline where it starts on the
+  // stream.
+  const auto tail_start = min (
+    max (tail->stream_start, keep), units::samples (content.getNumSamples ()));
   const int kept_frames = keep.in<int> (units::samples);
   const int tail_frames = std::min (
-    tail->buffer.getNumSamples (), content.getNumSamples () - kept_frames);
+    tail->buffer.getNumSamples (),
+    content.getNumSamples () - tail_start.in<int> (units::samples));
   for (const auto channel : std::views::iota (0, 2))
     {
       content.copyFrom (channel, 0, rendered.samples, channel, 0, kept_frames);
       content.copyFrom (
-        channel, kept_frames, tail->buffer, channel, 0, tail_frames);
+        channel, tail_start.in<int> (units::samples), tail->buffer, channel, 0,
+        tail_frames);
     }
   return make_rendered_clip (
     std::move (content), plan.timeline_length, units::samples (0));
-}
-
-std::expected<std::shared_ptr<const dsp::RenderedAudioClip>, ClipRenderError>
-ClipRenderer::render_audio_looping (
-  const AudioClip      &clip,
-  const LoopParameters &bounds)
-{
-  // Stretch the first pass and two loop passes, so that the loop pass has
-  // the audio of the following pass as context at its end, then cut it
-  // after the first loop pass. The plan covers one tick more, so that the
-  // native lengths of the passes round cleanly.
-  const auto context_end = bounds.passes_length () + bounds.loop_length;
-  const auto plan = plan_audio_render (
-    clip, context_end + dsp::ContentTick{ units::ticks (1.0) });
-
-  auto native = read_native_looped_buffer (
-    clip, bounds, units::samples (0), plan.native_length, true);
-  if (!native.has_value ())
-    return std::unexpected (ClipRenderError::SourceUnreadable);
-  const auto first_pass_native = native->layout.first_pass_length ();
-  const auto loop_native = native->layout.loop_length ();
-  auto stretched = stretch_native_audio (clip, std::move (native->buffer), plan);
-  apply_gain_pass (clip, stretched);
-
-  const auto intro_length = output_frame_at (plan.warp, first_pass_native);
-  // The loop pass is at least one sample long.
-  const auto loop_length = max (
-    units::samples (1),
-    output_frame_at (plan.warp, first_pass_native + loop_native) - intro_length);
-  return make_rendered_clip (std::move (stretched), intro_length, loop_length);
-}
-
-std::expected<std::shared_ptr<const dsp::RenderedAudioClip>, ClipRenderError>
-ClipRenderer::render_audio_unrolled (
-  const AudioClip      &clip,
-  const LoopParameters &bounds)
-{
-  const auto plan = plan_audio_render (clip, clip.length ()->asTick ());
-  auto       native = read_native_looped_buffer (
-    clip, bounds, units::samples (0), plan.native_length, false);
-  if (!native.has_value ())
-    return std::unexpected (ClipRenderError::SourceUnreadable);
-  auto content = stretch_native_audio (clip, std::move (native->buffer), plan);
-  apply_gain_pass (clip, content);
-
-  return make_rendered_clip (
-    std::move (content), plan.timeline_length, units::samples (0));
-}
-
-/**
- * Applies gain to the entire audio buffer as a separate pass.
- */
-void
-ClipRenderer::apply_gain_pass (
-  const AudioClip         &clip,
-  juce::AudioSampleBuffer &buffer)
-{
-  const auto current_gain = clip.gain ();
-
-  if constexpr (CLIP_SERIALIZER_DEBUG)
-    {
-      z_debug ("apply_gain_pass: gain={}", current_gain);
-    }
-
-  if (!utils::math::floats_equal (current_gain, 1.f))
-    {
-      buffer.applyGain (current_gain);
-
-      if constexpr (CLIP_SERIALIZER_DEBUG)
-        {
-          z_debug (
-            "Applied gain {}: first sample L={}, R={}", current_gain,
-            buffer.getSample (0, 0), buffer.getSample (1, 0));
-        }
-    }
-  else
-    {
-      if constexpr (CLIP_SERIALIZER_DEBUG)
-        {
-          z_debug ("Gain is 1.0, skipping gain pass");
-        }
-    }
 }
 
 } // namespace zrythm::structure::arrangement

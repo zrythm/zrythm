@@ -4,6 +4,7 @@
 #pragma once
 
 #include "dsp/timebase.h"
+#include "structure/arrangement/audio_render_worker.h"
 #include "structure/tracks/automation_tracklist.h"
 #include "structure/tracks/channel.h"
 #include "structure/tracks/piano_roll_track.h"
@@ -44,6 +45,10 @@ struct BaseTrackDependencies
   TrackRecordingCallback      track_recording_callback;
   /** The registry that owns the track processors and the faders. */
   utils::ObjectRegistry &processing_registry_;
+  /** Finishes the renders of the timeline audio clips of the track that
+   * stretch audio. */
+  std::shared_ptr<arrangement::AudioRenderWorker> audio_render_worker =
+    arrangement::make_inline_audio_render_worker ();
 };
 
 /**
@@ -847,16 +852,24 @@ using TrackUuidReference = utils::TypedUuidReference<Track>;
 
 struct FinalTrackDependencies : public BaseTrackDependencies
 {
+  /**
+   * @brief Creates the dependencies of a track.
+   *
+   * @param render_worker Finishes the renders of the timeline audio clips
+   * of the track that stretch audio. The default worker finishes them on
+   * the thread that requests the cache.
+   */
   FinalTrackDependencies (
-    const dsp::TempoMapWrapper &tempo_map,
-    utils::IObjectRegistry     &registry,
-    TrackRecordingCallback      recording_callback,
-    utils::ObjectRegistry      &processing_registry)
-      : BaseTrackDependencies (
-          tempo_map,
-          registry,
-          std::move (recording_callback),
-          processing_registry)
+    const dsp::TempoMapWrapper                     &tempo_map,
+    utils::IObjectRegistry                         &registry,
+    TrackRecordingCallback                          recording_callback,
+    utils::ObjectRegistry                          &processing_registry,
+    std::shared_ptr<arrangement::AudioRenderWorker> render_worker =
+      arrangement::make_inline_audio_render_worker ())
+      : BaseTrackDependencies{
+          tempo_map, registry, std::move (recording_callback),
+          processing_registry, std::move (render_worker)
+        }
   {
   }
 

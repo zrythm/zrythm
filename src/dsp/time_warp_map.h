@@ -24,6 +24,8 @@ struct WarpAnchor
   units::sample_t source_frame;
   /** Frame index in the output (stretched) audio, relative to clip start. */
   units::sample_t output_frame;
+
+  [[nodiscard]] bool operator== (const WarpAnchor &) const = default;
 };
 
 /**
@@ -61,7 +63,47 @@ struct TimeWarpMap
    * @return true if the map is well-formed and safe to feed to an engine.
    */
   [[nodiscard]] bool is_valid () const noexcept;
+
+  [[nodiscard]] bool operator== (const TimeWarpMap &) const = default;
 };
+
+/**
+ * @brief Returns the output frame that @p source_frame maps to in @p warp,
+ * by linear interpolation between the anchors around it.
+ *
+ * A source frame before the first anchor has the output frame of the first
+ * anchor, and one after the last anchor has the output frame of the last
+ * anchor. A warp without anchors maps every frame to itself.
+ */
+[[nodiscard]] units::sample_t
+get_output_frame_at (const TimeWarpMap &warp, units::sample_t source_frame);
+
+/**
+ * @brief Returns the part of @p warp over the source frames from @p
+ * first_frame to @p first_frame + @p num_frames.
+ *
+ * Both axes of the returned map are counted from @p first_frame. Its first
+ * anchor is (0, 0). An anchor of @p warp inside the range keeps its distance
+ * from @p first_frame on the source axis and on the output axis, where the
+ * output frame of @p first_frame comes from @ref get_output_frame_at. The
+ * last anchor maps @p num_frames to the output length of the range.
+ * Anchors whose output frame does not increase, or lies at or past the
+ * output length of the range, are left out.
+ *
+ * The returned map is valid only when the range takes at least one output
+ * sample of @p warp. Otherwise its output length is not positive. A warp
+ * without anchors maps every frame to itself, so the output length of its
+ * slice is @p num_frames.
+ *
+ * @pre @p first_frame is not negative and @p num_frames is positive.
+ * @pre @p first_frame + @p num_frames lies at most at @ref
+ * TimeWarpMap::source_length of @p warp, unless @p warp has no anchors.
+ */
+[[nodiscard]] TimeWarpMap
+slice_time_warp_map (
+  const TimeWarpMap &warp,
+  units::sample_t    first_frame,
+  units::sample_t    num_frames);
 
 /**
  * @brief Returns true if all anchors map source→output within @p tolerance

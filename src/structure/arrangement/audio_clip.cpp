@@ -149,6 +149,16 @@ AudioClip::sourceBpm () const
   return file_source != nullptr ? file_source->source_bpm ().in (units::bpm) : 0.;
 }
 
+units::bpm_t
+effective_source_bpm (const AudioClip &clip, const dsp::FileAudioSource &source)
+{
+  const auto source_bpm = source.source_bpm ();
+  return source_bpm > units::bpm (0.0)
+           ? source_bpm
+           : clip.get_tempo_map ().tempo_at_tick (
+               units::ticks (static_cast<int64_t> (clip.position ()->ticks ())));
+}
+
 dsp::ContentTick
 AudioClip::source_length_ticks () const
 {
@@ -162,13 +172,8 @@ AudioClip::source_length_ticks () const
   const auto num_frames = file_source->get_num_frames ();
   if (num_frames <= units::samples (0))
     return dsp::ContentTick{ units::ticks (0.0) };
-  const auto source_bpm = file_source->source_bpm ();
   const auto sr = get_tempo_map ().get_sample_rate ();
-  const auto bpm =
-    source_bpm > units::bpm (0.0)
-      ? source_bpm
-      : get_tempo_map ().tempo_at_tick (
-          units::ticks (static_cast<int64_t> (position ()->ticks ())));
+  const auto bpm = effective_source_bpm (*this, *file_source);
   return dsp::ContentTick{
     ((units::precise_sample_t{ num_frames } / sr) * bpm).as (units::ticks)
   };

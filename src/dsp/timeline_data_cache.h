@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <vector>
@@ -217,6 +218,8 @@ public:
     std::shared_ptr<const RenderedAudioClip> clip;
     /** Fades applied when the clip is read. */
     std::vector<AudioFade> fades;
+    /** Identifies the entry in its cache. add_audio_clip() sets it. */
+    std::uint64_t id{};
   };
 
   /**
@@ -226,11 +229,29 @@ public:
    * @param clip The rendered clip.
    * @param fades Fades applied when the clip is read.
    * @pre @p clip holds a rendered clip.
+   * @return The entry that was added.
    */
-  void add_audio_clip (
+  AudioClipEntry add_audio_clip (
     IntervalType                             interval,
     std::shared_ptr<const RenderedAudioClip> clip,
     std::vector<AudioFade>                   fades);
+
+  /**
+   * @brief Makes the entry that @p earlier identifies play @p clip
+   * instead.
+   *
+   * The entry keeps its interval and its fades.
+   *
+   * @param earlier An entry that add_audio_clip() returned.
+   * @param clip The rendered clip that the entry plays from now on.
+   * @pre The cache holds the entry that @p earlier identifies.
+   * @pre @p clip holds a rendered clip.
+   *
+   * Call finalize_changes() after one or more calls to this method.
+   */
+  void replace_audio_clip (
+    const AudioClipEntry                    &earlier,
+    std::shared_ptr<const RenderedAudioClip> clip);
 
   /**
    * @brief Gets the cached audio clips.
@@ -250,6 +271,10 @@ private:
 
   /** Clip entries for playback. */
   std::vector<AudioClipEntry> audio_clips_;
+
+  /** The id of the next entry that is added. clear() keeps it, so an
+   * entry of a cleared cache is never taken for a later one. */
+  std::uint64_t next_entry_id_{ 1 };
 };
 
 /**

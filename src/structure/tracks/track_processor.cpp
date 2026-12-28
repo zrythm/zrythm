@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <utility>
 
@@ -13,6 +14,7 @@
 #include "dsp/chord_pad_table.h"
 #include "dsp/midi_event.h"
 #include "dsp/port.h"
+#include "structure/arrangement/audio_render_worker.h"
 #include "structure/arrangement/midi_note.h"
 #include "structure/arrangement/timeline_data_provider.h"
 #include "structure/tracks/clip_playback_data_provider.h"
@@ -184,11 +186,12 @@ struct TrackProcessor::Impl
 TrackProcessor::~TrackProcessor () = default;
 
 TrackProcessor::TrackProcessor (
-  dsp::PortType           signal_type,
-  Capabilities            capabilities,
-  utils::IObjectRegistry &object_registry,
-  RecordingCallbackRT     recording_cb,
-  QObject *               parent)
+  dsp::PortType                                   signal_type,
+  Capabilities                                    capabilities,
+  utils::IObjectRegistry                         &object_registry,
+  RecordingCallbackRT                             recording_cb,
+  std::shared_ptr<arrangement::AudioRenderWorker> audio_render_worker,
+  QObject *                                       parent)
     : dsp::ProcessorBase (object_registry, u8"Track Processor", parent),
       is_midi_ (signal_type == dsp::PortType::Midi),
       is_audio_ (signal_type == dsp::PortType::Audio),
@@ -253,8 +256,9 @@ TrackProcessor::TrackProcessor (
     }
   else if (is_audio ())
     {
-      impl_->timeline_audio_data_provider_ = utils::make_qobject_unique<
-        arrangement::AudioTimelineDataProvider> (this);
+      impl_->timeline_audio_data_provider_ =
+        utils::make_qobject_unique<arrangement::AudioTimelineDataProvider> (
+          std::move (audio_render_worker), this);
       const auto init_stereo_out_ports = [&] (bool in) {
         auto port_ref = utils::create_object<dsp::AudioPort> (
           registry (), in ? u8"TP Stereo in" : u8"TP Stereo out",

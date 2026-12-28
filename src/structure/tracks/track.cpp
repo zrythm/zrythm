@@ -191,7 +191,8 @@ Track::make_track_processor ()
 
   auto tp = utils::create_object<TrackProcessor> (
     base_dependencies_.processing_registry_, in_signal_type_.value (), caps,
-    base_dependencies_.registry_, internal_recording_cb, nullptr);
+    base_dependencies_.registry_, internal_recording_cb,
+    base_dependencies_.audio_render_worker, nullptr);
 
   tp->set_track_name (name_);
   tp->set_enabled (enabled_);

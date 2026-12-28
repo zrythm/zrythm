@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -355,6 +356,21 @@ public:
    */
   std::vector<BlockSpan> get_spans () const;
 
+  /**
+   * @brief The number of times the frames of the source were written.
+   *
+   * The count advances when frames are appended, replaced or set, when
+   * a content writer finishes, and when the source is loaded. Reading
+   * frames and moving the pending frames to blocks (flush_tail()) leave
+   * it as it is. Two reads of one source at the same content version
+   * return the same frames.
+   */
+  [[nodiscard]] std::uint64_t content_version () const
+  {
+    const std::shared_lock lock (mutex_);
+    return content_version_;
+  }
+
   int get_num_channels () const
   {
     const std::shared_lock lock (mutex_);
@@ -391,6 +407,9 @@ private:
 
   /** Total frames covered by spans plus pending tail frames. */
   [[nodiscard]] units::sample_t total_frames () const;
+
+  /** Counts the frames of the source as written once more. */
+  void mark_content_changed ();
 
   /**
    * @brief Appends @p frames to the end of the source and writes the blocks
@@ -440,12 +459,16 @@ private:
   /** Frames not yet written to a block. */
   utils::audio::AudioBuffer tail_;
 
+  /** Times the frames of the source were written. */
+  std::uint64_t content_version_{};
+
   /** Store used for all block I/O; shared with the owning pool. */
   std::shared_ptr<AudioBlockStore> store_;
 
   /**
-   * Guards @ref spans_, @ref tail_, @ref samplerate_, @ref channels_ and
-   * @ref store_: reads take it shared, appends and flushes take it unique.
+   * Guards @ref spans_, @ref tail_, @ref samplerate_, @ref channels_,
+   * @ref store_ and @ref content_version_: reads take it shared, appends
+   * and flushes take it unique.
    */
   mutable std::shared_mutex mutex_;
 };

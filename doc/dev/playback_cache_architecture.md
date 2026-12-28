@@ -71,6 +71,7 @@ Located in [`src/dsp/timeline_data_cache.h`](src/dsp/timeline_data_cache.h)
 - Validates intervals and end note-off times
 - Shares rendered clips by pointer, so audio buffers are never copied during playback
 - Removes data that overlaps with specified intervals
+- Gives each audio entry an id when `add_audio_clip()` adds it. `replace_audio_clip()` makes the entry of that id play another render in place, with the interval and the fades of the entry
 - Uses Non-Virtual Interface (NVI) pattern for `clear()` and `finalize_changes()` — these are non-virtual public methods that call private virtual `_impl()` methods, then emit `cachedRangesChanged` with the current sample ranges
 
 ```mermaid
@@ -97,7 +98,8 @@ Located in [`src/dsp/rendered_clip.h`](src/dsp/rendered_clip.h), [`src/dsp/rende
 
 **Key Features:**
 - `ClipRenderer::render_midi()` renders a MIDI or chord clip to a `RenderedMidiClip` in the layout of `ClipRenderMode`, with event times and pass lengths in ticks.
-- `ClipRenderer::render_audio()` renders an audio clip to a `RenderedAudioClip` in the layout of `ClipRenderMode`, in samples at the project sample rate with the clip gain applied. Its samples contain no fades.
+- `ClipRenderer::render_audio()` renders an audio clip to a `RenderedAudioClip` in the layout of `ClipRenderMode`, in samples at the project sample rate with the clip gain applied. Its samples contain no fades. It runs in three steps: `plan_audio_render()` returns the `AudioRenderInputs` of the clip without reading audio, `prepare_audio_render()` reads the audio of the sources and returns a `PreparedAudioRender`, and `finish_audio_render()` stretches and mixes a prepared render without reading anything else, so it runs on any thread.
+- `AudioRenderInputs` holds what decides the render of an audio clip: the layout of the render, the gain, the stretch algorithm, the transform entries, the sample rate, and the plan of each source with the content version of its audio. Two clips with equal inputs have equal renders, so a cache can tell a clip that needs a new render from one that keeps its render.
 - `ClipRenderMode::Timeline` places every loop pass of the clip span where the tempo map puts it. The render holds an intro pass and one loop pass when every pass of the span has the same length. It holds one pass over the whole span when the span holds only the first pass or when a tempo change or ramp makes the passes differ. The timeline and the waveform display use this mode.
 - `ClipRenderMode::Launcher` always holds an intro pass and one loop pass, which repeat. The clip is rendered when it launches, so a tempo change or ramp after the loop pass leaves the repeat at its rendered length and the clip drifts against the tempo map.
 - `ClipRenderer::plays_the_source_once()` tells whether a clip plays its audio source once, without transform entries, a loop pass over its span or a stretch. Its timeline render then holds the source from its first frame, with the clip gain applied, cut at the end of the clip and silent past the end of the source. `extend_audio_render()` and `render_audio_from_source_frame()` return the timeline render of such a clip from an earlier render of it and read only what is new: the part a clip grew by, or the frames a recording appended to its source. The waveform display uses both, and it renders the frames that arrive during one event loop pass together.
@@ -114,6 +116,9 @@ classDiagram
     class ClipRenderer {
         +render_midi(clip, mode) expected~shared_ptr~const RenderedMidiClip~~
         +render_audio(clip, mode) expected~shared_ptr~const RenderedAudioClip~~
+        +plan_audio_render(clip, mode) expected~AudioRenderInputs~
+        +prepare_audio_render(clip, inputs) expected~PreparedAudioRender~
+        +finish_audio_render(prepared) shared_ptr~const RenderedAudioClip~
         +serialize_to_points(clip, points)
     }
     class RenderedMidiClip {
@@ -149,6 +154,9 @@ Located in [`src/structure/arrangement/timeline_data_provider.h`](src/structure/
 
 **Key Features:**
 - Renders MIDI, chord and audio clips with `ClipRenderer` and stores the rendered clips in the cache
+- Caches an audio clip with the render of its `AudioRenderInputs`. The audio provider keeps one record per set of inputs: the render made from it, the cache entries that belong to it, and the clips that wait for it.
+- Renders a clip that needs no stretch on the calling thread. Hands a clip that must be stretched to an `AudioRenderWorker` as a `PreparedAudioRender`. The clip plays its earlier render until the new render arrives, and it is silent until then when it has no earlier render.
+- Drops a render that arrives after its record is gone. A record ends when no cache entry and no clip needs it, and the ticket of its job ends with it. Clearing all caches ends every record.
 - Computes the audio fades of each clip and the end note-offs of MIDI clips at cache time
 - Reads cached clips block by block through the clip reader
 - Generates sample-accurate automation data from automation regions
@@ -173,6 +181,41 @@ classDiagram
         -QObjectUniquePtr~MidiTimelineDataCache~ midi_cache_
         -QObjectUniquePtr~AudioTimelineDataCache~ audio_cache_
     }
+```
+
+#### Audio renders that stretch
+
+Located in [`src/structure/arrangement/audio_render_worker.h`](src/structure/arrangement/audio_render_worker.h), [`src/structure/arrangement/audio_render_worker.cpp`](src/structure/arrangement/audio_render_worker.cpp)
+
+**Purpose**: Finish prepared audio renders away from the thread that submits them, so that a tempo change that re-stretches clips leaves the UI thread free.
+
+**Key Features:**
+- `AudioRenderWorker::submit(receiver, job, done)` runs `job` and passes its `AudioRenderResult` to `done` in the thread of `receiver`.
+- The returned `Ticket` stands for the job. Destroying the ticket withdraws the job: a job that has not started is skipped, and the result of a job that started is dropped.
+- An exception of the job becomes a failed result.
+- `ThreadedAudioRenderWorker` runs jobs on its own `QThreadPool`, with `min(4, cores - 1)` threads and at least one. The `Project` owns one and hands it to every track through the track dependencies.
+- `make_inline_audio_render_worker()` returns a worker that finishes each job inside `submit()`. It is the default of the track dependencies, of the track processors and of the audio provider.
+
+```mermaid
+classDiagram
+    class AudioRenderWorker {
+        <<interface>>
+        +submit(receiver, job, done) Ticket
+    }
+    class Ticket {
+        <<interface>>
+        +~Ticket()
+    }
+    class ThreadedAudioRenderWorker {
+        +compute_max_threads(cores)$ int
+    }
+    class InlineAudioRenderWorker {
+    }
+    AudioRenderWorker ..> Ticket : returns
+    ThreadedAudioRenderWorker ..|> AudioRenderWorker
+    InlineAudioRenderWorker ..|> AudioRenderWorker
+    Project --> ThreadedAudioRenderWorker : owns
+    AudioTimelineDataProvider --> AudioRenderWorker : submits prepared renders to
 ```
 
 ### 6. PlaybackCacheActivityTracker
@@ -220,12 +263,14 @@ classDiagram
 
 **Track** ([`src/structure/tracks/track.h`](src/structure/tracks/track.h)):
 - Owns the `TimelineDataProvider` instance
+- Hands the audio render worker of its track dependencies to the track processor
 - Creates `PlaybackCacheScheduler` in `init_cache_scheduler()`, called from `make_track_processor()`
 - Creates `PlaybackCacheActivityTracker` in `init_playback_cache_activity_tracker()`, observing cache range changes
 - Connects to arrangement object changes
 
 **TrackProcessor** ([`src/structure/tracks/track_processor.h`](src/structure/tracks/track_processor.h)):
 - Uses `TimelineDataProvider` for MIDI and audio event access (owned via `QObjectUniquePtr`)
+- Creates the audio timeline data provider with the audio render worker it receives
 - Implements the playback interface using cached events
 - Integrates with the track's event provider system
 - Provides unified processing for both MIDI and audio events
@@ -283,6 +328,7 @@ sequenceDiagram
     participant Scheduler as PlaybackCacheScheduler
     participant Track as Track
     participant Provider as TimelineDataProvider
+    participant Worker as AudioRenderWorker
     participant Cache as TimelineDataCache
     participant Processor as TrackProcessor
 
@@ -297,15 +343,29 @@ sequenceDiagram
     Scheduler->>Scheduler: Debounce and expand range
     Scheduler->>Track: cacheRequested(finalRange)
     Track->>Provider: generate_midi_events(tempo_map, midi_regions, range)
-    Track->>Provider: generate_audio_events(tempo_map, audio_regions, range)
     Provider->>Cache: remove_sequences_matching_interval(range)
-    Provider->>Provider: Render clips in range with ClipRenderer
+    Provider->>Provider: Render MIDI clips in range with ClipRenderer
     Provider->>Cache: add_midi_clip(interval, start_tick, clip, end_events)
-    Provider->>Cache: add_audio_clip(interval, clip, fades)
     Provider->>Cache: finalize_changes()
     Provider->>Provider: set_midi_clips(cached_clips)
+    Track->>Provider: generate_audio_events(tempo_map, audio_regions, range)
+    Provider->>Provider: Plan each clip in range (AudioRenderInputs)
+    Provider->>Cache: remove_sequences_matching_interval(range)
+    alt The provider holds the render of the inputs, or the clip needs no stretch
+        Provider->>Provider: Reuse the render, or finish the prepared render now
+        Provider->>Cache: add_audio_clip(interval, clip, fades)
+    else The clip must be stretched
+        Provider->>Worker: submit(receiver, finish prepared render, done)
+        Provider->>Cache: add_audio_clip(interval, earlier render, fades), when the clip has an earlier render
+    end
+    Provider->>Cache: finalize_changes()
     Provider->>Provider: set_audio_clips(cached_clips)
     Provider->>Provider: Swap realtime cache (thread-safe)
+    Worker-->>Provider: done(result), in the thread of the provider
+    Note over Provider,Cache: A result that ends inside a cache request changes the cache only. The request publishes the cache when it ends.
+    Provider->>Cache: replace_audio_clip(earlier entry, render) and add_audio_clip for the clips without an entry
+    Provider->>Cache: finalize_changes()
+    Provider->>Provider: set_audio_clips(cached_clips)
     Processor->>Provider: process_midi_events(time_info, tempo_map, output_buffer)
     Processor->>Provider: process_audio_events(time_info, output_left, output_right)
     Provider->>Provider: read_midi_range() / read_audio_range()
@@ -379,7 +439,7 @@ The architecture is designed to support additional event types:
 - **Debounce Timing**: 100ms default delay balances responsiveness and performance
 - **Range Optimization**: Only processes changed regions, not entire timeline
 - **Memory Efficiency**: Caches are stored in optimal formats for playback
-- **CPU Usage**: Cache generation happens off the real-time thread
+- **CPU Usage**: Cache generation happens off the real-time thread. The renders of the audio clips that stretch audio finish on the threads of the audio render worker, so a tempo change that re-stretches clips leaves the UI thread free.
 - **Event Provider Efficiency**: `TimelineDataProvider` optimizes event access patterns
 - **Audio Buffer Management**: Efficient copying and management of audio sample data
 - **Unified Processing**: Both MIDI and audio benefit from the same performance optimizations
@@ -390,7 +450,7 @@ The architecture is designed to support additional event types:
 - **Note Completeness**: Note-offs at pass boundaries stay in the pass they start
 - **Tempo Awareness**: Timeline clips follow the tempo map over their whole span.
 - **Provider Safety**: `TimelineDataProvider` handles edge cases in event processing
-- **Render Failures**: A clip whose loop markers are invalid or whose audio source cannot be read is reported with a `ClipRenderError`; the provider logs it and leaves the clip out of the cache
+- **Render Failures**: A clip whose loop markers are invalid is left out of the cache with a warning. An audio clip whose audio cannot be read, or whose render fails on the worker, keeps the render it plays with a warning, and the next cache request renders it again. An audio clip that must be stretched and has no earlier render is silent until a render succeeds.
 - **Cross-Type Validation**: Consistent error handling across MIDI and audio event types
 - **Transport State Safety**: Providers handle transport state transitions safely, sending all-notes-off on all 16 MIDI channels when the transport stops or the position jumps after a block added a note-on
 - **Buffer Clearing**: Audio/MIDI buffers are properly cleared by the TrackProcessor at the start of every cycle to prevent stuck audio
@@ -487,8 +547,9 @@ A key feature of the playback cache architecture is intelligent cache invalidati
 - **Rendered clip reader**: Reads ranges of rendered clips for the timeline and the clip launcher
 - **TempoMap**: Provides timing conversion between ticks and samples
 - **TimelineDataProvider**: Bridge between cache system and track processors
+- **AudioRenderWorker**: Finishes prepared audio renders away from the thread that submits them
 - **ClipPlaybackDataProvider**: Provides unified MIDI and audio processing for clip launcher
 
 ## Conclusion
 
-This caching architecture provides thread-safe playback while the UI edits the project. Track edits regenerate only the affected ranges on the UI thread. The audio thread reads immutable rendered clips through the clip reader, without locking, allocation, or copying audio buffers. The timeline and the clip launcher share the rendered clips that their caches hold. The waveform display renders a clip of its own and reads its samples directly.
+This caching architecture provides thread-safe playback while the UI edits the project. Track edits regenerate only the affected ranges on the UI thread. An audio clip that must be stretched again is rendered on the audio render worker and plays its earlier render until the new render arrives. The audio thread reads immutable rendered clips through the clip reader, without locking, allocation, or copying audio buffers. The timeline and the clip launcher share the rendered clips that their caches hold. The waveform display renders a clip of its own and reads its samples directly.

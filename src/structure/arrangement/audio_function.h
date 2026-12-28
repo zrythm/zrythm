@@ -27,6 +27,7 @@ namespace zrythm::structure::arrangement
 {
 
 class AudioClip;
+class AudioSourceObject;
 enum class AudioFunctionType
 {
   Invert,
@@ -324,15 +325,33 @@ void
 entry_from_json (const nlohmann::json &j, Entry &entry);
 
 /**
- * @brief Returns the clip's audio source with each enabled transform entry
- * applied.
+ * @brief Returns @p source of @p clip with each enabled transform entry of
+ * @p clip applied to it.
  *
- * The buffer covers the full source length `[0, num_frames)` in source
- * sample space, independently of the clip's bounds and loop points. A
- * content tick maps to the same source frame the clip's own loop positions
- * map to.
+ * The buffer covers the first frames of @p source in source sample
+ * space, up to the shorter of the length of @p source and @p frames,
+ * independently of the clip's bounds and loop points. A content tick
+ * maps to the source frame at that tick minus the position of @p
+ * source, at the tempo of @p source. The range of an entry ends with
+ * the buffer.
  *
+ * @param frames The number of frames of @p source that the buffer holds
+ * at most.
+ * @pre @p frames is not negative.
  * @return The window, or the reason why the source cannot be read.
+ */
+[[nodiscard]] std::expected<utils::audio::AudioBuffer, utils::Utf8String>
+audio_clip_content_window (
+  const AudioClip         &clip,
+  const AudioSourceObject &source,
+  units::sample_t          frames);
+
+/**
+ * @brief Returns the first audio source of @p clip as
+ * audio_clip_content_window() returns it over the whole source.
+ *
+ * @return The window, or the reason why the source cannot be read. A clip
+ * without an audio source cannot be read.
  */
 [[nodiscard]] std::expected<utils::audio::AudioBuffer, utils::Utf8String>
 audio_clip_content_window (const AudioClip &clip);
@@ -343,7 +362,9 @@ audio_clip_content_window (const AudioClip &clip);
  * The clip's source is flushed, its full audio source is rendered with each
  * enabled entry applied, and a new source is created in @p registry sharing
  * every block outside the union of the enabled entry ranges; that range is
- * replaced with the rendered audio. The clip itself is not modified.
+ * replaced with the rendered audio. The clip itself is not modified. Each
+ * entry covers the frames of the first source that
+ * audio_clip_content_window() maps its range to.
  *
  * @return Reference to the new source, registered in @p registry.
  */
@@ -355,7 +376,9 @@ bake_audio_clip (const AudioClip &clip, utils::IObjectRegistry &registry);
  * [start, end) to unity peak (rms = false) or unity RMS (rms = true).
  *
  * Computed over the clip's rendered source audio, so entries already on the
- * clip are included.
+ * clip are included. @p start and @p end are positions in the content of
+ * the clip; they cover the frames of the first source that
+ * audio_clip_content_window() maps them to.
  */
 double
 normalize_gain (

@@ -3,13 +3,27 @@
 
 #pragma once
 
+#include <limits>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
 #include "dsp/graph_node.h"
 #include "dsp/itransport.h"
 #include "dsp/midi_event_buffer.h"
+#include "dsp/rendered_clip.h"
 #include "dsp/timeline_data_cache.h"
+#include "structure/arrangement/audio_render_worker.h"
 #include "structure/arrangement/clip_renderer.h"
 #include "utils/expandable_tick_range.h"
 #include "utils/qt.h"
+#include "utils/utf8_string.h"
+
+#include <QPointer>
 
 #include <farbot/RealtimeObject.hpp>
 
@@ -58,8 +72,8 @@ public:
    * whose entry overlaps the range is rendered again. A clip that only
    * touches the range keeps its entry.
    *
-   * @tparam ClipType Either MidiClip, AudioClip, ChordClip, or
-   * AutomationClip
+   * @tparam ClipType MidiClip, ChordClip or AutomationClip. An
+   * AudioClip is not accepted.
    * @param self The derived class instance (explicit this parameter)
    * @param tempo_map The tempo map for timing conversion.
    * @param clips The clips to process.
@@ -72,22 +86,11 @@ public:
     utils::RangeOf<const ClipType *> auto clips,
     utils::ExpandableTickRange            affected_range)
   {
-    // Convert tick range to sample range
-    const auto sample_interval = [&affected_range, &tempo_map] ()
-      -> std::pair<units::sample_t, units::sample_t> {
-      if (!affected_range.is_full_content ())
-        {
-          const auto tick_range = affected_range.range ().value ();
-          return std::make_pair (
-            tempo_map.tick_to_samples_rounded (
-              dsp::TimelineTick{ units::ticks (tick_range.first) }),
-            tempo_map.tick_to_samples_rounded (
-              dsp::TimelineTick{ units::ticks (tick_range.second) }));
-        }
-      return std::make_pair (
-        units::samples (static_cast<int64_t> (0)),
-        units::samples (std::numeric_limits<int64_t>::max ()));
-    }();
+    static_assert (
+      !std::is_same_v<ClipType, AudioClip>,
+      "AudioTimelineDataProvider caches an AudioClip");
+
+    const auto sample_interval = get_sample_interval (tempo_map, affected_range);
 
     // Remove existing caches at given interval (or all caches if no interval
     // given)
@@ -122,10 +125,6 @@ public:
         {
           self.cache_midi_clip (*r, tempo_map);
         }
-      else if constexpr (std::is_same_v<ClipType, arrangement::AudioClip>)
-        {
-          self.cache_audio_clip (*r);
-        }
       else if constexpr (std::is_same_v<ClipType, arrangement::AutomationClip>)
         {
           self.cache_automation_clip (*r, tempo_map);
@@ -148,6 +147,31 @@ public:
 
 protected:
   virtual dsp::TimelineDataCache * get_base_cache () = 0;
+
+  /**
+   * @brief Returns the range of @p affected_range in samples.
+   *
+   * A range that covers the whole content starts at the first sample and
+   * ends at the last sample position that a timeline range can name.
+   */
+  [[nodiscard]] static IntervalType get_sample_interval (
+    const dsp::TempoMap              &tempo_map,
+    const utils::ExpandableTickRange &affected_range)
+  {
+    if (!affected_range.is_full_content ())
+      {
+        const auto tick_range = affected_range.range ().value ();
+        return std::make_pair (
+          tempo_map.tick_to_samples_rounded (
+            dsp::TimelineTick{ units::ticks (tick_range.first) }),
+          tempo_map.tick_to_samples_rounded (
+            dsp::TimelineTick{ units::ticks (tick_range.second) }));
+      }
+    return std::make_pair (
+      units::samples (static_cast<int64_t> (0)),
+      units::samples ((std::numeric_limits<int64_t>::max) ()));
+  }
+
   /** Last transport state we've seen */
   dsp::ITransport::PlayState last_seen_transport_state_{
     dsp::ITransport::PlayState::Paused
@@ -274,10 +298,19 @@ private:
  */
 class AudioTimelineDataProvider : public TimelineDataProvider
 {
-  friend class TimelineDataProvider;
-
 public:
-  explicit AudioTimelineDataProvider (QObject * parent = nullptr);
+  /**
+   * @brief Creates the provider.
+   *
+   * @param worker Finishes the renders that stretch audio. The default
+   * worker finishes each render inside generate_audio_events().
+   * @param parent The parent object.
+   * @pre @p worker is not null.
+   */
+  explicit AudioTimelineDataProvider (
+    std::shared_ptr<AudioRenderWorker> worker =
+      make_inline_audio_render_worker (),
+    QObject * parent = nullptr);
 
   const dsp::TimelineDataCache * get_base_cache () const override
   {
@@ -293,6 +326,10 @@ public:
     std::span<float>                    output_left,
     std::span<float> output_right) noexcept [[clang::nonblocking]];
 
+  /**
+   * @brief Removes every entry from the cache. Each record ends, and the
+   * ticket of its job ends with it.
+   */
   void clear_all_caches () override;
   void remove_sequences_matching_interval_from_all_caches (
     IntervalType interval) override;
@@ -305,6 +342,15 @@ public:
    *
    * To be called as needed from the UI thread when a new cache is requested.
    *
+   * A clip is cached with the render of its current inputs when the
+   * provider holds that render. Otherwise its sources are read on the
+   * calling thread. A clip whose render needs no stretch is finished
+   * there, in this call. A clip whose render must be stretched is
+   * finished by the worker. It plays its earlier render until the new
+   * render arrives, and it is silent until then when it has no earlier
+   * render. Clips with equal inputs share one render. A clip whose
+   * render cannot be planned goes silent, and a warning is logged.
+   *
    * @param tempo_map The tempo map for timing conversion.
    * @param audio_clips The audio clips to process.
    * @param affected_range The range of ticks to process.
@@ -314,9 +360,10 @@ public:
     utils::RangeOf<const arrangement::AudioClip *> auto audio_clips,
     utils::ExpandableTickRange                          affected_range)
   {
-    generate_events<arrangement::AudioClip> (
-      tempo_map, audio_clips, affected_range);
-    set_audio_clips (audio_cache_->audio_clips ());
+    cache_audio_clips (
+      tempo_map,
+      audio_clips | std::ranges::to<std::vector<const AudioClip *>> (),
+      affected_range);
   }
 
 protected:
@@ -327,9 +374,132 @@ protected:
 
 private:
   /**
-   * Caches an AudioClip to the audio cache.
+   * @brief One set of render inputs with the render made from them, the
+   * cache entries that belong to it, and the clips that wait for the
+   * render.
    */
-  void cache_audio_clip (const arrangement::AudioClip &clip);
+  struct Record
+  {
+    AudioRenderInputs inputs;
+    /** The render of @ref inputs. It is null while the worker finishes
+     * the render and after the render failed. */
+    std::shared_ptr<const dsp::RenderedAudioClip> rendered;
+    /** The ticket of the job that renders @ref inputs, from the return
+     * of AudioRenderWorker::submit() until the record ends. */
+    std::unique_ptr<AudioRenderWorker::Ticket> ticket;
+    /** True from the call of AudioRenderWorker::submit() for @ref inputs
+     * until call_when_render_ended() receives the result of the job or
+     * the submission fails. */
+    bool job_out{};
+    /** A copy of an entry of the cache that belongs to this record. When
+     * the entry gets a new render, the copy gets it too. */
+    struct OwnedEntry
+    {
+      dsp::AudioTimelineDataCache::AudioClipEntry entry;
+      /** The clip the entry was made for. */
+      QPointer<const AudioClip> clip;
+    };
+    /** The entries of the cache that belong to this record. While @ref
+     * rendered is null, they play the earlier render of their clip. */
+    std::vector<OwnedEntry> entries;
+    /** The clips that wait for the render of @ref inputs while the job
+     * that renders them is out. */
+    std::vector<QPointer<const AudioClip>> waiting;
+    /** The reason why the render failed. Each cache request starts
+     * without it, so the record is rendered again then. */
+    std::optional<utils::Utf8String> failure;
+
+    explicit Record (const AudioRenderInputs &render_inputs)
+        : inputs (render_inputs)
+    {
+    }
+  };
+
+  /** Caches @p audio_clips over @p affected_range, as
+   * generate_audio_events() describes. A render that ends meanwhile
+   * changes the cache only: the request publishes the cache when it
+   * ends. */
+  void cache_audio_clips (
+    const dsp::TempoMap               &tempo_map,
+    std::span<const AudioClip * const> audio_clips,
+    utils::ExpandableTickRange         affected_range);
+
+  /**
+   * @brief Renders the inputs of @p record from @p clip.
+   *
+   * A render that needs no stretch is finished at once and becomes the
+   * render of @p record. A render that must be stretched is finished by
+   * the worker, and call_when_render_ended() receives its result. A
+   * failed render is logged for @p clip and held in @ref Record::failure.
+   * A submission that throws counts as a failed render.
+   *
+   * @pre @p record holds no render, no job is out for it, and no clip
+   * waits for it.
+   */
+  void
+  start_render (const std::shared_ptr<Record> &record, const AudioClip &clip);
+
+  /**
+   * @brief Receives @p result, the outcome of the job that renders the
+   * inputs of the record that @p pending_record refers to.
+   *
+   * @p starter identifies the clip whose cache request started the job.
+   *
+   * The result of a record that is gone is dropped. A render becomes the
+   * render of its record: the entries of the record play it from then on,
+   * and each clip that waits for it gets an entry. After a failed result
+   * the reason is held in @ref Record::failure, the failure is logged
+   * once for the clip of @p starter and once for each other clip that
+   * waits for the render, and the clips keep the renders they play.
+   *
+   * When a cache request is in progress, the request publishes the cache
+   * and ends the records without work when it ends. Otherwise this call
+   * publishes the cache when it changed and ends the records without
+   * work.
+   */
+  void call_when_render_ended (
+    const std::weak_ptr<Record> &pending_record,
+    const ArrangerObject::Uuid  &starter,
+    AudioRenderResult            result);
+
+  /** Returns the record with @p inputs, or null when there is none. */
+  [[nodiscard]] std::shared_ptr<Record>
+  find_record (const AudioRenderInputs &inputs) const;
+
+  /**
+   * @brief Returns the render that the cache entry of @p clip plays, or
+   * null when no record holds an entry of @p clip.
+   */
+  [[nodiscard]] std::shared_ptr<const dsp::RenderedAudioClip>
+  find_render_of_clip (const AudioClip &clip) const;
+
+  /**
+   * @brief Adds the entry of @p clip with @p render to the cache and to
+   * @p record.
+   *
+   * The entry covers @p clip on the timeline and holds the fades of @p
+   * clip. A clip without length on the timeline gets no entry.
+   *
+   * @return Whether @p clip got an entry.
+   */
+  bool add_entry_of_clip (
+    Record                                              &record,
+    const AudioClip                                     &clip,
+    const std::shared_ptr<const dsp::RenderedAudioClip> &render);
+
+  /**
+   * @brief Removes everything that overlaps @p interval from the cache,
+   * from the entries of the records, and from the clips that wait for a
+   * render.
+   */
+  void remove_entries_overlapping (IntervalType interval);
+
+  /**
+   * @brief Ends each record that holds no entry and waits for no clip.
+   *
+   * The ticket of the job of a record ends with the record.
+   */
+  void end_records_without_work ();
 
   /**
    * @brief Set the audio clips for realtime access.
@@ -345,6 +515,16 @@ private:
     std::vector<dsp::AudioTimelineDataCache::AudioClipEntry>,
     farbot::RealtimeObjectOptions::nonRealtimeMutatable>
     active_audio_clips_;
+
+  /** Finishes the renders that stretch audio. */
+  std::shared_ptr<AudioRenderWorker> worker_;
+
+  /** Holds one record for each set of render inputs that a cache entry or
+   * a waiting clip needs. */
+  std::vector<std::shared_ptr<Record>> records_;
+
+  /** Whether a cache request is being built. */
+  bool caching_{};
 };
 
 /**

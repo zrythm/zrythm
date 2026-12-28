@@ -13,6 +13,7 @@
 #include "dsp/port_observer.h"
 #include "dsp/processable_reference.h"
 #include "dsp/transport.h"
+#include "structure/arrangement/audio_render_worker.h"
 #include "structure/project/port_connections_manager.h"
 #include "structure/project/project.h"
 #include "structure/project/project_graph_builder.h"
@@ -93,6 +94,8 @@ Project::Project (
             [this] (std::function<void ()> func) {
               audio_engine_->with_paused_processing (std::move (func));
             } }),
+      audio_render_worker_ (
+        std::make_shared<structure::arrangement::ThreadedAudioRenderWorker> ()),
       tracklist_ (
         utils::make_qobject_unique<
           structure::tracks::Tracklist> (project_registry_, this)),
@@ -361,7 +364,7 @@ Project::get_final_track_dependencies ()
     }
   return structure::tracks::FinalTrackDependencies{
     *tempo_map_wrapper_, project_registry_, track_recording_callback_,
-    processing_registry_
+    processing_registry_, audio_render_worker_
   };
 }
 

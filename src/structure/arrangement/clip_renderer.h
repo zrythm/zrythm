@@ -10,13 +10,17 @@
 #include <string_view>
 #include <vector>
 
+#include "dsp/file_audio_source.h"
 #include "dsp/rendered_clip.h"
 #include "dsp/tick_types.h"
 #include "dsp/time_warp_map.h"
+#include "dsp/timestretch_engine.h"
 #include "structure/arrangement/arranger_object_all.h"
+#include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/loop_segment_iterator.h"
 #include "utils/audio.h"
 #include "utils/units.h"
+#include "utils/utf8_string.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -59,6 +63,131 @@ enum class ClipRenderMode : std::uint8_t
    * a tempo change or ramp after the loop pass leaves the clip out of step
    * with the tempo map. */
   Launcher,
+};
+
+/**
+ * @brief The outcome of finishing a prepared audio render: the rendered
+ * clip, or the reason why it failed.
+ */
+using AudioRenderResult =
+  std::expected<std::shared_ptr<const dsp::RenderedAudioClip>, utils::Utf8String>;
+
+/**
+ * @brief What decides the render of an audio clip, without any audio: the
+ * layout of the render, the settings of the clip, and the plan of each of
+ * its sources.
+ *
+ * plan_audio_render() returns it. Two clips with equal inputs have equal
+ * renders.
+ */
+struct AudioRenderInputs
+{
+  /** The plan of one audio source of the clip. */
+  struct Source
+  {
+    /** The id of the audio source. */
+    dsp::FileAudioSource::Uuid source_id;
+    /** The number of frames of the source. */
+    units::sample_t frames{};
+    /** Counts the writes of the frames of the source. */
+    std::uint64_t content_version{};
+    /** The position of the source in the content of the clip. */
+    dsp::ContentTick position{};
+    /** The length of the content of the clip that the render reads, in
+     * frames of the source, loop passes included. */
+    units::sample_t native_length{};
+    /** The map from the frames of the unwound content of the source to
+     * the timeline. Its source frames count from the start of the content
+     * of the clip. It has no anchors when the source has no BPM. */
+    dsp::TimeWarpMap warp;
+    /** Whether the source must be stretched through @ref warp. */
+    bool needs_stretch{};
+
+    [[nodiscard]] bool operator== (const Source &) const = default;
+  };
+
+  /** Whether the render holds the first pass and one loop pass of the
+   * clip. It holds one pass over the whole clip otherwise. */
+  bool looping{};
+  /** The loop markers of the clip that the layout follows. */
+  dsp::ContentTick clip_start;
+  dsp::ContentTick loop_start;
+  dsp::ContentTick loop_end;
+  /** The position in the unwound content of the clip that the render
+   * reads up to. It lies past the end of the clip when the render holds
+   * loop passes. */
+  dsp::ContentTick render_end;
+  /** The stretch algorithm of the clip. */
+  dsp::StretchOptions::Algorithm algorithm{
+    dsp::StretchOptions::Algorithm::Polyphonic
+  };
+  /** The sample rate of the render. */
+  units::precise_sample_rate_t sample_rate;
+  /** The gain of the clip. */
+  float gain{};
+  /** The transform entries of the clip, in their order. */
+  std::vector<AudioFunction::Entry> transform_entries;
+  /** The number of samples of the render. */
+  units::sample_t length{};
+  /** The length of the first pass, in samples. */
+  units::sample_t intro_length{};
+  /** The length of the loop pass, in samples. It is zero when the render
+   * holds one pass. */
+  units::sample_t loop_length{};
+  /** The plan of each audio source of the clip, in the order of the
+   * clip. */
+  std::vector<Source> sources;
+
+  [[nodiscard]] bool operator== (const AudioRenderInputs &) const = default;
+};
+
+/**
+ * @brief An audio render between its two steps: the audio of the sources
+ * is read and the stretch of each one is planned, and nothing is stretched
+ * or mixed yet.
+ *
+ * prepare_audio_render() returns it from the thread that reads the clip.
+ * finish_audio_render() stretches and mixes it without reading anything
+ * else.
+ */
+struct PreparedAudioRender
+{
+  /** The audio of one source of the clip, ready to be stretched. */
+  struct Source
+  {
+    /** The playback stream of the source from its first sample that holds
+     * audio of the source to its last one. */
+    utils::audio::AudioBuffer native;
+    /** The stretch map of @ref native: both of its axes count from the
+     * first frame of @ref native, and its source length equals the
+     * number of frames of @ref native. A source without BPM leaves the
+     * map default-constructed, without anchors and with zero lengths. */
+    dsp::TimeWarpMap warp;
+    /** Whether @ref native must be stretched through @ref warp. */
+    bool needs_stretch{};
+    /** The position of the first sample of the stretched stream, in
+     * samples from the clip start. */
+    units::sample_t timeline_offset{};
+  };
+
+  /** The sources that hold audio in the render. A source is silent before
+   * its position in the content of the clip and after its last frame. */
+  std::vector<Source> sources;
+  /** The stretch algorithm of the clip. */
+  dsp::StretchOptions::Algorithm algorithm{
+    dsp::StretchOptions::Algorithm::Polyphonic
+  };
+  /** The sample rate of the render. */
+  units::precise_sample_rate_t sample_rate;
+  /** The gain of the clip. */
+  float gain{};
+  /** The number of samples of the render. */
+  units::sample_t length;
+  /** The length of the first pass, in samples. */
+  units::sample_t intro_length;
+  /** The length of the loop pass, in samples. It is zero when the render
+   * holds one pass. */
+  units::sample_t loop_length;
 };
 
 /**
@@ -106,6 +235,16 @@ public:
    * The loop pass is stretched with the audio that follows it as context,
    * then cut.
    *
+   * Every audio source of the clip is rendered. A source plays from its
+   * position in the content of the clip to its last frame, at the speed
+   * its BPM gives it through the content map of the clip, and follows the
+   * loop layout of the clip. The stretched streams of the sources are
+   * summed, and the markers of the clip cut the sum. The first source of
+   * the clip sets the length of the render.
+   *
+   * This is plan_audio_render(), prepare_audio_render() and
+   * finish_audio_render() in that order.
+   *
    * @return The rendered clip, or the reason why it cannot be rendered.
    */
   [[nodiscard]] static std::
@@ -113,17 +252,61 @@ public:
     render_audio (const AudioClip &clip, ClipRenderMode mode);
 
   /**
+   * @brief Plans the render that render_audio() returns for @p clip in the
+   * layout of @p mode, without reading the audio of the sources.
+   *
+   * @return The inputs of the render, or the reason why the clip cannot be
+   * rendered.
+   */
+  [[nodiscard]] static std::expected<AudioRenderInputs, ClipRenderError>
+  plan_audio_render (const AudioClip &clip, ClipRenderMode mode);
+
+  /**
+   * @brief Reads the audio sources of @p clip as @p inputs plans them, for
+   * the render that render_audio() returns. Each source holds its audio
+   * from the first sample that holds audio of it to the last one, and no
+   * more frames than @p inputs names for it.
+   *
+   * @pre @p inputs holds one entry for each audio source of @p clip, in
+   * the order of @p clip. Each entry names its source and the position
+   * of the source in the content of @p clip. @p inputs holds the
+   * transform entries of @p clip.
+   * @return The prepared render, or the reason why the clip cannot be
+   * rendered.
+   */
+  [[nodiscard]] static std::expected<PreparedAudioRender, ClipRenderError>
+  prepare_audio_render (const AudioClip &clip, const AudioRenderInputs &inputs);
+
+  /**
+   * @brief Stretches and mixes the sources of @p prepared, and applies the
+   * gain of @p prepared to them.
+   *
+   * This reads nothing but @p prepared, so it runs on any thread.
+   *
+   * @return The rendered clip.
+   * @throws std::runtime_error when no stretch engine supports the
+   * algorithm of @p prepared.
+   * @throws std::invalid_argument when the stretch map of a source that
+   * must be stretched is not valid for the engine.
+   */
+  [[nodiscard]] static std::shared_ptr<const dsp::RenderedAudioClip>
+  finish_audio_render (PreparedAudioRender &&prepared);
+
+  /**
    * @brief Returns whether the Timeline render of @p clip is its audio
    * source itself, played once.
    *
-   * This holds when @p clip has no transform entries, repeats no loop pass
-   * over its span, and is not stretched. The clip start marker is then at
-   * the first frame of the source: each sample of the render is the source
+   * This holds when @p clip has one audio source at the first position
+   * of its content, no transform entries, repeats no loop pass over its
+   * span, and is not stretched. The clip start marker is then at the
+   * first frame of the source: each sample of the render is the source
    * frame at the index of the sample, with the clip gain applied, and
    * samples past the end of the source are silent.
    *
-   * @return false when @p clip has no audio source or when its loop markers
-   * do not form a loop region.
+   * @return false when @p clip has no audio source or more than one,
+   * when its audio source does not sit at the first position of the
+   * content of the clip, or when its loop markers do not form a loop
+   * region.
    */
   [[nodiscard]] static bool plays_the_source_once (const AudioClip &clip);
 
@@ -248,21 +431,6 @@ private:
     render_midi_impl (const ClipT &clip, ClipRenderMode mode);
 
   /**
-   * @brief Renders the audio of @p clip as one pass that plays the whole
-   * clip and does not repeat.
-   */
-  static std::
-    expected<std::shared_ptr<const dsp::RenderedAudioClip>, ClipRenderError>
-    render_audio_unrolled (const AudioClip &clip, const LoopParameters &bounds);
-
-  /**
-   * @brief Renders the audio of @p clip as its first pass and one loop pass.
-   */
-  static std::
-    expected<std::shared_ptr<const dsp::RenderedAudioClip>, ClipRenderError>
-    render_audio_looping (const AudioClip &clip, const LoopParameters &bounds);
-
-  /**
    * @brief Plan of an audio render up to a position of unwound content: the
    * length of that content in native and in timeline samples, and the map
    * from one to the other.
@@ -284,10 +452,22 @@ private:
 
   /**
    * @brief Plans the render of the content of @p clip up to @p render_end of
-   * unwound content.
+   * unwound content, at the speed of the first audio source of @p clip.
    */
   static AudioRenderPlan
-  plan_audio_render (const AudioClip &clip, dsp::ContentTick render_end);
+  plan_source_render (const AudioClip &clip, dsp::ContentTick render_end);
+
+  /**
+   * @brief Plans the render of the content of @p clip up to @p render_end of
+   * unwound content, at the speed of @p source.
+   *
+   * The source frames of @ref AudioRenderPlan::warp count from the start of
+   * the content of the clip.
+   */
+  static AudioRenderPlan plan_source_render (
+    const AudioClip            &clip,
+    const dsp::FileAudioSource &source,
+    dsp::ContentTick            render_end);
 
   /**
    * @brief Positions of the passes of a clip on its playback stream, in
@@ -329,11 +509,13 @@ private:
     }
   };
 
-  /** A read range of a clip's playback stream and the layout it follows. */
+  /** A range of a clip's playback stream that holds audio. */
   struct NativeLoopRead
   {
     utils::audio::AudioBuffer buffer;
-    NativeLoopLayout          layout;
+    /// The position of the first sample of @ref buffer on the stream, in
+    /// native samples from the clip start marker of the clip.
+    units::sample_t stream_start{};
   };
 
   /**
@@ -347,6 +529,7 @@ private:
     dsp::ContentTick loop_length;
     dsp::ContentTick clip_length;
 
+    LoopParameters () = default;
     LoopParameters (const Clip &clip);
 
     /// Length of the first pass, in unwound content ticks.
@@ -379,25 +562,48 @@ private:
     const LoopSegment                    &segment);
 
   /**
-   * @brief Reads the looped stream of @p clip for an output sample range,
-   * at the clip's native sample rate.
+   * @brief Returns the positions of the passes of @p bounds on the playback
+   * stream of a source at @p position of content that plays at @p bpm and
+   * @p sample_rate.
    *
-   * @p out_start and @p out_end are output positions in native samples
-   * relative to the clip start. Only the source frames that the range plays
-   * are read, unless the clip has transform entries.
+   * @param loop Whether the stream repeats the loop region.
+   */
+  static NativeLoopLayout make_native_layout (
+    const LoopParameters        &bounds,
+    dsp::ContentTick             position,
+    units::bpm_t                 bpm,
+    units::precise_sample_rate_t sample_rate,
+    bool                         loop);
+
+  /**
+   * @brief Reads a range of the playback stream of @p source in @p clip, at
+   * the speed of @p source.
+   *
+   * @p out_start and @p out_end are positions on the stream, in native
+   * samples from the clip start marker of @p clip. Only the source
+   * frames that the range plays are read, unless the clip has transform
+   * entries. A clip with transform entries reads the whole content window
+   * of @p source. The read uses the first @p readable_frames frames of
+   * @p source at most.
    *
    * @param bounds The loop bounds of @p clip, limited to the clip length.
    * @param force_loop Makes the stream repeat the loop region also for a
    * clip whose loop covers the whole clip.
-   * @return The stream and its pass layout, or std::nullopt when the source
-   * cannot be read.
+   * @param readable_frames The number of frames of @p source that the
+   * read uses at most.
+   * @return The stream from its first sample that holds audio of @p source
+   * to its last one, with the position of that first sample. The buffer is
+   * empty when @p source holds no audio in the range. Returns std::nullopt
+   * when @p source cannot be read.
    */
   static std::optional<NativeLoopRead> read_native_looped_buffer (
-    const AudioClip      &clip,
-    const LoopParameters &bounds,
-    units::sample_t       out_start,
-    units::sample_t       out_end,
-    bool                  force_loop);
+    const AudioClip         &clip,
+    const AudioSourceObject &source,
+    const LoopParameters    &bounds,
+    units::sample_t          out_start,
+    units::sample_t          out_end,
+    bool                     force_loop,
+    units::sample_t          readable_frames);
 
   /**
    * @brief Returns the Timeline render of @p clip for its current length
@@ -434,12 +640,6 @@ private:
     const AudioClip       &clip,
     const LoopParameters  &bounds,
     const AudioRenderPlan &plan);
-
-  /**
-   * Applies gain to the entire audio buffer as a separate pass.
-   */
-  static void
-  apply_gain_pass (const AudioClip &clip, juce::AudioSampleBuffer &buffer);
 };
 
 } // namespace zrythm::structure::arrangement

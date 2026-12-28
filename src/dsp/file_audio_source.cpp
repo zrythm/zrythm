@@ -120,6 +120,7 @@ FileAudioSource::FileAudioSource (
 
   channels_ = frames.getNumChannels ();
   tail_ = frames;
+  mark_content_changed ();
 
   Q_EMIT samplesChanged ();
 }
@@ -148,6 +149,7 @@ FileAudioSource::FileAudioSource (
   channels_ = converted.getNumChannels ();
   tail_ = converted;
   bpm_ = source_bpm;
+  mark_content_changed ();
 }
 
 FileAudioSource::FileAudioSource (
@@ -185,6 +187,7 @@ init_from (
   obj.spans_ = other.spans_;
   obj.tail_ = other.tail_;
   obj.store_ = other.store_;
+  obj.content_version_ = other.content_version_;
 }
 
 // ========================================================================
@@ -196,6 +199,12 @@ FileAudioSource::set_store (std::shared_ptr<AudioBlockStore> store)
 {
   const std::unique_lock lock (mutex_);
   store_ = std::move (store);
+}
+
+void
+FileAudioSource::mark_content_changed ()
+{
+  ++content_version_;
 }
 
 // The following frame-count readers require the caller to hold @ref
@@ -341,6 +350,9 @@ FileAudioSource::append_frames_returning_first_new_frame (
         static_cast<int> (num_frames.in (units::samples)));
     }
 
+  // The version counts the new frames from here on, also when the flush
+  // of full blocks throws.
+  mark_content_changed ();
   flush_full_blocks ();
   return first_new_frame;
 }
@@ -425,6 +437,7 @@ FileAudioSource::set_content (
     samplerate_ = sample_rate;
     spans_ = std::move (new_spans);
     tail_.setSize (channels_, 0, true, true, true);
+    mark_content_changed ();
   }
 
   Q_EMIT samplesChanged ();
@@ -603,6 +616,7 @@ FileAudioSource::ContentWriter::finish ()
     source_.samplerate_ = sample_rate_;
     source_.spans_ = std::move (spans_);
     source_.tail_.setSize (channels_, 0, true, true, true);
+    source_.mark_content_changed ();
   }
 
   Q_EMIT source_.samplesChanged ();
@@ -709,6 +723,7 @@ FileAudioSource::replace_span (
       }
 
     spans_ = std::move (new_spans);
+    mark_content_changed ();
   }
 
   Q_EMIT samplesChanged ();
@@ -974,6 +989,8 @@ from_json (const nlohmann::json &j, FileAudioSource &clip)
       expected_dest_start += span.num_frames;
       clip.spans_.push_back (std::move (span));
     }
+
+  clip.mark_content_changed ();
 }
 
 } // namespace zrythm::dsp

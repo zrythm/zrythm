@@ -9,6 +9,7 @@
 
 #include "dsp/port.h"
 #include "dsp/processor_base.h"
+#include "structure/arrangement/audio_render_worker.h"
 #include "utils/enum_utils.h"
 #include "utils/icloneable.h"
 
@@ -122,6 +123,9 @@ public:
    * @param capabilities Flags describing what features this processor supports.
    * @param recording_cb Receives the audio or MIDI data to record while the
    * transport rolls and recording is armed.
+   * @param audio_render_worker Finishes the renders of the timeline audio
+   * clips that stretch audio. The default worker finishes them on the
+   * thread that requests the cache.
    */
   TrackProcessor (
     dsp::PortType           signal_type,
@@ -134,6 +138,8 @@ public:
         const dsp::MidiEventBuffer *,
         std::optional<ConstStereoPortPair>,
         units::sample_u32_t) { },
+    std::shared_ptr<arrangement::AudioRenderWorker> audio_render_worker =
+      arrangement::make_inline_audio_render_worker (),
     QObject * parent = nullptr);
   ~TrackProcessor () override;
 

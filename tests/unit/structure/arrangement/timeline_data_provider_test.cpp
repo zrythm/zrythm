@@ -1,13 +1,23 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
+#include <expected>
 #include <filesystem>
+#include <memory>
+#include <stdexcept>
+#include <vector>
 
 #include "dsp/audio_block_store.h"
+#include "dsp/file_audio_source.h"
 #include "dsp/midi_event.h"
+#include "dsp/rendered_clip.h"
+#include "dsp/rendered_clip_reader.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
+#include "dsp/timeline_data_cache.h"
 #include "structure/arrangement/audio_clip.h"
+#include "structure/arrangement/audio_render_worker.h"
 #include "structure/arrangement/chord_clip.h"
 #include "structure/arrangement/midi_clip.h"
 #include "structure/arrangement/midi_note.h"
@@ -17,12 +27,111 @@
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 #include "utils/types.h"
+#include "utils/utf8_string.h"
+
+#include <QObject>
 
 #include "gtest/gtest.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 
 namespace zrythm::structure::arrangement
 {
+
+namespace
+{
+
+/** The ticket of a job of the deferred worker. */
+class EndedTicket final : public AudioRenderWorker::Ticket
+{
+};
+
+/** A failed result, as a job that fails returns. */
+AudioRenderResult
+make_failed_result ()
+{
+  return std::unexpected (
+    utils::Utf8String::from_utf8_encoded_string ("the test failed the job"));
+}
+
+/**
+ * A worker that holds each job until the test runs it, or that ends
+ * each job inside submit() with a failed result.
+ */
+class DeferredAudioRenderWorker final : public AudioRenderWorker
+{
+public:
+  std::unique_ptr<Ticket>
+  submit (QObject * /*receiver*/, Job job, Done done) override
+  {
+    if (throw_inside_submit_)
+      throw std::runtime_error ("the test failed the submission");
+    if (fail_inside_submit_)
+      {
+        done (make_failed_result ());
+        return std::make_unique<EndedTicket> ();
+      }
+    jobs_.push_back ({ .job = std::move (job), .done = std::move (done) });
+    return std::make_unique<EndedTicket> ();
+  }
+
+  /**
+   * Ends each job inside submit() with a failed result, as the worker
+   * that finishes each job inside submit() ends a job that fails. With
+   * @p fail false, each job waits for the test again.
+   */
+  void fail_jobs_inside_submit (bool fail) { fail_inside_submit_ = fail; }
+
+  /** Makes submit() throw, as a submission that fails does. With @p
+   * enable false, submit() takes each job again. */
+  void throw_inside_submit (bool enable) { throw_inside_submit_ = enable; }
+
+  /** Runs the job that waited longest and hands its result to the
+   * provider. */
+  void finish_oldest_job ()
+  {
+    ASSERT_FALSE (jobs_.empty ());
+    auto job = std::move (jobs_.front ());
+    jobs_.erase (jobs_.begin ());
+    job.done (job.job ());
+  }
+
+  /** Runs the job that came in last and hands its result to the
+   * provider. */
+  void finish_newest_job ()
+  {
+    ASSERT_FALSE (jobs_.empty ());
+    auto job = std::move (jobs_.back ());
+    jobs_.pop_back ();
+    job.done (job.job ());
+  }
+
+  /** Hands a failed result for the job that waited longest to the
+   * provider. */
+  void fail_oldest_job ()
+  {
+    ASSERT_FALSE (jobs_.empty ());
+    auto job = std::move (jobs_.front ());
+    jobs_.erase (jobs_.begin ());
+    job.done (make_failed_result ());
+  }
+
+  /** Returns how many jobs wait for the test. */
+  [[nodiscard]] size_t job_count () const { return jobs_.size (); }
+
+private:
+  struct PendingJob
+  {
+    Job  job;
+    Done done;
+  };
+  std::vector<PendingJob> jobs_;
+  /** Whether submit() ends each job with a failed result. */
+  bool fail_inside_submit_{};
+  /** Whether submit() throws. */
+  bool throw_inside_submit_{};
+};
+
+} // namespace
 
 class TimelineDataProviderTest : public ::testing::Test
 {
@@ -33,6 +142,7 @@ protected:
     midi_provider_ = std::make_unique<MidiTimelineDataProvider> ();
     audio_provider_ = std::make_unique<AudioTimelineDataProvider> ();
     automation_provider_ = std::make_unique<AutomationTimelineDataProvider> ();
+    deferred_worker_ = std::make_shared<DeferredAudioRenderWorker> ();
 
     // Create a tempo map for testing
     tempo_map_ = std::make_unique<dsp::TempoMap> (units::sample_rate (44100));
@@ -40,6 +150,27 @@ protected:
 
     // Create an object registry
     obj_registry_ = std::make_unique<utils::ObjectRegistry> ();
+  }
+
+  /** Makes the audio provider hand the renders that stretch audio to the
+   * deferred worker. */
+  void use_deferred_audio_worker ()
+  {
+    audio_provider_ =
+      std::make_unique<AudioTimelineDataProvider> (deferred_worker_);
+  }
+
+  /** Returns the left channel of the cycle of 256 samples that starts at
+   * @p position, with the transport rolling. */
+  std::vector<float> read_audio_left (units::sample_t position)
+  {
+    std::vector<float> left (256, 0.f);
+    std::vector<float> right (256, 0.f);
+    audio_provider_->process_audio_events (
+      dsp::graph::ProcessBlockInfo::from_position_and_nframes (
+        position, units::samples (256)),
+      dsp::ITransport::PlayState::Rolling, left, right);
+    return left;
   }
 
   void TearDown () override
@@ -164,13 +295,13 @@ protected:
     return clip;
   }
 
-  // Helper function to create a constant-value audio source
-  ArrangerObjectUuidReference create_constant_audio_source (
-    int    num_samples,
-    float  value,
-    double source_bpm = 120.0)
+  // Helper function to create an audio source of 16384 frames that hold
+  // @p value in both channels
+  dsp::FileAudioSourceUuidReference
+  create_constant_file_source (float value, double source_bpm = 120.0)
   {
-    auto sample_buffer =
+    constexpr int num_samples = 16384;
+    auto          sample_buffer =
       std::make_unique<utils::audio::AudioBuffer> (2, num_samples);
     for (int i = 0; i < num_samples; ++i)
       {
@@ -178,13 +309,33 @@ protected:
         sample_buffer->setSample (1, i, value);
       }
 
-    auto source_ref = utils::create_object<dsp::FileAudioSource> (
+    return utils::create_object<dsp::FileAudioSource> (
       *obj_registry_, *sample_buffer, utils::audio::BitDepth::BIT_DEPTH_32,
       units::sample_rate (44100), units::bpm (source_bpm),
       u8"ConstantTestSource");
+  }
 
-    return utils::create_object<AudioSourceObject> (
-      *obj_registry_, *tempo_map_wrapper_, *obj_registry_, source_ref);
+  // Helper function to create an audio clip that plays @p source_ref
+  // from @p start_pos_ticks to @p end_pos_ticks
+  AudioClip * create_clip_of_source (
+    const dsp::FileAudioSourceUuidReference &source_ref,
+    double                                   start_pos_ticks,
+    double                                   end_pos_ticks,
+    float                                    gain = 1.0f)
+  {
+    auto clip_ref = utils::create_object<AudioClip> (
+      *obj_registry_, *tempo_map_wrapper_, *obj_registry_);
+    auto clip = clip_ref.get_object_as<AudioClip> ();
+    clip->set_source (
+      utils::create_object<AudioSourceObject> (
+        *obj_registry_, *tempo_map_wrapper_, *obj_registry_, source_ref));
+    clip->position ()->setTicks (start_pos_ticks);
+    clip->length ()->setTicks (end_pos_ticks - start_pos_ticks);
+    clip->setGain (gain);
+
+    clip_refs.push_back (std::move (clip_ref));
+
+    return clip;
   }
 
   // Helper function to create an audio clip playing a constant value
@@ -194,16 +345,9 @@ protected:
     float  value,
     double source_bpm = 120.0)
   {
-    auto clip_ref = utils::create_object<AudioClip> (
-      *obj_registry_, *tempo_map_wrapper_, *obj_registry_);
-    auto clip = clip_ref.get_object_as<AudioClip> ();
-    clip->set_source (create_constant_audio_source (16384, value, source_bpm));
-    clip->position ()->setTicks (start_pos_ticks);
-    clip->length ()->setTicks (end_pos_ticks - start_pos_ticks);
-
-    clip_refs.push_back (std::move (clip_ref));
-
-    return clip;
+    return create_clip_of_source (
+      create_constant_file_source (value, source_bpm), start_pos_ticks,
+      end_pos_ticks);
   }
 
   // Helper function to create an automation clip
@@ -269,6 +413,7 @@ protected:
   std::unique_ptr<dsp::TempoMap>                  tempo_map_;
   std::unique_ptr<dsp::TempoMapWrapper>           tempo_map_wrapper_;
   std::unique_ptr<utils::ObjectRegistry>          obj_registry_;
+  std::shared_ptr<DeferredAudioRenderWorker>      deferred_worker_;
   std::vector<ArrangerObjectUuidReference>        clip_refs; // Keep references
 };
 
@@ -1079,6 +1224,558 @@ TEST_F (TimelineDataProviderTest, GenerateAudioEventsSkipsClipWithMissingBlock)
   EXPECT_NO_THROW (
     audio_provider_->generate_audio_events (*tempo_map_, clips, range));
   EXPECT_TRUE (audio_provider_->audio_clips ().empty ());
+}
+
+// A clip whose audio cannot be read again keeps the render it plays.
+TEST_F (
+  TimelineDataProviderTest,
+  AudioClipKeepsItsRenderWhenItsAudioCannotBeReadAgain)
+{
+  auto       temp_dir_obj = utils::io::make_tmp_dir ();
+  const auto blocks_dir =
+    utils::Utf8String::from_qstring (temp_dir_obj->path ()).to_path ()
+    / "blocks";
+  auto store = std::make_shared<dsp::AudioBlockStore> (blocks_dir);
+
+  // A stretched clip: 16384 frames at 100 BPM.
+  auto  clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+  auto &source =
+    clip->ArrangerObjectOwner<AudioSourceObject>::get_children_view ()
+      .front ()
+      ->file_audio_source ();
+  source.set_store (store);
+  source.flush_tail ();
+  ASSERT_FALSE (source.get_spans ().empty ());
+
+  std::vector<const AudioClip *> clips{ clip };
+  utils::ExpandableTickRange     range;
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  const auto * rendered_before =
+    audio_provider_->audio_clips ().front ().clip.get ();
+
+  // The store loses the blocks of the source and the tempo changes, so
+  // the clip must be rendered again and cannot be.
+  for (const auto &span : source.get_spans ())
+    {
+      ASSERT_TRUE (store->delete_block (span.block));
+    }
+  tempo_map_wrapper_->addTempoEvent (
+    0, 130.0, dsp::TempoEventWrapper::CurveType::Constant);
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+
+  // The clip keeps playing its earlier render.
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  EXPECT_EQ (
+    audio_provider_->audio_clips ().front ().clip.get (), rendered_before);
+}
+
+// A clip that must be stretched is silent until the worker finishes its
+// first render. It plays its earlier render until the worker finishes a
+// new one.
+TEST_F (
+  TimelineDataProviderTest,
+  AudioClipPlaysItsEarlierRenderUntilTheNewRenderArrives)
+{
+  use_deferred_audio_worker ();
+  // A stretched clip: 16384 frames at 100 BPM.
+  auto * clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+
+  std::vector<const AudioClip *> clips{ clip };
+  utils::ExpandableTickRange     range;
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+
+  // The clip has no render yet, so it is silent until the worker
+  // finishes.
+  EXPECT_EQ (deferred_worker_->job_count (), 1u);
+  EXPECT_TRUE (audio_provider_->audio_clips ().empty ());
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  EXPECT_NEAR (read_audio_left (units::samples (5000))[0], 0.5f, 1e-2);
+
+  // The gain changes to 0.25, so the clip must be rendered again.
+  clip->setGain (0.25f);
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  EXPECT_EQ (deferred_worker_->job_count (), 1u);
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  EXPECT_NEAR (read_audio_left (units::samples (5000))[0], 0.5f, 1e-2);
+
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  // The render applies the gain to the source, which is 0.5.
+  EXPECT_NEAR (read_audio_left (units::samples (5000))[0], 0.125f, 1e-2);
+}
+
+// A render that arrives after the clip changed again is dropped.
+TEST_F (
+  TimelineDataProviderTest,
+  AudioClipDropsARenderThatArrivesAfterALaterChange)
+{
+  use_deferred_audio_worker ();
+  auto * clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+
+  std::vector<const AudioClip *> clips{ clip };
+  utils::ExpandableTickRange     range;
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+
+  // Two gain changes follow each other before the worker finishes.
+  clip->setGain (0.25f);
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  clip->setGain (0.75f);
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  ASSERT_EQ (deferred_worker_->job_count (), 2u);
+
+  // The render of the first gain change arrives late and is dropped.
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  EXPECT_NEAR (read_audio_left (units::samples (5000))[0], 0.5f, 1e-2);
+
+  // The render of the second gain change replaces the earlier render.
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  EXPECT_NEAR (read_audio_left (units::samples (5000))[0], 0.375f, 1e-2);
+}
+
+// A clip that needs no stretch is rendered on the calling thread.
+TEST_F (TimelineDataProviderTest, AudioClipWithoutStretchIsNotHandedToTheWorker)
+{
+  use_deferred_audio_worker ();
+  // The source has the tempo of the project, so the clip is not
+  // stretched.
+  auto * clip = create_constant_audio_clip (0.0, 1600.0, 0.5f);
+
+  std::vector<const AudioClip *> clips{ clip };
+  audio_provider_->generate_audio_events (
+    *tempo_map_, clips, utils::ExpandableTickRange{});
+
+  EXPECT_EQ (deferred_worker_->job_count (), 0u);
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  EXPECT_FLOAT_EQ (read_audio_left (units::samples (5000))[0], 0.5f);
+}
+
+// A clip whose inputs did not change keeps the job and the render of its
+// inputs.
+TEST_F (
+  TimelineDataProviderTest,
+  AudioClipWithUnchangedInputsKeepsItsJobAndItsRender)
+{
+  use_deferred_audio_worker ();
+  auto * clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+
+  std::vector<const AudioClip *> clips{ clip };
+  utils::ExpandableTickRange     range;
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  // The clip is cached again while the worker is busy.
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  EXPECT_EQ (deferred_worker_->job_count (), 1u);
+
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  const auto * render = audio_provider_->audio_clips ().front ().clip.get ();
+
+  // The clip is cached again after its render arrived.
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  EXPECT_EQ (deferred_worker_->job_count (), 0u);
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  EXPECT_EQ (audio_provider_->audio_clips ().front ().clip.get (), render);
+}
+
+// A clip keeps its earlier render when the worker fails, and it is
+// rendered again at the next cache request.
+TEST_F (
+  TimelineDataProviderTest,
+  AudioClipKeepsItsEarlierRenderWhenTheWorkerFails)
+{
+  use_deferred_audio_worker ();
+  auto * clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+
+  std::vector<const AudioClip *> clips{ clip };
+  utils::ExpandableTickRange     range;
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  deferred_worker_->finish_oldest_job ();
+  clip->setGain (0.25f);
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  ASSERT_EQ (deferred_worker_->job_count (), 1u);
+
+  deferred_worker_->fail_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  EXPECT_NEAR (read_audio_left (units::samples (5000))[0], 0.5f, 1e-2);
+
+  // The next cache request renders the clip again.
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  ASSERT_EQ (deferred_worker_->job_count (), 1u);
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  // The render applies the gain to the source, which is 0.5.
+  EXPECT_NEAR (read_audio_left (units::samples (5000))[0], 0.125f, 1e-2);
+}
+
+// A render can fail inside the cache request that started it, as with
+// the worker that finishes each job inside submit(). A later cache
+// request that covers another clip with the same inputs renders them
+// again, and the clip plays its render.
+TEST_F (
+  TimelineDataProviderTest,
+  ALaterCacheRequestRendersTheInputsOfAFailedRenderAgain)
+{
+  use_deferred_audio_worker ();
+  deferred_worker_->fail_jobs_inside_submit (true);
+  // 16384 frames at 100 BPM, so each clip that plays the source must be
+  // stretched.
+  const auto source_ref = create_constant_file_source (0.5f, 100.0);
+  auto *     failed = create_clip_of_source (source_ref, 0.0, 1600.0);
+
+  std::vector<const AudioClip *> failed_clips{ failed };
+  utils::ExpandableTickRange     range;
+  audio_provider_->generate_audio_events (*tempo_map_, failed_clips, range);
+  // The render failed, and the clip has no earlier render.
+  EXPECT_TRUE (audio_provider_->audio_clips ().empty ());
+
+  // A later cache request covers another clip with the same inputs and
+  // does not cover the first clip.
+  deferred_worker_->fail_jobs_inside_submit (false);
+  auto * later = create_clip_of_source (source_ref, 3840.0, 5440.0);
+  std::vector<const AudioClip *> later_clips{ later };
+  audio_provider_->generate_audio_events (
+    *tempo_map_, later_clips,
+    utils::ExpandableTickRange (std::pair (3840.0, 5440.0)));
+  ASSERT_EQ (deferred_worker_->job_count (), 1u);
+
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  // The later clip starts at bar 2 and plays its render.
+  EXPECT_NEAR (read_audio_left (units::samples (93200))[0], 0.5f, 1e-2);
+}
+
+// A submission that throws leaves the clip without a render and without
+// a job, so a later cache request renders the clip again.
+TEST_F (
+  TimelineDataProviderTest,
+  ASubmissionThatThrowsDoesNotHoldBackALaterCacheRequest)
+{
+  use_deferred_audio_worker ();
+  deferred_worker_->throw_inside_submit (true);
+  // 16384 frames at 100 BPM, so the clip must be stretched.
+  const auto source_ref = create_constant_file_source (0.5f, 100.0);
+  auto *     clip = create_clip_of_source (source_ref, 0.0, 1600.0);
+
+  std::vector<const AudioClip *> clips{ clip };
+  utils::ExpandableTickRange     range;
+  EXPECT_NO_THROW (
+    audio_provider_->generate_audio_events (*tempo_map_, clips, range));
+  // The submission failed, and the clip has no earlier render.
+  EXPECT_TRUE (audio_provider_->audio_clips ().empty ());
+  EXPECT_EQ (deferred_worker_->job_count (), 0u);
+
+  deferred_worker_->throw_inside_submit (false);
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  ASSERT_EQ (deferred_worker_->job_count (), 1u);
+
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  // The clip starts at the start of the timeline and plays its render.
+  EXPECT_NEAR (read_audio_left (units::samples (5000))[0], 0.5f, 1e-2);
+}
+
+// A clip that is deleted while the worker renders it gets no entry for
+// the render.
+TEST_F (
+  TimelineDataProviderTest,
+  AudioClipDeletedWhileTheWorkerRendersItGetsNoEntry)
+{
+  use_deferred_audio_worker ();
+  auto * clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+
+  std::vector<const AudioClip *> clips{ clip };
+  utils::ExpandableTickRange     range;
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  ASSERT_EQ (deferred_worker_->job_count (), 1u);
+
+  // The clip is deleted before its render arrives.
+  std::erase_if (clip_refs, [clip] (const ArrangerObjectUuidReference &ref) {
+    return ref.get_object_as<AudioClip> () == clip;
+  });
+  deferred_worker_->finish_oldest_job ();
+  EXPECT_TRUE (audio_provider_->audio_clips ().empty ());
+}
+
+// All caches can be cleared while the worker renders a clip. The job
+// ends without an entry.
+TEST_F (TimelineDataProviderTest, AllCachesCanBeClearedWhileTheWorkerRendersAClip)
+{
+  use_deferred_audio_worker ();
+  auto * clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+
+  std::vector<const AudioClip *> clips{ clip };
+  utils::ExpandableTickRange     range;
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  ASSERT_EQ (deferred_worker_->job_count (), 1u);
+
+  audio_provider_->clear_all_caches ();
+  EXPECT_TRUE (audio_provider_->audio_clips ().empty ());
+
+  deferred_worker_->finish_oldest_job ();
+  EXPECT_TRUE (audio_provider_->audio_clips ().empty ());
+}
+
+// The entries of an interval can be removed from all caches while the
+// worker renders a clip of the interval. The job ends without an entry,
+// and a later cache request renders the clip again.
+TEST_F (
+  TimelineDataProviderTest,
+  AnIntervalCanBeRemovedFromAllCachesWhileTheWorkerRendersAClip)
+{
+  use_deferred_audio_worker ();
+  auto * clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+
+  std::vector<const AudioClip *> clips{ clip };
+  utils::ExpandableTickRange     range;
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  ASSERT_EQ (deferred_worker_->job_count (), 1u);
+
+  // The clip covers 1600 ticks at 120 BPM, which are 36750 samples.
+  audio_provider_->remove_sequences_matching_interval_from_all_caches (
+    { units::samples (0), units::samples (36750) });
+  EXPECT_TRUE (audio_provider_->audio_clips ().empty ());
+
+  deferred_worker_->finish_oldest_job ();
+  EXPECT_TRUE (audio_provider_->audio_clips ().empty ());
+
+  // A later cache request renders the clip again.
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  EXPECT_EQ (deferred_worker_->job_count (), 1u);
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  EXPECT_NEAR (read_audio_left (units::samples (5000))[0], 0.5f, 1e-2);
+}
+
+// A record ends when its render arrives and no clip plays the render. A
+// later cache request for the same inputs renders them again.
+TEST_F (TimelineDataProviderTest, ARecordWithoutAClipEndsWhenItsRenderArrives)
+{
+  use_deferred_audio_worker ();
+  // 16384 frames at 100 BPM, so each clip that plays the source must be
+  // stretched.
+  const auto source_ref = create_constant_file_source (0.5f, 100.0);
+  auto *     muted = create_clip_of_source (source_ref, 0.0, 1600.0);
+
+  std::vector<const AudioClip *> clips{ muted };
+  utils::ExpandableTickRange     range;
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  ASSERT_EQ (deferred_worker_->job_count (), 1u);
+
+  // The clip is muted before its render arrives, so no clip plays the
+  // render.
+  muted->mute ()->setMuted (true);
+  deferred_worker_->finish_oldest_job ();
+  EXPECT_TRUE (audio_provider_->audio_clips ().empty ());
+
+  // A later cache request covers another clip with the same inputs.
+  auto * later = create_clip_of_source (source_ref, 3840.0, 5440.0);
+  std::vector<const AudioClip *> later_clips{ later };
+  audio_provider_->generate_audio_events (
+    *tempo_map_, later_clips,
+    utils::ExpandableTickRange (std::pair (3840.0, 5440.0)));
+  EXPECT_EQ (deferred_worker_->job_count (), 1u);
+
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  // The later clip starts at bar 2 and plays its render.
+  EXPECT_NEAR (read_audio_left (units::samples (93200))[0], 0.5f, 1e-2);
+}
+
+// A clip whose render cannot be planned loses its entry and is silent,
+// until a cache request can plan its render again.
+TEST_F (TimelineDataProviderTest, AClipWhoseRenderCannotBePlannedIsSilent)
+{
+  auto * clip = create_constant_audio_clip (0.0, 1600.0, 0.5f);
+
+  std::vector<const AudioClip *> clips{ clip };
+  utils::ExpandableTickRange     range;
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+
+  // The clip start marker lies at the end of the loop, so the loop lies
+  // before the clip start.
+  clip->clipStartPosition ()->setTicks (1600.0);
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  EXPECT_TRUE (audio_provider_->audio_clips ().empty ());
+  EXPECT_FLOAT_EQ (read_audio_left (units::samples (5000))[0], 0.f);
+
+  clip->clipStartPosition ()->setTicks (0.0);
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  EXPECT_NEAR (read_audio_left (units::samples (5000))[0], 0.5f, 1e-2);
+}
+
+// A clip that is muted while the worker renders it gets no entry for
+// the render.
+TEST_F (
+  TimelineDataProviderTest,
+  AudioClipMutedWhileTheWorkerRendersItGetsNoEntryForTheRender)
+{
+  use_deferred_audio_worker ();
+  auto * clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+
+  std::vector<const AudioClip *> clips{ clip };
+  utils::ExpandableTickRange     range;
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  clip->mute ()->setMuted (true);
+
+  deferred_worker_->finish_oldest_job ();
+  EXPECT_TRUE (audio_provider_->audio_clips ().empty ());
+}
+
+// A clip that is muted while the worker renders it keeps the entry that
+// plays its earlier render, and the entry plays the new render from then
+// on.
+TEST_F (
+  TimelineDataProviderTest,
+  AudioClipMutedWhileTheWorkerRendersItKeepsItsEarlierRenderEntry)
+{
+  use_deferred_audio_worker ();
+  auto * clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+
+  std::vector<const AudioClip *> clips{ clip };
+  utils::ExpandableTickRange     range;
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+
+  // The gain changes, and the clip is muted before its render arrives.
+  clip->setGain (0.25f);
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  clip->mute ()->setMuted (true);
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  // The render applies the gain to the source, which is 0.5.
+  EXPECT_NEAR (read_audio_left (units::samples (5000))[0], 0.125f, 1e-2);
+}
+
+// A clip that moves while the worker renders it plays its earlier render
+// at its new position.
+TEST_F (
+  TimelineDataProviderTest,
+  AudioClipThatMovesWhileTheWorkerRendersItPlaysItsEarlierRenderAtItsNewPosition)
+{
+  use_deferred_audio_worker ();
+  auto * clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+
+  std::vector<const AudioClip *> clips{ clip };
+  utils::ExpandableTickRange     range;
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+
+  // The gain changes and the clip moves to bar 2.
+  clip->setGain (0.25f);
+  clip->position ()->setTicks (3840.0);
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  ASSERT_EQ (deferred_worker_->job_count (), 1u);
+  const auto bar_2 = tempo_map_->tick_to_samples_rounded (
+    dsp::TimelineTick{ units::ticks (3840.0) });
+  ASSERT_EQ (bar_2, units::samples (88200));
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  EXPECT_FLOAT_EQ (read_audio_left (units::samples (5000))[0], 0.f);
+  EXPECT_NEAR (read_audio_left (units::samples (93200))[0], 0.5f, 1e-2);
+
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  // The render applies the gain to the source, which is 0.5.
+  EXPECT_NEAR (read_audio_left (units::samples (93200))[0], 0.125f, 1e-2);
+}
+
+// A render that ends inside a cache request, as with the worker that
+// finishes each job inside submit(), does not publish the cache before
+// the request ends. The request publishes the cache once, with the
+// entries of every clip of the range.
+TEST_F (TimelineDataProviderTest, AudioCacheRequestPublishesTheCacheOnce)
+{
+  // A stretched clip and a clip that needs no stretch.
+  auto * stretched = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+  auto * unstretched = create_constant_audio_clip (3840.0, 5440.0, 0.5f);
+  std::vector<const AudioClip *> clips{ stretched, unstretched };
+
+  int         publications = 0;
+  QObject     listener;
+  const auto &provider = *audio_provider_;
+  QObject::connect (
+    provider.get_base_cache (), &dsp::TimelineDataCache::cachedRangesChanged,
+    &listener, [&publications] { ++publications; });
+
+  audio_provider_->generate_audio_events (
+    *tempo_map_, clips, utils::ExpandableTickRange{});
+
+  EXPECT_EQ (publications, 1);
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 2u);
+}
+
+// Two clips over one interval that share one render each get the render
+// of their own inputs: a render replaces the earlier render in the
+// entries of its own clips only.
+TEST_F (
+  TimelineDataProviderTest,
+  AudioClipsOverOneIntervalEachGetTheRenderOfTheirOwnInputs)
+{
+  use_deferred_audio_worker ();
+  // 16384 frames at 100 BPM, so each clip must be stretched.
+  const auto source_ref = create_constant_file_source (0.5f, 100.0);
+  auto *     faded = create_clip_of_source (source_ref, 0.0, 1600.0);
+  auto *     plain = create_clip_of_source (source_ref, 0.0, 1600.0);
+  // The lengths of the fade-ins tell the entry of each clip apart.
+  faded->fadeRange ()->fadeInLength ()->setTicks (100.0);
+  plain->fadeRange ()->fadeInLength ()->setTicks (50.0);
+
+  // Returns the entry of the cache whose fade-in is @p fade_in_ticks
+  // long, or null.
+  const auto find_entry = [this] (double fade_in_ticks) {
+    const auto fade_in_end = tempo_map_->tick_to_samples_rounded (
+      dsp::TimelineTick{ units::ticks (fade_in_ticks) });
+    const auto entries = audio_provider_->audio_clips ();
+    const auto found = std::ranges::find_if (entries, [&] (const auto &entry) {
+      return std::ranges::any_of (entry.fades, [&] (const dsp::AudioFade &fade) {
+        return fade.start == units::samples (0) && fade.end == fade_in_end;
+      });
+    });
+    return found != entries.end () ? &*found : nullptr;
+  };
+  const auto level_at_5000 = [] (const auto &entry) {
+    return entry.clip->samples.getReadPointer (0)[5000];
+  };
+
+  std::vector<const AudioClip *> clips{ faded, plain };
+  utils::ExpandableTickRange     range;
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  // The clips have equal inputs, so they share one job and one render.
+  ASSERT_EQ (deferred_worker_->job_count (), 1u);
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 2u);
+  ASSERT_NE (find_entry (100.0), nullptr);
+  ASSERT_NE (find_entry (50.0), nullptr);
+
+  // Each clip changes its gain, so each gets a render of its own.
+  faded->setGain (0.75f);
+  plain->setGain (0.25f);
+  audio_provider_->generate_audio_events (*tempo_map_, clips, range);
+  ASSERT_EQ (deferred_worker_->job_count (), 2u);
+
+  // The render of the plain clip arrives first. The entry with the
+  // longer fade-in keeps the earlier render until its own render
+  // arrives.
+  deferred_worker_->finish_newest_job ();
+  ASSERT_NE (find_entry (100.0), nullptr);
+  ASSERT_NE (find_entry (50.0), nullptr);
+  // The render applies the gain to the source, which is 0.5.
+  EXPECT_NEAR (level_at_5000 (*find_entry (100.0)), 0.5f, 1e-2f);
+  EXPECT_NEAR (level_at_5000 (*find_entry (50.0)), 0.125f, 1e-2f);
+
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_NE (find_entry (100.0), nullptr);
+  ASSERT_NE (find_entry (50.0), nullptr);
+  EXPECT_NEAR (level_at_5000 (*find_entry (100.0)), 0.375f, 1e-2f);
+  EXPECT_NEAR (level_at_5000 (*find_entry (50.0)), 0.125f, 1e-2f);
 }
 
 TEST_F (TimelineDataProviderTest, ProcessAudioEventsWithAudioClip)

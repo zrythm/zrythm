@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <numbers>
 #include <span>
@@ -605,6 +607,105 @@ TEST_F (AudioTimelineDataCacheTest, StoresTheRenderedClipShared)
   ASSERT_EQ (clips.size (), 1);
   EXPECT_EQ (clips[0].clip.get (), rendered.get ());
   EXPECT_FLOAT_EQ (clips[0].clip->samples.getReadPointer (0)[0], 0.5f);
+}
+
+// The entry that add_audio_clip() returned plays the new render after
+// replace_audio_clip(), over the same interval and with the same fades.
+TEST_F (AudioTimelineDataCacheTest, ReplaceAudioClipChangesTheRenderOfTheEntry)
+{
+  const std::vector<AudioFade> fades{
+    AudioFade{
+              .start = units::samples (0),
+              .end = units::samples (10),
+              .curve = dsp::CurveOptions{},
+              .start_higher = false,
+              },
+  };
+  const auto earlier_render = make_rendered_clip (audio_buffer);
+  const auto new_render = make_rendered_clip (audio_buffer);
+  const auto earlier = cache->add_audio_clip (
+    { units::samples (100), units::samples (356) }, earlier_render, fades);
+  cache->finalize_changes ();
+
+  cache->replace_audio_clip (earlier, new_render);
+  cache->finalize_changes ();
+
+  const auto clips = cache->audio_clips ();
+  ASSERT_EQ (clips.size (), 1);
+  EXPECT_EQ (clips[0].start_sample, units::samples (100));
+  EXPECT_EQ (clips[0].end_sample, units::samples (356));
+  EXPECT_EQ (clips[0].clip.get (), new_render.get ());
+  ASSERT_EQ (clips[0].fades.size (), 1);
+  EXPECT_EQ (clips[0].fades[0].end, units::samples (10));
+}
+
+// Entries that another call of add_audio_clip() added keep theirs.
+TEST_F (AudioTimelineDataCacheTest, ReplaceAudioClipLeavesOtherEntries)
+{
+  const auto shared_render = make_rendered_clip (audio_buffer);
+  const auto first = cache->add_audio_clip (
+    { units::samples (0), units::samples (256) }, shared_render, {});
+  const auto second = cache->add_audio_clip (
+    { units::samples (256), units::samples (512) }, first.clip, {});
+  const auto third = cache->add_audio_clip (
+    { units::samples (0), units::samples (256) },
+    make_rendered_clip (audio_buffer), {});
+  cache->finalize_changes ();
+  ASSERT_EQ (cache->audio_clips ().size (), 3);
+
+  const auto new_render = make_rendered_clip (audio_buffer);
+  cache->replace_audio_clip (first, new_render);
+  cache->finalize_changes ();
+
+  const auto count = [&] (const auto &render) {
+    return std::ranges::count_if (cache->audio_clips (), [&] (const auto &entry) {
+      return entry.clip.get () == render.get ();
+    });
+  };
+  EXPECT_EQ (count (new_render), 1);
+  EXPECT_EQ (count (first.clip), 1);
+  EXPECT_EQ (count (third.clip), 1);
+  EXPECT_EQ (cache->audio_clips ().size (), 3);
+}
+
+// Two entries over one interval that play the same render: the entry of
+// the second one plays the new render, and the other keeps the earlier
+// render.
+TEST_F (AudioTimelineDataCacheTest, ReplaceAudioClipChangesOnlyTheEntryItWasGiven)
+{
+  const auto render = make_rendered_clip (audio_buffer);
+  const auto first = cache->add_audio_clip (
+    { units::samples (100), units::samples (356) }, render, {});
+  const auto second = cache->add_audio_clip (
+    { units::samples (100), units::samples (356) }, render, {});
+  cache->finalize_changes ();
+  const auto new_render = make_rendered_clip (audio_buffer);
+
+  cache->replace_audio_clip (second, new_render);
+  cache->finalize_changes ();
+
+  const auto clips = cache->audio_clips ();
+  ASSERT_EQ (clips.size (), 2);
+  const auto plays = [&] (std::uint64_t id) {
+    return std::ranges::
+      find (clips, id, &dsp::AudioTimelineDataCache::AudioClipEntry::id)
+        ->clip.get ();
+  };
+  EXPECT_EQ (plays (first.id), render.get ());
+  EXPECT_EQ (plays (second.id), new_render.get ());
+}
+
+// The entries of a cache have ids of their own, also across clear().
+TEST_F (AudioTimelineDataCacheTest, AudioEntriesHaveDistinctIdsAcrossClear)
+{
+  const auto render = make_rendered_clip (audio_buffer);
+  const auto first = cache->add_audio_clip (
+    { units::samples (0), units::samples (256) }, render, {});
+  cache->clear ();
+  const auto second = cache->add_audio_clip (
+    { units::samples (0), units::samples (256) }, render, {});
+
+  EXPECT_NE (first.id, second.id);
 }
 
 TEST_F (AudioTimelineDataCacheTest, AudioClipSorting)

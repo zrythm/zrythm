@@ -12,6 +12,7 @@ target_link_libraries(zrythm_arrangement_lib
     Qt6::Core
     Qt6::QmlModels
   PRIVATE
+    Qt6::Concurrent
     zrythm::rubberband
 )
 target_sources(zrythm_arrangement_lib
@@ -20,6 +21,7 @@ target_sources(zrythm_arrangement_lib
     arranger_object_list_model.cpp
     audio_clip.cpp
     audio_function.cpp
+    audio_render_worker.cpp
     audio_source_object.cpp
     audio_transform_entry_list_model.cpp
     automation_point.cpp
@@ -55,6 +57,7 @@ target_sources(zrythm_arrangement_lib
       arranger_object_owner.h
       audio_clip.h
       audio_function.h
+      audio_render_worker.h
       audio_source_object.h
       audio_transform_entry_list_model.h
       automation_point.h

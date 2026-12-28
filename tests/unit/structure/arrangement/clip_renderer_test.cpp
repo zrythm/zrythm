@@ -208,6 +208,39 @@ protected:
     return clip;
   }
 
+  /// Adds a source of @p frames that holds @p level in both channels in
+  /// every frame to @p clip, at @p position_ticks of content.
+  void add_constant_source (
+    AudioClip   &clip,
+    float        level,
+    int64_t      frames,
+    units::bpm_t bpm,
+    double       position_ticks = 0.0)
+  {
+    utils::audio::AudioBuffer src (2, static_cast<int> (frames));
+    for (const auto channel : std::views::iota (0, 2))
+      {
+        for (const auto i : std::views::iota (0, frames))
+          {
+            src.setSample (channel, static_cast<int> (i), level);
+          }
+      }
+
+    auto source_ref = utils::create_object<dsp::FileAudioSource> (
+      registry, src, utils::audio::BitDepth::BIT_DEPTH_32,
+      units::sample_rate (44100), bpm, u8"constant_src");
+    auto aso_ref = utils::create_object<AudioSourceObject> (
+      registry, *tempo_map_wrapper, registry, source_ref);
+    aso_ref.get_object_as<AudioSourceObject> ()->position ()->setTicks (
+      position_ticks);
+    // The first source is set as the source of the clip, which configures
+    // the content map of the clip.
+    if (clip.get_children_view ().empty ())
+      clip.set_source (aso_ref);
+    else
+      clip.ArrangerObjectOwner<AudioSourceObject>::add_object (aso_ref);
+  }
+
   // Helper function to get expected sine wave value at a specific sample
   static std::pair<float, float> get_expected_sine_values (
     int    sample_index,
@@ -1958,6 +1991,384 @@ TEST_F (
   EXPECT_EQ ((*rendered)->samples.getNumSamples (), 147000);
 }
 
+// A clip renders every audio source it holds. Each source plays from its
+// position in the content of the clip and ends with its last frame.
+TEST_F (ClipRendererTest, RenderAudioClipRendersEachSourceFromItsPosition)
+{
+  auto clip =
+    std::make_unique<AudioClip> (*tempo_map_wrapper, registry, nullptr);
+  // 44100 frames at the project tempo of 120 BPM are 1920 ticks of content.
+  add_constant_source (*clip, 0.5f, 44100, units::bpm (0.0));
+  add_constant_source (*clip, 0.25f, 44100, units::bpm (0.0), 1920.0);
+  clip->length ()->setTicks (3840.0);
+
+  const auto rendered =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+
+  ASSERT_TRUE (rendered.has_value ());
+  const auto &samples = (*rendered)->samples;
+  ASSERT_EQ (samples.getNumSamples (), 2 * 44100);
+  // The first half holds the first source alone.
+  EXPECT_NEAR (samples.getSample (0, 22050), 0.5f, 1e-6f);
+  EXPECT_NEAR (samples.getSample (1, 22050), 0.5f, 1e-6f);
+  // The second half holds the second source alone.
+  EXPECT_NEAR (samples.getSample (0, 66150), 0.25f, 1e-6f);
+  EXPECT_NEAR (samples.getSample (1, 66150), 0.25f, 1e-6f);
+}
+
+// A source is silent before its position in the content of the clip.
+TEST_F (ClipRendererTest, RenderAudioClipKeepsASourceSilentBeforeItsPosition)
+{
+  auto clip =
+    std::make_unique<AudioClip> (*tempo_map_wrapper, registry, nullptr);
+  // 44100 frames at the project tempo of 120 BPM are 1920 ticks of content.
+  add_constant_source (*clip, 0.5f, 44100, units::bpm (0.0), 1920.0);
+  clip->length ()->setTicks (3840.0);
+
+  const auto rendered =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+
+  ASSERT_TRUE (rendered.has_value ());
+  const auto &samples = (*rendered)->samples;
+  ASSERT_EQ (samples.getNumSamples (), 2 * 44100);
+  // The first half is silent.
+  EXPECT_NEAR (samples.getSample (0, 22050), 0.0f, 1e-6f);
+  EXPECT_NEAR (samples.getSample (1, 22050), 0.0f, 1e-6f);
+  // The second half holds the source.
+  EXPECT_NEAR (samples.getSample (0, 66150), 0.5f, 1e-6f);
+  EXPECT_NEAR (samples.getSample (1, 66150), 0.5f, 1e-6f);
+}
+
+namespace
+{
+
+// Renders @p clip in @p mode, prepares its render, destroys the clip and
+// finishes the prepared render. Asserts that the finished render equals
+// the render of the clip sample by sample.
+void
+expect_finished_render_to_equal_render_before_the_clip_is_destroyed (
+  std::unique_ptr<AudioClip> clip,
+  ClipRenderMode             mode)
+{
+  const auto rendered = ClipRenderer::render_audio (*clip, mode);
+  ASSERT_TRUE (rendered.has_value ());
+  const auto inputs = ClipRenderer::plan_audio_render (*clip, mode);
+  ASSERT_TRUE (inputs.has_value ());
+  auto prepared = ClipRenderer::prepare_audio_render (*clip, *inputs);
+  ASSERT_TRUE (prepared.has_value ());
+
+  // The clip is gone before its render is finished.
+  clip.reset ();
+  const auto finished =
+    ClipRenderer::finish_audio_render (std::move (*prepared));
+
+  ASSERT_EQ (
+    finished->samples.getNumSamples (), (*rendered)->samples.getNumSamples ());
+  EXPECT_EQ (finished->intro_length, (*rendered)->intro_length);
+  EXPECT_EQ (finished->loop_length, (*rendered)->loop_length);
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      for (
+        const auto i : std::views::iota (0, finished->samples.getNumSamples ()))
+        {
+          EXPECT_FLOAT_EQ (
+            finished->samples.getSample (channel, i),
+            (*rendered)->samples.getSample (channel, i))
+            << "Channel " << channel << ", sample " << i;
+        }
+    }
+}
+
+} // namespace
+
+// The finish of a prepared render reads nothing from the clip: the clip
+// can be destroyed after the preparation, and the finished render equals
+// the render made before. This holds for a clip that is not stretched,
+// for a stretched clip, and for the two layouts.
+TEST_F (
+  ClipRendererTest,
+  FinishedPreparedRenderEqualsTheRenderMadeBeforeTheClipWasDestroyed)
+{
+  setup_audio_clip ();
+  expect_finished_render_to_equal_render_before_the_clip_is_destroyed (
+    std::move (audio_clip), ClipRenderMode::Timeline);
+  setup_audio_clip ();
+  expect_finished_render_to_equal_render_before_the_clip_is_destroyed (
+    std::move (audio_clip), ClipRenderMode::Launcher);
+
+  // 44100 frames at 100 BPM are stretched to 36750 samples at 120 BPM.
+  auto stretched = create_musical_test_clip (units::bpm (100.0), 44100);
+  stretched->length ()->setTicks (1600.0);
+  expect_finished_render_to_equal_render_before_the_clip_is_destroyed (
+    std::move (stretched), ClipRenderMode::Timeline);
+  stretched = create_musical_test_clip (units::bpm (100.0), 44100);
+  stretched->length ()->setTicks (1600.0);
+  expect_finished_render_to_equal_render_before_the_clip_is_destroyed (
+    std::move (stretched), ClipRenderMode::Launcher);
+
+  auto stretched_with_loop =
+    create_musical_test_clip (units::bpm (100.0), 44100);
+  stretched_with_loop->length ()->setTicks (2400.0);
+  stretched_with_loop->loopStartPosition ()->setTicks (800.0);
+  stretched_with_loop->loopEndPosition ()->setTicks (1200.0);
+  expect_finished_render_to_equal_render_before_the_clip_is_destroyed (
+    std::move (stretched_with_loop), ClipRenderMode::Timeline);
+
+  auto looped = create_musical_test_clip (units::bpm (0.0), 88200);
+  looped->length ()->setTicks (3840.0);
+  looped->loopEndPosition ()->setTicks (960.0);
+  expect_finished_render_to_equal_render_before_the_clip_is_destroyed (
+    std::move (looped), ClipRenderMode::Timeline);
+}
+
+// A prepared render holds a source only up to its last frame, so that the
+// stretch sees the end of the audio and no silence after it.
+TEST_F (ClipRendererTest, PreparedRenderHoldsASourceUpToItsLastFrame)
+{
+  // 44100 frames at 100 BPM are 1600 ticks of content. The clip is twice
+  // as long, so its second half is silent.
+  auto clip = create_musical_test_clip (units::bpm (100.0), 44100);
+  clip->length ()->setTicks (3200.0);
+
+  const auto inputs =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (inputs.has_value ());
+  const auto prepared = ClipRenderer::prepare_audio_render (*clip, *inputs);
+
+  ASSERT_TRUE (prepared.has_value ());
+  // 3200 ticks at the project tempo of 120 BPM are 73500 samples.
+  EXPECT_EQ (prepared->length, units::samples (73500));
+  ASSERT_EQ (prepared->sources.size (), 1u);
+  const auto &source = prepared->sources.front ();
+  EXPECT_EQ (source.native.getNumSamples (), 44100);
+  EXPECT_TRUE (source.needs_stretch);
+  EXPECT_EQ (source.timeline_offset, units::samples (0));
+  ASSERT_TRUE (source.warp.is_valid ());
+  EXPECT_EQ (source.warp.source_length, units::samples (44100));
+  // The source alone is stretched to 1600 ticks at 120 BPM.
+  EXPECT_EQ (source.warp.output_length, units::samples (36750));
+}
+
+// A prepared render reads a source up to the number of frames of its
+// plan, also when the source gained frames after the plan was made.
+TEST_F (ClipRendererTest, PreparedRenderReadsASourceUpToTheFramesOfItsPlan)
+{
+  // 3840 ticks at the project tempo of 120 BPM are 88200 samples, so the
+  // clip reads its whole source.
+  auto clip = create_musical_test_clip (units::bpm (0.0), 44100);
+  clip->length ()->setTicks (3840.0);
+  const auto inputs =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (inputs.has_value ());
+  ASSERT_EQ (inputs->sources.size (), 1u);
+  ASSERT_EQ (inputs->sources.front ().frames, units::samples (44100));
+
+  auto &source =
+    clip->ArrangerObjectOwner<AudioSourceObject>::get_children_view ()
+      .front ()
+      ->file_audio_source ();
+  const auto temp_dir = utils::io::make_tmp_dir ();
+  auto       store = std::make_shared<dsp::AudioBlockStore> (
+    utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "blocks");
+  source.set_store (store);
+  source.flush_tail ();
+  utils::audio::AudioBuffer appended (2, 2000);
+  source.append_frames (appended);
+  ASSERT_EQ (source.get_num_frames (), units::samples (46100));
+
+  const auto prepared = ClipRenderer::prepare_audio_render (*clip, *inputs);
+
+  ASSERT_TRUE (prepared.has_value ());
+  ASSERT_EQ (prepared->sources.size (), 1u);
+  EXPECT_EQ (prepared->sources.front ().native.getNumSamples (), 44100);
+}
+
+// A clip with a transform entry reads its source up to the number of
+// frames of its plan, also when the source gained frames after the plan
+// was made.
+TEST_F (
+  ClipRendererTest,
+  PreparedRenderOfAClipWithATransformEntryReadsASourceUpToTheFramesOfItsPlan)
+{
+  // The source holds 88200 frames, and the clip plays its first 44100
+  // frames (1920 ticks at the project tempo of 120 BPM).
+  auto clip = create_musical_test_clip (units::bpm (0.0), 88200);
+  clip->length ()->setTicks (1920.0);
+  // The clip reverses a range that is longer than the source.
+  clip->set_transform_entries (
+    {
+      AudioFunction::Entry{
+                           .start = dsp::ContentTick{ units::ticks (0.0) },
+                           .end = dsp::ContentTick{ units::ticks (7680.0) },
+                           .kind = AudioFunction::Reverse{} }
+  });
+  const auto inputs =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (inputs.has_value ());
+  ASSERT_EQ (inputs->sources.size (), 1u);
+  ASSERT_EQ (inputs->sources.front ().frames, units::samples (88200));
+  const auto before = ClipRenderer::prepare_audio_render (*clip, *inputs);
+  ASSERT_TRUE (before.has_value ());
+  ASSERT_EQ (before->sources.size (), 1u);
+  ASSERT_EQ (before->sources.front ().native.getNumSamples (), 44100);
+
+  // 2000 frames are appended to the source after the plan was made.
+  auto &source =
+    clip->ArrangerObjectOwner<AudioSourceObject>::get_children_view ()
+      .front ()
+      ->file_audio_source ();
+  const auto temp_dir = utils::io::make_tmp_dir ();
+  auto       store = std::make_shared<dsp::AudioBlockStore> (
+    utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "blocks");
+  source.set_store (store);
+  source.flush_tail ();
+  utils::audio::AudioBuffer appended (2, 2000);
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      std::ranges::fill (
+        appended.getWritePointer (channel),
+        appended.getWritePointer (channel) + appended.getNumSamples (), 0.25f);
+    }
+  source.append_frames (appended);
+  ASSERT_EQ (source.get_num_frames (), units::samples (90200));
+
+  const auto after = ClipRenderer::prepare_audio_render (*clip, *inputs);
+
+  ASSERT_TRUE (after.has_value ());
+  ASSERT_EQ (after->sources.size (), 1u);
+  const auto &native = after->sources.front ().native;
+  const auto &earlier = before->sources.front ().native;
+  ASSERT_EQ (native.getNumSamples (), earlier.getNumSamples ());
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      for (const auto i : std::views::iota (0, native.getNumSamples ()))
+        {
+          EXPECT_FLOAT_EQ (
+            native.getSample (channel, i), earlier.getSample (channel, i))
+            << "Channel " << channel << ", sample " << i;
+        }
+    }
+}
+
+// A source that starts where the content of the render ends holds no
+// frames in the render and is left out of the prepared render.
+TEST_F (ClipRendererTest, PreparedRenderLeavesOutASourceWithoutFrames)
+{
+  auto clip =
+    std::make_unique<AudioClip> (*tempo_map_wrapper, registry, nullptr);
+  // 44100 frames at the project tempo of 120 BPM are 1920 ticks of content.
+  add_constant_source (*clip, 0.5f, 44100, units::bpm (0.0), 1920.0);
+  clip->length ()->setTicks (1920.0);
+
+  const auto inputs =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (inputs.has_value ());
+  auto prepared = ClipRenderer::prepare_audio_render (*clip, *inputs);
+
+  ASSERT_TRUE (prepared.has_value ());
+  EXPECT_TRUE (prepared->sources.empty ());
+  const auto finished =
+    ClipRenderer::finish_audio_render (std::move (*prepared));
+  ASSERT_EQ (finished->samples.getNumSamples (), 44100);
+  EXPECT_FLOAT_EQ (finished->samples.getSample (0, 22050), 0.0f);
+}
+
+// Each source of a clip is stretched through a warp at its own BPM.
+TEST_F (ClipRendererTest, PreparedRenderStretchesEachSourceAtItsOwnBpm)
+{
+  auto clip =
+    std::make_unique<AudioClip> (*tempo_map_wrapper, registry, nullptr);
+  // 44100 frames at 100 BPM are 1600 ticks of content, and at 150 BPM
+  // they are 2400 ticks.
+  add_constant_source (*clip, 0.5f, 44100, units::bpm (100.0));
+  add_constant_source (*clip, 0.25f, 44100, units::bpm (150.0), 1600.0);
+  clip->length ()->setTicks (4000.0);
+
+  const auto inputs =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (inputs.has_value ());
+  auto prepared = ClipRenderer::prepare_audio_render (*clip, *inputs);
+
+  ASSERT_TRUE (prepared.has_value ());
+  // 4000 ticks at the project tempo of 120 BPM are 91875 samples.
+  EXPECT_EQ (prepared->length, units::samples (91875));
+  ASSERT_EQ (prepared->sources.size (), 2u);
+  // The first source is stretched from 1600 ticks at 100 BPM to 1600 ticks
+  // at 120 BPM.
+  EXPECT_EQ (prepared->sources[0].timeline_offset, units::samples (0));
+  EXPECT_EQ (prepared->sources[0].warp.output_length, units::samples (36750));
+  // The second source starts where the first one ends and is stretched from
+  // 2400 ticks at 150 BPM to 2400 ticks at 120 BPM.
+  EXPECT_EQ (prepared->sources[1].timeline_offset, units::samples (36750));
+  EXPECT_EQ (prepared->sources[1].warp.output_length, units::samples (55125));
+
+  const auto finished =
+    ClipRenderer::finish_audio_render (std::move (*prepared));
+  const auto &samples = finished->samples;
+  ASSERT_EQ (samples.getNumSamples (), 91875);
+  EXPECT_NEAR (samples.getSample (0, 18000), 0.5f, 1e-2f);
+  EXPECT_NEAR (samples.getSample (0, 36750 + 27000), 0.25f, 1e-2f);
+}
+
+// The inputs of a render are equal for a clip that did not change, and
+// change with the gain of the clip and with the tempo of the project.
+TEST_F (ClipRendererTest, RenderInputsFollowTheGainAndTheTempo)
+{
+  auto       clip = create_musical_test_clip (units::bpm (100.0), 44100);
+  const auto before =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (before.has_value ());
+  ASSERT_EQ (before->sources.size (), 1u);
+  EXPECT_TRUE (before->sources.front ().needs_stretch);
+  // 1600 ticks at the project tempo of 120 BPM are 36750 samples.
+  EXPECT_EQ (before->length, units::samples (36750));
+
+  const auto again =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (again.has_value ());
+  EXPECT_EQ (*again, *before);
+
+  // The gain of the clip is part of the inputs.
+  clip->setGain (0.5f);
+  const auto with_gain =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (with_gain.has_value ());
+  EXPECT_NE (*with_gain, *before);
+
+  // At 60 BPM the clip is twice as long on the timeline.
+  tempo_map_wrapper->addTempoEvent (
+    0, 60.0, dsp::TempoEventWrapper::CurveType::Constant);
+  const auto at_other_tempo =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (at_other_tempo.has_value ());
+  EXPECT_NE (*at_other_tempo, *with_gain);
+  EXPECT_EQ (at_other_tempo->length, units::samples (73500));
+}
+
+// The inputs of a render change when a transform entry is added to the
+// clip.
+TEST_F (ClipRendererTest, RenderInputsFollowTheTransformEntries)
+{
+  auto       clip = create_musical_test_clip (units::bpm (100.0), 44100);
+  const auto before =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (before.has_value ());
+  EXPECT_TRUE (before->transform_entries.empty ());
+
+  clip->set_transform_entries (
+    {
+      AudioFunction::Entry{
+                           .start = dsp::ContentTick{ units::ticks (0.0) },
+                           .end = dsp::ContentTick{ units::ticks (1600.0) },
+                           .kind = AudioFunction::Invert{} }
+  });
+  const auto with_entry =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (with_entry.has_value ());
+  ASSERT_EQ (with_entry->transform_entries.size (), 1u);
+  EXPECT_NE (*with_entry, *before);
+}
+
 // A clip that grew keeps the audio of its render and gets the audio of the
 // new part. The result is the render of the whole clip.
 TEST_F (ClipRendererTest, ExtendAudioRenderOfAClipThatGrew)
@@ -2136,8 +2547,9 @@ TEST_F (
 }
 
 // A clip plays its source once only when each position of the clip is a
-// frame of the source: without transform entries, without a loop pass over
-// its span, and not stretched.
+// frame of the source: with one source at the start of its content,
+// without transform entries, without a loop pass over its span, and not
+// stretched.
 TEST_F (
   ClipRendererTest,
   PlaysTheSourceOnceOnlyWithoutTransformEntriesALoopPassOrStretch)
@@ -2178,6 +2590,14 @@ TEST_F (
     dsp::ContentTick{ units::ticks (480.0) },
     dsp::ContentTick{ units::ticks (2400.0) });
   EXPECT_FALSE (ClipRenderer::plays_the_source_once (*shifted));
+
+  // The source starts inside the content of the clip, so the samples
+  // before its position are silent.
+  auto positioned =
+    std::make_unique<AudioClip> (*tempo_map_wrapper, registry, nullptr);
+  add_constant_source (*positioned, 1.0f, 88200, units::bpm (0.0), 480.0);
+  positioned->length ()->setTicks (1920.0);
+  EXPECT_FALSE (ClipRenderer::plays_the_source_once (*positioned));
 
   // A clip without an audio source plays none.
   AudioClip clip_without_source (*tempo_map_wrapper, registry, nullptr);

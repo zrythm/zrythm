@@ -1,7 +1,11 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <cstdint>
+#include <vector>
+
 #include "dsp/time_warp_map.h"
+#include "utils/units.h"
 
 #include <gtest/gtest.h>
 
@@ -99,6 +103,127 @@ TEST (TimeWarpMapTest, MultiAnchorMonotonicIsValid)
   map.anchors.push_back ({ units::samples (500), units::samples (1000) });
   map.anchors.push_back ({ units::samples (1000), units::samples (2000) });
   EXPECT_TRUE (map.is_valid ());
+}
+
+namespace
+{
+
+/** Returns the anchor at @p source_frame with @p output_frame. */
+WarpAnchor
+make_anchor (int64_t source_frame, int64_t output_frame)
+{
+  return {
+    .source_frame = units::samples (source_frame),
+    .output_frame = units::samples (output_frame)
+  };
+}
+
+// A map that doubles its first 100 frames and maps the rest one to one.
+TimeWarpMap
+make_bent_map ()
+{
+  TimeWarpMap map;
+  map.source_length = units::samples (300);
+  map.output_length = units::samples (400);
+  map.anchors = {
+    make_anchor (0, 0), make_anchor (100, 200), make_anchor (200, 300),
+    make_anchor (300, 400)
+  };
+  return map;
+}
+
+} // namespace
+
+// The output frame of a source frame lies on the line between the anchors
+// around it.
+TEST (TimeWarpMapTest, OutputFrameLiesBetweenTheAnchorsAroundIt)
+{
+  const auto map = make_bent_map ();
+  EXPECT_EQ (
+    get_output_frame_at (map, units::samples (50)), units::samples (100));
+  EXPECT_EQ (
+    get_output_frame_at (map, units::samples (150)), units::samples (250));
+  EXPECT_EQ (
+    get_output_frame_at (map, units::samples (100)), units::samples (200));
+  // Outside the anchors, the output frame of the nearest anchor.
+  EXPECT_EQ (
+    get_output_frame_at (map, units::samples (-10)), units::samples (0));
+  EXPECT_EQ (
+    get_output_frame_at (map, units::samples (350)), units::samples (400));
+}
+
+// A warp without anchors maps every frame to itself.
+TEST (TimeWarpMapTest, OutputFrameOfAWarpWithoutAnchorsIsTheSourceFrame)
+{
+  const TimeWarpMap map;
+  EXPECT_EQ (
+    get_output_frame_at (map, units::samples (1234)), units::samples (1234));
+}
+
+// A slice counts both axes from its first frame and keeps the anchors
+// inside its range.
+TEST (TimeWarpMapTest, SliceCountsFromItsFirstFrame)
+{
+  const auto slice = slice_time_warp_map (
+    make_bent_map (), units::samples (50), units::samples (200));
+
+  ASSERT_TRUE (slice.is_valid ());
+  EXPECT_EQ (slice.source_length, units::samples (200));
+  EXPECT_EQ (slice.output_length, units::samples (250));
+  const std::vector<WarpAnchor> expected = {
+    make_anchor (0, 0),
+    make_anchor (50, 100),
+    make_anchor (150, 200),
+    make_anchor (200, 250),
+  };
+  EXPECT_EQ (slice.anchors, expected);
+}
+
+// A slice over the whole range of a map equals the map.
+TEST (TimeWarpMapTest, SliceOfTheWholeRangeEqualsTheMap)
+{
+  const auto map = make_bent_map ();
+  const auto slice =
+    slice_time_warp_map (map, units::samples (0), map.source_length);
+
+  EXPECT_EQ (slice.anchors, map.anchors);
+  EXPECT_EQ (slice.source_length, map.source_length);
+  EXPECT_EQ (slice.output_length, map.output_length);
+}
+
+// A slice leaves out the anchors whose output frame does not increase.
+TEST (TimeWarpMapTest, SliceLeavesOutAnchorsWhoseOutputDoesNotIncrease)
+{
+  TimeWarpMap map;
+  map.source_length = units::samples (200);
+  map.output_length = units::samples (100);
+  map.anchors = {
+    make_anchor (0, 0), make_anchor (100, 100), make_anchor (200, 100)
+  };
+
+  const auto slice =
+    slice_time_warp_map (map, units::samples (0), units::samples (200));
+
+  const std::vector<WarpAnchor> expected = {
+    make_anchor (0, 0),
+    make_anchor (200, 100),
+  };
+  EXPECT_EQ (slice.anchors, expected);
+}
+
+// A range that takes less than one output sample maps to no output.
+TEST (TimeWarpMapTest, SliceOfARangeWithoutAnOutputSampleIsInvalid)
+{
+  TimeWarpMap map;
+  map.source_length = units::samples (1000);
+  map.output_length = units::samples (10);
+  map.anchors = { make_anchor (0, 0), make_anchor (1000, 10) };
+
+  const auto slice =
+    slice_time_warp_map (map, units::samples (0), units::samples (10));
+
+  EXPECT_EQ (slice.output_length, units::samples (0));
+  EXPECT_FALSE (slice.is_valid ());
 }
 
 } // namespace zrythm::dsp

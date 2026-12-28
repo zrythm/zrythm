@@ -13,6 +13,7 @@
 #include "dsp/panning.h"
 #include "utils/audio.h"
 #include "utils/exceptions.h"
+#include "utils/icloneable.h"
 #include "utils/io_utils.h"
 #include "utils/serialization.h"
 #include "utils/utf8_string.h"
@@ -1093,6 +1094,7 @@ TEST_F (FileAudioSourceTest, ReplaceSpanWriteFailureLeavesSourceUnchanged)
   src.set_store (store);
   src.flush_tail ();
   const auto spans_before = src.get_spans ();
+  const auto version = src.content_version ();
 
   const auto                start = units::samples (block * 3 / 2);
   const auto                old_len = units::samples (block * 5 / 4);
@@ -1119,6 +1121,7 @@ TEST_F (FileAudioSourceTest, ReplaceSpanWriteFailureLeavesSourceUnchanged)
 
   EXPECT_THROW (src.replace_span (start, old_len, replacement), ZrythmException);
   EXPECT_EQ (src.get_num_frames (), units::samples (total));
+  EXPECT_EQ (src.content_version (), version);
   const auto spans_after = src.get_spans ();
   ASSERT_EQ (spans_after.size (), spans_before.size ());
   for (size_t i = 0; i < spans_before.size (); ++i)
@@ -1126,6 +1129,128 @@ TEST_F (FileAudioSourceTest, ReplaceSpanWriteFailureLeavesSourceUnchanged)
       EXPECT_EQ (spans_after[i].block, spans_before[i].block);
       EXPECT_EQ (spans_after[i].num_frames, spans_before[i].num_frames);
     }
+}
+
+// The content version counts the writes of the frames of a source: an
+// empty source has version 0, and a source made from a buffer or loaded
+// from a file has version 1.
+TEST_F (FileAudioSourceTest, ContentVersionCountsTheWritesOfTheFrames)
+{
+  FileAudioSource empty (nullptr);
+  EXPECT_EQ (empty.content_version (), 0);
+
+  FileAudioSource from_buffer (
+    make_ramp_buffer (100, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project_sample_rate, current_bpm, u8"version_buffer_test", nullptr);
+  EXPECT_EQ (from_buffer.content_version (), 1);
+
+  FileAudioSource from_file (test_wav, project_sample_rate, nullptr);
+  EXPECT_EQ (from_file.content_version (), 1);
+}
+
+// Reading frames and moving the pending frames to a block leave the
+// content version as it is.
+TEST_F (FileAudioSourceTest, ContentVersionStaysAfterReadsAndFlush)
+{
+  FileAudioSource src (
+    make_ramp_buffer (100, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project_sample_rate, current_bpm, u8"version_read_test", nullptr);
+  src.set_store (store);
+  ASSERT_TRUE (src.has_pending_tail ());
+
+  src.flush_tail ();
+  EXPECT_EQ (src.content_version (), 1);
+
+  utils::audio::AudioBuffer result (2, 100);
+  const auto                read =
+    src.read_span (units::samples (0), units::samples (100), result);
+  ASSERT_TRUE (read.has_value ()) << read.error ();
+  EXPECT_EQ (src.content_version (), 1);
+}
+
+// Appending frames, replacing the content, replacing a span and finishing
+// a content writer each advance the content version by one.
+TEST_F (FileAudioSourceTest, ContentVersionAdvancesOnEveryWrite)
+{
+  FileAudioSource src (
+    make_ramp_buffer (100, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project_sample_rate, current_bpm, u8"version_write_test", nullptr);
+  src.set_store (store);
+  src.flush_tail ();
+  auto version = src.content_version ();
+
+  src.append_frames (make_ramp_buffer (10, 100.f));
+  EXPECT_EQ (src.content_version (), version + 1);
+  version = src.content_version ();
+
+  src.set_content (make_ramp_buffer (50, 0.f), project_sample_rate);
+  EXPECT_EQ (src.content_version (), version + 1);
+  version = src.content_version ();
+
+  src.replace_span (
+    units::samples (10), units::samples (20), make_ramp_buffer (20, 7.f));
+  EXPECT_EQ (src.content_version (), version + 1);
+  version = src.content_version ();
+
+  auto writer = src.write_content (project_sample_rate);
+  writer.append (make_ramp_buffer (500, 3.f));
+  // The source keeps its content until finish().
+  EXPECT_EQ (src.content_version (), version);
+  writer.finish ();
+  EXPECT_EQ (src.content_version (), version + 1);
+}
+
+// A content writer that cannot finish leaves the content version as it
+// is.
+TEST_F (FileAudioSourceTest, ContentVersionStaysAfterAFinishIsRefused)
+{
+  FileAudioSource src (
+    make_ramp_buffer (1000, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project_sample_rate, current_bpm, u8"version_refused_test", nullptr);
+  src.set_store (store);
+  src.flush_tail ();
+  const auto version = src.content_version ();
+
+  auto writer = src.write_content (project_sample_rate);
+  writer.append (make_ramp_buffer (500, 3.f));
+  src.set_store (std::make_shared<AudioBlockStore> (temp_dir / "other-blocks"));
+  EXPECT_THROW (writer.finish (), ZrythmException);
+
+  EXPECT_EQ (src.content_version (), version);
+}
+
+// A clone has the content version of its original.
+TEST_F (FileAudioSourceTest, ContentVersionOfACloneEqualsTheOriginal)
+{
+  FileAudioSource src (
+    make_ramp_buffer (100, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+    project_sample_rate, current_bpm, u8"version_clone_test", nullptr);
+  src.set_store (store);
+  src.append_frames (make_ramp_buffer (10, 100.f));
+
+  const auto clone = utils::clone_unique (src);
+
+  EXPECT_EQ (clone->content_version (), src.content_version ());
+}
+
+// Deserializing a source into an object counts as one write of its
+// frames.
+TEST_F (FileAudioSourceTest, ContentVersionAdvancesWhenDeserialized)
+{
+  nlohmann::json j;
+  {
+    FileAudioSource src (
+      make_ramp_buffer (100, 0.f), FileAudioSource::BitDepth::BIT_DEPTH_32,
+      project_sample_rate, current_bpm, u8"version_json_test", nullptr);
+    j = src;
+  }
+
+  FileAudioSource deserialized (nullptr);
+  EXPECT_EQ (deserialized.content_version (), 0);
+  j.get_to (deserialized);
+  EXPECT_EQ (deserialized.content_version (), 1);
+  j.get_to (deserialized);
+  EXPECT_EQ (deserialized.content_version (), 2);
 }
 
 // Appending frames emits framesAppended with the number of frames that the

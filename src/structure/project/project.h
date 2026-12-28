@@ -46,6 +46,11 @@ namespace zrythm::utils
 class AppSettings;
 }
 
+namespace zrythm::structure::arrangement
+{
+class AudioRenderWorker;
+}
+
 namespace zrythm::structure::project
 {
 
@@ -352,6 +357,14 @@ public:
    * params for all plugins (~20ms).
    */
   utils::QObjectUniquePtr<QTimer> plugin_param_flush_timer_;
+
+  /**
+   * @brief Finishes the renders of the timeline audio clips that stretch
+   * audio, for every track.
+   *
+   * The audio providers of the tracks share ownership of the worker.
+   */
+  std::shared_ptr<structure::arrangement::AudioRenderWorker> audio_render_worker_;
 
   /** Manager for clip link groups. */
   // structure::arrangement::ClipLinkGroupManager clip_link_group_manager_;

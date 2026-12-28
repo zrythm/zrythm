@@ -2,24 +2,37 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <exception>
+#include <expected>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <utility>
 #include <vector>
 
 #include "dsp/curve.h"
 #include "dsp/midi_event.h"
+#include "dsp/rendered_clip.h"
 #include "dsp/rendered_clip_reader.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tick_types.h"
+#include "dsp/timeline_data_cache.h"
 #include "structure/arrangement/arranger_object_all.h"
+#include "structure/arrangement/audio_clip.h"
+#include "structure/arrangement/audio_render_worker.h"
 #include "structure/arrangement/automation_clip.h"
 #include "structure/arrangement/clip.h"
+#include "structure/arrangement/clip_renderer.h"
 #include "structure/arrangement/timeline_data_provider.h"
+#include "utils/exceptions.h"
+#include "utils/expandable_tick_range.h"
 #include "utils/logger.h"
 #include "utils/units.h"
+#include "utils/utf8_string.h"
+
+#include <QScopeGuard>
 
 namespace zrythm::structure::arrangement
 {
@@ -196,6 +209,19 @@ MidiTimelineDataProvider::process_midi_events (
 
 // ========== AudioTimelineDataProvider Implementation ==========
 
+namespace
+{
+
+/** Returns whether finishing @p prepared stretches audio. */
+bool
+is_stretched (const PreparedAudioRender &prepared)
+{
+  return std::ranges::any_of (
+    prepared.sources, &PreparedAudioRender::Source::needs_stretch);
+}
+
+} // namespace
+
 void
 AudioTimelineDataProvider::set_audio_clips (
   std::span<const dsp::AudioTimelineDataCache::AudioClipEntry> clips)
@@ -209,51 +235,378 @@ void
 AudioTimelineDataProvider::clear_all_caches ()
 {
   audio_cache_->clear ();
+  // No entry is left, so no record keeps an entry or a waiting clip.
+  records_.clear ();
   decltype (active_audio_clips_)::ScopedAccess<farbot::ThreadType::nonRealtime>
     rt_clips{ active_audio_clips_ };
   rt_clips->clear ();
 }
 
 void
-AudioTimelineDataProvider::cache_audio_clip (const arrangement::AudioClip &clip)
+AudioTimelineDataProvider::cache_audio_clips (
+  const dsp::TempoMap               &tempo_map,
+  std::span<const AudioClip * const> audio_clips,
+  utils::ExpandableTickRange         affected_range)
 {
-  // A clip that cannot be rendered is left out.
-  std::shared_ptr<const dsp::RenderedAudioClip> rendered_clip;
-  try
+  // A render that ends inside this request changes the cache only. This
+  // request publishes the cache when it ends.
+  caching_ = true;
+  const auto stop_caching = qScopeGuard ([this] { caching_ = false; });
+
+  // The records forget the failed renders of earlier requests, so a
+  // record is rendered again when this request plans its inputs.
+  for (const auto &record : records_)
     {
-      auto rendered = arrangement::ClipRenderer::render_audio (
-        clip, ClipRenderMode::Timeline);
-      if (!rendered.has_value ())
+      record->failure.reset ();
+    }
+
+  const auto sample_interval = get_sample_interval (tempo_map, affected_range);
+  const auto lies_in_range = [&] (const AudioClip &clip) {
+    return affected_range.is_full_content ()
+           || dsp::TimelineDataCache::intervals_overlap (
+             get_cache_interval (clip, tempo_map), sample_interval);
+  };
+
+  // The clips of the range that play, the inputs of their renders, and
+  // the render each of them plays now.
+  struct PlannedClip
+  {
+    const AudioClip *                             clip;
+    AudioRenderInputs                             inputs;
+    std::shared_ptr<const dsp::RenderedAudioClip> earlier_render;
+  };
+  std::vector<PlannedClip> planned_clips;
+  for (const auto * clip : audio_clips)
+    {
+      if (clip->mute ()->muted () || !lies_in_range (*clip))
+        continue;
+      auto inputs =
+        ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Timeline);
+      if (!inputs.has_value ())
         {
           z_warning (
-            "Cannot cache the audio clip {}: {}", clip.get_uuid (),
-            to_string (rendered.error ()));
-          return;
+            "Cannot cache the audio clip {}: {}", clip->get_uuid (),
+            to_string (inputs.error ()));
+          continue;
         }
-      rendered_clip = std::move (*rendered);
+      planned_clips.push_back (
+        { .clip = clip,
+          .inputs = std::move (*inputs),
+          .earlier_render = find_render_of_clip (*clip) });
     }
-  catch (const std::exception &error)
+
+  // The entries of the range leave the cache and the records.
+  remove_entries_overlapping (sample_interval);
+
+  for (const auto &planned : planned_clips)
     {
-      z_warning (
-        "Cannot cache the audio clip {}: {}", clip.get_uuid (), error.what ());
+      const auto &clip = *planned.clip;
+      auto        record = find_record (planned.inputs);
+      if (record == nullptr)
+        {
+          record =
+            records_.emplace_back (std::make_shared<Record> (planned.inputs));
+        }
+
+      if (record->failure.has_value ())
+        {
+          // The clip shares a render that failed in this request, so it
+          // is not rendered again in this request.
+          z_warning (
+            "Cannot cache the audio clip {}: {}", clip.get_uuid (),
+            *record->failure);
+        }
+      else if (
+        record->rendered == nullptr && !record->job_out
+        && record->waiting.empty ())
+        {
+          start_render (record, clip);
+        }
+
+      if (record->rendered != nullptr)
+        {
+          add_entry_of_clip (*record, clip, record->rendered);
+          continue;
+        }
+
+      // A clip whose render is being made waits for it and plays its
+      // earlier render until then. A clip whose render failed keeps the
+      // render it plays.
+      if (record->job_out)
+        {
+          record->waiting.push_back (planned.clip);
+        }
+      if (planned.earlier_render != nullptr)
+        {
+          add_entry_of_clip (*record, clip, planned.earlier_render);
+        }
+    }
+
+  // The request ends the records that have nothing left to do.
+  end_records_without_work ();
+
+  audio_cache_->finalize_changes ();
+  set_audio_clips (audio_cache_->audio_clips ());
+}
+
+void
+AudioTimelineDataProvider::start_render (
+  const std::shared_ptr<Record> &record,
+  const AudioClip               &clip)
+{
+  // Logs @p reason for the clip and holds it as the failure of the
+  // record.
+  const auto fail = [&] (const utils::Utf8String &reason) {
+    z_warning ("Cannot cache the audio clip {}: {}", clip.get_uuid (), reason);
+    record->failure = reason;
+  };
+  // Reads the sources of the clip. The result holds the reason when the
+  // sources cannot be read.
+  auto prepared =
+    [&] () -> std::expected<PreparedAudioRender, utils::Utf8String> {
+    try
+      {
+        auto result = ClipRenderer::prepare_audio_render (clip, record->inputs);
+        if (!result.has_value ())
+          {
+            return std::unexpected (
+              utils::Utf8String::from_utf8_encoded_string (
+                to_string (result.error ())));
+          }
+        return std::move (*result);
+      }
+    catch (const std::exception &error)
+      {
+        return std::unexpected (
+          utils::Utf8String::from_utf8_encoded_string (
+            utils::format_exception (error)));
+      }
+  }();
+  if (!prepared.has_value ())
+    {
+      fail (prepared.error ());
       return;
     }
 
+  if (!is_stretched (*prepared))
+    {
+      try
+        {
+          record->rendered =
+            ClipRenderer::finish_audio_render (std::move (*prepared));
+        }
+      catch (const std::exception &error)
+        {
+          fail (
+            utils::Utf8String::from_utf8_encoded_string (
+              utils::format_exception (error)));
+        }
+      return;
+    }
+
+  // The record has a job out from here on. A worker that ends the job
+  // inside submit() makes call_when_render_ended() run before submit()
+  // returns.
+  record->job_out = true;
+  // The submission failed without ending the job, so the record holds
+  // no job then.
+  const auto fail_submission = [&] (const utils::Utf8String &reason) {
+    if (record->job_out)
+      {
+        record->job_out = false;
+        record->ticket.reset ();
+        fail (reason);
+      }
+  };
+  try
+    {
+      record->ticket = worker_->submit (
+        this,
+        [prepared = std::move (*prepared)] () mutable {
+          return ClipRenderer::finish_audio_render (std::move (prepared));
+        },
+        [this, record = std::weak_ptr (record),
+         starter = clip.get_uuid ()] (AudioRenderResult result) {
+          call_when_render_ended (record, starter, std::move (result));
+        });
+    }
+  catch (const std::exception &error)
+    {
+      fail_submission (
+        utils::Utf8String::from_utf8_encoded_string (
+          utils::format_exception (error)));
+    }
+  catch (...)
+    {
+      fail_submission (
+        utils::Utf8String::from_utf8_encoded_string (
+          "the submission failed with an exception that carries no message"));
+    }
+}
+
+void
+AudioTimelineDataProvider::call_when_render_ended (
+  const std::weak_ptr<Record> &pending_record,
+  const ArrangerObject::Uuid  &starter,
+  AudioRenderResult            result)
+{
+  const auto record = pending_record.lock ();
+  // The record is gone, so no clip waits for this render.
+  if (record == nullptr)
+    {
+      return;
+    }
+  record->job_out = false;
+
+  // Whether the cache holds a new or changed entry after this call.
+  bool changed = false;
+  if (!result.has_value ())
+    {
+      record->failure = result.error ();
+      // The clip that started the render waits for it only when the job
+      // ended after submit() returned.
+      z_warning ("Cannot cache the audio clip {}: {}", starter, result.error ());
+      for (const auto &clip : record->waiting)
+        {
+          if (clip != nullptr && clip->get_uuid () != starter)
+            {
+              z_warning (
+                "Cannot cache the audio clip {}: {}", clip->get_uuid (),
+                result.error ());
+            }
+        }
+    }
+  else
+    {
+      record->rendered = std::move (*result);
+      changed = !record->entries.empty ();
+      for (auto &owned : record->entries)
+        {
+          audio_cache_->replace_audio_clip (owned.entry, record->rendered);
+          owned.entry.clip = record->rendered;
+        }
+      // A clip that had no earlier render gets its entry now.
+      for (const auto &clip : record->waiting)
+        {
+          if (clip == nullptr || clip->mute ()->muted ())
+            continue;
+          const auto has_entry = std::ranges::any_of (
+            record->entries, [&] (const Record::OwnedEntry &owned) {
+              return owned.clip.data () == clip.data ();
+            });
+          if (!has_entry)
+            {
+              const auto added =
+                add_entry_of_clip (*record, *clip, record->rendered);
+              changed = added || changed;
+            }
+        }
+    }
+  // The clips of the record no longer wait for the render.
+  record->waiting.clear ();
+
+  // A cache request in progress publishes the cache when it ends. It
+  // adds the entries of its clips to the records, so the records that
+  // have nothing left to do end when it ends.
+  if (caching_)
+    {
+      return;
+    }
+  end_records_without_work ();
+  if (changed)
+    {
+      audio_cache_->finalize_changes ();
+      set_audio_clips (audio_cache_->audio_clips ());
+    }
+}
+
+std::shared_ptr<AudioTimelineDataProvider::Record>
+AudioTimelineDataProvider::find_record (const AudioRenderInputs &inputs) const
+{
+  const auto it = std::ranges::find (records_, inputs, &Record::inputs);
+  return it != records_.end () ? *it : nullptr;
+}
+
+std::shared_ptr<const dsp::RenderedAudioClip>
+AudioTimelineDataProvider::find_render_of_clip (const AudioClip &clip) const
+{
+  for (const auto &record : records_)
+    {
+      const auto found = std::ranges::find_if (
+        record->entries, [&] (const Record::OwnedEntry &owned) {
+          return owned.clip.data () == &clip;
+        });
+      if (found != record->entries.end ())
+        {
+          return found->entry.clip;
+        }
+    }
+  return nullptr;
+}
+
+bool
+AudioTimelineDataProvider::add_entry_of_clip (
+  Record                                              &record,
+  const AudioClip                                     &clip,
+  const std::shared_ptr<const dsp::RenderedAudioClip> &render)
+{
   const auto [start_sample, end_sample] =
     get_cache_interval (clip, clip.get_tempo_map ());
-
+  if (start_sample >= end_sample)
+    {
+      z_warning (
+        "Cannot cache the audio clip {}: it has no length on the timeline",
+        clip.get_uuid ());
+      return false;
+    }
   auto fades = get_clip_fades (clip, start_sample);
   fades.at_start.append_range (fades.at_end);
-  audio_cache_->add_audio_clip (
-    { start_sample, end_sample }, std::move (rendered_clip),
-    std::move (fades.at_start));
+  record.entries.push_back (
+    Record::OwnedEntry{
+      .entry = audio_cache_->add_audio_clip (
+        { start_sample, end_sample }, render, std::move (fades.at_start)),
+      .clip = &clip });
+  return true;
+}
+
+void
+AudioTimelineDataProvider::remove_entries_overlapping (IntervalType interval)
+{
+  audio_cache_->remove_sequences_matching_interval (interval);
+  const auto overlaps = [&] (IntervalType entry_interval) {
+    return dsp::TimelineDataCache::intervals_overlap (entry_interval, interval);
+  };
+  for (const auto &record : records_)
+    {
+      std::erase_if (record->entries, [&] (const Record::OwnedEntry &owned) {
+        return overlaps ({ owned.entry.start_sample, owned.entry.end_sample });
+      });
+      // The clips of the range stop waiting: the request plans them
+      // again.
+      std::erase_if (record->waiting, [&] (const auto &clip) {
+        return clip == nullptr
+               || overlaps (get_cache_interval (*clip, clip->get_tempo_map ()));
+      });
+    }
 }
 
 void
 AudioTimelineDataProvider::remove_sequences_matching_interval_from_all_caches (
   IntervalType interval)
 {
-  audio_cache_->remove_sequences_matching_interval (interval);
+  remove_entries_overlapping (interval);
+  // A record that lost all of its entries and all of its clips ends.
+  end_records_without_work ();
+}
+
+void
+AudioTimelineDataProvider::end_records_without_work ()
+{
+  // A record without an entry and without a waiting clip has nothing
+  // left to do. Erasing it destroys its ticket, which withdraws its job.
+  std::erase_if (records_, [] (const auto &record) {
+    return record->entries.empty () && record->waiting.empty ();
+  });
 }
 
 std::span<const dsp::AudioTimelineDataCache::AudioClipEntry>
@@ -470,10 +823,15 @@ MidiTimelineDataProvider::MidiTimelineDataProvider (QObject * parent)
 {
 }
 
-AudioTimelineDataProvider::AudioTimelineDataProvider (QObject * parent)
+AudioTimelineDataProvider::AudioTimelineDataProvider (
+  std::shared_ptr<AudioRenderWorker> worker,
+  QObject *                          parent)
     : TimelineDataProvider (parent),
-      audio_cache_ (utils::make_qobject_unique<dsp::AudioTimelineDataCache> (this))
+      audio_cache_ (
+        utils::make_qobject_unique<dsp::AudioTimelineDataCache> (this)),
+      worker_ (std::move (worker))
 {
+  assert (worker_ != nullptr);
 }
 
 AutomationTimelineDataProvider::AutomationTimelineDataProvider (QObject * parent)

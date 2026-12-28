@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: © 2020, 2023-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <cassert>
 #include <cmath>
 #include <concepts>
 #include <expected>
@@ -19,6 +20,7 @@
 #include "utils/float_ranges.h"
 #include "utils/logger.h"
 #include "utils/registry_utils.h"
+#include "utils/units.h"
 #include "utils/utf8_string.h"
 
 #include <rubberband/rubberband-c.h>
@@ -342,46 +344,47 @@ entry_from_json (const nlohmann::json &j, Entry &entry)
 namespace
 {
 
-/// Maps content ticks to native source samples for the clip's effective
-/// BPM and sample rate.
+/// Maps positions in the content of a clip to frames of one of its
+/// sources, for the effective BPM and the sample rate of the clip.
 struct NativeMapping
 {
   units::bpm_t                 effective_bpm;
   units::precise_sample_rate_t sample_rate;
+  /// The position of the source in the content of the clip.
+  dsp::ContentTick source_position;
 
   units::sample_t ticks_to_native (dsp::ContentTick t) const
   {
     return au::round_as<int64_t> (
       units::samples,
-      units::ticks (t.asDouble ()) / effective_bpm * sample_rate);
+      units::ticks ((t - source_position).asDouble ()) / effective_bpm
+        * sample_rate);
   }
 };
 
 NativeMapping
-native_mapping_for (const AudioClip &clip, const dsp::FileAudioSource &fs)
+native_mapping_for (const AudioClip &clip, const AudioSourceObject &source)
 {
-  const auto &tempo_map = clip.get_tempo_map ();
-  const auto  source_bpm = fs.source_bpm ();
   return {
-    source_bpm > units::bpm (0.0)
-      ? source_bpm
-      : tempo_map.tempo_at_tick (
-          units::ticks (static_cast<int64_t> (clip.position ()->ticks ()))),
-    tempo_map.get_sample_rate ()
+    .effective_bpm = effective_source_bpm (clip, source.file_audio_source ()),
+    .sample_rate = clip.get_tempo_map ().get_sample_rate (),
+    .source_position = source.position ()->asTick (),
   };
 }
 
 } // namespace
 
 std::expected<utils::audio::AudioBuffer, utils::Utf8String>
-audio_clip_content_window (const AudioClip &clip)
+audio_clip_content_window (
+  const AudioClip         &clip,
+  const AudioSourceObject &source,
+  units::sample_t          frames)
 {
-  if (clip.get_children_view ().empty ())
-    return std::unexpected (
-      utils::Utf8String (u8"The clip has no audio source"));
-  auto      &fs = clip.get_children_view ().front ()->file_audio_source ();
-  const int  channels = fs.get_num_channels ();
-  const auto clip_frames = fs.get_num_frames ();
+  auto     &fs = source.file_audio_source ();
+  const int channels = fs.get_num_channels ();
+  assert (frames >= units::samples (0));
+  // The window ends with the source or with @p frames.
+  const auto clip_frames = min (fs.get_num_frames (), frames);
   if (clip_frames > units::samples ((std::numeric_limits<int32_t>::max) ()))
     return std::unexpected (
       utils::Utf8String (u8"The source is too long for a buffer"));
@@ -396,7 +399,7 @@ audio_clip_content_window (const AudioClip &clip)
   if (!read.has_value ())
     return std::unexpected (read.error ());
 
-  const auto mapping = native_mapping_for (clip, fs);
+  const auto mapping = native_mapping_for (clip, source);
   for (const auto &entry : clip.transform_entries ())
     {
       if (!entry.enabled)
@@ -417,6 +420,17 @@ audio_clip_content_window (const AudioClip &clip)
   return window;
 }
 
+std::expected<utils::audio::AudioBuffer, utils::Utf8String>
+audio_clip_content_window (const AudioClip &clip)
+{
+  if (clip.get_children_view ().empty ())
+    return std::unexpected (
+      utils::Utf8String (u8"The clip has no audio source"));
+  const auto &source = *clip.get_children_view ().front ();
+  return audio_clip_content_window (
+    clip, source, source.file_audio_source ().get_num_frames ());
+}
+
 double
 normalize_gain (
   const AudioClip &clip,
@@ -434,8 +448,8 @@ normalize_gain (
       return 1.0;
     }
   const auto frames = units::samples (window->getNumSamples ());
-  auto      &fs = clip.get_children_view ().front ()->file_audio_source ();
-  const auto mapping = native_mapping_for (clip, fs);
+  const auto mapping =
+    native_mapping_for (clip, *clip.get_children_view ().front ());
   const auto range_start =
     clamp (mapping.ticks_to_native (start), units::samples (0), frames);
   const auto range_end =
@@ -493,7 +507,8 @@ bake_audio_clip (const AudioClip &clip, utils::IObjectRegistry &registry)
   // The baked range is the union of the enabled entry ranges: entries
   // compose in list order, and audio between disjoint entries is
   // rewritten at the union's alignment.
-  const auto &mapping = native_mapping_for (clip, fs);
+  const auto &mapping =
+    native_mapping_for (clip, *clip.get_children_view ().front ());
   std::optional<std::pair<units::sample_t, units::sample_t>> baked;
   for (const auto &entry : clip.transform_entries ())
     {

@@ -2,8 +2,13 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <array>
+#include <cstdint>
+#include <memory>
 #include <ranges>
+#include <utility>
+#include <vector>
 
+#include "dsp/audio_block_store.h"
 #include "dsp/curve.h"
 #include "dsp/file_audio_source.h"
 #include "dsp/timebase.h"
@@ -13,9 +18,13 @@
 #include "utils/audio.h"
 #include "utils/enum_utils.h"
 #include "utils/exceptions.h"
+#include "utils/io_utils.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 #include "utils/units.h"
+#include "utils/utf8_string.h"
+
+#include <QTemporaryDir>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -325,10 +334,51 @@ protected:
     clip = std::make_unique<AudioClip> (*tempo_map_wrapper, registry, nullptr);
   }
 
-  std::unique_ptr<dsp::TempoMap>        tempo_map;
-  std::unique_ptr<dsp::TempoMapWrapper> tempo_map_wrapper;
-  utils::ObjectRegistry                 registry;
-  std::unique_ptr<AudioClip>            clip;
+  /**
+   * Puts a source of 2000 frames that hold their frame index at the
+   * content position of @p position_frames into the clip. The source
+   * writes its frames to a block store.
+   */
+  void set_ramp_source_at (int64_t position_frames)
+  {
+    constexpr int             kFrames = 2000;
+    utils::audio::AudioBuffer ramp (2, kFrames);
+    for (const auto ch : std::views::iota (0, 2))
+      {
+        for (const auto i : std::views::iota (0, kFrames))
+          ramp.setSample (ch, i, static_cast<float> (i));
+      }
+    temp_dir = utils::io::make_tmp_dir ();
+    store = std::make_shared<dsp::AudioBlockStore> (
+      utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "blocks");
+    auto source_ref = utils::create_object<dsp::FileAudioSource> (
+      registry, ramp, utils::audio::BitDepth::BIT_DEPTH_32,
+      units::sample_rate (44100), units::bpm (120.0), u8"PositionedSource");
+    source_ref.get_object_as<dsp::FileAudioSource> ()->set_store (store);
+    auto source_obj_ref = utils::create_object<AudioSourceObject> (
+      registry, *tempo_map_wrapper, registry, source_ref);
+    source_obj_ref.get_object_as<AudioSourceObject> ()->position ()->setTicks (
+      tempo_map->samples_to_tick (units::samples (position_frames)).asDouble ());
+    clip->set_source (source_obj_ref);
+    source_obj_refs.push_back (std::move (source_obj_ref));
+  }
+
+  /** Returns the position in the content of the clip that lies @p
+   * frames after the start of the clip. */
+  [[nodiscard]] dsp::ContentTick content_tick_at (int64_t frames) const
+  {
+    return dsp::ContentTick{
+      tempo_map->samples_to_tick (units::samples (frames)).asQuantity ()
+    };
+  }
+
+  std::unique_ptr<dsp::TempoMap>           tempo_map;
+  std::unique_ptr<dsp::TempoMapWrapper>    tempo_map_wrapper;
+  utils::ObjectRegistry                    registry;
+  std::unique_ptr<QTemporaryDir>           temp_dir;
+  std::shared_ptr<dsp::AudioBlockStore>    store;
+  std::unique_ptr<AudioClip>               clip;
+  std::vector<ArrangerObjectUuidReference> source_obj_refs;
 };
 
 TEST_F (AudioFunctionClipTest, ContentWindowOfSourcelessClipFails)
@@ -422,6 +472,56 @@ TEST_F (
   EXPECT_FLOAT_EQ (window->getSample (0, 1000), -1000.f);
   EXPECT_FLOAT_EQ (window->getSample (0, 1499), -1499.f);
   EXPECT_FLOAT_EQ (window->getSample (0, 1500), 1500.f);
+}
+
+// The content positions of a range count from the start of the clip,
+// and the frames of the source count from the start of the source: a
+// range that starts where the source starts covers the first frames of
+// the source.
+TEST_F (AudioFunctionClipTest, NormalizeGainCountsTheFramesFromTheSourceStart)
+{
+  // The source starts 1000 frames into the content of the clip.
+  set_ramp_source_at (1000);
+
+  // The range covers the first 500 frames of the source, whose peak is
+  // 499.
+  const auto gain = AudioFunction::normalize_gain (
+    *clip, content_tick_at (1000), content_tick_at (1500), false);
+  EXPECT_NEAR (gain, 1.0 / 499.0, 1e-6);
+}
+
+// A transform entry counts its range from the start of the clip, and the
+// frames it bakes from the start of the source.
+TEST_F (AudioFunctionClipTest, BakeAudioClipBakesTheFramesBehindTheSourceStart)
+{
+  // The source starts 1000 frames into the content of the clip.
+  set_ramp_source_at (1000);
+  // The entry covers the first 500 frames of the source.
+  clip->set_transform_entries (
+    {
+      AudioFunction::Entry{
+                           .start = content_tick_at (1000),
+                           .end = content_tick_at (1500),
+                           .kind = AudioFunction::Invert{} }
+  });
+
+  const auto window = AudioFunction::audio_clip_content_window (*clip);
+  ASSERT_TRUE (window.has_value ());
+  EXPECT_FLOAT_EQ (window->getSample (0, 1), -1.f);
+  EXPECT_FLOAT_EQ (window->getSample (0, 499), -499.f);
+  EXPECT_FLOAT_EQ (window->getSample (0, 500), 500.f);
+
+  const auto baked_ref = AudioFunction::bake_audio_clip (*clip, registry);
+  auto *     baked = baked_ref.get_object_as<dsp::FileAudioSource> ();
+  ASSERT_NE (baked, nullptr);
+  utils::audio::AudioBuffer baked_frames (2, 2000);
+  const auto                read =
+    baked->read_span (units::samples (0), units::samples (2000), baked_frames);
+  ASSERT_TRUE (read.has_value ()) << read.error ();
+  EXPECT_FLOAT_EQ (baked_frames.getSample (0, 1), -1.f);
+  EXPECT_FLOAT_EQ (baked_frames.getSample (0, 499), -499.f);
+  EXPECT_FLOAT_EQ (baked_frames.getSample (0, 500), 500.f);
+  EXPECT_FLOAT_EQ (baked_frames.getSample (0, 1000), 1000.f);
 }
 
 } // namespace zrythm::structure::arrangement

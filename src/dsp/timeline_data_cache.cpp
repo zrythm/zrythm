@@ -106,7 +106,7 @@ AudioTimelineDataCache::remove_sequences_matching_interval (
   });
 }
 
-void
+AudioTimelineDataCache::AudioClipEntry
 AudioTimelineDataCache::add_audio_clip (
   IntervalType                             interval,
   std::shared_ptr<const RenderedAudioClip> clip,
@@ -118,13 +118,31 @@ AudioTimelineDataCache::add_audio_clip (
 
   validate_interval (interval);
 
-  audio_clips_.push_back (
-    AudioClipEntry{
-      .start_sample = start_sample,
-      .end_sample = end_sample,
-      .clip = std::move (clip),
-      .fades = std::move (fades),
-    });
+  AudioClipEntry entry{
+    .start_sample = start_sample,
+    .end_sample = end_sample,
+    .clip = std::move (clip),
+    .fades = std::move (fades),
+    .id = next_entry_id_++,
+  };
+  audio_clips_.push_back (entry);
+  return entry;
+}
+
+void
+AudioTimelineDataCache::replace_audio_clip (
+  const AudioClipEntry                    &earlier,
+  std::shared_ptr<const RenderedAudioClip> clip)
+{
+  assert (clip != nullptr);
+
+  const auto it =
+    std::ranges::find (audio_clips_, earlier.id, &AudioClipEntry::id);
+  assert (it != audio_clips_.end ());
+  if (it == audio_clips_.end ())
+    return;
+
+  it->clip = std::move (clip);
 }
 
 void
