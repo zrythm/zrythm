@@ -11,6 +11,13 @@ ApplicationWindow {
   // Color of the window background. No color of the themes equals it, so a
   // pixel with this color was not painted by the control.
   readonly property color hostColor: "#FF00FF"
+  // Item without a visual. A test moves it to the rectangle that it
+  // measures, in window coordinates.
+  property alias probe: probe
+
+  Item {
+    id: probe
+  }
 
   color: root.hostColor
   height: 600

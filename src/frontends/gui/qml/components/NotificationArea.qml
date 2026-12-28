@@ -172,7 +172,7 @@ Item {
     }
   }
 
-  component Toast: Rectangle {
+  component Toast: PopupBackgroundRect {
     id: toast
 
     required property int index
@@ -265,13 +265,8 @@ Item {
     Accessible.name: toast.notification.title
     Accessible.role: Accessible.Notification
     border.color: toast.palette.mid
-    border.width: 1
     color: toast.surfaceColor
     height: content.implicitHeight + 24 // 12 px top and bottom margins
-    layer.enabled: true
-    layer.effect: DropShadowEffect {
-    }
-    radius: ZrythmTheme.textFieldRadius
     width: root.width
 
     // The Column sets the position of the toast, so the enter animation

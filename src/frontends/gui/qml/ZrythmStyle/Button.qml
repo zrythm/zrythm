@@ -15,7 +15,6 @@ T.Button {
   hoverEnabled: true
   implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset, implicitContentHeight + topPadding + bottomPadding)
   implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset, implicitContentWidth + leftPadding + rightPadding)
-  layer.enabled: true
   opacity: ZrythmTheme.getOpacity(control.enabled, control.Window.active)
   padding: 4
   spacing: 4
@@ -36,8 +35,6 @@ T.Button {
     Behavior on color {
       animation: ZrythmTheme.propertyAnimation
     }
-  }
-  layer.effect: DropShadowEffect {
   }
 
   TextMetrics {

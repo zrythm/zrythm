@@ -61,7 +61,10 @@ flowchart LR
   the compressed image data of a golden image file.
 - `VisualTestWindow` hosts one control. It is 800x600 and its background
   is `#FF00FF`. No color of the themes equals that color, so a pixel with
-  the background color was not painted by the control.
+  the background color was not painted by the control. Its `probe` is an
+  item without a visual. A test moves the probe to the rectangle that it
+  measures, in window coordinates, for example to the rectangle of an open
+  popup.
 
 A capture renders the whole window and keeps the pixels under the item, at
 the place of the item in the window. A part of the item must lie inside the

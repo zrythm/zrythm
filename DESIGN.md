@@ -408,11 +408,8 @@ Depth comes from a single shadow level plus surface/border contrast:
 
 | Level | Shadow | Applied to |
 |---|---|---|
-| Flat | none | Panels, lists, fields, tabs, toolbar buttons at rest on the page |
-| Raised | 2 px offset (both axes), blur 0.6, black @ 70 % (`shadowColor`) | Buttons and popup surfaces (tooltips, menus, combo popups) |
-
-Channel state chips are the dense-inline exception: flat in every state
-(see [Channel state buttons](#channel-state-buttons)).
+| Flat | none | Panels, lists, fields, tabs and every button in every state |
+| Raised | 2 px offset (both axes), blur 0.6, black @ 70 % (`shadowColor`) | Popup surfaces: toasts, tooltips, menus, combo popups |
 
 ## Shapes
 
@@ -437,7 +434,7 @@ only deviations are spelled out. Dark-mode values shown.
 ### Buttons
 
 Rounded (radius 9), 24 px tall, bold 12 px label with a 6 px horizontal
-text inset, drop shadow.
+text inset, flat in every state.
 
 | Variant / state | Fill | Text |
 |---|---|---|
@@ -673,7 +670,7 @@ and mixer strips: 18 × 18, radius 4, a single bold 9 px glyph
 for record — always with a tooltip. Related chips group into pills
 (horizontal in track headers and mixer strips) whose shared
 corners are flattened, rounding only the pill's outer corners. These
-chips are flat — the dense-inline exception to button elevation.
+chips are flat, like every button.
 
 | Chip | Rest | Checked |
 |---|---|---|

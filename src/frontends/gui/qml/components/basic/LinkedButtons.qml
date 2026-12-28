@@ -16,7 +16,6 @@ GridLayout {
   id: root
 
   default property alias content: root.children
-  property alias enableDropShadow: root.layer.enabled
   property int radius: ZrythmTheme.textFieldRadius
   property real spacing: 0
   property bool vertical: false
@@ -25,12 +24,8 @@ GridLayout {
   Layout.preferredWidth: root.implicitWidth
   columnSpacing: root.spacing
   columns: root.vertical ? 1 : -1
-  layer.enabled: false
   rowSpacing: root.spacing
   rows: root.vertical ? -1 : 1
-
-  layer.effect: DropShadowEffect {
-  }
 
   // One per direct child; re-runs the corner pass when a child's
   // visibility flips after construction (e.g. a record chip appearing
@@ -62,7 +57,6 @@ GridLayout {
     for (let i = 0; i < children.length; i++) {
       const child = children[i];
       child.Layout.fillWidth = true;
-      child.layer.enabled = false;
       root.watchers.push(visibleWatcher.createObject(root, {
           "watched": child
         }));

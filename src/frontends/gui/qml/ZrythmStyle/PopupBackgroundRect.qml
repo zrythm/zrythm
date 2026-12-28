@@ -10,7 +10,10 @@ Rectangle {
   color: ZrythmTheme.colorPalette.button
   implicitHeight: ZrythmTheme.buttonHeight
   implicitWidth: ZrythmTheme.buttonHeight // 200
-  layer.enabled: true
+  // Off until the graphics API is known, and off on the software renderer,
+  // which cannot draw layer effects.
+  layer.enabled: root.GraphicsInfo.api !== GraphicsInfo.Unknown
+    && root.GraphicsInfo.api !== GraphicsInfo.Software
   radius: ZrythmTheme.textFieldRadius
 
   layer.effect: DropShadowEffect {
