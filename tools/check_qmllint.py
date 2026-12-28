@@ -35,7 +35,7 @@ TEST_FILES_PREFIX = "tests/unit/frontends/gui/qml/"
 # errors).
 THRESHOLDS = {
     SOURCES_PREFIX: (0, 0),
-    TEST_FILES_PREFIX: (266, 38),
+    TEST_FILES_PREFIX: (214, 0),
 }
 
 

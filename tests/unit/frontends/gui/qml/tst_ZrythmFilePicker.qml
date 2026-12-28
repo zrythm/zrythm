@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
 import QtQuick.Templates as T
 import QtTest
 import Zrythm

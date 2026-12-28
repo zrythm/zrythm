@@ -23,8 +23,9 @@ TestCase {
   }
 
   function findButton(item: Item, label: string): Button {
-    if (item instanceof Button && item.text === label)
-      return item;
+    const button = item as Button;
+    if (button !== null && button.text === label)
+      return button;
     for (let i = 0; i < item.children.length; ++i) {
       const found = findButton(item.children[i], label);
       if (found !== null)

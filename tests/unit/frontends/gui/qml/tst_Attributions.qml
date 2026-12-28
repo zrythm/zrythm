@@ -3,6 +3,7 @@
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Templates as T
 import QtTest
 import Zrythm
 
@@ -64,7 +65,7 @@ TestCase {
       stackView: stackView
     });
     verify(page);
-    const searchField = findItem.byName(page, "searchField");
+    const searchField = findItem.byName(page, "searchField") as T.SearchField;
     verify(searchField);
     const listView = findItem.byName(page, "licensesListView");
     verify(listView);

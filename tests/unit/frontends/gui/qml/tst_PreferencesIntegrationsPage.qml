@@ -40,14 +40,14 @@ TestCase {
   }
 
   // Every item below item, depth first, in declaration order.
-  function collectItems(item): array {
+  function collectItems(item: Item): var {
     const result = [item];
     for (let i = 0; i < item.children.length; ++i)
       result.push(...collectItems(item.children[i]));
     return result;
   }
 
-  function tokenRows(page): array {
+  function tokenRows(page: PreferencesIntegrationsPage): var {
     return collectItems(page).filter((item) => item.objectName === "tokenRow");
   }
 

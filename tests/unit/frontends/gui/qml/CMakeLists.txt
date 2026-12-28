@@ -3,13 +3,28 @@
 
 qt_add_executable(zrythm_frontends_gui_qml_unit_tests qml_test_main.cpp)
 
+# The QML tests use the C++ types of these modules through the components
+# and the fixtures. The imports give qmllint the type information.
 qt_add_qml_module(zrythm_frontends_gui_qml_unit_tests
   URI QmlTests
   VERSION 1.0
   IMPORTS
+    TARGET zrythm_arrangement_lib
+    TARGET zrythm_bootstrap_lib
+    TARGET zrythm_commands_lib
     TARGET zrythm_docking
+    TARGET zrythm_dsp_lib
+    TARGET zrythm_frontends_gui_lib
     TARGET zrythm_frontends_gui_qml_lib
+    TARGET zrythm_frontends_mcp_lib
+    TARGET zrythm_operations_lib
+    TARGET zrythm_plugins_lib
     TARGET zrythm_style
+    TARGET zrythm_structure_project_lib
+    TARGET zrythm_structure_scenes_lib
+    TARGET zrythm_structure_tracks_lib
+    TARGET zrythm_undo_lib
+    TARGET zrythm_utils_lib
   SOURCES
     arranger_object_test_fixture.h
     arranger_object_test_fixture.cpp
