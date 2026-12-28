@@ -861,7 +861,7 @@ track_set_send_target_track_operation ()
         }
       const auto wiring_refusal =
         ctx.environment ().send_destination_refusal_reason (
-          *send.value (), *dest_port->get ());
+          *send.value (), **dest_port);
       if (wiring_refusal.has_value ())
         {
           return ctx.refused (*wiring_refusal);
