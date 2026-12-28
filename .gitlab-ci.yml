@@ -397,7 +397,9 @@ check:qmllint:
           - BUILD_TYPE: Debug
             HOST_PROFILE: gcc_debug
   script:
-    - (cmake --build conanbuild/Debug --config Debug --target all_qmllint 2>&1 || true) | tee qmllint_output.txt
+    # -- -k 0 keeps ninja going when the lint target of a module fails, so
+    # that the output holds the findings of every module.
+    - (cmake --build conanbuild/Debug --config Debug --target all_qmllint -- -k 0 2>&1 || true) | tee qmllint_output.txt
     - python3 tools/check_qmllint.py qmllint_output.txt
 
 # Checks the sources changed since the tip of the branch before the push.

@@ -19,6 +19,18 @@ qt_add_qml_module(zrythm_frontends_gui_qml_unit_tests
     test_utils.cpp
 )
 
+# The test binary loads the QML tests from this directory when they run.
+# The module lists them only so that qmllint checks them: they get no
+# bytecode and no qmldir entries.
+file(GLOB QML_TEST_FILES
+  RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+  CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.qml")
+qt_target_qml_sources(zrythm_frontends_gui_qml_unit_tests
+  QML_FILES ${QML_TEST_FILES}
+  NO_CACHEGEN
+  NO_QMLDIR_TYPES
+)
+
 target_link_libraries(zrythm_frontends_gui_qml_unit_tests PRIVATE
   Qt6::QuickTest
   ZLIB::ZLIB
