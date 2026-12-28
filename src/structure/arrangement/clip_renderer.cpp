@@ -868,7 +868,7 @@ apply_gain (juce::AudioSampleBuffer &buffer, float gain)
 } // anonymous namespace
 
 /**
- * Plans the audio render of a clip up to @p render_end of unwound content.
+ * Plans the audio render of a clip up to the playback position @p render_end.
  */
 ClipRenderer::AudioRenderPlan
 ClipRenderer::plan_source_render (

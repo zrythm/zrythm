@@ -39,11 +39,16 @@ namespace zrythm::structure::arrangement
  * Clip content — child objects (notes, chords, automation points) and the
  * clip start/loop positions — lives in "unwound content space": content
  * ticks relative to the clip's data origin, ignoring looping. Clip
- * editors display and edit children in this space. Playback and rendering
- * expand loops in the content domain (see for_each_loop_segment()) and
- * map unwound content positions to the timeline through the
- * ContentTimeWarp; content_position_at_timeline() performs the inverse
- * mapping (timeline position to played content position).
+ * editors display and edit children in this space.
+ *
+ * Playback ticks count from the clip start marker. The first pass of the
+ * clip runs from the clip start marker to the loop end at playback ticks
+ * from 0, and each later pass repeats the loop region after the pass
+ * before it. The length of a clip is a number of playback ticks, and
+ * for_each_loop_segment() gives the passes of a clip in them. The
+ * ContentTimeWarp maps playback ticks to the timeline;
+ * content_position_at_timeline() performs the inverse mapping (timeline
+ * position to the content position played there).
  */
 class Clip : public ArrangerObject
 {
@@ -114,7 +119,7 @@ public:
   /**
    * @brief Warp-aware length of this clip in timeline ticks.
    *
-   * Converts the content-space length through ContentTimeWarp, so the
+   * Converts the length in playback ticks through ContentTimeWarp, so the
    * result may differ from @c length()->ticks() when there are tempo
    * changes inside the clip.
    */
@@ -125,9 +130,9 @@ public:
    * @brief Returns the content position this clip plays at the given timeline
    * position.
    *
-   * Accounts for the clip start and looping in the unwound content domain
-   * (the same convention as playback): the unwound content position is
-   * offset by the clip start, then wrapped into the loop range.
+   * The timeline position lies at a playback tick of the clip. The playback
+   * tick, offset by the clip start marker and wrapped into the loop range,
+   * gives the content position.
    *
    * @pre @p timeline_pos is within the clip's timeline span
    * ([position, end)), up to a 1-sample tolerance on either side (positions

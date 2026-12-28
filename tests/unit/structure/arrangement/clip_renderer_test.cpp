@@ -6,6 +6,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -17,6 +18,7 @@
 #include "dsp/midi_event.h"
 #include "dsp/rendered_clip.h"
 #include "dsp/rendered_clip_reader.h"
+#include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/tick_types.h"
 #include "dsp/timebase.h"
 #include "structure/arrangement/clip_renderer.h"
@@ -169,16 +171,18 @@ protected:
   }
 
   /// Creates a musical-mode AudioClip with a sine source at the given BPM,
-  /// positioned at @p position_ticks on the timeline.  When @p amplitude_ramp
-  /// is true, the source carries a linear amplitude envelope (0→1) so that
-  /// stretched vs. truncated output can be distinguished by checking the
-  /// amplitude at known positions.
+  /// positioned at @p position_ticks on the timeline. The source holds @p
+  /// frames frames of the sine from its frame @p first_frame on. When @p
+  /// amplitude_ramp is true, the source carries a linear amplitude envelope
+  /// (0→1) so that stretched vs. truncated output can be distinguished by
+  /// checking the amplitude at known positions.
   std::unique_ptr<AudioClip> create_musical_test_clip (
     units::bpm_t source_bpm = units::bpm (100.0),
     int64_t      frames = 44100,
     int          channels = 2,
     double       position_ticks = 0.0,
-    bool         amplitude_ramp = false)
+    bool         amplitude_ramp = false,
+    int64_t      first_frame = 0)
   {
     utils::audio::AudioBuffer src (channels, static_cast<int> (frames));
     for (int c = 0; c < channels; ++c)
@@ -192,7 +196,8 @@ protected:
             c, static_cast<int> (i),
             amp
               * static_cast<float> (std::sin (
-                2.0 * M_PI * 441.0 * static_cast<double> (i) / 44100.0)));
+                2.0 * std::numbers::pi * 441.0
+                * static_cast<double> (first_frame + i) / 44100.0)));
         }
 
     auto source_ref = utils::create_object<dsp::FileAudioSource> (
@@ -1989,6 +1994,137 @@ TEST_F (
   EXPECT_EQ ((*rendered)->intro_length, units::samples (36750 + 36750 + 73500));
   EXPECT_EQ ((*rendered)->loop_length, units::samples (0));
   EXPECT_EQ ((*rendered)->samples.getNumSamples (), 147000);
+}
+
+// A stretched clip whose start marker lies after the start of its source
+// plays like a clip whose source starts at the marker: its render equals
+// the render of that clip sample by sample. This holds for the first pass
+// and loop pass of a clip at a constant tempo, for a launched clip, and for
+// the one pass of a clip that a tempo change stretches in two ways.
+TEST_F (
+  ClipRendererTest,
+  RenderAudioClipWithAClipStartPlaysLikeAClipWhoseSourceStartsThere)
+{
+  // 320 ticks of the source at 100 BPM are 8820 frames, and the whole
+  // source of 44100 frames is 1600 ticks.
+  constexpr int64_t k_marker_frames = 8820;
+  constexpr double  k_marker_ticks = 320.0;
+  constexpr double  k_loop_ticks = 1280.0;
+
+  // Makes a clip of 1600 ticks that loops from its start marker to the end
+  // of its source. The source of the clip either holds the whole sine and
+  // the marker lies at tick 320, or it holds the sine from the marker on
+  // and the marker lies at tick 0.
+  const auto make_clip = [&] (bool marker_inside_source) {
+    auto clip =
+      marker_inside_source
+        ? create_musical_test_clip (units::bpm (100.0))
+        : create_musical_test_clip (
+            units::bpm (100.0), 44100 - k_marker_frames, 2, 0.0, false,
+            k_marker_frames);
+    clip->setTrackBounds (false);
+    const auto start = marker_inside_source ? k_marker_ticks : 0.0;
+    clip->clipStartPosition ()->setTicks (start);
+    clip->loopStartPosition ()->setTicks (start);
+    clip->loopEndPosition ()->setTicks (start + k_loop_ticks);
+    clip->length ()->setTicks (k_marker_ticks + k_loop_ticks);
+    return clip;
+  };
+
+  // Asserts that the two clips render the same audio in @p mode, in a
+  // first pass of @p intro_length samples and a loop pass of @p
+  // loop_length samples.
+  const auto expect_the_same_render =
+    [&] (
+      ClipRenderMode mode, units::sample_t intro_length,
+      units::sample_t loop_length) {
+      const auto with_marker = make_clip (true);
+      const auto without_marker = make_clip (false);
+      const auto inputs_with_marker =
+        ClipRenderer::plan_audio_render (*with_marker, mode);
+      ASSERT_TRUE (inputs_with_marker.has_value ());
+      const auto inputs_without_marker =
+        ClipRenderer::plan_audio_render (*without_marker, mode);
+      ASSERT_TRUE (inputs_without_marker.has_value ());
+      auto prepared_with_marker =
+        ClipRenderer::prepare_audio_render (*with_marker, *inputs_with_marker);
+      ASSERT_TRUE (prepared_with_marker.has_value ());
+      auto prepared_without_marker = ClipRenderer::prepare_audio_render (
+        *without_marker, *inputs_without_marker);
+      ASSERT_TRUE (prepared_without_marker.has_value ());
+
+      // Both prepared renders read the same stream through the same map
+      // from the first sample of the render.
+      ASSERT_EQ (prepared_with_marker->sources.size (), 1u);
+      ASSERT_EQ (prepared_without_marker->sources.size (), 1u);
+      const auto &source_with_marker = prepared_with_marker->sources.front ();
+      const auto &source_without_marker =
+        prepared_without_marker->sources.front ();
+      EXPECT_EQ (source_with_marker.timeline_offset, units::samples (0));
+      EXPECT_EQ (source_with_marker.warp, source_without_marker.warp);
+      ASSERT_EQ (
+        source_with_marker.native.getNumSamples (),
+        source_without_marker.native.getNumSamples ());
+      for (
+        const auto channel :
+        std::views::iota (0, source_with_marker.native.getNumChannels ()))
+        {
+          for (
+            const auto i :
+            std::views::iota (0, source_with_marker.native.getNumSamples ()))
+            {
+              EXPECT_FLOAT_EQ (
+                source_with_marker.native.getSample (channel, i),
+                source_without_marker.native.getSample (channel, i))
+                << "Channel " << channel << ", sample " << i;
+            }
+        }
+
+      const auto finished_with_marker =
+        ClipRenderer::finish_audio_render (std::move (*prepared_with_marker));
+      const auto finished_without_marker = ClipRenderer::finish_audio_render (
+        std::move (*prepared_without_marker));
+      for (
+        const auto * finished :
+        { &*finished_with_marker, &*finished_without_marker })
+        {
+          EXPECT_EQ (finished->intro_length, intro_length);
+          EXPECT_EQ (finished->loop_length, loop_length);
+          ASSERT_EQ (
+            (intro_length + loop_length).in (units::samples),
+            finished->samples.getNumSamples ());
+        }
+      for (
+        const auto channel :
+        std::views::iota (0, finished_with_marker->samples.getNumChannels ()))
+        {
+          for (
+            const auto i :
+            std::views::iota (0, finished_with_marker->samples.getNumSamples ()))
+            {
+              EXPECT_NEAR (
+                finished_with_marker->samples.getSample (channel, i),
+                finished_without_marker->samples.getSample (channel, i), 1e-4f)
+                << "Channel " << channel << ", sample " << i;
+            }
+        }
+    };
+
+  // At the constant project tempo of 120 BPM, the first pass of 1280 ticks
+  // takes 29400 samples, and so does the loop pass.
+  expect_the_same_render (
+    ClipRenderMode::Timeline, units::samples (29400), units::samples (29400));
+  expect_the_same_render (
+    ClipRenderMode::Launcher, units::samples (29400), units::samples (29400));
+
+  // The tempo drops to 60 BPM at tick 800, inside the first pass. The
+  // first 800 ticks take 18375 samples and the next 800 ticks take 36750
+  // samples, so the clip renders its span as one pass.
+  tempo_map_wrapper->addTempoEvent (
+    800, 60.0, dsp::TempoEventWrapper::CurveType::Constant);
+  expect_the_same_render (
+    ClipRenderMode::Timeline, units::samples (18375 + 36750),
+    units::samples (0));
 }
 
 // A clip renders every audio source it holds. Each source plays from its

@@ -162,12 +162,12 @@ Clip::content_position_at_timeline (dsp::TimelineTick timeline_pos) const
     dsp::TimelineTick{
       units::ticks (std::nextafter (end.asDouble (), start.asDouble ())) });
 
-  const auto unwound =
+  const auto playback_tick =
     content_warp_->timelineTicksRelativeToContent (timeline_pos - start);
   const auto loop_start = loopStartPosition ()->asTick ();
   const auto loop_end = loopEndPosition ()->asTick ();
   const auto loop_size = loop_end - loop_start;
-  auto       played = clipStartPosition ()->asTick () + unwound;
+  auto       played = clipStartPosition ()->asTick () + playback_tick;
   if (loop_size > dsp::ContentTick{})
     {
       while (played >= loop_end)

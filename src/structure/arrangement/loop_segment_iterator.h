@@ -13,24 +13,25 @@ namespace zrythm::structure::arrangement
 {
 
 /**
- * @brief One iteration of the loop-expanded clip content.
+ * @brief One pass of a clip over its content.
  *
  * Loopable clips play their content in a specific order:
  * - First, the "intro" from clip_start to loop_end (plays once).
  * - Then, the loop region from loop_start to loop_end (repeats).
  *
- * Each LoopSegment represents one contiguous chunk of source content
- * mapped to an absolute position within the clip.
+ * Each LoopSegment represents one contiguous range of the content of the
+ * clip, with the playback ticks it occupies. Playback ticks count from
+ * the clip start marker (see Clip).
  */
 struct LoopSegment
 {
-  /** Start of this segment's range in source-content space. */
+  /** Start of this segment's range, in the content of the clip. */
   dsp::ContentTick virt_start;
-  /** End of this segment's range in source-content space. */
+  /** End of this segment's range, in the content of the clip. */
   dsp::ContentTick virt_end;
-  /** Start of this segment in clip-absolute space (0 = clip start). */
+  /** Start of this segment, in playback ticks. */
   dsp::ContentTick abs_start;
-  /** End of this segment in clip-absolute space. */
+  /** End of this segment, in playback ticks. */
   dsp::ContentTick abs_end;
 };
 
@@ -38,18 +39,18 @@ struct LoopSegment
  * @brief Iterates over loop-expanded segments of a clip.
  *
  * Calls @p callback for each segment, in playback order:
- * 1. Intro leg: virtual [clip_start, loop_end) → absolute [0, loop_end -
- * clip_start)
- * 2. Loop legs: virtual [loop_start, loop_end) → absolute shifts by loop_length
- * each iteration
+ * 1. First pass: content [clip_start, loop_end) at playback ticks
+ * [0, loop_end - clip_start)
+ * 2. Loop passes: content [loop_start, loop_end), each after the pass
+ * before it
  *
  * All segments are clamped to end_tick. For non-looped clips, pass end_tick
- * equal to clip_ticks so only the intro leg (without wrapping) is produced.
+ * equal to clip_ticks so only the first pass (without wrapping) is produced.
  *
- * @param clip_start  Where in the source the clip begins playing.
- * @param loop_start  Start of the loop region in source content.
- * @param loop_end    End of the loop region in source content.
- * @param end_tick    Maximum absolute tick (e.g. clip_ticks, or
+ * @param clip_start  Where in the content the clip begins playing.
+ * @param loop_start  Start of the loop region, in content ticks.
+ * @param loop_end    End of the loop region, in content ticks.
+ * @param end_tick    Maximum playback tick (e.g. clip_ticks, or
  * display_end_tick during drag for extended loop preview).
  * @param callback    Called with a LoopSegment for each iteration.
  */
@@ -107,16 +108,16 @@ for_each_loop_segment (
 /**
  * @brief Timeline delta-tick positions of each loop wrap point.
  *
- * Iterates loop boundaries uniformly in content space (each iteration covers
- * the same content ticks), then converts each boundary to a timeline delta
- * via @p warp_lookup. During tempo ramps the warp is non-linear, producing
- * non-uniformly spaced deltas.
+ * Iterates loop boundaries uniformly in playback ticks (each iteration
+ * covers the same number of them), then converts each boundary to a
+ * timeline delta via @p warp_lookup. During tempo ramps the warp is
+ * non-linear, producing non-uniformly spaced deltas.
  *
  * @param warp_lookup     Callable mapping ContentTick → TimelineTick
  *                        (e.g. a lambda wrapping dsp::warp_lookup).
- * @param clip_start_ct   Where in the source the clip begins playing.
- * @param loop_start_ct   Start of the loop region in source content.
- * @param loop_end_ct     End of the loop region in source content.
+ * @param clip_start_ct   Where in the content the clip begins playing.
+ * @param loop_start_ct   Start of the loop region, in content ticks.
+ * @param loop_end_ct     End of the loop region, in content ticks.
  * @param max_delta_ticks Upper bound (exclusive) for returned deltas.
  * @param max_iterations  Safety limit on iteration count.
  */

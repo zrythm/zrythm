@@ -9982,8 +9982,8 @@ TEST_F (OperationsTest, ArrangerSplitSplitsAudioClipAndAdjustsFades)
 TEST_F (OperationsTest, ArrangerSplitSplitsMidiNoteAndChordObject)
 {
   OperationDispatcher dispatcher (operation_registry_, *environment_);
-  // MIDI clip at 2000 with nonzero clip start: notes map in unwound content
-  // coordinates regardless of clip start.
+  // MIDI clip at 2000 with its clip start at 500: the split maps the cut
+  // onto the unwound content of the notes regardless of the clip start.
   auto * midi_clip = add_empty_midi_clip (
     dispatcher, *track_factory_, *track_collection_, 2000.0, 4000.0);
   ASSERT_NE (midi_clip, nullptr);
@@ -10062,8 +10062,9 @@ TEST_F (OperationsTest, ArrangerSplitSplitsWarpedLoopedClip)
     dsp::ContentTick{ units::ticks (0.0) },
     dsp::ContentTick{ units::ticks (1920.0) });
 
-  // Clip spans timeline [0, 5760). Cut at 4800 -> unwound content 3360,
-  // wrapped by loop size 1920 -> 1440; remaining content length = 480.
+  // Clip spans timeline [0, 5760). Cut at 4800 -> playback tick 3360, which
+  // plays content 1440 (wrapped by the loop size 1920); the remaining
+  // length is 480 playback ticks.
   const auto report = split_objects (dispatcher, { clip }, 4800.0);
   ASSERT_TRUE (report.applied ()) << report.message;
   EXPECT_DOUBLE_EQ (clip->length ()->ticks (), 3360.0);

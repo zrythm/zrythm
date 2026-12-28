@@ -93,12 +93,13 @@ struct AudioRenderInputs
     std::uint64_t content_version{};
     /** The position of the source in the content of the clip. */
     dsp::ContentTick position{};
-    /** The length of the content of the clip that the render reads, in
+    /** The length of the playback of the clip that the render reads, in
      * frames of the source, loop passes included. */
     units::sample_t native_length{};
-    /** The map from the frames of the unwound content of the source to
-     * the timeline. Its source frames count from the start of the content
-     * of the clip. It has no anchors when the source has no BPM. */
+    /** The map from the frames of the playback stream of the source to
+     * the timeline. The stream and the map count from the clip start
+     * marker of the clip. The map has no anchors when the source has no
+     * BPM. */
     dsp::TimeWarpMap warp;
     /** Whether the source must be stretched through @ref warp. */
     bool needs_stretch{};
@@ -113,9 +114,9 @@ struct AudioRenderInputs
   dsp::ContentTick clip_start;
   dsp::ContentTick loop_start;
   dsp::ContentTick loop_end;
-  /** The position in the unwound content of the clip that the render
-   * reads up to. It lies past the end of the clip when the render holds
-   * loop passes. */
+  /** The playback position that the render reads up to: the length of the
+   * clip, or the first pass and two loop passes plus one tick when the
+   * render holds loop passes. */
   dsp::ContentTick render_end;
   /** The stretch algorithm of the clip. */
   dsp::StretchOptions::Algorithm algorithm{
@@ -431,15 +432,15 @@ private:
     render_midi_impl (const ClipT &clip, ClipRenderMode mode);
 
   /**
-   * @brief Plan of an audio render up to a position of unwound content: the
-   * length of that content in native and in timeline samples, and the map
-   * from one to the other.
+   * @brief Plan of an audio render up to a playback position of the clip:
+   * the length of the playback up to it in native and in timeline samples,
+   * and the map from one to the other.
    */
   struct AudioRenderPlan
   {
-    /// Length of the rendered content at the speed of the audio source.
+    /// Length of the rendered playback at the speed of the audio source.
     units::sample_t native_length;
-    /// Length of the rendered content on the timeline.
+    /// Length of the rendered playback on the timeline.
     units::sample_t timeline_length;
     /// Whether the native audio must be stretched to reach the timeline
     /// length.
@@ -451,18 +452,18 @@ private:
   };
 
   /**
-   * @brief Plans the render of the content of @p clip up to @p render_end of
-   * unwound content, at the speed of the first audio source of @p clip.
+   * @brief Plans the render of @p clip up to the playback position @p
+   * render_end, at the speed of the first audio source of @p clip.
    */
   static AudioRenderPlan
   plan_source_render (const AudioClip &clip, dsp::ContentTick render_end);
 
   /**
-   * @brief Plans the render of the content of @p clip up to @p render_end of
-   * unwound content, at the speed of @p source.
+   * @brief Plans the render of @p clip up to the playback position @p
+   * render_end, at the speed of @p source.
    *
-   * The source frames of @ref AudioRenderPlan::warp count from the start of
-   * the content of the clip.
+   * The source frames of @ref AudioRenderPlan::warp count from the clip
+   * start marker of @p clip.
    */
   static AudioRenderPlan plan_source_render (
     const AudioClip            &clip,
@@ -532,14 +533,13 @@ private:
     LoopParameters () = default;
     LoopParameters (const Clip &clip);
 
-    /// Length of the first pass, in unwound content ticks.
+    /// Length of the first pass, in playback ticks.
     [[nodiscard]] dsp::ContentTick first_pass_length () const
     {
       return loop_end - clip_start;
     }
 
-    /// Length of the first pass and one loop pass, in unwound content
-    /// ticks.
+    /// Length of the first pass and one loop pass, in playback ticks.
     [[nodiscard]] dsp::ContentTick passes_length () const
     {
       return first_pass_length () + loop_length;

@@ -117,9 +117,8 @@ TEST_F (ClipTest, SetLoopRangeClampsOutOfRangeInputs)
   EXPECT_DOUBLE_EQ (clip->loopEndPosition ()->ticks (), 1.0);
 }
 
-// content_position_at_timeline returns the played content position: the
-// unwound content position offset by the clip start, wrapped into the loop
-// range.
+// content_position_at_timeline returns the content position the clip plays:
+// the playback tick offset by the clip start, wrapped into the loop range.
 TEST_F (ClipTest, ContentPositionAtTimelineWithClipStartAndLoop)
 {
   clip->position ()->setTicks (2000.0);
@@ -145,8 +144,8 @@ TEST_F (ClipTest, ContentPositionAtTimelineWithClipStartAndLoop)
     1000.0);
 }
 
-// With a non-linear warp, the wrap must happen in the unwound content domain
-// (matching playback), not in the warped timeline-delta domain.
+// With a non-linear warp, the wrap happens in playback ticks, which differ
+// from timeline ticks.
 TEST_F (ClipTest, ContentPositionAtTimelineWithWarpedLoop)
 {
   clip->position ()->setTicks (0.0);

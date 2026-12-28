@@ -18,8 +18,14 @@ namespace zrythm::dsp
 {
 
 /**
- * @brief Maintains the mapping between clip-native content ticks and project
- * timeline ticks.
+ * @brief Maintains the mapping between the playback ticks of a clip and
+ * project timeline ticks.
+ *
+ * Playback ticks count from the clip start marker of the clip, and the
+ * length of a clip is a number of them. The content ticks of the children
+ * of a clip and of its loop markers count from the data origin of the clip
+ * instead. The parameters named "content" of this class hold playback
+ * ticks.
  *
  * Warp points store timeline DELTA ticks (offset from clip start), not
  * absolute positions. contentToTimeline() adds clip_position.ticks()
@@ -36,8 +42,7 @@ namespace zrythm::dsp
  *
  * Main-thread only — not real-time safe.
  *
- * @see Clip for an overview of the content/timeline coordinate spaces and
- * the unwound-content-space convention used by clip editors and playback.
+ * @see Clip for an overview of the coordinate spaces of a clip.
  */
 class ContentTimeWarp : public QObject
 {
@@ -63,7 +68,7 @@ public:
 
   /**
    * @brief Returns the warp points of the clip up to @p length_ticks of
-   * content.
+   * playback.
    *
    * The result is empty when the clip has no position, and in project and
    * source modes when the clip has no source BPM.
@@ -85,7 +90,7 @@ public:
   warp_points_up_to (ContentTick length_ticks) const;
 
   /**
-   * @brief Convert content ticks to ABSOLUTE timeline ticks.
+   * @brief Convert playback ticks to ABSOLUTE timeline ticks.
    *
    * Returns the position measured from the timeline origin (tick 0), NOT
    * relative to the clip's start. Computed as:
@@ -101,7 +106,7 @@ public:
   TimelineTick contentToTimeline (ContentTick content) const;
 
   /**
-   * @brief Convert content ticks to timeline ticks RELATIVE to the clip's
+   * @brief Convert playback ticks to timeline ticks RELATIVE to the clip's
    * start position.
    *
    * Returns only the warp delta (the stretched/compressed offset from the
@@ -114,14 +119,12 @@ public:
   TimelineTick contentToTimelineTicksRelative (ContentTick content) const;
 
   /**
-   * @brief Convert timeline ticks RELATIVE to the clip's start position back to
-   * content ticks.
+   * @brief Convert timeline ticks RELATIVE to the clip's start position back
+   * to playback ticks.
    *
    * The inverse of @ref contentToTimelineTicksRelative. Given a position
    * expressed as a timeline offset from the clip start (the warp delta),
-   * returns the corresponding position within the clip's content. Used to map
-   * mouse positions in a clip-editor ruler back onto the clip's content
-   * coordinate space.
+   * returns the corresponding playback tick of the clip.
    *
    * @note Main-thread only (delegates to @ref timelineToContent).
    */
@@ -133,7 +136,7 @@ public:
   timelineTicksRelativeToContent (TimelineTick timeline_delta) const;
 
   /**
-   * @brief Convert content ticks to ABSOLUTE timeline samples.
+   * @brief Convert playback ticks to ABSOLUTE timeline samples.
    *
    * Returns the sample position measured from the timeline origin (sample 0),
    * NOT relative to the clip's start.
@@ -143,10 +146,10 @@ public:
   units::sample_t contentToTimelineSamples (ContentTick content) const;
 
   /**
-   * @brief Convert ABSOLUTE timeline ticks to content ticks.
+   * @brief Convert ABSOLUTE timeline ticks to playback ticks.
    *
    * The inverse of @ref contentToTimeline. Given a position on the timeline,
-   * returns the corresponding position within the clip's content.
+   * returns the corresponding playback tick of the clip.
    *
    * @note Main-thread only (see @ref contentToTimeline).
    */
