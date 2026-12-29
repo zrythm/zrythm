@@ -692,7 +692,9 @@ ArrangerObjectController::copyable_objects (
         },
         obj_var);
       if (copyable_object)
-        copyable.push_back (obj_ptr);
+        {
+          copyable.push_back (obj_ptr);
+        }
       else
         {
           z_warning (
