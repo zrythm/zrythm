@@ -65,7 +65,10 @@ ClipRenderer::get_loop_bounds (const Clip &clip)
   if (bounds.clip_length < one_tick)
     return std::nullopt;
 
-  bounds.loop_end = std::min (bounds.loop_end, bounds.clip_length);
+  // The first pass ends at the loop end or at the end of the clip, which
+  // lies at the start marker plus the length of the clip.
+  bounds.loop_end =
+    (std::min) (bounds.loop_end, bounds.clip_start + bounds.clip_length);
   bounds.loop_start = std::min (bounds.loop_start, bounds.loop_end);
   // The loop is empty or starts at the end of the clip.
   if (bounds.loop_end <= bounds.loop_start)
@@ -658,9 +661,11 @@ ClipRenderer::read_native_looped_buffer (
     }
 
   const auto sr = clip.get_tempo_map ().get_sample_rate ();
+  // The stream repeats the loop region when the render holds loop passes
+  // or when a loop pass lies over the span of the clip.
   const auto layout = make_native_layout (
     bounds, source.position ()->asTick (), effective_source_bpm (clip, fs), sr,
-    force_loop || clip.looped ());
+    force_loop || bounds.first_pass_length () < clip.length ()->asTick ());
 
   const auto out0 = max (units::samples (0), out_start);
   const auto out1 = max (out0, out_end);
@@ -1141,11 +1146,13 @@ ClipRenderer::plays_the_source_once (
   const LoopParameters  &bounds,
   const AudioRenderPlan &plan)
 {
-  // Transform entries change the samples of the clip, and the stretch
-  // changes which source frame a position of the clip plays. The loop end
-  // of the bounds lies at most at the end of the clip, so a first pass that
-  // covers the clip puts the clip start at the first frame of the source.
-  return clip.transform_entries ().empty ()
+  // Transform entries change the samples of the clip, the stretch changes
+  // which source frame a position of the clip plays, and the render of a
+  // clip that starts inside its source leaves out the first frames of the
+  // source. A first pass that covers the clip leaves no loop pass over its
+  // span.
+  return bounds.clip_start == dsp::ContentTick{}
+         && clip.transform_entries ().empty ()
          && bounds.first_pass_length () >= bounds.clip_length
          && !plan.needs_stretch;
 }

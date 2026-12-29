@@ -406,6 +406,30 @@ read_clip_playback (const AudioClip &clip)
   return buffer;
 }
 
+/**
+ * @brief Expects that sample @c i of @p part is sample @c first_frame + i
+ * of @p whole, from the end of the built-in fade-in of a clip on.
+ */
+void
+expect_samples_from (
+  const juce::AudioSampleBuffer &part,
+  const juce::AudioSampleBuffer &whole,
+  int                            first_frame)
+{
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      for (
+        const auto i :
+        std::views::iota (AudioClip::BUILTIN_FADE_FRAMES, part.getNumSamples ()))
+        {
+          EXPECT_NEAR (
+            part.getSample (channel, i),
+            whole.getSample (channel, first_frame + i), 1e-6)
+            << "channel " << channel << ", frame " << i;
+        }
+    }
+}
+
 } // namespace
 
 // ========== MIDI Clip Tests ==========
@@ -2684,8 +2708,8 @@ TEST_F (
 
 // A clip plays its source once only when each position of the clip is a
 // frame of the source: with one source at the start of its content,
-// without transform entries, without a loop pass over its span, and not
-// stretched.
+// with its start marker at the start of its content, without transform
+// entries, without a loop pass over its span, and not stretched.
 TEST_F (
   ClipRendererTest,
   PlaysTheSourceOnceOnlyWithoutTransformEntriesALoopPassOrStretch)
@@ -2727,6 +2751,16 @@ TEST_F (
     dsp::ContentTick{ units::ticks (2400.0) });
   EXPECT_FALSE (ClipRenderer::plays_the_source_once (*shifted));
 
+  // The content of the clip starts inside its source, and the clip holds
+  // no loop pass.
+  auto cut_clip = create_musical_test_clip (units::bpm (0.0), 88200);
+  cut_clip->length ()->setTicks (1920.0);
+  cut_clip->set_loop_range (
+    dsp::ContentTick{ units::ticks (480.0) },
+    dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (2400.0) });
+  EXPECT_FALSE (ClipRenderer::plays_the_source_once (*cut_clip));
+
   // The source starts inside the content of the clip, so the samples
   // before its position are silent.
   auto positioned =
@@ -2738,6 +2772,122 @@ TEST_F (
   // A clip without an audio source plays none.
   AudioClip clip_without_source (*tempo_map_wrapper, registry, nullptr);
   EXPECT_FALSE (ClipRenderer::plays_the_source_once (clip_without_source));
+}
+
+// A clip that starts at a cut inside its loop and keeps the loop range of
+// the clip it was cut from plays the audio from the cut to the end of the
+// loop.
+TEST_F (
+  ClipRendererTest,
+  RenderAudioOfAClipThatStartsInsideItsLoopPlaysFromTheStartMarker)
+{
+  // 2 seconds at 120 BPM: 3840 ticks and 88200 frames.
+  auto whole_clip = create_musical_test_clip (units::bpm (0.0), 88200);
+  whole_clip->length ()->setTicks (3840.0);
+  const auto whole = read_clip_playback (*whole_clip);
+  ASSERT_EQ (whole.getNumSamples (), 88200);
+
+  for (const auto cut : { 960.0, 2880.0 })
+    {
+      auto cut_clip = create_musical_test_clip (units::bpm (0.0), 88200);
+      cut_clip->length ()->setTicks (3840.0 - cut);
+      cut_clip->set_loop_range (
+        dsp::ContentTick{ units::ticks (cut) }, dsp::ContentTick{},
+        dsp::ContentTick{ units::ticks (3840.0) });
+      const auto part = read_clip_playback (*cut_clip);
+
+      const auto cut_frame = tempo_map->tick_to_samples_rounded (
+        dsp::TimelineTick{ units::ticks (cut) });
+      ASSERT_EQ (part.getNumSamples (), 88200 - cut_frame.in (units::samples))
+        << "cut at tick " << cut;
+      expect_samples_from (part, whole, cut_frame.in<int> (units::samples));
+    }
+}
+
+// A clip that starts at a cut inside its loop and keeps the loop range of
+// the clip it was cut from plays the events from the cut to the end of the
+// loop.
+TEST_F (
+  ClipRendererTest,
+  RenderMidiOfAClipThatStartsInsideItsLoopPlaysFromTheStartMarker)
+{
+  const auto note_ons_of = [] (const MidiClip &clip) {
+    const auto rendered =
+      ClipRenderer::render_midi (clip, ClipRenderMode::Timeline);
+    if (!rendered.has_value ())
+      {
+        ADD_FAILURE () << "The clip cannot be rendered";
+        return std::vector<std::pair<double, int>>{};
+      }
+    return get_note_ons (unroll_midi_events (
+      **rendered,
+      dsp::TimelineTick{ units::ticks (clip.timelineLengthTicks ()) }));
+  };
+
+  midi_clip->setTrackBounds (false);
+  midi_clip->length ()->setTicks (3840);
+  midi_clip->set_loop_range (
+    dsp::ContentTick{}, dsp::ContentTick{},
+    dsp::ContentTick{ units::ticks (3840.0) });
+  add_midi_note (60, 100, 100, 200);
+  add_midi_note (61, 100, 500, 200);
+  add_midi_note (62, 100, 1500, 200);
+  add_midi_note (63, 100, 3000, 400);
+  const auto whole = note_ons_of (*midi_clip);
+  ASSERT_EQ (
+    whole,
+    (std::vector<std::pair<double, int>>{
+      { 100.0,  60 },
+      { 500.0,  61 },
+      { 1500.0, 62 },
+      { 3000.0, 63 }
+  }));
+
+  for (const auto cut : { 960.0, 2880.0 })
+    {
+      midi_clip->length ()->setTicks (3840.0 - cut);
+      midi_clip->set_loop_range (
+        dsp::ContentTick{ units::ticks (cut) }, dsp::ContentTick{},
+        dsp::ContentTick{ units::ticks (3840.0) });
+
+      std::vector<std::pair<double, int>> expected;
+      for (const auto &[time, pitch] : whole)
+        {
+          if (time >= cut)
+            expected.emplace_back (time - cut, pitch);
+        }
+      EXPECT_EQ (note_ons_of (*midi_clip), expected) << "cut at tick " << cut;
+    }
+}
+
+// A clip that holds no loop pass over its span plays its first pass only.
+// The frames of the render past the first pass are silent.
+TEST_F (
+  ClipRendererTest,
+  RenderAudioOfAClipThatHoldsNoLoopPassIsSilentAfterItsFirstPass)
+{
+  // At 120 BPM a tick is 22.96875 frames long. The clip starts at frame
+  // 207 of its source and its first pass ends at frame 390. The render is
+  // 184 frames long, so its last frame lies past the first pass. The
+  // source starts at frame 25 of the sine, which holds 1 in both channels.
+  auto clip =
+    create_musical_test_clip (units::bpm (0.0), 88200, 2, 0.0, false, 25);
+  clip->length ()->setTicks (8.0);
+  clip->set_loop_range (
+    dsp::ContentTick{ units::ticks (9.0) },
+    dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (17.0) });
+
+  const auto rendered =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Timeline);
+
+  ASSERT_TRUE (rendered.has_value ());
+  const auto &samples = (*rendered)->samples;
+  ASSERT_EQ (samples.getNumSamples (), 184);
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      EXPECT_FLOAT_EQ (samples.getSample (channel, 183), 0.0f);
+    }
 }
 
 // The render after an append reads only the frames of the source from the

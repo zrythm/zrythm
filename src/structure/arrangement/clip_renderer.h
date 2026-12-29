@@ -298,16 +298,16 @@ public:
    * source itself, played once.
    *
    * This holds when @p clip has one audio source at the first position
-   * of its content, no transform entries, repeats no loop pass over its
-   * span, and is not stretched. The clip start marker is then at the
-   * first frame of the source: each sample of the render is the source
+   * of its content, its clip start marker at the first position of its
+   * content, no transform entries, repeats no loop pass over its span,
+   * and is not stretched. Each sample of the render is then the source
    * frame at the index of the sample, with the clip gain applied, and
    * samples past the end of the source are silent.
    *
    * @return false when @p clip has no audio source or more than one,
-   * when its audio source does not sit at the first position of the
-   * content of the clip, or when its loop markers do not form a loop
-   * region.
+   * when its audio source or its clip start marker does not sit at the
+   * first position of the content of the clip, or when its loop markers
+   * do not form a loop region.
    */
   [[nodiscard]] static bool plays_the_source_once (const AudioClip &clip);
 
@@ -414,8 +414,8 @@ private:
   struct LoopParameters;
 
   /**
-   * @brief Returns the loop bounds of @p clip with the loop markers limited
-   * to the clip length and a loop region of at least one tick.
+   * @brief Returns the loop bounds of @p clip with the loop end limited to
+   * the end of the clip and a loop region of at least one tick.
    *
    * The loop start moves down to lengthen a shorter loop. The loop end
    * moves up when the loop ends inside the first tick of the clip.
@@ -586,7 +586,8 @@ private:
    * of @p source. The read uses the first @p readable_frames frames of
    * @p source at most.
    *
-   * @param bounds The loop bounds of @p clip, limited to the clip length.
+   * @param bounds The loop bounds of @p clip, limited to the end of the
+   * clip.
    * @param force_loop Makes the stream repeat the loop region also for a
    * clip whose loop covers the whole clip.
    * @param readable_frames The number of frames of @p source that the
