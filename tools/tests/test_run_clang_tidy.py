@@ -543,9 +543,9 @@ def test_check_runs_clang_tidy_on_a_database_without_the_precompiled_header_load
     write_fake_program(
         fake_bin,
         "clang-tidy",
-        # $4 is the directory of the compile database and $6 the source file
-        'cp "$4/compile_commands.json" "$COPIES/$(basename "$6")"\n'
-        'case "$6" in *b.cpp) exit 1 ;; *c.cpp) exit 139 ;; esac\n',
+        # $2 is the directory of the compile database and $4 the source file
+        'cp "$2/compile_commands.json" "$COPIES/$(basename "$4")"\n'
+        'case "$4" in *b.cpp) exit 1 ;; *c.cpp) exit 139 ;; esac\n',
     )
 
     failed, conflicted, output = check(project_compile_commands(build_dir), build_dir, 2)
@@ -861,8 +861,8 @@ def test_main_files_checks_a_header_with_the_compile_command_of_its_first_includ
     write_fake_program(
         fake_bin,
         "clang-tidy",
-        # $4 is the directory of the compile database and the last argument the file to check
-        'cp "$4/compile_commands.json" "$COPIES/database.json"\n'
+        # $2 is the directory of the compile database and the last argument the file to check
+        'cp "$2/compile_commands.json" "$COPIES/database.json"\n'
         'for arg in "$@"; do last="$arg"; done\n'
         'printf "%s\\n" "$last" > "$COPIES/file"\n'
         'printf ". %s\\n" "$HEADER" >&2\n',

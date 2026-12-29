@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: © 2026 Alexandros Theodotou
+# SPDX-License-Identifier: FSFAP
+---
+# A test states its input and output values as literals, so the magic
+# number check is off for a file under tests/ and for the headers it
+# includes. The assertion macros of a test do not count towards the
+# complexity of a test.
+InheritParentConfig: true
+Checks: '-cppcoreguidelines-avoid-magic-numbers'
+CheckOptions:
+  - key: readability-function-cognitive-complexity.IgnoreMacros
+    value: 'true'

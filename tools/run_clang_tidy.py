@@ -16,9 +16,12 @@ suggest, formats the changed files with clang-format, and then checks
 the result.
 
 The build directory only needs to be configured, with unity builds off
-(-DZRYTHM_UNITY_BUILD=OFF). The checks, the checks that count as errors
-and the header filter come from the .clang-tidy file in the repository
-root.
+(-DZRYTHM_UNITY_BUILD=OFF). clang-tidy reads the .clang-tidy file
+closest to the file it checks: the file in the repository root, or the
+file in tests/ for a file under tests/, which inherits the root file.
+The configuration of a file applies to the headers it includes. A
+header named with --files is checked with the configuration closest to
+the header.
 
 Exit status: 0 when clang-tidy reports no error, 1 when it reports an
 error in at least one file, 2 when the check could not run.
@@ -88,7 +91,7 @@ class Check(NamedTuple):
 
 
 def config_file():
-    """Return the .clang-tidy file of the project."""
+    """Return the .clang-tidy file in the repository root."""
     return ROOT / ".clang-tidy"
 
 
@@ -578,8 +581,6 @@ def run_checks(checks, database_dir, jobs, arguments=(), export_dir=None):
     """
     command = [
         "clang-tidy",
-        "--config-file",
-        str(config_file()),
         "-p",
         str(database_dir),
         "--quiet",
@@ -613,7 +614,7 @@ def fix_yaml():
 
 
 def error_checks(yaml):
-    """Return the checks that count as errors, as the .clang-tidy file lists them."""
+    """Return the checks that count as errors, as the .clang-tidy file in the repository root lists them."""
     config = yaml.safe_load(config_file().read_text()) or {}
     listed = config.get("WarningsAsErrors") or ""
     names = listed if isinstance(listed, list) else listed.split(",")
