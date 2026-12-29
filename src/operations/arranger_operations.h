@@ -68,11 +68,15 @@ resize_objects (
 /**
  * Returns whether @p object can be split at timeline tick @p cut_pos.
  *
- * Clips and MIDI notes inside a clip can be split when @p cut_pos falls
- * strictly inside their timeline span and leaves each half at least 1
- * content tick long. Chord objects inside a chord clip can be split
- * strictly inside their effective span (from their position until the
- * next chord or the clip's end).
+ * A clip can be split when @p cut_pos falls strictly inside its
+ * timeline span and leaves each half at least 1 tick long. A MIDI note
+ * or a chord object inside a clip is cut at the content position its
+ * clip plays at @p cut_pos. It can be split when @p cut_pos falls
+ * strictly inside the timeline span of its clip and that content
+ * position falls strictly inside the object; each half of a MIDI note
+ * must also be at least 1 content tick long. The span of a chord object
+ * runs from its position until the next chord or the end of the content
+ * the clip plays.
  */
 [[nodiscard]] bool
 can_split_at (
@@ -420,7 +424,9 @@ arranger_resize_operation ()
  * at the cut position; on audio clips each outer fade stays on its half
  * clamped to that half's length and the two cut edges get zero fade.
  * Chord objects get a clone at the cut position without modifying the
- * original. One call is one undo step, "Split N Object(s)". Returns
+ * original. A MIDI note and a chord object are cut at the content
+ * position their clip plays at the timeline position. One call is one
+ * undo step, "Split N Object(s)". Returns
  * result.splits as an array of { left, right } UUID pairs in input
  * order.
  *

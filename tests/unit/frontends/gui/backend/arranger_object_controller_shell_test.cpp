@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
 #include <ranges>
 #include <string_view>
 #include <utility>
@@ -838,6 +839,42 @@ TEST_F (
   EXPECT_EQ (
     chord_track->ArrangerObjectOwner<ChordClip>::get_children_view ().size (),
     2u);
+  EXPECT_EQ (reporter_harness_->errors ().size (), 0u);
+}
+
+// cutAllObjectsAt cuts the children of a clip at the content position the
+// clip plays at the cut. A clip at 2000 with its start marker at 500 plays
+// content 1750 at timeline 3250.
+TEST_F (
+  ArrangerObjectControllerShellTest,
+  CutAllObjectsAtCutsClipChildrenAtTheContentPlayedAtTheCut)
+{
+  auto [midi_clip, note] = add_track_with_clip_and_note ();
+  midi_clip->position ()->setTicks (2000.0);
+  midi_clip->length ()->setTicks (4000.0);
+  midi_clip->set_loop_range (
+    dsp::ContentTick{ units::ticks (500.0) },
+    dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (4000.0) });
+  note->position ()->setTicks (1000.0);
+  note->length ()->setTicks (1000.0);
+  const int count = undo_stack_->count ();
+
+  // The clip plays content 500 at its start, so timeline 3250 plays
+  // content 1750.
+  EXPECT_TRUE (controller_->cutAllObjectsAt (3250.0, midi_clip));
+  EXPECT_EQ (undo_stack_->count (), count + 1);
+  EXPECT_DOUBLE_EQ (note->position ()->ticks (), 1000.0);
+  EXPECT_DOUBLE_EQ (note->length ()->ticks (), 750.0);
+  const auto &notes =
+    midi_clip->ArrangerObjectOwner<MidiNote>::get_children_view ();
+  ASSERT_EQ (notes.size (), 2u);
+  const auto right_note =
+    std::ranges::find_if (notes, [] (const auto &candidate) {
+      return candidate->position ()->ticks () == 1750.0;
+    });
+  ASSERT_NE (right_note, notes.end ());
+  EXPECT_DOUBLE_EQ ((*right_note)->length ()->ticks (), 250.0);
   EXPECT_EQ (reporter_harness_->errors ().size (), 0u);
 }
 

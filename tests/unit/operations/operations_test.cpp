@@ -9982,8 +9982,8 @@ TEST_F (OperationsTest, ArrangerSplitSplitsAudioClipAndAdjustsFades)
 TEST_F (OperationsTest, ArrangerSplitSplitsMidiNoteAndChordObject)
 {
   OperationDispatcher dispatcher (operation_registry_, *environment_);
-  // MIDI clip at 2000 with its clip start at 500: the split maps the cut
-  // onto the unwound content of the notes regardless of the clip start.
+  // MIDI clip at 2000 with its clip start at 500. The clip plays content
+  // 500 at its start, so timeline 3250 plays content 1750.
   auto * midi_clip = add_empty_midi_clip (
     dispatcher, *track_factory_, *track_collection_, 2000.0, 4000.0);
   ASSERT_NE (midi_clip, nullptr);
@@ -9996,21 +9996,23 @@ TEST_F (OperationsTest, ArrangerSplitSplitsMidiNoteAndChordObject)
   note->setPitch (64);
   note->setVelocity (100);
 
-  // Note content [1000, 2000) maps to timeline [3000, 4000); split at 3250.
+  // The note at content [1000, 2000) plays at timeline [2500, 3500); split
+  // at 3250.
   auto report = split_objects (dispatcher, { note }, 3250.0);
   ASSERT_TRUE (report.applied ()) << report.message;
   EXPECT_DOUBLE_EQ (note->position ()->ticks (), 1000.0);
-  EXPECT_DOUBLE_EQ (note->length ()->ticks (), 250.0);
+  EXPECT_DOUBLE_EQ (note->length ()->ticks (), 750.0);
   const auto notes = midi_clip->MidiNotes::get_children_view ();
   ASSERT_EQ (notes.size (), 2u);
   auto * right_note =
-    child_at_ticks<structure::arrangement::MidiNote> (notes, 1250.0);
+    child_at_ticks<structure::arrangement::MidiNote> (notes, 1750.0);
   ASSERT_NE (right_note, nullptr);
-  EXPECT_DOUBLE_EQ (right_note->length ()->ticks (), 750.0);
+  EXPECT_DOUBLE_EQ (right_note->length ()->ticks (), 250.0);
   EXPECT_EQ (right_note->pitch (), 64);
   EXPECT_EQ (right_note->velocity (), 100);
 
-  // Chord clip at 2000 with nonzero clip start.
+  // Chord clip at 2000 with its clip start at 500: the cut at timeline
+  // 3250 lands at content 1750.
   auto * chord_clip =
     add_chord_clip (dispatcher, singleton_tracks_->chordTrack ());
   ASSERT_NE (chord_clip, nullptr);
@@ -10029,7 +10031,7 @@ TEST_F (OperationsTest, ArrangerSplitSplitsMidiNoteAndChordObject)
   ASSERT_EQ (chords.size (), 2u);
   EXPECT_DOUBLE_EQ (chord->position ()->ticks (), 1000.0);
   auto * right_chord =
-    child_at_ticks<structure::arrangement::ChordObject> (chords, 1250.0);
+    child_at_ticks<structure::arrangement::ChordObject> (chords, 1750.0);
   ASSERT_NE (right_chord, nullptr);
   EXPECT_NE (right_chord->chordDescriptor (), chord->chordDescriptor ());
   EXPECT_EQ (
@@ -10037,6 +10039,35 @@ TEST_F (OperationsTest, ArrangerSplitSplitsMidiNoteAndChordObject)
     chord->chordDescriptor ()->hasBass ());
   ASSERT_EQ (report.affected_objects.size (), 1u);
   EXPECT_EQ (report.affected_objects[0].uuid, id_of (*right_chord));
+}
+
+// A cut inside a later loop pass of a clip splits a note at the content
+// the clip plays there.
+TEST_F (OperationsTest, ArrangerSplitSplitsANoteAtTheContentOfALoopPass)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  // The clip at 0 is 8000 ticks long and loops over its content
+  // [0, 4000), so its second pass plays that content again at timeline
+  // [4000, 8000).
+  auto * clip = add_empty_midi_clip (
+    dispatcher, *track_factory_, *track_collection_, 0.0, 8000.0);
+  ASSERT_NE (clip, nullptr);
+  clip->set_loop_range (
+    dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (0.0) },
+    dsp::ContentTick{ units::ticks (4000.0) });
+  auto * note = add_note (dispatcher, *clip, 1000.0, 1000.0);
+  ASSERT_NE (note, nullptr);
+
+  // Timeline 5500 lies in the second pass, where the clip plays content
+  // 1500.
+  const auto report = split_objects (dispatcher, { note }, 5500.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  EXPECT_DOUBLE_EQ (note->length ()->ticks (), 500.0);
+  const auto notes = clip->MidiNotes::get_children_view ();
+  ASSERT_EQ (notes.size (), 2u);
+  EXPECT_NE (
+    child_at_ticks<structure::arrangement::MidiNote> (notes, 1500.0), nullptr);
 }
 
 TEST_F (OperationsTest, ArrangerSplitSplitsWarpedLoopedClip)
@@ -10337,6 +10368,35 @@ TEST_F (OperationsTest, ClipSplitContentsSplitsMidiNotesAndChordObjects)
   EXPECT_NE (
     report.message.find ("no midi clip or chord clip with UUID"),
     std::string::npos);
+}
+
+// The loop range of a clip can end beyond its length. clip.split_contents
+// splits a chord at a content position past the length that lies inside
+// the loop range.
+TEST_F (OperationsTest, ClipSplitContentsSplitsAChordPastTheClipLength)
+{
+  OperationDispatcher dispatcher (operation_registry_, *environment_);
+  auto *              chord_clip =
+    add_chord_clip (dispatcher, singleton_tracks_->chordTrack ());
+  ASSERT_NE (chord_clip, nullptr);
+  chord_clip->position ()->setTicks (0.0);
+  chord_clip->length ()->setTicks (4000.0);
+  // The clip starts at content 500 and its first pass runs to content
+  // 5000, so the clip plays content [500, 4500) within its length.
+  chord_clip->set_loop_range (
+    dsp::ContentTick{ units::ticks (500.0) },
+    dsp::ContentTick{ units::ticks (500.0) },
+    dsp::ContentTick{ units::ticks (5000.0) });
+  auto * chord = add_chord (dispatcher, *chord_clip, 4200.0);
+  ASSERT_NE (chord, nullptr);
+
+  const auto report = split_clip_contents (dispatcher, chord_clip, 4400.0);
+  ASSERT_TRUE (report.applied ()) << report.message;
+  const auto chords = chord_clip->ChordObjects::get_children_view ();
+  ASSERT_EQ (chords.size (), 2u);
+  EXPECT_NE (
+    child_at_ticks<structure::arrangement::ChordObject> (chords, 4400.0),
+    nullptr);
 }
 
 // ============================================================================

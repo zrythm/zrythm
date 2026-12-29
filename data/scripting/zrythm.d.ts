@@ -489,7 +489,7 @@ interface ZrythmClipBakeAudioArgs {
 interface ZrythmClipSplitContentsArgs {
   /** UUID of the MIDI clip or chord clip */
   clip: string;
-  /** Position to split at, in ticks from the start of the clip; 960 ticks per quarter note */
+  /** Content position to split at, in content ticks of the clip; 960 ticks per quarter note */
   ticks: number;
 }
 

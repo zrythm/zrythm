@@ -1911,8 +1911,8 @@ clip_bake_audio_operation ()
 
 /**
  * Splits every splittable object inside a MIDI clip or a chord clip at
- * a content position. Edit; takes the clip and a position in ticks from
- * the start of the clip (a quarter note is 960 ticks). Splits MIDI
+ * a content position. Edit; takes the clip and a content position of
+ * the clip in ticks (a quarter note is 960 ticks). Splits MIDI
  * notes in a MIDI clip and chord objects in a chord clip without
  * splitting the clip itself; skips any MIDI note where a half would be
  * shorter than 1 tick. One call is one undo step, "Split N Object(s)".
@@ -1932,7 +1932,7 @@ clip_split_contents_operation ()
     std::array<ParamSpec, 2>{
       { { "clip", "UUID of the MIDI clip or chord clip" },
         { "ticks",
-          "Position to split at, in ticks from the start of the clip; "
+          "Content position to split at, in content ticks of the clip; "
           "960 ticks per quarter note" } } },
     [] (OperationContext &ctx, SplittableClipParam clip, ContentTicksParam ticks)
       -> OperationReport {

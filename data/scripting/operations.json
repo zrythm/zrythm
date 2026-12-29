@@ -1928,7 +1928,7 @@
           "name": "ticks",
           "required": true,
           "schema": {
-            "description": "Position to split at, in ticks from the start of the clip; 960 ticks per quarter note",
+            "description": "Content position to split at, in content ticks of the clip; 960 ticks per quarter note",
             "maximum": 1000000000000.0,
             "minimum": 0.0,
             "type": "number"

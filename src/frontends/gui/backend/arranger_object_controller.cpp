@@ -606,13 +606,14 @@ ArrangerObjectController::cutAllObjectsAt (
           return false;
         }
 
-      const auto cut_content = clip->contentWarp ()->timelineToContent (cut_pos);
       if (
-        cut_content < dsp::ContentTick{}
-        || cut_content > dsp::ContentTick{ units::ticks (operations::kMaxTicks) })
+        cut_pos <= structure::arrangement::timeline_ticks (*clip)
+        || cut_pos >= structure::arrangement::timeline_end_ticks (*clip))
         {
+          z_debug ("No cuttable objects at position {}", ticks);
           return false;
         }
+      const auto cut_content = clip->content_position_at_timeline (cut_pos);
       report = operation_dispatcher_.invoke (
         operations::clip_split_contents_operation (), *target_clip, cut_content);
     }

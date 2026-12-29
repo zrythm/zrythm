@@ -658,8 +658,20 @@ split_position_for (
                   utils::RefusalKind::InvalidState,
                   fmt::format ("the {} has no owner", name_of (object)) });
             }
+          if (
+            cut_pos <= structure::arrangement::timeline_ticks (*parent_clip)
+            || cut_pos
+                 >= structure::arrangement::timeline_end_ticks (*parent_clip))
+            {
+              return std::unexpected (
+                Refusal{
+                  utils::RefusalKind::OutOfRange,
+                  fmt::format (
+                    "the {} does not span tick {}", name_of (object),
+                    cut_pos.asDouble ()) });
+            }
           const auto content_at_cut =
-            parent_clip->contentWarp ()->timelineToContent (cut_pos);
+            parent_clip->content_position_at_timeline (cut_pos);
           const auto check = check_midi_note_split (*candidate, content_at_cut);
           if (check == ContentSplitCheck::OutsideSpan)
             {
@@ -708,7 +720,7 @@ split_position_for (
                     cut_pos.asDouble ()) });
             }
           const auto content_at_cut =
-            parent_clip->contentWarp ()->timelineToContent (cut_pos);
+            parent_clip->content_position_at_timeline (cut_pos);
           if (!can_split_chord_at_content (*candidate, content_at_cut))
             {
               return std::unexpected (
@@ -1953,9 +1965,13 @@ split_clip_contents (
       else if constexpr (
         std::is_same_v<ClipT, structure::arrangement::ChordClip>)
         {
-          if (
-            cut_pos <= dsp::ContentTick{}
-            || cut_pos >= target_clip->length ()->asTick ())
+          // The content the clip plays ends at its loop end or at the
+          // end of its first pass, whichever comes first.
+          const auto content_end =
+            (std::min) (target_clip->loopEndPosition ()->asTick (),
+                        target_clip->clipStartPosition ()->asTick ()
+                          + target_clip->length ()->asTick ());
+          if (cut_pos <= dsp::ContentTick{} || cut_pos >= content_end)
             return;
           auto * owner = static_cast<structure::arrangement::ArrangerObjectOwner<
             structure::arrangement::ChordObject> *> (target_clip);
