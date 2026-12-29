@@ -174,24 +174,24 @@ public:
     auto state = std::make_shared<JobState> ();
     jobs_.push_back (state);
     state->future = QtConcurrent::run (
-      &pool_, [job = std::move (job), state] () -> AudioRenderResult {
+      &pool_, [job_to_run = std::move (job), state] () -> AudioRenderResult {
         if (state->superseded.load (std::memory_order_relaxed))
           {
             return std::unexpected (
               utils::Utf8String::from_utf8_encoded_string ("withdrawn"));
           }
-        return run_job (job);
+        return run_job (job_to_run);
       });
     state->future.then (
       receiver,
-      [state, done = std::move (done)] (QFuture<AudioRenderResult> future) {
+      [state, on_done = std::move (done)] (QFuture<AudioRenderResult> future) {
         if (
           state->superseded.load (std::memory_order_relaxed)
           || future.isCanceled ())
           {
             return;
           }
-        deliver_result (done, future);
+        deliver_result (on_done, future);
       });
     return std::make_unique<ThreadedTicket> (std::move (state));
   }
