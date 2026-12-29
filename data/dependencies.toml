@@ -136,6 +136,14 @@ copyright = "David Bryant"
 homepage = "https://www.wavpack.com/"
 
 [[component]]
+id = "zlib"
+name = "zlib"
+tier = "conan"
+spdx = "Zlib"
+copyright = "Jean-loup Gailly and Mark Adler"
+homepage = "https://zlib.net/"
+
+[[component]]
 id = "type_safe"
 name = "type_safe"
 tier = "conan"

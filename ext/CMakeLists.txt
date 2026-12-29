@@ -32,6 +32,11 @@ target_link_libraries(juce_lib
     juce::juce_recommended_config_flags
     # juce::juce_recommended_warning_flags
 )
+
+# With JUCE_INCLUDE_ZLIB_CODE=0 the zip and gzip code of juce_core calls the
+# zlib of Conan. The targets that link juce_lib link it too.
+target_link_libraries(juce_lib PUBLIC ZLIB::ZLIB)
+
 if(APPLE)
   find_library(AUDIO_UNIT_LIB CoreAudioKit REQUIRED)
   target_link_libraries(juce_lib INTERFACE ${AUDIO_UNIT_LIB})
@@ -72,6 +77,8 @@ target_compile_definitions(juce_lib
     JUCE_PLUGINHOST_LADSPA=1
     JUCE_PLUGINHOST_AU=1
     JUCE_USE_CURL=0
+    # zlib comes from Conan, so JUCE compiles none of its own copy
+    JUCE_INCLUDE_ZLIB_CODE=0
     JUCE_DISABLE_JUCE_VERSION_PRINTING=1
     # This is only needed for tests, but we're enabling it everywhere for
     # simplicity. If it causes issues, create a separate juce library target

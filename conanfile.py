@@ -47,6 +47,8 @@ class Zrythm(ConanFile):
         self.requires("libsndfile/1.2.2")
         self.requires("zstd/[~1.5]")
         self.requires("wavpack/5.9.0")
+        # zlib: the zip and gzip code of JUCE and the PNG encoder of the QML tests
+        self.requires("zlib/[>=1.2.11 <2]")
         self.requires("type_safe/[>=0.2.4]")
         self.requires("gsl-lite/1.1.0")
         self.requires("au/[~0.6]")
@@ -68,7 +70,6 @@ class Zrythm(ConanFile):
         self.tool_requires("cmake/[>=4.3]")
         self.test_requires("gtest/[~1.18]")
         self.test_requires("benchmark/[>=1.9.5]")
-        self.test_requires("zlib/[>=1.2.11 <2]")
         if self.settings_build.os == "Linux":
             self.tool_requires("ninja/[>=1]")
 

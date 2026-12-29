@@ -845,6 +845,9 @@ CPMGetPackage(clap-helpers)
 CPMGetPackage(vst3sdk)
 include(SetupVst3Sdk)
 
+# zlib: JUCE uses it for its zip and gzip code, the QML tests for golden images
+find_package(ZLIB REQUIRED)
+
 add_subdirectory(ext)
 
 find_package(SndFile REQUIRED)
@@ -945,11 +948,6 @@ if(ZRYTHM_TESTS)
   # For Windows: Prevent overriding the parent project's compiler/linker settings
   set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
   find_package(GTest REQUIRED)
-endif()
-
-if(ZRYTHM_QML_TESTS)
-  # zlib compresses the golden images that the QML tests write
-  find_package(ZLIB REQUIRED)
 endif()
 
 if(ZRYTHM_BENCHMARKS)
