@@ -11,7 +11,7 @@ Audio & MIDI
 The Export dialog below is used to export the project
 or part of the project into audio or MIDI files.
 It can be accessed by clicking
-:ref:`zrythm-interface/main-toolbar:Export`.
+:ref:`File menu <menus>`.
 
 .. figure:: /_static/img/export-dialog.png
    :align: center

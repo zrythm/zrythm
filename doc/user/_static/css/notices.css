@@ -1,0 +1,43 @@
+/*
+ * SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+ * SPDX-License-Identifier: LicenseRef-ZrythmLicense
+ */
+
+/*
+ * The two notices of the manual: the experimental and the
+ * not-available directives. furo colors an admonition through the class
+ * of the admonition and a mask icon on its title.
+ */
+
+:root {
+  --manual-icon-experimental: url("data:image/svg+xml;charset=utf-8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M6 1h4a1 1 0 0 1 0 2v3.2l4.4 7.1c.7 1.1-.1 2.4-1.4 2.4H3c-1.3 0-2.1-1.3-1.4-2.4L6 6.2V3a1 1 0 0 1 0-2z'/></svg>");
+  --manual-icon-not-available: url("data:image/svg+xml;charset=utf-8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M8 0a8 8 0 1 0 0 16A8 8 0 0 0 8 0zm0 1.5a6.5 6.5 0 1 1 0 13A6.5 6.5 0 0 1 8 1.5zM3.9 2.8 13.2 12.1l-1.1 1.1L2.8 3.9z'/></svg>");
+}
+
+.admonition.experimental {
+  border-inline-start-color: #ab47bc;
+}
+
+.admonition.experimental > .admonition-title {
+  background-color: rgba(171, 71, 188, 0.2);
+}
+
+.admonition.experimental > .admonition-title::before {
+  background-color: #ab47bc;
+  mask-image: var(--manual-icon-experimental);
+  mask-size: contain;
+}
+
+.admonition.not-available {
+  border-inline-start-color: #78909c;
+}
+
+.admonition.not-available > .admonition-title {
+  background-color: rgba(120, 144, 156, 0.2);
+}
+
+.admonition.not-available > .admonition-title::before {
+  background-color: #78909c;
+  mask-image: var(--manual-icon-not-available);
+  mask-size: contain;
+}

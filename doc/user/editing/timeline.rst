@@ -321,7 +321,7 @@ Displaying Region Contents
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 When regions are selected in the timeline, their contents
-will be shown inside the Editor tab in the :ref:`bottom-panel`.
+will be shown inside the Editor tab in the :ref:`bottom panel <panels>`.
 Although there are some common elements shared amongst each
 type of editor, the editor section will differ depending on
 the type of region selected.

@@ -16,7 +16,9 @@
 # documentation root, use os.path.abspath to make it absolute, like shown here.
 #
 import os
+from docutils import nodes
 from sphinx.errors import ConfigError
+from sphinx.util.docutils import SphinxDirective
 # import sys
 # sys.path.insert(0, os.path.abspath('.'))
 
@@ -265,12 +267,51 @@ def add_selectors(app, pagename, templatename, context, doctree):
             'partials/announcement.html', context)
 
 
+# --- Notices ---
+
+# A notice is an admonition with a fixed title. The title carries the
+# position of the directive in the page, which makes the translation of
+# the page translate the title too.
+class Notice(SphinxDirective):
+    has_content = True
+    required_arguments = 0
+
+    # The class of the admonition and the text of its title.
+    notice_name = ''
+    notice_title = ''
+
+    def run(self):
+        source, line = self.get_source_info()
+        title = nodes.title(self.notice_title, self.notice_title)
+        title.source, title.line = source, line
+        admonition = nodes.admonition(
+            '\n'.join(self.content), classes=[self.notice_name])
+        admonition += title
+        admonition += self.parse_content_to_nodes()
+        return [admonition]
+
+
+class ExperimentalNotice(Notice):
+    notice_name = 'experimental'
+    notice_title = 'Experimental'
+
+
+class NotAvailableNotice(Notice):
+    # Takes the place of the description of a feature of Zrythm 1 that
+    # Zrythm 2 does not have.
+    notice_name = 'not-available'
+    notice_title = 'Not available in Zrythm 2 yet'
+
+
 def setup(app):
     app.add_config_value('manual_base_url', manual_base_url, 'html', types=[str])
     app.add_config_value('manual_slot', manual_slot, 'html', types=[str])
     app.add_config_value('manual_slots', manual_slots, 'html')
     app.add_config_value('manual_languages', manual_languages, 'html')
     app.add_css_file('css/selectors.css')
+    app.add_css_file('css/notices.css')
+    app.add_directive('experimental', ExperimentalNotice)
+    app.add_directive('not-available', NotAvailableNotice)
     app.connect('config-inited', configure_site_links)
     app.connect('html-page-context', add_selectors)
 

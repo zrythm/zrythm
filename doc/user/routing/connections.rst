@@ -65,7 +65,7 @@ Managing Connections
 
 Connections can be managed in the
 Connections tab in the
-:ref:`main manel <zrythm-interface/main-panel:Main Panel>`.
+:ref:`Arrangement panel <panels>`.
 
 .. figure:: /_static/img/connections-tab.png
    :align: center

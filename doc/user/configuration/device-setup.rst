@@ -78,7 +78,7 @@ Managing Bindings
 Device
 mappings (bindings) can be found under the
 :guilabel:`Bindings` tab in the
-:ref:`main panel <zrythm-interface/main-panel:Main Panel>`.
+:ref:`Arrangement panel <panels>`.
 
 .. figure:: /_static/img/midi-bindings-delete.png
    :align: center

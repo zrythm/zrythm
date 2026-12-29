@@ -149,13 +149,13 @@ set(src_rst_files
   tracks/track-lanes.rst
   tracks/track-operations.rst
   tracks/tracklist.rst
-  zrythm-interface/bottom-panel.rst
   zrythm-interface/intro.rst
-  zrythm-interface/left-panel.rst
-  zrythm-interface/main-panel.rst
   zrythm-interface/main-toolbar.rst
+  zrythm-interface/menus.rst
+  zrythm-interface/notifications.rst
   zrythm-interface/overview.rst
-  zrythm-interface/right-panel.rst
+  zrythm-interface/panels.rst
+  zrythm-interface/status-bar.rst
   zrythm-interface/transport-bar.rst
 )
 

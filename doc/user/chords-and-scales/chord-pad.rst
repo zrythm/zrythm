@@ -30,7 +30,7 @@ Preset Packs
 ~~~~~~~~~~~~
 
 A list of preset packs and presets is found in the
-:ref:`Right Panel <zrythm-interface/right-panel:Right Panel>`
+:ref:`bottom panel <panels>`
 under :guilabel:`Chord Preset Browser`.
 
 .. figure:: /_static/img/chord-preset-browser.png

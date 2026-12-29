@@ -20,7 +20,7 @@ that you've undone from.
 For example, if you create a MIDI note and press
 undo, the MIDI note will be deleted (Zrythm goes
 back into the state where the MIDI note did not
-exist). Pressing the :guilabel:`Redo` button in the :ref:`main toolbar <zrythm-interface/main-toolbar:Main Toolbar>` will
+exist). Pressing the :guilabel:`Redo` button in the :ref:`toolbar <main-toolbar>` will
 create the note again, and you can go back between
 :guilabel:`Undo` and :guilabel:`Redo` as many times
 as you want.

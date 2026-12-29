@@ -8,7 +8,7 @@ Monitor Section
 The monitor section is used to edit global settings
 related to mixing and routing signals. It is found
 inside the
-:ref:`Right Panel <zrythm-interface/right-panel:Right Panel>`.
+:ref:`right panel <panels>`.
 
 .. figure:: /_static/img/monitor-section.png
    :align: center
