@@ -8,6 +8,7 @@
 #include "dsp/fader.h"
 #include "dsp/graph.h"
 #include "dsp/metronome.h"
+#include "dsp/port.h"
 #include "dsp/port_observer.h"
 #include "structure/project/project.h"
 #include "structure/project/project_graph_builder.h"
@@ -94,6 +95,23 @@ process_track_connections (
     }
 }
 
+// The node of the observed port, or null when the port has no node in the
+// graph. The port is resolved through the registry: the pointer the
+// observer holds to it is stale once the port is deleted
+static dsp::graph::GraphNode *
+find_observed_port_node (
+  const dsp::graph::Graph &graph,
+  const dsp::PortObserver &observer)
+{
+  const auto * port = utils::try_get_typed<dsp::Port> (
+    observer.registry (), observer.observed_port_uuid ());
+  if (port == nullptr)
+    {
+      return nullptr;
+    }
+  return graph.find_node_for_processable (*port);
+}
+
 void
 ProjectGraphBuilder::build_graph_impl (dsp::graph::Graph &graph)
 {
@@ -173,12 +191,16 @@ ProjectGraphBuilder::build_graph_impl (dsp::graph::Graph &graph)
         }
     }
 
-  /* add port observers */
+  /* add port observers: an observer gets a node only together with the
+   * node of its port, since it reads the port on every cycle */
   if (observation_manager != nullptr)
     {
       for (auto * observer : observation_manager->observers ())
         {
-          dsp::ProcessorGraphBuilder::add_nodes (graph, *observer);
+          if (find_observed_port_node (graph, *observer) != nullptr)
+            {
+              dsp::ProcessorGraphBuilder::add_nodes (graph, *observer);
+            }
         }
     }
 
@@ -522,8 +544,7 @@ ProjectGraphBuilder::build_graph_impl (dsp::graph::Graph &graph)
     {
       for (auto * observer : observation_manager->observers ())
         {
-          auto  &port = observer->observed_port ();
-          auto * port_node = graph.find_node_for_processable (port);
+          auto * port_node = find_observed_port_node (graph, *observer);
           if (port_node != nullptr)
             {
               auto * observer_node = graph.find_node_for_processable (*observer);
