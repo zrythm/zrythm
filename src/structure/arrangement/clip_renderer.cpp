@@ -59,23 +59,23 @@ std::optional<ClipRenderer::LoopParameters>
 ClipRenderer::get_loop_bounds (const Clip &clip)
 {
   LoopParameters bounds (clip);
-  // A loop lasts at least one tick and lies inside the clip, so the clip
-  // must be at least one tick long.
+  // The clip must be at least one tick long.
   const dsp::ContentTick one_tick{ units::ticks (1.0) };
   if (bounds.clip_length < one_tick)
     return std::nullopt;
 
-  // The first pass ends at the loop end or at the end of the clip, which
-  // lies at the start marker plus the length of the clip.
-  bounds.loop_end =
-    (std::min) (bounds.loop_end, bounds.clip_start + bounds.clip_length);
+  // The loop end is limited to the end of the clip for a loop that starts
+  // before the end of the clip.
+  const auto clip_end = bounds.clip_start + bounds.clip_length;
+  if (bounds.loop_start < clip_end)
+    {
+      bounds.loop_end = (std::min) (bounds.loop_end, clip_end);
+    }
   bounds.loop_start = std::min (bounds.loop_start, bounds.loop_end);
-  // The loop is empty or starts at the end of the clip.
+  // The loop is empty.
   if (bounds.loop_end <= bounds.loop_start)
     return std::nullopt;
-  // A loop shorter than a tick is lengthened to a tick. Its start moves
-  // down first, and its end moves up when the loop ends inside the first
-  // tick of the clip.
+  // A loop shorter than a tick is lengthened to a tick.
   if (bounds.loop_end - bounds.loop_start < one_tick)
     {
       bounds.loop_start =

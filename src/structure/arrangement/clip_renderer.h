@@ -31,7 +31,9 @@ namespace zrythm::structure::arrangement
 enum class ClipRenderError : std::uint8_t
 {
   /** The clip is shorter than one tick, or its loop markers do not form a
-   * loop region of positive length inside the clip. */
+   * loop region of positive length, or after the loop is lengthened the
+   * clip start marker or the loop start is negative or the loop end lies
+   * at or before the clip start marker. */
   InvalidLoopMarkers,
   /** The audio source of the clip is absent or cannot be read. */
   SourceUnreadable,
@@ -414,15 +416,23 @@ private:
   struct LoopParameters;
 
   /**
-   * @brief Returns the loop bounds of @p clip with the loop end limited to
-   * the end of the clip and a loop region of at least one tick.
+   * @brief Returns the loop bounds of @p clip with a loop region of at
+   * least one tick.
+   *
+   * The end of the clip is the clip start marker plus the length of the
+   * clip. A loop that starts before the end of the clip ends at most at
+   * the end of the clip. A loop that starts at or beyond the end of the
+   * clip keeps its end. A Timeline render plays the first pass of such a
+   * clip over the span of the clip, and a Launcher render plays the first
+   * pass up to the loop end and then the loop.
    *
    * The loop start moves down to lengthen a shorter loop. The loop end
-   * moves up when the loop ends inside the first tick of the clip.
+   * moves up when the loop ends inside the first tick of the content.
    *
    * @return std::nullopt when the clip is shorter than one tick or when its
-   * loop region is empty, starts at or beyond the end of the clip, or lies
-   * before the clip start.
+   * loop markers do not form a loop region of positive length, or after
+   * the loop is lengthened the clip start marker or the loop start is
+   * negative or the loop end lies at or before the clip start marker.
    */
   static std::optional<LoopParameters> get_loop_bounds (const Clip &clip);
 
@@ -586,8 +596,8 @@ private:
    * of @p source. The read uses the first @p readable_frames frames of
    * @p source at most.
    *
-   * @param bounds The loop bounds of @p clip, limited to the end of the
-   * clip.
+   * @param bounds The loop bounds of @p clip, as @ref get_loop_bounds
+   * returns them: its clip start marker and its two loop markers.
    * @param force_loop Makes the stream repeat the loop region also for a
    * clip whose loop covers the whole clip.
    * @param readable_frames The number of frames of @p source that the

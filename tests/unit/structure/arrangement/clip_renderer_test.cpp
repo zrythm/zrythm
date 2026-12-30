@@ -1824,6 +1824,24 @@ get_note_ons (const std::vector<dsp::TickBasedMidiEvent> &events)
          | std::ranges::to<std::vector> ();
 }
 
+// Returns the note-ons of @p clip over its timeline length, as (time,
+// pitch) in ticks from the clip start. Reports a failure when the clip
+// cannot be rendered.
+std::vector<std::pair<double, int>>
+timeline_note_ons_of (const MidiClip &clip)
+{
+  const auto rendered =
+    ClipRenderer::render_midi (clip, ClipRenderMode::Timeline);
+  if (!rendered.has_value ())
+    {
+      ADD_FAILURE () << "The clip cannot be rendered";
+      return {};
+    }
+  return get_note_ons (unroll_midi_events (
+    **rendered,
+    dsp::TimelineTick{ units::ticks (clip.timelineLengthTicks ()) }));
+}
+
 } // namespace
 
 // The MIDI clip of the fixture is 200 ticks long and loops over ticks 50 to
@@ -2811,19 +2829,6 @@ TEST_F (
   ClipRendererTest,
   RenderMidiOfAClipThatStartsInsideItsLoopPlaysFromTheStartMarker)
 {
-  const auto note_ons_of = [] (const MidiClip &clip) {
-    const auto rendered =
-      ClipRenderer::render_midi (clip, ClipRenderMode::Timeline);
-    if (!rendered.has_value ())
-      {
-        ADD_FAILURE () << "The clip cannot be rendered";
-        return std::vector<std::pair<double, int>>{};
-      }
-    return get_note_ons (unroll_midi_events (
-      **rendered,
-      dsp::TimelineTick{ units::ticks (clip.timelineLengthTicks ()) }));
-  };
-
   midi_clip->setTrackBounds (false);
   midi_clip->length ()->setTicks (3840);
   midi_clip->set_loop_range (
@@ -2833,7 +2838,7 @@ TEST_F (
   add_midi_note (61, 100, 500, 200);
   add_midi_note (62, 100, 1500, 200);
   add_midi_note (63, 100, 3000, 400);
-  const auto whole = note_ons_of (*midi_clip);
+  const auto whole = timeline_note_ons_of (*midi_clip);
   ASSERT_EQ (
     whole,
     (std::vector<std::pair<double, int>>{
@@ -2856,7 +2861,8 @@ TEST_F (
           if (time >= cut)
             expected.emplace_back (time - cut, pitch);
         }
-      EXPECT_EQ (note_ons_of (*midi_clip), expected) << "cut at tick " << cut;
+      EXPECT_EQ (timeline_note_ons_of (*midi_clip), expected)
+        << "cut at tick " << cut;
     }
 }
 
@@ -3340,8 +3346,8 @@ TEST_F (ClipRendererTest, RenderLoopingEventsKeepsALoopOfOneTick)
   EXPECT_DOUBLE_EQ ((*rendered)->loop_length.asDouble (), 1.0);
 }
 
-// A loop that starts at the end of the clip is refused.
-TEST_F (ClipRendererTest, RenderLoopingEventsRefusesALoopAtTheClipEnd)
+// A loop that ends where it starts is refused.
+TEST_F (ClipRendererTest, RenderLoopingEventsRefusesAnEmptyLoop)
 {
   midi_clip->setTrackBounds (false);
   midi_clip->length ()->set_ticks_without_constraint (3840.0);
@@ -3438,6 +3444,162 @@ TEST_F (ClipRendererTest, RenderLoopingBufferRepeatsAPartialLoop)
         looping.samples.getSample (1, 500 + i),
         looping.samples.getSample (1, 250 + i));
     }
+}
+
+// The loop of the clip starts beyond the end of the clip, as it does for
+// the left half of a clip that was cut inside its intro. The timeline
+// plays the first pass of the clip up to its end.
+TEST_F (
+  ClipRendererTest,
+  RenderLoopingEventsOfAClipThatEndsBeforeItsLoopPlaysItsFirstPass)
+{
+  midi_clip->setTrackBounds (false);
+  midi_clip->length ()->setTicks (3840);
+  midi_clip->set_loop_range (
+    dsp::ContentTick{}, dsp::ContentTick{ units::ticks (1920.0) },
+    dsp::ContentTick{ units::ticks (3840.0) });
+  add_midi_note (60, 100, 100, 200);
+  add_midi_note (61, 100, 500, 200);
+  add_midi_note (62, 100, 2500, 200);
+  midi_clip->length ()->setTicks (960.0);
+
+  EXPECT_EQ (
+    timeline_note_ons_of (*midi_clip),
+    (std::vector<std::pair<double, int>>{
+      { 100.0, 60 },
+      { 500.0, 61 }
+  }));
+}
+
+// The loop of the clip starts beyond the end of the clip. The timeline
+// plays the first pass of the clip up to its end.
+TEST_F (
+  ClipRendererTest,
+  RenderAudioOfAClipThatEndsBeforeItsLoopPlaysItsFirstPass)
+{
+  // 2 seconds at 120 BPM: 3840 ticks and 88200 frames. The clip is a
+  // quarter of that long and its loop starts at 1 second.
+  auto clip = create_musical_test_clip (units::bpm (0.0), 88200);
+  clip->length ()->setTicks (3840.0);
+  clip->set_loop_range (
+    dsp::ContentTick{}, dsp::ContentTick{ units::ticks (1920.0) },
+    dsp::ContentTick{ units::ticks (3840.0) });
+  clip->length ()->setTicks (960.0);
+
+  const auto part = read_clip_playback (*clip);
+
+  ASSERT_EQ (part.getNumSamples (), 22050);
+  // The built-in fades of the clip end before these frames.
+  for (const auto channel : std::views::iota (0, 2))
+    {
+      for (
+        const auto i : std::views::iota (
+          AudioClip::BUILTIN_FADE_FRAMES,
+          part.getNumSamples () - AudioClip::BUILTIN_FADE_FRAMES))
+        {
+          // The source holds the sine without a phase offset in both
+          // channels.
+          const auto expected = get_expected_sine_values (i, 441.0, 0.0).first;
+          ASSERT_NEAR (part.getSample (channel, i), expected, 1e-6)
+            << "channel " << channel << ", frame " << i;
+        }
+    }
+}
+
+// The loop of the clip starts beyond the end of the clip. The launcher
+// plays the first pass of the clip and then repeats the loop.
+TEST_F (
+  ClipRendererTest,
+  RenderLoopingEventsOfAClipThatEndsBeforeItsLoopLoopsAfterItsFirstPass)
+{
+  midi_clip->setTrackBounds (false);
+  midi_clip->length ()->setTicks (3840);
+  midi_clip->set_loop_range (
+    dsp::ContentTick{}, dsp::ContentTick{ units::ticks (1920.0) },
+    dsp::ContentTick{ units::ticks (3840.0) });
+  add_midi_note (60, 100, 100, 200);
+  add_midi_note (61, 100, 500, 200);
+  add_midi_note (62, 100, 2500, 200);
+  midi_clip->length ()->setTicks (960.0);
+
+  const auto rendered =
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Launcher);
+
+  ASSERT_TRUE (rendered.has_value ());
+  const auto &looping = **rendered;
+  // The first pass runs to the loop end.
+  EXPECT_DOUBLE_EQ (looping.intro_length.asDouble (), 3840.0);
+  EXPECT_DOUBLE_EQ (looping.loop_length.asDouble (), 1920.0);
+  EXPECT_EQ (
+    get_note_ons (looping.intro_events),
+    (std::vector<std::pair<double, int>>{
+      { 100.0,  60 },
+      { 500.0,  61 },
+      { 2500.0, 62 }
+  }));
+  EXPECT_EQ (
+    get_note_ons (looping.loop_events),
+    (std::vector<std::pair<double, int>>{
+      { 580.0, 62 }
+  }));
+}
+
+// The loop of the clip starts beyond the end of the clip. The launcher
+// plays the first pass of the clip and then repeats the loop.
+TEST_F (
+  ClipRendererTest,
+  RenderLoopingBufferOfAClipThatEndsBeforeItsLoopLoopsAfterItsFirstPass)
+{
+  // 2 seconds at 120 BPM: 3840 ticks and 88200 frames. The clip is a
+  // quarter of that long and its loop starts at 1 second.
+  auto clip = create_musical_test_clip (units::bpm (0.0), 88200);
+  clip->length ()->setTicks (3840.0);
+  clip->set_loop_range (
+    dsp::ContentTick{}, dsp::ContentTick{ units::ticks (1920.0) },
+    dsp::ContentTick{ units::ticks (3840.0) });
+  clip->length ()->setTicks (960.0);
+
+  const auto rendered =
+    ClipRenderer::render_audio (*clip, ClipRenderMode::Launcher);
+
+  ASSERT_TRUE (rendered.has_value ());
+  // The first pass runs to the loop end and the loop pass repeats the
+  // loop.
+  EXPECT_EQ ((*rendered)->intro_length, units::samples (88200));
+  EXPECT_EQ ((*rendered)->loop_length, units::samples (44100));
+  ASSERT_EQ ((*rendered)->samples.getNumSamples (), 132300);
+  // The loop pass reads from the middle of the source, which holds the
+  // sine without a phase offset in both channels.
+  EXPECT_FLOAT_EQ (
+    (*rendered)->samples.getSample (0, 88200 + 20),
+    get_expected_sine_values (44100 + 20, 441.0, 0.0).first);
+  EXPECT_FLOAT_EQ (
+    (*rendered)->samples.getSample (1, 132300 - 1),
+    get_expected_sine_values (88200 - 1, 441.0, 0.0).first);
+}
+
+// The loop of the clip starts at the end of the clip. The timeline plays
+// the first pass of the clip and the launcher repeats the loop after it.
+TEST_F (
+  ClipRendererTest,
+  RenderLoopingEventsOfAClipThatEndsAtItsLoopStartPlaysItsFirstPass)
+{
+  midi_clip->setTrackBounds (false);
+  midi_clip->length ()->set_ticks_without_constraint (3840.0);
+  midi_clip->loopEndPosition ()->set_ticks_without_constraint (5000.0);
+  midi_clip->loopStartPosition ()->set_ticks_without_constraint (3840.0);
+
+  const auto timeline =
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (timeline.has_value ());
+  EXPECT_DOUBLE_EQ ((*timeline)->intro_length.asDouble (), 3840.0);
+  EXPECT_DOUBLE_EQ ((*timeline)->loop_length.asDouble (), 0.0);
+
+  const auto launcher =
+    ClipRenderer::render_midi (*midi_clip, ClipRenderMode::Launcher);
+  ASSERT_TRUE (launcher.has_value ());
+  EXPECT_DOUBLE_EQ ((*launcher)->intro_length.asDouble (), 5000.0);
+  EXPECT_DOUBLE_EQ ((*launcher)->loop_length.asDouble (), 1160.0);
 }
 
 } // namespace zrythm::structure::arrangement
