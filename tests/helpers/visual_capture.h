@@ -91,9 +91,13 @@ capture_item (const QQuickItem * item)
   if (frame.isNull ())
     return std::unexpected (
       u"The window of the item did not render an image."_s);
-  const QRectF scene_rect = item->mapRectToScene (item->boundingRect ());
-  const qreal  scale = frame.devicePixelRatio ();
-  const QRect  pixel_rect =
+  // A text input reports the rectangle of its text as its bounding
+  // rectangle, so the capture takes the rectangle of the item from its
+  // size.
+  const QRectF scene_rect =
+    item->mapRectToScene (QRectF (0, 0, item->width (), item->height ()));
+  const qreal scale = frame.devicePixelRatio ();
+  const QRect pixel_rect =
     QRectF (
       scene_rect.left () * scale, scene_rect.top () * scale,
       scene_rect.width () * scale, scene_rect.height () * scale)

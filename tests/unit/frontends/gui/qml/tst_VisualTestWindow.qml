@@ -130,6 +130,22 @@ TestCase {
     }
   }
 
+  Component {
+    id: textInputComponent
+
+    VisualTestWindow {
+      property alias input: input
+
+      TextInput {
+        id: input
+
+        height: 25
+        text: "Text"
+        width: 160
+      }
+    }
+  }
+
   function init(): void {
     savedGoldenRoot = TestUtils.goldenRoot;
     savedGoldenUpdatesEnabled = TestUtils.goldenUpdatesEnabled;
@@ -186,6 +202,16 @@ TestCase {
     const result = TestUtils.paintedShare(window.half);
     verify(result.ok, result.message);
     compare(result.share, 0.5);
+  }
+
+  // A TextInput reports the rectangle of its text as its bounding
+  // rectangle. The capture covers the whole item.
+  function test_painted_share_covers_a_text_input_whose_text_is_narrower(): void {
+    const window = createTemporaryObject(textInputComponent, null);
+    const result = TestUtils.paintedShare(window.input);
+    verify(result.ok, result.message);
+    compare(result.width, 160);
+    compare(result.height, 25);
   }
 
   function test_painted_share_fails_for_an_item_outside_its_window(): void {
