@@ -557,3 +557,9 @@ path = ["data/schemas/dock-layout.schema.json", "tests/fixtures/schemas/dock-lay
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Alexandros Theodotou <alex@zrythm.org>"
 SPDX-License-Identifier = "LicenseRef-ZrythmLicense"
+
+[[annotations]]
+path = "tests/unit/frontends/gui/qml/goldens/**.png"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Alexandros Theodotou <alex@zrythm.org>"
+SPDX-License-Identifier = "LicenseRef-ZrythmLicense"

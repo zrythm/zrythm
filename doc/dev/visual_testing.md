@@ -9,8 +9,8 @@ A visual test renders a control and checks the pixels it draws. The visual
 tests are QML tests in
 [`tests/unit/frontends/gui/qml/`](../../tests/unit/frontends/gui/qml/) and
 run with the other QML tests. They guard the style templates against a
-change that makes a control draw nothing, draw a wrong color or draw at a
-different size.
+change that makes a control draw nothing, or draw differently from its
+golden image in the dark theme or in the light theme.
 
 ## Kinds of checks
 
@@ -90,8 +90,11 @@ capture in the call, so a test does not wait for a frame.
   behavior of a component stays in `tst_<Component>.qml`.
 - A visual test declares `pragma ComponentBehavior: Bound`, because its
   `Component` objects read ids of the test, such as `root.green`.
-- The tests use the dark theme. A test that needs the light theme sets
-  `ZrythmTheme.darkMode` to `false` and restores the value when it ends.
+- The tests use the dark theme with the default accent of the
+  application. A test that needs the light theme sets
+  `ZrythmTheme.darkMode` to `false` and `ZrythmTheme.primaryColor` to
+  `ZrythmTheme.accentColorForToken(ZrythmTheme.effectiveAccentToken("zrythm-orange", false))`,
+  and restores both values in `cleanup()`.
 - The software renderer does not draw shader effects, such as the layer
   effect of an item. A control that draws a required part of itself with a
   shader effect fails its paint contract in the visual tests.
@@ -101,6 +104,9 @@ capture in the call, so a test does not wait for a frame.
   GNU/Linux, CoreText on macOS), so the pixels of text differ.
   `verifyGolden` and `writeGolden` skip the test function on the other
   systems.
+- On GNU/Linux, the QML tests use only the fonts that Zrythm bundles.
+  `qml_test_main.cpp` sets `FONTCONFIG_FILE` to `fonts.conf` next to the
+  tests, which lists no font directory.
 - A visual test uses `init()` and `cleanup()` as any other test does.
 - `TestUtils.goldenRoot` is the directory of the golden images, by default
   `goldens/` in the directory of the tests. A test that writes golden
@@ -114,6 +120,14 @@ A golden image is a PNG file under
 The name of a golden image is a path relative to that directory, without
 the file extension. Each slash in the name starts a subdirectory, for
 example `style/Button-resting-dark`.
+
+The golden images of the style templates cover the rows of the paint
+contracts in `tst_StyleTemplatesVisual.qml`, each in the dark theme and in
+the light theme: `style/<tag>-resting-<theme>` for a control at rest, and
+`style/<tag>-open-<theme>` for an open popup. `<tag>` is the tag of the row
+in `test_paints_data()` or `test_popup_paints_data()`, and `<theme>` is
+`dark` or `light`. The file compares the images in `test_matches_golden`
+and writes them in `test_write_golden_images`.
 
 The file format keeps a small change in the image a small change in the
 file:
@@ -157,3 +171,7 @@ function test_write_golden_images() {
   writeGolden(button, "style/Button-resting-dark");
 }
 ```
+
+A run that writes golden images also runs the comparisons of the test file
+against the images on disk. The rows that fail in that run are the images
+that the run changes.

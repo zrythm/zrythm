@@ -9,9 +9,16 @@ import QtQuick.Templates as T
 import QmlTests
 import ZrythmStyle
 
-// Paint contracts of the style templates. Each control paints its own
-// visual in a VisualTestWindow, on the software renderer.
+// Paint contracts and golden images of the style templates. Each control
+// paints its own visual in a VisualTestWindow, on the software renderer.
 VisualTestCase {
+  // The accent color before the test function ran.
+  property color accentBefore: "#000000"
+
+  // The theme mode before the test function ran. The tests use the dark
+  // theme, and a row of a golden image sets the theme of the image.
+  property bool themeBefore: true
+
   name: "StyleTemplatesVisual"
 
   Component {
@@ -99,6 +106,7 @@ VisualTestCase {
 
     VisualTestWindow {
       property alias control: control
+      property alias popup: control.popup
 
       ComboBox {
         id: control
@@ -247,7 +255,7 @@ VisualTestCase {
     id: menuComponent
 
     VisualTestWindow {
-      property alias menu: menu
+      property alias popup: menu
 
       Menu {
         id: menu
@@ -267,7 +275,7 @@ VisualTestCase {
 
     VisualTestWindow {
       property alias button: button
-      property alias toolTip: toolTip
+      property alias popup: toolTip
 
       Button {
         id: button
@@ -313,44 +321,119 @@ VisualTestCase {
     verifyPainted(window.control, row.minShare);
   }
 
-  // Moves the probe of the window to the rectangle of the open popup. The
-  // popup hangs on an item that lies directly in the window, and its
+  // The popups, each in the window that hosts it. The window of a row
+  // exposes the popup as "popup".
+  function test_popup_paints_data() {
+    return [
+      { "tag": "Popup", "component": popupComponent },
+      { "tag": "Menu", "component": menuComponent },
+      { "tag": "ToolTip", "component": toolTipComponent },
+      { "tag": "ComboBoxPopup", "component": comboBoxComponent }
+    ];
+  }
+
+  // Opens the popup and moves the probe of the window to its rectangle.
+  // The popup hangs on an item that lies directly in the window, and its
   // position is final when its enter transition has ended and the window
-  // has polished it. Fails unless the popup paints most of that rectangle.
-  function verifyPopupPaints(window: VisualTestWindow, popup: T.Popup): void {
+  // has polished it.
+  function moveProbeToPopup(window: VisualTestWindow, popup: T.Popup): void {
+    popup.open();
     tryCompare(popup, "opened", true);
     verify(waitForPolish(window));
     window.probe.x = popup.parent.x + popup.x;
     window.probe.y = popup.parent.y + popup.y;
     window.probe.height = popup.height;
     window.probe.width = popup.width;
+  }
+
+  // Fails unless the open popup paints most of its rectangle.
+  function test_popup_paints(row): void {
+    const window = createTemporaryObject(row.component, null);
+    verify(window !== null);
+    moveProbeToPopup(window, window.popup);
     verifyPainted(window.probe, 0.5);
   }
 
-  function test_popup_paints(): void {
-    const window = createTemporaryObject(popupComponent, null);
-    verify(window !== null);
-    window.popup.open();
-    verifyPopupPaints(window, window.popup);
+  // The golden images of the given rows in the given state: a row of the
+  // dark theme and a row of the light theme for each given row. The golden
+  // image of a row is style/<tag>-<state>-<theme>.
+  function goldenImageRows(rows, state: string, popup: bool): var {
+    const result = [];
+    for (const row of rows) {
+      for (const theme of [ "dark", "light" ]) {
+        result.push({
+          "tag": `${row.tag}-${theme}`,
+          "component": row.component,
+          "dark": theme === "dark",
+          "golden": `style/${row.tag}-${state}-${theme}`,
+          "popup": popup
+        });
+      }
+    }
+    return result;
   }
 
-  function test_menu_paints(): void {
-    const window = createTemporaryObject(menuComponent, null);
-    verify(window !== null);
-    window.menu.open();
-    verifyPopupPaints(window, window.menu);
+  // The rows of all golden images: the controls at rest and the open
+  // popups, each in the dark theme and in the light theme.
+  function goldenRows(): var {
+    return goldenImageRows(test_paints_data(), "resting", false).concat(
+      goldenImageRows(test_popup_paints_data(), "open", true));
   }
 
-  function test_tool_tip_paints(): void {
-    const window = createTemporaryObject(toolTipComponent, null);
+  // The item that holds the pixels of the golden image of the row: the
+  // control at rest, or the probe after it moved to the open popup.
+  function goldenItem(row): Item {
+    const window = createTemporaryObject(row.component, null);
     verify(window !== null);
-    verifyPopupPaints(window, window.toolTip);
+    if (row.popup) {
+      moveProbeToPopup(window, window.popup);
+      return window.probe;
+    }
+    verify(waitForItemPolished(window.control));
+    return window.control;
   }
 
-  function test_combo_box_popup_paints(): void {
-    const window = createTemporaryObject(comboBoxComponent, null);
-    verify(window !== null);
-    window.control.popup.open();
-    verifyPopupPaints(window, window.control.popup);
+  function test_matches_golden_data(): var {
+    return goldenRows();
+  }
+
+  // Sets the mode and the accent color of the row of a golden image.
+  // The accent is the default accent of the application in the mode of
+  // the row: Zrythm orange in the dark theme, celestial blue in the
+  // light theme.
+  function applyTheme(dark: bool): void {
+    ZrythmTheme.darkMode = dark;
+    ZrythmTheme.primaryColor = ZrythmTheme.accentColorForToken(
+      ZrythmTheme.effectiveAccentToken("zrythm-orange", dark));
+  }
+
+  // Fails unless the pixels of the item equal its golden image.
+  function test_matches_golden(row): void {
+    applyTheme(row.dark);
+    verifyGolden(goldenItem(row), row.golden);
+  }
+
+  function test_write_golden_images_data(): var {
+    return goldenRows();
+  }
+
+  // Writes the golden image of the row. The function skips while
+  // ZRYTHM_UPDATE_GOLDENS is not 1.
+  function test_write_golden_images(row): void {
+    if (!TestUtils.goldenUpdatesEnabled)
+      skip("Set ZRYTHM_UPDATE_GOLDENS=1 to write the golden images");
+
+    applyTheme(row.dark);
+    writeGolden(goldenItem(row), row.golden);
+  }
+
+  function init(): void {
+    accentBefore = ZrythmTheme.primaryColor;
+    themeBefore = ZrythmTheme.darkMode;
+  }
+
+  function cleanup(): void {
+    ZrythmTheme.primaryColor = accentBefore;
+    ZrythmTheme.darkMode = themeBefore;
   }
 }

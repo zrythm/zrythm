@@ -33,7 +33,8 @@
 #include <QTemporaryDir>
 #include <QtEnvironmentVariables>
 #include <QtLogging>
-#include <QtQuickTest>
+#include <QtQuickTest/quicktest.h>
+#include <QtTest/qtest.h>
 
 #include "helpers/in_memory_settings_backend.h"
 
@@ -225,6 +226,27 @@ private:
 };
 }
 
-QUICK_TEST_MAIN_WITH_SETUP (qml_tests, QmlTestSetup)
+/**
+ * @brief Runs the QML tests.
+ *
+ * On systems where Qt uses fontconfig, the process knows only the fonts
+ * that the application adds. FONTCONFIG_FILE names fonts.conf in the
+ * directory of the test sources, which lists no font directory. The
+ * variable is set before Qt opens the font database.
+ *
+ * @param argc The number of the arguments.
+ * @param argv The arguments of Qt Test.
+ * @return The exit code of Qt Test.
+ */
+int
+main (int argc, char ** argv)
+{
+  qputenv (
+    "FONTCONFIG_FILE", QByteArrayLiteral (QUICK_TEST_SOURCE_DIR "/fonts.conf"));
+  QTEST_SET_MAIN_SOURCE_PATH
+  QmlTestSetup setup;
+  return quick_test_main_with_setup (
+    argc, argv, "qml_tests", QUICK_TEST_SOURCE_DIR, &setup);
+}
 
 #include "qml_test_main.moc"
