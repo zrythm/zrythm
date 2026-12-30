@@ -49,8 +49,7 @@ public:
 
   PortObserver (utils::IObjectRegistry &registry, const Port &observed_port);
 
-  PortUuid    observed_port_uuid () const { return observed_port_uuid_; }
-  const Port &observed_port () const;
+  PortUuid observed_port_uuid () const { return observed_port_uuid_; }
 
   int num_channels () const { return static_cast<int> (audio_rings_.size ()); }
 

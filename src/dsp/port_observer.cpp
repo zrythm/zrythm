@@ -31,13 +31,6 @@ PortObserver::PortObserver (
     throw std::runtime_error ("Unknown port type in PortObserver");
 }
 
-const Port &
-PortObserver::observed_port () const
-{
-  return std::visit (
-    [] (const auto &port) -> const Port & { return *port; }, typed_port_);
-}
-
 void
 PortObserver::custom_prepare_for_processing (
   units::sample_rate_t sample_rate,
