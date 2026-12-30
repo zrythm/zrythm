@@ -524,10 +524,16 @@ qt_add_qml_module(zrythm
     TARGET zrythm_frontends_gui_qml_lib
 )
 
-# Add each font as a separate resource to avoid MSVC C1060.
+# The fonts are resources of the C++ library: its bundled_fonts unit
+# loads them from ":/qt/qml/Zrythm/fonts/", and Qt links the resources
+# of a static library into every executable that links the library.
+# Each font is a separate resource so that no generated source file
+# holds more than one font (MSVC C1060).
+set(_font_index 0)
 foreach(_font ${font_files})
-  qt_target_qml_sources(zrythm_frontends_gui_qml_lib
-    RESOURCES ${_font}
+  qt_add_resources(zrythm_frontends_gui_lib "bundled_font_${_font_index}"
     PREFIX "/qt/qml/Zrythm"
+    FILES ${_font}
   )
+  math(EXPR _font_index "${_font_index} + 1")
 endforeach()

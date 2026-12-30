@@ -6,6 +6,7 @@ target_sources(zrythm_frontends_gui_lib
     action_controller.cpp
     arranger_object_creator.cpp
     arranger_object_controller.cpp
+    bundled_fonts.cpp
     chord_pad_bank_controller.cpp
     chord_preset_manager.cpp
     clip_controller.cpp
@@ -59,6 +60,7 @@ target_sources(zrythm_frontends_gui_lib
       action_controller.h
       arranger_object_creator.h
       arranger_object_controller.h
+      bundled_fonts.h
       chord_pad_bank_controller.h
       chord_preset_manager.h
       clip_controller.h

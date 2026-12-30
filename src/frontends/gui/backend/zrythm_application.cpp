@@ -16,6 +16,7 @@
 #include "bootstrap/command_line.h"
 #include "dsp/dummy_hardware_audio_interface.h"
 #include "dsp/juce_hardware_audio_interface.h"
+#include "frontends/gui/backend/bundled_fonts.h"
 #include "frontends/gui/backend/offscreen_qml_scene.h"
 #include "frontends/gui/backend/script_runner.h"
 #include "frontends/scripting/script_service.h"
@@ -32,7 +33,6 @@
 
 #include <QEvent>
 #include <QFileOpenEvent>
-#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QLocalSocket>
@@ -756,27 +756,10 @@ ZrythmApplication::setup_ui ()
   native_palette.setColor (QPalette::HighlightedText, Qt::black);
   setPalette (native_palette);
 
-  // Some text resolves against the application font instead of the style
-  // template fonts, for example labels that override only the size or the
-  // weight. Set the bundled Noto Sans as the application font so such text
-  // does not depend on the platform default font being installed. The
-  // platform font size is kept.
-  const int noto_sans_id = QFontDatabase::addApplicationFont (QStringLiteral (
-    ":/qt/qml/Zrythm/fonts/NotoSans-VariableFont_wdth_wght.ttf"));
-  const QStringList noto_sans_families =
-    noto_sans_id != -1
-      ? QFontDatabase::applicationFontFamilies (noto_sans_id)
-      : QStringList{};
-  if (noto_sans_families.isEmpty ())
-    {
-      z_warning ("failed to load the bundled Noto Sans font");
-    }
-  else
-    {
-      QFont application_font = font ();
-      application_font.setFamilies (noto_sans_families);
-      setFont (application_font);
-    }
+  // The text of the UI comes from the fonts bundled in the executable.
+  // Text that does not set a family, for example a label that overrides
+  // only the size or the weight, uses the application font.
+  set_up_bundled_fonts ();
 
   // Set font scaling TODO (if needed)
   // QSettings settings;
@@ -815,17 +798,6 @@ ZrythmApplication::setup_ui ()
   QIcon::setThemeName (u"zrythm-dark"_s);
 
   // KDDockWidgets::initFrontend (KDDockWidgets::FrontendType::QtQuick);
-
-  // not needed - done in Style.qml - but kept for reference
-#if 0
-  // fonts
-  int fontId = QFontDatabase::addApplicationFont (
-    u":/qt/qml/Zrythm/fonts/NotoSansJP-VariableFont_wght.ttf"_s);
-  if (fontId == -1)
-    {
-      z_warning ("Failed to load custom font!");
-    }
-#endif
 
   // Create and show the main window
   impl_->qml_engine_ = utils::make_qobject_unique<QQmlApplicationEngine> (this);

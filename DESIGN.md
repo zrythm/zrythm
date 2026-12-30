@@ -30,47 +30,47 @@ colors:
   overlay-hover: "#FFFFFF1A"
 typography:
   button:
-    fontFamily: Noto Sans
+    fontFamily: Zrythm Sans
     fontSize: 12px
     fontWeight: 700
   semibold:
-    fontFamily: Noto Sans
+    fontFamily: Zrythm Sans
     fontSize: 12px
     fontWeight: 500
   body:
-    fontFamily: Noto Sans
+    fontFamily: Zrythm Sans
     fontSize: 12px
     fontWeight: 400
   track-name:
-    fontFamily: Noto Sans
+    fontFamily: Zrythm Sans
     fontSize: 12px
     fontWeight: 500
   channel-state:
-    fontFamily: Noto Sans
+    fontFamily: Zrythm Sans
     fontSize: 9px
     fontWeight: 700
   faded:
-    fontFamily: Noto Sans
+    fontFamily: Zrythm Sans
     fontSize: 11px
     fontWeight: 400
   arranger:
-    fontFamily: Noto Sans
+    fontFamily: Zrythm Sans
     fontSize: 11px
     fontWeight: 500
   arranger-bold:
-    fontFamily: Noto Sans
+    fontFamily: Zrythm Sans
     fontSize: 11px
     fontWeight: 700
   small:
-    fontFamily: Noto Sans
+    fontFamily: Zrythm Sans
     fontSize: 10px
     fontWeight: 400
   x-small:
-    fontFamily: Noto Sans
+    fontFamily: Zrythm Sans
     fontSize: 9px
     fontWeight: 400
   xx-small:
-    fontFamily: Noto Sans
+    fontFamily: Zrythm Sans
     fontSize: 8px
     fontWeight: 400
 rounded:
@@ -366,10 +366,12 @@ shown; `blend` means "button background blended toward contrast × 1.3"
 
 ## Typography
 
-* **Family:** Noto Sans (variable font), bundled with the app and chosen for
-  its broad glyph coverage across languages. Arabic, Hebrew, Korean,
-  Simplified/Traditional Chinese, Thai, and Symbols fallbacks are loaded
-  automatically.
+* **Family:** Zrythm Sans, the bundled Noto Sans variable font under a
+  Zrythm-only family name. The app loads every bundled font at startup and
+  registers the bundled Arabic, Hebrew, Korean, Simplified/Traditional
+  Chinese, Thai, and Symbols fonts as the fallbacks of their scripts
+  (`set_up_bundled_fonts()` in `src/frontends/gui/backend/bundled_fonts.h`).
+  Characters that no bundled font has come from a system font.
 * **Base size:** 10 pt (`fontPointSize`); text roles are defined in pixels.
 * **Line height:** automatic (font default); text roles do not override it.
 

@@ -114,7 +114,9 @@ QtObject {
       "pixelSize": 11,
       "weight": Font.Normal
     })
-  property string fontFamily: notoSansFont.name
+  // The family of the main bundled font file. The bundled font files
+  // are added to the font database before the theme loads.
+  readonly property string fontFamily: "Zrythm Sans"
   readonly property real fontPointSize: 10
   readonly property color gunmetalColor: "#2E3138"
   readonly property real inactiveOpacityFactor: 0.85
@@ -133,39 +135,6 @@ QtObject {
       "pixelSize": 12,
       "weight": Font.Normal
     })
-  readonly property FontLoader notoSansArabicFont: FontLoader {
-    source: Qt.resolvedUrl("qrc:/qt/qml/Zrythm/fonts/NotoSansArabic-VariableFont_wdth_wght.ttf")
-  }
-
-  // These are used as fallbacks automatically just by declaring them
-  // even if they are not referenced anywhere explicitly
-  readonly property FontLoader notoSansFont: FontLoader {
-    source: Qt.resolvedUrl("qrc:/qt/qml/Zrythm/fonts/NotoSans-VariableFont_wdth_wght.ttf")
-  }
-  readonly property FontLoader notoSansHebrewFont: FontLoader {
-    source: Qt.resolvedUrl("qrc:/qt/qml/Zrythm/fonts/NotoSansHebrew-VariableFont_wdth_wght.ttf")
-  }
-  readonly property FontLoader notoSansItalicFont: FontLoader {
-    source: Qt.resolvedUrl("qrc:/qt/qml/Zrythm/fonts/NotoSans-Italic-VariableFont_wdth_wght.ttf")
-  }
-  readonly property FontLoader notoSansKrFont: FontLoader {
-    source: Qt.resolvedUrl("qrc:/qt/qml/Zrythm/fonts/NotoSansKR-VariableFont_wght.ttf")
-  }
-  readonly property FontLoader notoSansScFont: FontLoader {
-    source: Qt.resolvedUrl("qrc:/qt/qml/Zrythm/fonts/NotoSansSC-VariableFont_wght.ttf")
-  }
-  readonly property FontLoader notoSansSymbols2Font: FontLoader {
-    source: Qt.resolvedUrl("qrc:/qt/qml/Zrythm/fonts/NotoSansSymbols2-Regular.ttf")
-  }
-  readonly property FontLoader notoSansSymbolsFont: FontLoader {
-    source: Qt.resolvedUrl("qrc:/qt/qml/Zrythm/fonts/NotoSansSymbols-VariableFont_wght.ttf")
-  }
-  readonly property FontLoader notoSansTcFont: FontLoader {
-    source: Qt.resolvedUrl("qrc:/qt/qml/Zrythm/fonts/NotoSansTC-VariableFont_wght.ttf")
-  }
-  readonly property FontLoader notoSansThaiFont: FontLoader {
-    source: Qt.resolvedUrl("qrc:/qt/qml/Zrythm/fonts/NotoSansThai-VariableFont_wdth_wght.ttf")
-  }
   // used in contrast with textColor
 
   // The light-mode page color; the reference the light-mode color

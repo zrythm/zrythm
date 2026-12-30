@@ -6,6 +6,7 @@ add_executable(zrythm_frontends_gui_backend_unit_tests
   arranger_object_controller_test.h
   arranger_object_controller_test.cpp
   arranger_object_controller_shell_test.cpp
+  bundled_fonts_test.cpp
   chord_pad_bank_controller_test.cpp
   clip_controller_test.cpp
   device_manager_test.cpp

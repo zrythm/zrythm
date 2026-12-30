@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "bootstrap/plugin_manager.h"
+#include "frontends/gui/backend/bundled_fonts.h"
 #include "frontends/mcp/mcp_endpoint.h"
 #include "plugins/plugin_descriptor.h"
 #include "plugins/plugin_format_utils.h"
@@ -140,9 +141,10 @@ private:
 /**
  * @brief The setup of the run of the QML tests.
  *
- * Creates the fixtures of the tests and gives them to the QML engine: the
- * settings, the MCP endpoint and the plugin manager as context properties,
- * and the helpers as the TestUtils singleton.
+ * Adds the bundled fonts to the font database, creates the fixtures of
+ * the tests and gives them to the QML engine: the settings, the MCP
+ * endpoint and the plugin manager as context properties, and the
+ * helpers as the TestUtils singleton.
  */
 class QmlTestSetup final : public QObject
 {
@@ -151,6 +153,8 @@ class QmlTestSetup final : public QObject
 private Q_SLOTS:
   void applicationAvailable ()
   {
+    zrythm::frontends::gui::set_up_bundled_fonts ();
+
     // The visual tests capture pixels from the software renderer of Qt Quick.
     // The scene graph reads the variable when the first window is created.
     qputenv ("QT_QUICK_BACKEND", QByteArrayLiteral ("software"));
