@@ -12,7 +12,10 @@
 #include "utils/registry_utils.h"
 #include "utils/serialization.h"
 #include "utils/tracy.h"
+#include "utils/utf8_string.h"
 #include "utils/views.h"
+
+#include <fmt/format.h>
 
 DEFINE_ENUM_FORMATTER (
   zrythm::structure::tracks::Track::Type,
@@ -728,7 +731,7 @@ void
 Track::set_default_name ()
 {
 
-  setName (format_qstr (QObject::tr ("{} Track"), type ()));
+  setName (Track_Type_to_string (type (), true).to_qstring ());
 }
 
 void

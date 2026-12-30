@@ -1,8 +1,12 @@
 // SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <array>
+#include <string_view>
+
 #include "structure/tracks/channel.h"
 #include "structure/tracks/track_factory.h"
+#include "utils/enum_utils.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 
@@ -366,6 +370,38 @@ TEST_F (TrackFactoryTest, BuilderTrackNamesAreNonEmpty)
   test_builder_track_has_non_empty_name (
     factory->get_builder<MidiGroupTrack> ());
   test_builder_track_has_non_empty_name (factory->get_builder<FolderTrack> ());
+}
+
+// Test that a new track is named after its type
+TEST_F (TrackFactoryTest, NewTracksAreNamedAfterTheirType)
+{
+  struct ExpectedName
+  {
+    Track::Type      type;
+    std::string_view name;
+  };
+  constexpr std::array expected{
+    ExpectedName{ .type = Track::Type::Instrument, .name = "Instrument"  },
+    ExpectedName{ .type = Track::Type::Audio,      .name = "Audio"       },
+    ExpectedName{ .type = Track::Type::Master,     .name = "Master"      },
+    ExpectedName{ .type = Track::Type::Chord,      .name = "Chord"       },
+    ExpectedName{ .type = Track::Type::Marker,     .name = "Marker"      },
+    ExpectedName{ .type = Track::Type::AudioBus,   .name = "Audio FX"    },
+    ExpectedName{ .type = Track::Type::AudioGroup, .name = "Audio Group" },
+    ExpectedName{ .type = Track::Type::Midi,       .name = "MIDI"        },
+    ExpectedName{ .type = Track::Type::MidiBus,    .name = "MIDI FX"     },
+    ExpectedName{ .type = Track::Type::MidiGroup,  .name = "MIDI Group"  },
+    ExpectedName{ .type = Track::Type::Folder,     .name = "Folder"      },
+  };
+  static_assert (expected.size () == ENUM_COUNT (Track::Type));
+
+  for (const auto &[type, name] : expected)
+    {
+      const auto track_ref = factory->create_empty_track (type);
+      auto *     track = track_ref.get ();
+      ASSERT_NE (track, nullptr);
+      EXPECT_EQ (track->get_name (), name);
+    }
 }
 
 // Test that AudioTrack has a recording parameter (TrackFeatures::Recording)

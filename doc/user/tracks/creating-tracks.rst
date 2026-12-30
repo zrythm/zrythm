@@ -36,10 +36,10 @@ The new track goes to the end of the list, below the last track. In a
 new project, that is the position below the :ref:`Master track
 <master-track>`. The track is selected, which shows it in the Track
 Inspector, and it is named after its type, with a number added when the
-name exists already: Audio Track, Audio Track 1, and so on. Its color is
-the default color of its type, and a track that puts out audio is routed
-to the Master track. The whole step is one entry in the undo history,
-named Add Track.
+name exists already: Audio, Audio 1, and so on. Its color is the default
+color of its type, and a track that puts out audio is routed to the
+Master track. The whole step is one entry in the undo history, named
+Add Track.
 
 There are no entries for the instrument track and for the master, chord
 and marker tracks. An instrument track is created together with its
