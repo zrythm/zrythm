@@ -770,7 +770,9 @@ if(ZRYTHM_STRICT)
       -Werror=defaulted-function-deleted
 
       # GCC's -Wshadow already reports a lambda parameter that hides a local
-      # of the enclosing function, clang's does not
+      # of the enclosing function, clang's does not. The flag also reports
+      # an init-capture named after the variable it initializes from, which
+      # GCC does not report either.
       -Werror=shadow-uncaptured-local
       # -Wexit-time-destructors
       # -Wglobal-constructors

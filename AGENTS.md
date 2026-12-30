@@ -349,6 +349,7 @@ Zrythm makes extensive use of modern C++ features:
 - Prefer `std::ranges::next` and `std::ranges::prev` over the legacy `std::next`/`std::prev` (and over adding/subtracting to iterators directly) — the `std::ranges::` versions work correctly on range-adaptor iterators where the legacy ones don't
 - Prefer `std::erase_if` over `std::remove_if` + `erase()`
 - Avoid variable shadowing: use descriptive prefixes (e.g., `project_foo` instead of `foo`) when local variables would shadow class members
+- Give a lambda init-capture a name that differs from the variable it initializes from (e.g., `job_to_run = std::move (job)` instead of `job = std::move (job)`). The clang builds reject the latter with `-Wshadow-uncaptured-local`, and GCC does not report it.
 - Use west const style for simple const qualifiers (e.g., `const int x`, not `int const x`)
 - Use `auto` for type-deduced variable declarations where the type is obvious from the initializer (e.g., `const auto &changes = tracker.changes();`, `auto * port = ...`)
 - Use brace initialization for member initializers, with `{}` when the value is the type's default (e.g., `std::size_t count{};`, `QObject * owner_{};`, `std::atomic<bool> running_{ false };`)
@@ -511,4 +512,4 @@ Some arranger objects are [loopable](src/structure/arrangement/loopable_object.h
 
 ---
 
-*This document is maintained by the Zrythm development team. Last updated: 2026-12-27*
+*This document is maintained by the Zrythm development team. Last updated: 2026-12-30*
