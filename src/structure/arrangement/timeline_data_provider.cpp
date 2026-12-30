@@ -422,12 +422,12 @@ AudioTimelineDataProvider::start_render (
     {
       record->ticket = worker_->submit (
         this,
-        [prepared = std::move (*prepared)] () mutable {
-          return ClipRenderer::finish_audio_render (std::move (prepared));
+        [prepared_render = std::move (*prepared)] () mutable {
+          return ClipRenderer::finish_audio_render (std::move (prepared_render));
         },
-        [this, record = std::weak_ptr (record),
+        [this, weak_record = std::weak_ptr (record),
          starter = clip.get_uuid ()] (AudioRenderResult result) {
-          call_when_render_ended (record, starter, std::move (result));
+          call_when_render_ended (weak_record, starter, std::move (result));
         });
     }
   catch (const std::exception &error)
