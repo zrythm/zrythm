@@ -9,7 +9,6 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -329,17 +328,21 @@ block_file_holds_block (
 [[nodiscard]] std::shared_ptr<const utils::audio::AudioBuffer>
 decode_block_file (const BlockId &id, const std::filesystem::path &path)
 {
-  std::ifstream in (path, std::ios::binary);
-  if (!in.is_open ())
+  QFile in (path);
+  if (!in.open (QIODevice::ReadOnly))
     {
-      throw ZrythmException (fmt::format ("Block '{}' not found", path));
+      throw ZrythmException (
+        fmt::format (
+          "Failed to open block file '{}': {}", path,
+          utils::Utf8String::from_qstring (in.errorString ())));
     }
 
   std::array<unsigned char, kHeaderSize> header_bytes{};
-  in.read (
-    reinterpret_cast<char *> (header_bytes.data ()),
-    static_cast<std::streamsize> (header_bytes.size ()));
-  if (in.gcount () != static_cast<std::streamsize> (header_bytes.size ()))
+  if (
+    in.read (
+      reinterpret_cast<char *> (header_bytes.data ()),
+      static_cast<qint64> (header_bytes.size ()))
+    != static_cast<qint64> (header_bytes.size ()))
     {
       throw ZrythmException (fmt::format ("Block '{}' is truncated", path));
     }
@@ -359,10 +362,10 @@ decode_block_file (const BlockId &id, const std::filesystem::path &path)
 
   // The header comes from the file and its payload size is untrusted: verify
   // it matches the bytes left in the file before allocating the read buffer.
-  in.seekg (0, std::ios::end);
-  const auto end_pos = in.tellg ();
-  in.seekg (kHeaderSize, std::ios::beg);
-  if (end_pos < static_cast<std::streamoff> (kHeaderSize))
+  const auto end_pos = in.size ();
+  if (
+    std::cmp_less (end_pos, kHeaderSize)
+    || !in.seek (static_cast<qint64> (kHeaderSize)))
     {
       throw ZrythmException (fmt::format ("Block '{}' is truncated", path));
     }
@@ -385,10 +388,11 @@ decode_block_file (const BlockId &id, const std::filesystem::path &path)
     }
 
   std::vector<unsigned char> payload (header.payload_size);
-  in.read (
-    reinterpret_cast<char *> (payload.data ()),
-    static_cast<std::streamsize> (payload.size ()));
-  if (in.gcount () != static_cast<std::streamsize> (payload.size ()))
+  if (
+    in.read (
+      reinterpret_cast<char *> (payload.data ()),
+      static_cast<qint64> (payload.size ()))
+    != static_cast<qint64> (payload.size ()))
     {
       throw ZrythmException (fmt::format ("Block '{}' is truncated", path));
     }
