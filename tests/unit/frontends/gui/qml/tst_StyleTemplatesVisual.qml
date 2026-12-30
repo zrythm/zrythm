@@ -181,6 +181,24 @@ VisualTestCase {
     }
   }
 
+  // A label with text of every script that the bundled fonts cover, one
+  // script per line. The Han characters have different forms in the SC and
+  // TC files, so the golden images of this row show which file draws them.
+  Component {
+    id: mixedScriptLabelComponent
+
+    VisualTestWindow {
+      property alias control: control
+
+      Label {
+        id: control
+
+        anchors.centerIn: parent
+        text: "Zrythm\nこんにちは\nカタカナ\n안녕하세요\n骨刃次\nمرحبا\nשלום\nสวัสดี\n♪ → ★"
+      }
+    }
+  }
+
   Component {
     id: toolSeparatorComponent
 
@@ -307,6 +325,11 @@ VisualTestCase {
       { "tag": "TextField", "component": textFieldComponent, "minShare": 0.5 },
       { "tag": "ProgressBar", "component": progressBarComponent, "minShare": 0.5 },
       { "tag": "Label", "component": labelComponent, "minShare": 0.1 },
+      {
+        "tag": "MixedScriptLabel",
+        "component": mixedScriptLabelComponent,
+        "minShare": 0.1
+      },
       { "tag": "ToolSeparator", "component": toolSeparatorComponent, "minShare": 0.02 },
       { "tag": "Pane", "component": paneComponent, "minShare": 0.5 },
       { "tag": "ItemDelegate", "component": itemDelegateComponent, "minShare": 0.01 }
