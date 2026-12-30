@@ -1,210 +1,111 @@
-.. SPDX-FileCopyrightText: © 2020, 2022, 2024 Alexandros Theodotou <alex@zrythm.org>
-.. SPDX-License-Identifier: GFDL-1.3-invariants-or-later
+.. SPDX-FileCopyrightText: © 2020, 2022, 2024, 2026 Alexandros Theodotou <alex@zrythm.org>
+   SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
+
+.. _edit-tools:
 
 Edit Tools
 ==========
 
-When working in each editor or arranger, you will most
-likely be using the cursor tools provided by Zrythm
-to create, edit and delete objects. Each cursor
-signifies a separate tool, and Zrythm offers the
-following tools.
-
-.. image:: /_static/img/toolbox.png
+.. figure:: /_static/img/screenshot-pending.svg
    :align: center
+
+   The toolbox in the toolbar: (1) Select, (2) Pencil, (3) Scissors,
+   (4) Eraser, (5) Ramp, (6) Audition, with the tooltip of the Scissors
+   tool shown
+
+The tool decides what a press does in the timeline and in the clip
+editors. The six tools sit in the :ref:`toolbar <main-toolbar>`, and the
+keys :kbd:`1` to :kbd:`6` select them in the order of the toolbox. The
+same tool is active in the timeline and in the editors; the selected
+tool is not saved with the project yet. The default tool is Select.
 
 Select Tool
-~~~~~~~~~~~
-In *select* mode, you can make object selections and
-create, move, clone and resize objects. This is the
-most common mode and the most common operations can
-be accomplished by just using this.
+-----------
 
-Creating Objects
-++++++++++++++++
-Using the select (default) tool, all objects are
-created by double clicking inside their
-corresponding arranger and dragging, then releasing
-when you are satisfied with the position/size.
+The Select tool creates, selects, moves, copies, resizes and cuts. A
+double click on empty space creates an object at the position under the
+pointer, and the drag that follows sizes it or moves it
+(:ref:`creating-clips`). A click, a :kbd:`Ctrl` click and a rubber band
+select (:ref:`selecting-objects`), a drag moves or copies
+(:ref:`clip-operations`), and :kbd:`Alt` and a click cuts. A drag with
+the right mouse button deletes.
 
-.. figure:: /_static/img/creating-midi-region.png
+Pencil Tool
+-----------
+
+.. figure:: /_static/img/screenshot-pending.svg
    :align: center
 
-   Creating a region
+   The Pencil tool painting notes in the piano roll: (1) the brush
+   cursor, (2) the notes painted so far, one per snap slot, (3) the
+   pointer at the end of the drag
 
-Selecting Objects
-+++++++++++++++++
-To select objects, you can either click on them, click
-in empty space and keep dragging to make a selection, or
-:kbd:`Control`-click to add/remove objects to/from the
-selection.
+With the Pencil tool, a single press on empty space creates an object,
+where the Select tool needs a double click. The cursor is a pencil.
+:kbd:`Ctrl` and a drag paint instead: one object is created in every
+snap slot the pointer crosses (:ref:`snap-grid`), each as long as the
+default object length, and slots that a fast drag skips are filled. The
+cursor is a brush over empty space where painting is possible. Painting
+needs snapping to be switched on, and the whole drag is one undo step
+named Paint Objects. The brush has no size of its own; the snap grid
+sets the spacing and the length (:ref:`default-object-length`).
 
-Selected objects will have brighter color than non-selected
-objects.
+Scissors Tool
+-------------
 
-.. figure:: /_static/img/object-selection.png
+The Scissors tool cuts at the position of a click. On an object, it
+selects the object and splits every selected object that spans the
+position; on empty space, it splits every object that spans the position
+(:ref:`cutting-clips`). The cut position snaps to the grid, and the
+cursor is the cut cursor. :kbd:`Alt` held with any other tool has the
+same effect, so that a cut needs no change of tool. While the scissors
+are active, or :kbd:`Alt` is held, a line in the error color of the
+theme shows where the cut would fall.
+
+.. _eraser-tool:
+
+Eraser Tool
+-----------
+
+.. figure:: /_static/img/screenshot-pending.svg
    :align: center
 
-   Selecting objects
+   The Eraser tool in the piano roll: (1) a note deleted under the
+   pointer, (2) the rectangle drawn from empty space, in the error color
 
-Moving Objects
-++++++++++++++
-Objects are moved by clicking and dragging them
-around. You can move regions to other tracks if
-the track types are compatible.
+The Eraser tool deletes. A press on an object deletes it at once, and
+the drag that follows deletes every object the pointer touches within 6
+pixels. A drag from empty space draws a rectangle in the error color and
+deletes every object the rectangle touches on release. The whole drag is
+one undo step named Erase Objects, and the cursor is the eraser cursor.
+A drag with the right mouse button erases in the same way with every
+tool; a right click without a drag opens the context menu instead.
 
-.. figure:: /_static/img/moving-midi-region.png
-   :align: center
-
-   Moving a region
-
-Cloning (Copy-Moving) Objects
-+++++++++++++++++++++++++++++
-
-Holding down :kbd:`Ctrl` while moving objects will
-allow you to copy-and-move the objects to the new
-location.
-
-.. figure:: /_static/img/copy-moving-midi-region.png
-   :align: center
-
-   Copy-moving a region
-
-Linking (Link-Moving) Objects
-+++++++++++++++++++++++++++++
-Regions can be linked by holding down :kbd:`Alt` while moving.
-Changes made in a linked region will be propagated to all other regions in the same link group.
-
-.. tip:: This is useful for re-using the exact same regions across a song without having to re-copy the regions when new changes are made.
-
-.. figure:: /_static/img/link-moving-regions.png
-   :align: center
-
-   Link-moving a MIDI region
-
-Linked regions will display a link icon in their top-right edge.
-
-.. figure:: /_static/img/linked-regions.png
-   :align: center
-
-   Linked regions
-
-Resizing Objects
-++++++++++++++++
-Objects that have length, such as regions and MIDI notes,
-can be resized by clicking and dragging their edges.
-
-.. figure:: /_static/img/resizing-objects.png
-   :align: center
-
-   Resizing a region
-
-Repeating Objects
-+++++++++++++++++
-
-Regions can be repeated (looped) by moving the cursor
-on the bottom half of the object, then clicking and dragging.
-
-.. figure:: /_static/img/repeating-objects.png
-   :align: center
-
-   Repeating a region
-
-Regions that are repeated will display dashed lines at points where looping
-occurs, and a loop icon in their top right corner.
-
-.. figure:: /_static/img/repeated-object.png
-   :align: center
-
-   A repeated region
-
-The position where the region will initially start playback (the *clip start position*) and the start/end loop points, can be :ref:`adjusted in the clip editor <editing/timeline:Editor Ruler Indicators>`.
-
-.. warning:: If the region is already repeated, it
-   cannot be resized anymore until its loop points
-   match exactly the region's start and end points.
-
-Stretching Objects
-++++++++++++++++++
-
-To stretch one or more regions, hold :kbd:`Control` while hovering the cursor
-at a top edge of a region, then click and drag.
-
-.. note:: Only *non-repeated* objects can be stretched.
-
-.. _cutting-objects:
-
-Cutting Objects
-+++++++++++++++
-You can :kbd:`Alt`-click inside objects to break them up.
-
-.. figure:: /_static/img/cutting-objects.png
-   :align: center
-
-   Cutting a region
-
-Erasing Objects
-+++++++++++++++
-Clicking and holding the right mouse button while hovering over objects in *select* mode will delete them.
-
-Edit Tool
-~~~~~~~~~
-This tool is used to quickly create or delete objects.
-While you can still create objects using the Select tool by
-double clicking and dragging, with the Edit tool this is
-accomplished by single clicking and dragging, which is
-more efficient when creating a large number of objects.
-
-Brush Mode
-++++++++++
-
-Holding down :kbd:`Control` while clicking will allow
-you to create multiple objects in a row (where applicable)
-with a length specified by the snap settings corresponding
-to each editor.
-
-.. figure:: /_static/img/edit-brush-mode.png
-   :align: center
-
-   Bulk-creating MIDI notes
-
-Cut Tool
-~~~~~~~~
-The Cut tool behaves similarly to what is mentioned in
-:ref:`cutting-objects`, with the exception that you
-can just click instead of :kbd:`Alt`-clicking.
-
-Erase Tool
-~~~~~~~~~~
-Using the Erase tool you can just click on objects to
-delete them, or click and drag to make a selection,
-deleting all objects inside it.
-
-.. _ramp-mode:
+.. _ramp-tool:
 
 Ramp Tool
-~~~~~~~~~
-This tool is currently only used for editing
-velocities for MIDI notes. You can click and drag in
-the velocity editor to create velocity ramps.
+---------
 
-.. figure:: /_static/img/ramp-tool.png
-   :align: center
-
-   Using the ramp tool on velocities
+The Ramp tool works in the velocity lane of the piano roll only. A drag
+there draws a line, and the velocities of the notes follow it
+(:ref:`velocity-editor`). In the timeline and in the other editors, a
+press with the Ramp tool selects and moves like the Select tool. The
+cursor is the ramp cursor.
 
 Audition Tool
-~~~~~~~~~~~~~
+-------------
 
-The Audition tool is used to listen to specific
-parts of the song quickly. After enabling the
-audition tool, click anywhere to start playback
-from the position of the cursor and release the
-mouse button to stop.
-
-.. figure:: /_static/img/audition-tool.png
+.. figure:: /_static/img/screenshot-pending.svg
    :align: center
 
-   Using the audition tool
+   The Audition tool in the timeline: (1) the audition cursor, (2) the
+   playhead at the position of the press, (3) the position the playhead
+   returns to on release
+
+The Audition tool listens. A press plays from the position under the
+pointer, snapped to the grid, and the release stops the playback, puts
+the playhead back where it was and resumes the playback only if it was
+running before. A double click with this tool auditions only; it creates
+nothing. The cursor is the audition cursor.

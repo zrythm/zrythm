@@ -1,376 +1,222 @@
-.. SPDX-FileCopyrightText: © 2020, 2022-2024 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2020, 2022-2024, 2026 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
-   This is part of the Zrythm Manual.
+.. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
+
+.. _timeline:
 
 Timeline
 ========
 
-Overview
---------
-
-Editing in the timeline is the most common workflow
-inside Zrythm. The timeline section consists of the
-:ref:`tracklist <tracks/tracklist:Tracklist>` on the left and the ruler/arranger on the
-right, along with a timeline-specific toolbar at the
-top.
-
-.. image:: /_static/img/timeline.png
+.. figure:: /_static/img/screenshot-pending.svg
    :align: center
 
-Minimap
--------
-The timeline minimap is a little box that represents the
-current visible area of the timeline. It can be moved around
-and resized to change the visible area.
+   The timeline of the Arrangement panel: (1) the ruler, (2) the part
+   with the pinned tracks, Chords and Markers, (3) the part with the
+   other tracks, one of them with its lanes shown, (4) the minimap,
+   (5) the playhead
 
-.. image:: /_static/img/timeline-minimap.png
-   :align: center
+The timeline is the part of the Arrangement panel to the right of the
+:ref:`tracklist`. From top to bottom it holds the ruler, the part with
+the pinned tracks, the part with the other tracks and the minimap. When
+the tempo map is switched on (:ref:`tracklist`), its lane sits under the
+ruler. The pinned part has the height of the pinned tracks and stays in
+place while the other part scrolls together with the tracklist. A
+selection can span both parts. The timeline is 256 bars long, and
+nothing can be placed beyond that.
+
+A row of the timeline holds the main area of the track, then its visible
+lanes (:ref:`track-lanes`), then its visible automation rows
+(:ref:`automation`). On the Chord track, the chord clips fill the area
+above a strip that holds the scale objects, and on the Marker track the
+markers sit in a strip at the bottom. The playhead is a vertical line
+over the full height in the accent color of the theme, and it takes the
+record color while the transport records.
 
 Ruler
 -----
 
-The ruler is mainly used to control looping and
-playback.
-
-.. image:: /_static/img/ruler.png
+.. figure:: /_static/img/screenshot-pending.svg
    :align: center
 
-The ruler will display more or less information
-depending on the current zoom level. It will also
-display the following markers/indicators discussed in
-:ref:`loop-points-and-markers`.
+   The ruler: (1) the lines and labels of bars, beats and sixteenths,
+   (2) the triangle of the playhead, (3) the two loop points with the
+   band between them
 
-Cue point
-  Displayed as a blue, right-pointing arrow.
-Playhead position
-  Shown as a grey, down-facing arrow.
-Loop points
-  Shown as 2 green arrows, and the area between them is shown in bright green
-  if loop is enabled, or grey if disabled. Can be dragged to reposition.
+The ruler shows bars, beats and sixteenths as lines with labels, each
+level fainter than the one above. More of it appears as the view is
+zoomed in: the sixteenth lines when a sixteenth is 32 pixels wide, and
+their labels when it is 64 pixels wide. A press on the ruler moves the
+playhead to the position under the pointer, on the press and on every
+move while the button is held, and the position snaps to the grid
+(:ref:`snap-grid`). While the transport records, the playhead cannot be
+moved.
 
-  .. tip:: Looping can be enabled/disabled using the loop button in the :ref:`transport controls <playback-and-recording/transport-controls:Controls>`.
+The loop points are shown only while looping is switched on with the
+:ref:`loop button of the transport bar <transport-bar>`: two triangles
+at the top edge of the ruler and a band between them. Either point is
+dragged in the top 8 pixels of the ruler, with the horizontal resize
+cursor. A drag with :kbd:`Ctrl` held inside the band moves both points
+and keeps the length of the loop. :kbd:`Shift` suspends the snapping of
+the playhead and of the loop points while it is held.
+:ref:`loop-points-and-markers` describes the loop.
 
-Clicking and dragging on empty space in the
-bottom half of the ruler will allow
-you to reposition the playhead.
+.. figure:: /_static/img/screenshot-pending.svg
+   :align: center
 
-.. tip:: You can :kbd:`Control`-click and drag the loop region to move it.
-
-Setting the Cue Point
-~~~~~~~~~~~~~~~~~~~~~
-Double click inside the ruler to set the cue point. This
-will be used to return to when playback is stopped.
+   Both loop points moved at once: :kbd:`Ctrl` and a drag inside the
+   band, with the move cursor
 
 Range Selection
 ~~~~~~~~~~~~~~~
-Clicking and dragging in the top half of the ruler
-will create a :term:`range <Range>` selection. If
-an existing range exists, you can click an drag it
-to move it.
 
-.. figure:: /_static/img/ranges.png
+.. not-available::
+
+   In Zrythm 1, a drag in the top half of the ruler selected a range of
+   the timeline, and an existing range was moved by dragging it. Zrythm
+   2 has no range selection in the ruler yet. The manual of Zrythm 1
+   describes it at
+   https://manual.zrythm.org/en/stable/editing/timeline.html.
+
+Cue Point
+~~~~~~~~~
+
+.. not-available::
+
+   In Zrythm 1, a double click in the ruler set the cue point, the
+   position that playback returns to when it stops. Zrythm 2 has no
+   double click for the cue point yet and shows no marker for it; the
+   cue point takes the position of the playhead whenever the playhead
+   is moved in the ruler. The manual of Zrythm 1 describes it at
+   https://manual.zrythm.org/en/stable/editing/timeline.html.
+
+Markers in the Ruler
+~~~~~~~~~~~~~~~~~~~~
+
+.. not-available::
+
+   The ruler of Zrythm 1 showed the markers of the Marker track. The
+   ruler of Zrythm 2 does not show them yet. The manual of Zrythm 1
+   describes the ruler at
+   https://manual.zrythm.org/en/stable/editing/timeline.html.
+
+Minimap
+-------
+
+.. figure:: /_static/img/screenshot-pending.svg
    :align: center
 
-   Range selection
+   The minimap: (1) the clips over the whole length of the timeline,
+   (2) the rectangle of the visible range
 
-Arranger
---------
+The minimap is a strip of 32 pixels under the timeline. It draws every
+MIDI clip and every audio clip of the visible tracks over the whole
+length of the timeline, each in the color of its track, and a rectangle
+for the range that is visible. Chord clips, automation clips, markers
+and scale objects are left out, and the picture follows changes with a
+delay of up to half a second.
 
-The timeline arranger is the main area where the
-song is composed. It consists of a collection of
-events, such as regions, positioned against time.
-Some events (such as regions) will open separate
-windows for further editing when clicked.
+Dragging inside the rectangle scrolls the timeline so that the rectangle
+follows the pointer. A click outside it centers the view on the click.
+Dragging an edge of the rectangle zooms, and the opposite edge stays
+where it is; the rectangle cannot become narrower than 10 pixels.
+:kbd:`Ctrl` and the mouse wheel over the minimap zoom as well.
 
-.. image:: /_static/img/timeline-arranger.png
+Zooming and Panning
+-------------------
+
+.. figure:: /_static/img/screenshot-pending.svg
    :align: center
 
-The timeline arranger is split into a top arranger
-that remains fixed on top and a bottom arranger
-below it. This way you can pin tracks you want to
-always be visible at the top.
-
-Arranger Objects
-~~~~~~~~~~~~~~~~
-The following arranger objects can exist inside
-the timeline.
-
-.. _regions:
-
-Regions
-+++++++
-Regions (or :term:`clips <Clip>`) are containers
-for events or data (such as MIDI notes and audio
-clips - see below) that can be edited in an
-:ref:`editor <editing/timeline:Editing Region Contents>`. Regions can be repeated,
-like below.
-
-.. figure:: /_static/img/region.png
-   :align: center
-
-   Region
-
-The following types of regions exist.
-
-Audio Regions
-^^^^^^^^^^^^^
-Audio regions contain audio clips from audio files.
-
-.. figure:: /_static/img/audio-region.png
-   :align: center
-
-   Audio region
-
-Audio regions belong to track lanes and appear inside
-Audio tracks.
-
-.. figure:: /_static/img/audio-track-with-region.png
-   :align: center
-
-   Audio track with audio region
-
-Double-clicking an audio region will bring up the
-:ref:`audio editor <editing/audio-editor:Audio Editor>`.
-
-MIDI Regions
-^^^^^^^^^^^^
-MIDI regions contain :term:`MIDI` notes.
-
-.. figure:: /_static/img/midi-region.png
-   :align: center
-
-   MIDI region
-
-MIDI regions belong to track lanes and appear inside
-MIDI or Instrument tracks.
-
-.. figure:: /_static/img/midi-track-with-region.png
-   :align: center
-
-   MIDI track with MIDI region
-
-Double-clicking a MIDI region will bring up the
-:ref:`piano roll <editing/piano-roll:Piano Roll>`.
-
-Automation Regions
-^^^^^^^^^^^^^^^^^^
-Automation regions contain automation events.
-
-.. figure:: /_static/img/automation-region.png
-   :align: center
-
-   Automation region
-
-Automation regions appear inside automation lanes.
-
-.. figure:: /_static/img/automation-lane-with-region.png
-   :align: center
-
-   Automation lane with automation region
-
-Double-clicking an automation region will bring up
-the
-:ref:`automation editor <editing/automation-editor:Automation Editor>`.
-
-Chord regions
-^^^^^^^^^^^^^
-
-Chord regions contain sequences of chords.
-
-.. figure:: /_static/img/chord-region.png
-   :align: center
-
-   Chord region
-
-Chord regions appear inside the chord track.
-
-.. figure:: /_static/img/chord-track-with-region.png
-   :align: center
-
-   Chord track with chord region
-
-Double-clicking a chord region will bring up the
-:ref:`chord editor <editing/chord-editor:Chord Editor>`.
-
-Markers
-^^^^^^^
-Markers are used to mark the start of a logical
-section inside the song, such as `Chorus` or
-`Intro`.
-
-.. figure:: /_static/img/marker.png
-   :align: center
-
-   Marker
-
-Markers appear inside the marker track.
-
-.. figure:: /_static/img/marker-track-with-marker.png
-   :align: center
-
-   Marker track with marker
-
-There are two special markers that signify the
-start and end of the song that are used for
-exporting the song and cannot be deleted.
-
-Scales
-^^^^^^
-Scales are used to indicate the
-start of a section using a specific musical scale.
-
-.. figure:: /_static/img/scale-object.png
-   :align: center
-
-   Scale
-
-Scales appear inside the Chord track.
-
-.. figure:: /_static/img/chord-track-with-scale.png
-   :align: center
-
-   Chord track with scale
-
-Editing Regions
-~~~~~~~~~~~~~~~
-The following operations apply to regions.
-
-Renaming
-++++++++
-Regions can be renamed by selecting them and
-pressing :kbd:`F2`.
-
-.. figure:: /_static/img/region-rename.png
-   :align: center
-
-   Renaming a region
-
-Adjusting Fades
-+++++++++++++++
-Audio regions can have fades.
-Fades are gradual increases or
-decreases in the level of the audio signal, and
-their positions can be adjusted by clicking and
-dragging the top left/right corners of the region.
-
-.. figure:: /_static/img/audio-region-fade-out1.png
-   :align: center
-
-   Adjusting fade out point (click & drag)
-
-.. figure:: /_static/img/audio-region-fade-out2.png
-   :align: center
-
-   Adjusting fade out point (drop)
-
-Clicking and dragging the grey part up or down
-will adjust the curviness of the fade.
-
-.. figure:: /_static/img/audio-region-fade-out-curviness.png
-   :align: center
-
-   Adjusting curviness
-
-The type of fade algorithm used can also be changed
-by right-clicking on the fade and selecting
-:menuselection:`Fade preset`.
-
-.. figure:: /_static/img/audio-region-fade-context-menu.png
-   :align: center
-
-   Fade context menu
-
-Fade Types
-^^^^^^^^^^
-
-The various types of fade algorithms available are
-illustrated below.
-
-.. list-table:: Fade algorithms
-
-   * - .. figure:: /_static/img/fade-linear.png
-          :align: center
-
-          Linear
-
-     - .. figure:: /_static/img/fade-exponential.png
-          :align: center
-
-          Exponential
-
-     - .. figure:: /_static/img/fade-superellipse.png
-          :align: center
-
-          Elliptic (Superellipse)
-
-     - .. figure:: /_static/img/fade-vital.png
-          :align: center
-
-          Vital
-
-.. note:: All audio regions have some additional,
-   built-in fade in and fade out that cannot be
-   disabled. This is used to avoid clipping and
-   should be unnoticable.
-
-Editing Region Contents
------------------------
-
-Displaying Region Contents
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-When regions are selected in the timeline, their contents
-will be shown inside the Editor tab in the :ref:`bottom panel <panels>`.
-Although there are some common elements shared amongst each
-type of editor, the editor section will differ depending on
-the type of region selected.
-
-.. image:: /_static/img/editor-tab.png
-   :align: center
-
-Editor Ruler
+   Zooming with the mouse wheel: the position under the pointer stays in
+   place while the rest of the timeline widens
+
+:kbd:`Ctrl` and the mouse wheel zoom the timeline in or out around the
+pointer, over the timeline or the ruler, so the position under the
+pointer stays where it is; over the minimap, the wheel changes the zoom
+level only. One step of the wheel zooms by a factor of 1.3. The zoom
+level is not saved with the project yet. The mouse wheel, or a
+two-finger scroll, scrolls the timeline, and a drag with the middle
+mouse button pans it. During a drag of objects, the view scrolls by
+itself when the pointer comes within 16 pixels of an edge.
+
+Zoom Buttons
 ~~~~~~~~~~~~
-The editor ruler is similar to the timeline ruler.
 
-.. figure:: /_static/img/editor-ruler.png
+.. not-available::
+
+   The toolbar of Zrythm 1 had buttons to zoom in, to zoom out, to
+   return to the original size and to fit all objects into the view.
+   Zrythm 2 has none of them yet. The manual of Zrythm 1 describes them
+   at
+   https://manual.zrythm.org/en/stable/editing/editor-toolbars.html.
+
+Vertical Zoom
+~~~~~~~~~~~~~
+
+.. not-available::
+
+   In Zrythm 1, :kbd:`Ctrl+Shift` and the mouse wheel zoomed the
+   timeline vertically. Zrythm 2 zooms horizontally only. The manual of
+   Zrythm 1 describes the zoom at
+   https://manual.zrythm.org/en/stable/editing/common-operations.html.
+
+Panning with Alt
+~~~~~~~~~~~~~~~~
+
+.. not-available::
+
+   In Zrythm 1, :kbd:`Alt` and a drag panned the view, in the arranger
+   and in the ruler. In Zrythm 2, :kbd:`Alt` switches to the scissors
+   (:ref:`edit-tools`), and the view is panned with the middle mouse
+   button only.
+
+Playhead Tracking
+~~~~~~~~~~~~~~~~~
+
+.. not-available::
+
+   Zrythm 1 keeps the playhead in view during playback, either by
+   scrolling when the playhead reaches an edge of the view or by
+   centering the view on the playhead. Zrythm 2 does not follow the
+   playhead yet. The manual of Zrythm 1 describes the two options at
+   https://manual.zrythm.org/en/stable/editing/editor-toolbars.html.
+
+.. _timeline-markers:
+
+Markers and Scale Objects
+-------------------------
+
+.. figure:: /_static/img/screenshot-pending.svg
    :align: center
 
-   Editor ruler
+   The Markers track and the Chord track in the timeline: (1) the Start
+   and End markers, (2) a custom marker, (3) a chord clip, (4) the strip
+   with a scale object
 
-The ruler will display more or less information
-depending on the current zoom level. It will also
-display the following indicators.
+Markers and scale objects have no length. They are created like clips
+(:ref:`creating-clips`): a double click with the Select tool, or a press
+with the Pencil tool, on the Marker track adds a marker named Custom
+Marker, and on the strip at the bottom of the Chord track it adds a
+scale object, which is A Aeolian until it is changed. The drag that
+follows moves the new object to the position under the pointer. The
+project starts with two markers, Start at the beginning and End at bar
+129. Both can be moved, and neither can be deleted or copied.
 
-Editor Ruler Indicators
-+++++++++++++++++++++++
+A double click on a scale object opens the scale selector, where the
+root note and the scale are set in one undo step. :ref:`loop-points-and-markers`
+describes the markers, and :ref:`chords-scales` the scales.
 
-Song Markers
-  Markers created in the :ref:`Marker track <tracks/track-types:Marker Track>` will be displayed here as read-only.
-Clip Start
-  Controls the position where the clip will start
-  playback from. Displayed as a red, right-pointing arrow.
-Playhead
-  Current position of the playhead. Displayed as a
-  grey, down-facing arrow.
-Loop Points
-  These control the range where the clip will loop
-  after it reaches the loop end point. Displayed
-  as 2 green arrows.
+Opening a Clip in an Editor
+---------------------------
 
-You can move these markers by clicking and dragging.
-
-Clicking and dragging on empty space will allow you
-to reposition the playhead.
-
-Regions in the Editor Ruler
-+++++++++++++++++++++++++++
-
-All regions in the same track as the active region
-will be shown inside the ruler. The active region
-will be displayed in a more prominent color.
-
-.. figure:: /_static/img/editor-ruler-regions.png
+.. figure:: /_static/img/screenshot-pending.svg
    :align: center
 
-   Regions in the editor ruler
+   A clip selected in the timeline and open in the Editor panel below
+
+A click on a clip selects it, and the selected clip opens in the Editor
+panel (:ref:`clip-editors`) at once. A double click on the clip adds
+nothing to that. A click on empty space in the timeline clears the
+selection, and the Editor panel shows that no clip is selected; a click
+on another clip opens that one.

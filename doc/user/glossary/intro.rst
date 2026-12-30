@@ -41,8 +41,9 @@ Glossary
     commands in a terminal.
 
   Clip
-    Used interchangeably with
-    :ref:`region <regions>`.
+    A clip is a stretch of material on a track
+    that holds MIDI notes, audio or other events.
+    See :ref:`clips`.
 
   Control
     A control is a :doc:`port <../routing/ports>`
@@ -144,9 +145,8 @@ Glossary
        :align: center
 
   Region
-    A region (or :term:`Clip`) is a container for
-    MIDI Notes, audio or other events. See
-    :ref:`regions`.
+    The name of a :term:`Clip` in Zrythm 1. See
+    :ref:`clips`.
 
   SFZ
     SFZ is a file format for sample-based virtual instruments.

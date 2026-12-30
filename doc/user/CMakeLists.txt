@@ -92,11 +92,14 @@ set(src_rst_files
   editing/audio-editor.rst
   editing/automation-editor.rst
   editing/chord-editor.rst
+  editing/clip-operations.rst
+  editing/clips.rst
   editing/common-operations.rst
   editing/edit-tools.rst
-  editing/editor-toolbars.rst
+  editing/editors.rst
   editing/intro.rst
   editing/piano-roll.rst
+  editing/snap-grid.rst
   editing/timeline.rst
   exporting/audio-and-midi.rst
   exporting/intro.rst

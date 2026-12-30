@@ -176,4 +176,4 @@ Highlighting
 You can use highlighting inside the piano roll
 to highlight the notes corresponding to the scale,
 chord, or both at the position of the playhead.
-See :ref:`editing/editor-toolbars:Chord/Scale Highlighting` for more information.
+See :ref:`chord-scale-highlighting` for more information.

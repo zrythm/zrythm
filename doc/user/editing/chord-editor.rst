@@ -1,5 +1,5 @@
-.. SPDX-FileCopyrightText: © 2020, 2022, 2024 Alexandros Theodotou <alex@zrythm.org>
-.. SPDX-License-Identifier: GFDL-1.3-invariants-or-later
+.. SPDX-FileCopyrightText: © 2020, 2022, 2024, 2026 Alexandros Theodotou <alex@zrythm.org>
+   SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
 
@@ -7,31 +7,101 @@
 
 Chord Editor
 ============
-The chord editor is displayed when a chord region is
-selected.
 
-.. figure:: /_static/img/chord-editor.png
+.. figure:: /_static/img/screenshot-pending.svg
    :align: center
 
-   Chord editor
+   The chord editor: (1) the rows with the chords of the clip, (2) the
+   count of a row, (3) the plus row, (4) the chord objects in the
+   arranger, each from its position to the next
 
-The chord editor has a list of chords on the left
-side that can be changed, and an arranger on the
-right side for creating chord progressions from chord objects.
-Chord objects signify the start of a chord (they do not have length).
+The chord editor opens for a chord clip (:ref:`clip-editors`). At its
+left is a column of rows, one for each chord that the clip uses, in
+alphabetical order. A row shows the name of its chord in bold and, when
+the clip holds the chord more than once, the count next to it. To the
+right of the rows lies the arranger, in which a chord object spans the
+time from its position to the next chord object, or to the end of the
+clip, and shows the name of its chord. A chord object has no length of
+its own. Chord clips have no functions, so the Functions menu is
+missing here, and the editor keeps its own scroll position and zoom
+level. The Zoom In button at the right end of the ruler has no function
+yet.
 
 Chords
 ------
-A chord in the context of the chord editor refers
-to a chord on the left side of the editor.
 
-.. figure:: /_static/img/chord-editor-chords.png
+.. figure:: /_static/img/screenshot-pending.svg
    :align: center
 
-   Chords inside the chord editor
+   The rows of the chord editor: (1) a row label pressed, playing its
+   chord, (2) the Chord Selector opened by a double click on a row label
 
-These chords correspond to each chord in the
-:ref:`Chord pad <chords-and-scales/chord-pad:Chord Pad>`.
+Pressing a row label plays the chord of the row until the button is
+released. A double click on a row label opens the Chord Selector
+(:ref:`chord-selector`) with the chord of the row; accepting the dialog
+changes every chord object of the row in one undo step.
 
-The controls available are similar to those in
-the chord pad.
+.. _creating-chords:
+
+Creating Chords
+---------------
+
+.. figure:: /_static/img/screenshot-pending.svg
+   :align: center
+
+   A chord being created: (1) the press with the Pencil tool on a row,
+   (2) the new chord object, (3) the plus row below the rows
+
+A press with the Pencil tool, or a double click with the Select tool, on
+a row adds a chord object with the chord of the row at the snapped
+position (:ref:`snap-grid`), and selects it alone. A press below the
+rows, or a click on the plus row, opens the Chord Selector; accepting it
+adds the chosen chord at the position of the press, or at the start of
+the clip for the plus row. Adding a chord does not add a scale object;
+a scale is added on the Chord track in the timeline
+(:ref:`timeline-markers`). A chord can also be dragged from the
+:ref:`Chord Pad <chords-and-scales/chord-pad:Chord Pad>` onto the
+arranger; it is created at the position of the drop.
+
+.. _changing-chords:
+
+Changing Chords
+---------------
+
+.. figure:: /_static/img/screenshot-pending.svg
+   :align: center
+
+   A chord object dragged to another row: (1) the object on its row,
+   (2) the row it is dragged to, (3) the object with the chord of that
+   row
+
+Chord objects are selected, moved, copied, cut and deleted like notes
+(:ref:`piano-roll-notes`). A drag to the left or to the right moves
+them in time. A drag onto another row changes them to the chord of that
+row; a drop below the rows changes nothing. A double click on a chord
+object opens the Chord Selector with its chord, and accepting the dialog
+changes that object only. An edit of one chord object joins the edit
+before it in the undo history, and an edit of several objects is one
+undo step.
+
+.. _chord-selector:
+
+The Chord Selector
+------------------
+
+.. figure:: /_static/img/screenshot-pending.svg
+   :align: center
+
+   The Chord Selector: (1) the tabs Custom and Diatonic, (2) the root
+   notes, (3) the chord types, (4) the accents, (5) the bass notes and
+   the inversions, (6) the Ok and Cancel buttons
+
+The Chord Selector builds a chord from its parts. On the Custom tab, a
+root note, a chord type (Maj, min, dim, sus4, sus2 or aug), an accent
+such as 7, j7 or 9, a bass note and an inversion are chosen; the
+preview at the top shows the name of the chord. A new chord starts as C
+Major. The check box Constrain to the scale, shown when a scale is
+active at the playhead, disables the notes and the chords outside that
+scale. The Diatonic tab lists the diatonic chords of the scale at the
+playhead. Every change plays the chord for 400 milliseconds, and Ok
+accepts it.
