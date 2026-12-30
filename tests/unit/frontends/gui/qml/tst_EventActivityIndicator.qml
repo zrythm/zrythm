@@ -9,8 +9,23 @@ import ZrythmStyle
 TestCase {
   id: test
 
+  // The theme mode and the accent token before the test function ran.
+  // cleanup() restores them, also when the test function fails.
+  property bool savedDarkMode: true
+  property string savedAccentToken: ""
+
   name: "EventActivityIndicator"
   when: windowShown
+
+  function init(): void {
+    test.savedDarkMode = ZrythmTheme.darkMode;
+    test.savedAccentToken = ZrythmTheme.accentToken;
+  }
+
+  function cleanup(): void {
+    ZrythmTheme.accentToken = test.savedAccentToken;
+    ZrythmTheme.darkMode = test.savedDarkMode;
+  }
 
   Component {
     id: indicatorComp
@@ -49,8 +64,6 @@ TestCase {
     const indicator = createIndicator();
     const well = findChild(indicator, "idleWell");
     const overlay = findChild(indicator, "activeOverlay");
-    const originalDarkMode = ZrythmTheme.darkMode;
-    const originalPrimaryColor = ZrythmTheme.primaryColor;
 
     const verifyColors = () => {
       const activeColor = ZrythmTheme.indicatorColor(ZrythmTheme.primaryColor);
@@ -62,14 +75,11 @@ TestCase {
     };
 
     ZrythmTheme.darkMode = true;
-    ZrythmTheme.primaryColor = ZrythmTheme.zrythmColor;
+    ZrythmTheme.accentToken = "zrythm-orange";
     verifyColors();
     ZrythmTheme.darkMode = false;
-    ZrythmTheme.primaryColor = ZrythmTheme.celestialBlueColor;
+    ZrythmTheme.accentToken = "celestial-blue";
     verifyColors();
-
-    ZrythmTheme.primaryColor = originalPrimaryColor;
-    ZrythmTheme.darkMode = originalDarkMode;
   }
 
   function test_decorative_for_accessibility() {

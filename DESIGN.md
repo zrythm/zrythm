@@ -229,7 +229,8 @@ share a value show it once.
 
 | Token | Dark | Light | Role |
 |---|---|---|---|
-| `primaryColor` | `#FFAE00` | `#009DFF` | Accent: selection, focus, checked/toggled fills |
+| `accentToken` | `zrythm-orange` | — | The accent as a token; `primaryColor` derives from it |
+| `primaryColor` | `#FFAE00` | `#009DFF` | Accent: selection, focus, checked/toggled fills. The color of `accentToken` in the mode |
 | `zrythmColor` | `#FFAE00` | — | Default dark accent (Zrythm orange) |
 | `celestialBlueColor` | `#009DFF` | — | Default light accent fallback |
 | `recordColor` | `#D90368` | `#9E004A` | Recording workflow (record buttons, armed states, playhead while recording) |
@@ -248,10 +249,13 @@ share a value show it once.
 | `backgroundAppendColor` | white @ 25 % | black @ 25 % | Overlay to make things stand out (menu-bar hover, popup borders) |
 | `buttonHoverBackgroundAppendColor` | white @ 10 % | black @ 10 % | Flat (toolbar) button hover overlay |
 
-When switching modes, an accent that only works on one mode falls back
-automatically: dark-only accents (`zrythmColor`, `jonquilYellowColor`,
-`springGreen`, `munsellRed`) become `celestialBlueColor` in light mode, and the
-light-only `gunmetalColor` becomes `zrythmColor` in dark mode.
+The theme holds the accent as `accentToken`. `primaryColor` is the color of
+the token when the token is usable in the mode, and otherwise the default
+accent of the mode: dark-only accents (`zrythmColor`, `jonquilYellowColor`,
+`springGreen`, `munsellRed`) resolve to `celestialBlueColor` in light mode, and
+the light-only `gunmetalColor` resolves to `zrythmColor` in dark mode. An
+unknown token resolves to the default accent of the mode. A component sets
+the accent through the token.
 
 `recordColor`, `soloGreenColor`, and the severity colors (`successColor`,
 `warningColor`, `errorColor`) are exempt from this fallback: their hues —
@@ -1076,5 +1080,6 @@ full and 25 % opacity and back, continuing under reduced motion.
 ## Theme Switching
 
 The theme can be flipped between dark and light at runtime; every token,
-palette role, and derived state follows automatically. Accent fallbacks
-between modes are described in [Core tokens](#core-tokens).
+palette role, and derived state follows automatically. The accent color
+follows the mode from `accentToken`; the accent rules are described in
+[Core tokens](#core-tokens).

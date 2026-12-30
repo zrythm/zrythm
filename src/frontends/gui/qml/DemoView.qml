@@ -142,7 +142,7 @@ ApplicationWindow {
             text: qsTr("Zrythm Orange")
 
             onTriggered: {
-              ZrythmTheme.primaryColor = ZrythmTheme.zrythmColor;
+              ZrythmTheme.accentToken = "zrythm-orange";
             }
           }
 
@@ -150,7 +150,7 @@ ApplicationWindow {
             text: qsTr("Celestial Blue")
 
             onTriggered: {
-              ZrythmTheme.primaryColor = ZrythmTheme.celestialBlueColor;
+              ZrythmTheme.accentToken = "celestial-blue";
             }
           }
 
@@ -158,7 +158,7 @@ ApplicationWindow {
             text: qsTr("Jonquil Yellow")
 
             onTriggered: {
-              ZrythmTheme.primaryColor = ZrythmTheme.jonquilYellowColor;
+              ZrythmTheme.accentToken = "jonquil-yellow";
             }
           }
         }

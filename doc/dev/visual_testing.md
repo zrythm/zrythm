@@ -91,10 +91,11 @@ capture in the call, so a test does not wait for a frame.
 - A visual test declares `pragma ComponentBehavior: Bound`, because its
   `Component` objects read ids of the test, such as `root.green`.
 - The tests use the dark theme with the default accent of the
-  application. A test that needs the light theme sets
-  `ZrythmTheme.darkMode` to `false` and `ZrythmTheme.primaryColor` to
-  `ZrythmTheme.accentColorForToken(ZrythmTheme.effectiveAccentToken("zrythm-orange", false))`,
-  and restores both values in `cleanup()`.
+  application, `ZrythmTheme.accentToken` set to `"zrythm-orange"`. A
+  test that needs the light theme sets `ZrythmTheme.darkMode` to
+  `false`; the theme derives the accent color of the mode. A test that
+  changes the theme restores `darkMode` and `accentToken` in
+  `cleanup()`.
 - The software renderer does not draw shader effects, such as the layer
   effect of an item. A control that draws a required part of itself with a
   shader effect fails its paint contract in the visual tests.

@@ -13,6 +13,9 @@ import ZrythmUtils
 QtObject {
   id: root
 
+  // The accent of the theme as a token: the color primaryColor derives
+  // from it and from the theme mode
+  property string accentToken: "zrythm-orange"
   readonly property real animationDuration: 200
   readonly property int animationEasingType: Easing.OutExpo
   property color alternateBackgroundColor: darkMode ? "#0F0F0F" : "#D9D9D9"
@@ -170,7 +173,10 @@ QtObject {
   readonly property color lightPageColor: "#E3E3E3"
   property color pageColor: darkMode ? "#161616" : lightPageColor
   property color placeholderTextColor: darkMode ? Qt.rgba(1, 1, 1, 0.5) : Qt.rgba(0, 0, 0, 0.5)
-  property color primaryColor: zrythmColor
+  // The accent color: the color of accentToken when the token is usable
+  // in the theme mode, otherwise the default accent of the mode
+  readonly property color primaryColor: accentColorForToken(
+    effectiveAccentToken(accentToken, darkMode))
 
   property color recordColor: darkMode ? "#D90368" : "#9E004A"
 
@@ -446,13 +452,6 @@ QtObject {
 
   function toggleDarkMode(): void {
     darkMode = !darkMode;
-    if (darkMode && lightOnlyThemeColors.includes(primaryColor)) {
-      primaryColor = zrythmColor;
-    } else if (
-    // fall back to a light-mode-compatible color when switching to light
-    !darkMode && darkOnlyThemeColors.includes(primaryColor)) {
-      primaryColor = celestialBlueColor;
-    }
   }
 
   Component.onCompleted: {}

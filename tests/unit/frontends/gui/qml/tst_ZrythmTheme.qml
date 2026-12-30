@@ -6,6 +6,13 @@ import QtTest
 import ZrythmStyle
 
 TestCase {
+  id: root
+
+  // The theme mode and the accent token before the test function ran.
+  // cleanup() restores them, also when the test function fails.
+  property bool savedDarkMode: true
+  property string savedAccentToken: ""
+
   name: "ZrythmTheme"
 
   // Compares with a ±1/255 tolerance: QColor quantizes through
@@ -159,6 +166,53 @@ TestCase {
     compareNear(
       ZrythmTheme.accentColorForToken("celestial-blue"), "#009DFF");
     compareNear(ZrythmTheme.accentColorForToken("not-a-token"), "#FFAE00");
+  }
+
+  // The accent color follows the theme mode: with the default token it
+  // is the Zrythm orange in the dark theme and the celestial blue in
+  // the light theme
+  function test_accent_color_follows_the_mode(): void {
+    ZrythmTheme.accentToken = "zrythm-orange";
+    ZrythmTheme.darkMode = true;
+    compareNear(ZrythmTheme.primaryColor, "#FFAE00");
+    ZrythmTheme.darkMode = false;
+    compareNear(ZrythmTheme.primaryColor, "#009DFF");
+  }
+
+  // The light theme shows no dark-only accent: a dark-only token gives
+  // the celestial blue in the light theme, and a light-only token gives
+  // the Zrythm orange in the dark theme
+  function test_accent_color_never_leaves_its_mode(): void {
+    ZrythmTheme.accentToken = "jonquil-yellow";
+    ZrythmTheme.darkMode = true;
+    compareNear(ZrythmTheme.primaryColor, "#FFD100");
+    ZrythmTheme.darkMode = false;
+    compareNear(ZrythmTheme.primaryColor, "#009DFF");
+
+    ZrythmTheme.accentToken = "gunmetal";
+    ZrythmTheme.darkMode = true;
+    compareNear(ZrythmTheme.primaryColor, "#FFAE00");
+    ZrythmTheme.darkMode = false;
+    compareNear(ZrythmTheme.primaryColor, "#2E3138");
+  }
+
+  // An unknown token gives the accent of the mode
+  function test_unknown_accent_token_gives_the_default_accent(): void {
+    ZrythmTheme.accentToken = "not-a-token";
+    ZrythmTheme.darkMode = true;
+    compareNear(ZrythmTheme.primaryColor, "#FFAE00");
+    ZrythmTheme.darkMode = false;
+    compareNear(ZrythmTheme.primaryColor, "#009DFF");
+  }
+
+  function init(): void {
+    root.savedDarkMode = ZrythmTheme.darkMode;
+    root.savedAccentToken = ZrythmTheme.accentToken;
+  }
+
+  function cleanup(): void {
+    ZrythmTheme.accentToken = root.savedAccentToken;
+    ZrythmTheme.darkMode = root.savedDarkMode;
   }
 
   // Achromatic sources yield gray surfaces whatever their hue

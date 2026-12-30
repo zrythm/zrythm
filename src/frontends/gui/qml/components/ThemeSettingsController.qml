@@ -29,8 +29,6 @@ Item {
   function applyTheme(): void {
     ZrythmTheme.darkMode =
       root.appSettings.themeMode === AppSettings.ThemeMode.Dark;
-    ZrythmTheme.primaryColor = ZrythmTheme.accentColorForToken(
-      ZrythmTheme.effectiveAccentToken(
-        root.appSettings.accentToken, ZrythmTheme.darkMode));
+    ZrythmTheme.accentToken = root.appSettings.accentToken;
   }
 }

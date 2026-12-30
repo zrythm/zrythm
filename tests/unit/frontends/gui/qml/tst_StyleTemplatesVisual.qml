@@ -12,8 +12,8 @@ import ZrythmStyle
 // Paint contracts and golden images of the style templates. Each control
 // paints its own visual in a VisualTestWindow, on the software renderer.
 VisualTestCase {
-  // The accent color before the test function ran.
-  property color accentBefore: "#000000"
+  // The accent token before the test function ran.
+  property string accentBefore: ""
 
   // The theme mode before the test function ran. The tests use the dark
   // theme, and a row of a golden image sets the theme of the image.
@@ -397,14 +397,12 @@ VisualTestCase {
     return goldenRows();
   }
 
-  // Sets the mode and the accent color of the row of a golden image.
-  // The accent is the default accent of the application in the mode of
-  // the row: Zrythm orange in the dark theme, celestial blue in the
-  // light theme.
+  // Sets the mode and the accent of the row of a golden image. The
+  // accent is the default accent token of the application; the theme
+  // derives its color from the mode.
   function applyTheme(dark: bool): void {
+    ZrythmTheme.accentToken = "zrythm-orange";
     ZrythmTheme.darkMode = dark;
-    ZrythmTheme.primaryColor = ZrythmTheme.accentColorForToken(
-      ZrythmTheme.effectiveAccentToken("zrythm-orange", dark));
   }
 
   // Fails unless the pixels of the item equal its golden image.
@@ -428,12 +426,12 @@ VisualTestCase {
   }
 
   function init(): void {
-    accentBefore = ZrythmTheme.primaryColor;
+    accentBefore = ZrythmTheme.accentToken;
     themeBefore = ZrythmTheme.darkMode;
   }
 
   function cleanup(): void {
-    ZrythmTheme.primaryColor = accentBefore;
+    ZrythmTheme.accentToken = accentBefore;
     ZrythmTheme.darkMode = themeBefore;
   }
 }
