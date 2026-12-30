@@ -22,7 +22,6 @@ DEFINE_ENUM_FORMATTER (
   QT_TR_NOOP_UTF8 ("Master"),
   QT_TR_NOOP_UTF8 ("Chord"),
   QT_TR_NOOP_UTF8 ("Marker"),
-  QT_TR_NOOP_UTF8 ("Modulator"),
   QT_TR_NOOP_UTF8 ("Audio FX"),
   QT_TR_NOOP_UTF8 ("Audio Group"),
   QT_TR_NOOP_UTF8 ("MIDI"),

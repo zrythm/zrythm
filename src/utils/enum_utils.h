@@ -155,4 +155,9 @@ static_assert (fmt::formattable<zrythm::utils::detail::EnumFmtProbe>);
         list.append (entry); \
       } \
     return list; \
-  }
+  } \
+  static_assert ( \
+    VA_ARGS_SIZE (__VA_ARGS__) == magic_enum::enum_count<enum_type> (), \
+    "the strings of " #enum_name \
+    " must have one entry per enum value; the formatter takes each " \
+    "string at the position of its enum value");
