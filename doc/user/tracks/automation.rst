@@ -59,9 +59,9 @@ Playback Modes
 Three buttons set how the automation behaves: :guilabel:`On`,
 :guilabel:`Touch` or :guilabel:`Latch`, and :guilabel:`Off`. With
 :guilabel:`On`, the parameter follows the automation during playback,
-which is the default. The middle button records new automation while the
-control is moved, and a click on it while it is active switches between
-:guilabel:`Touch` and :guilabel:`Latch`, the two recording modes that
+which is the default. With the middle button active, the parameter does
+not follow the automation, and a click on it while it is active switches
+between :guilabel:`Touch` and :guilabel:`Latch`, the two modes that
 :ref:`playback-and-recording/recording:Recording Automation` describes.
 With :guilabel:`Off`, the automation has no effect.
 

@@ -119,8 +119,8 @@ set(src_rst_files
   playback-and-recording/bpm-and-time-signatures.rst
   playback-and-recording/intro.rst
   playback-and-recording/loop-points-and-markers.rst
-  playback-and-recording/overview.rst
   playback-and-recording/recording.rst
+  playback-and-recording/timebase.rst
   playback-and-recording/transport-controls.rst
   plugins-files/intro.rst
   plugins-files/audio-midi-files/file-browser.rst
