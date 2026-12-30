@@ -32,6 +32,14 @@ TestCase {
   }
 
   Component {
+    id: hiddenWindowComponent
+
+    VisualTestWindow {
+      visible: false
+    }
+  }
+
+  Component {
     id: greenComponent
 
     Rectangle {
@@ -169,6 +177,30 @@ TestCase {
     const window = createTemporaryObject(windowComponent, null);
     verify(window);
     compare(grabImage(window.contentItem).pixel(2, 2), window.hostColor);
+  }
+
+  // With the offscreen platform plugin, a shown window that is not a
+  // tooltip becomes the active window through an event that the event loop
+  // processes.
+  function test_window_becomes_active(): void {
+    const window = createTemporaryObject(windowComponent, null);
+    tryCompare(window, "active", true);
+  }
+
+  function test_capture_waits_for_the_active_window(): void {
+    const window = createTemporaryObject(windowComponent, null);
+    const rect = createTemporaryObject(greenComponent, window);
+    const result = TestUtils.paintedShare(rect);
+    verify(result.ok, result.message);
+    verify(window.active, "The window is not active after the capture");
+  }
+
+  function test_capture_fails_for_an_item_in_a_window_that_is_not_shown(): void {
+    const window = createTemporaryObject(hiddenWindowComponent, null);
+    const rect = createTemporaryObject(greenComponent, window);
+    const result = TestUtils.paintedShare(rect);
+    verify(!result.ok);
+    verify(result.message.includes("not shown"), result.message);
   }
 
   function test_painted_share_is_zero_for_an_item_that_paints_nothing(): void {

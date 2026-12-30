@@ -17,11 +17,13 @@
 #include <QImage>
 #include <QImageReader>
 #include <QImageWriter>
+#include <QPointer>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRect>
 #include <QRectF>
 #include <QString>
+#include <QtCore/qtestsupport_core.h>
 #include <QtGlobal>
 
 #include "helpers/golden_image.h"
@@ -38,6 +40,12 @@ using namespace Qt::StringLiterals;
  */
 inline constexpr char kGoldenUpdateEnvironmentVariable[] =
   "ZRYTHM_UPDATE_GOLDENS";
+
+/**
+ * @brief How long capture_item waits for the window of an item to become the
+ * active window, in milliseconds.
+ */
+inline constexpr int kWindowActivationTimeoutMs = 5000;
 
 /**
  * @brief The result of the comparison of a captured image with its golden
@@ -72,21 +80,49 @@ convert_path_to_text (const std::filesystem::path &path)
 /**
  * @brief Renders the window of an item and returns the pixels under the item.
  *
- * The window renders synchronously, so the image shows the current state of
+ * The function waits until the window is the active window. With the
+ * offscreen platform plugin, a shown window that is not a tooltip becomes
+ * the active window through an event that the event loop processes. The
+ * window then renders synchronously, so the image shows the current state of
  * the item tree.
  *
- * @param item The item. It must be in a window, and a part of it must lie
- * inside the window.
- * @return The image, or the reason when the item cannot be captured.
+ * @param item The item. It must be in a shown window, and a part of it must
+ * lie inside the window.
+ * @return The image, or the reason when the item cannot be captured: the
+ * item is null or in no window, its window is not shown or does not become
+ * the active window within kWindowActivationTimeoutMs milliseconds, the
+ * item leaves its window during the wait, the window renders no image, or
+ * no pixel of the item lies inside the window.
  */
 inline std::expected<QImage, QString>
 capture_item (const QQuickItem * item)
 {
   if (item == nullptr)
     return std::unexpected (u"The item is null."_s);
-  QQuickWindow * window = item->window ();
+  // The wait runs the event loop, so the item and its window can be deleted
+  // or detached during the wait.
+  const QPointer<const QQuickItem> guarded_item (item);
+  const QPointer<QQuickWindow>     window (item->window ());
   if (window == nullptr)
     return std::unexpected (u"The item is not in a window."_s);
+  if (!window->isVisible ())
+    return std::unexpected (u"The window of the item is not shown."_s);
+  const bool active = QTest::qWaitFor (
+    [&window] { return window && window->isActive (); },
+    kWindowActivationTimeoutMs);
+  const bool in_window =
+    window && guarded_item && guarded_item->window () == window;
+  if (!in_window)
+    {
+      return std::unexpected (
+        u"The item or its window was deleted, or the item left its window, while the function waited for the activation of the window."_s);
+    }
+  if (!active)
+    {
+      return std::unexpected (
+        u"The window of the item did not become the active window within %1 milliseconds."_s
+          .arg (kWindowActivationTimeoutMs));
+    }
   const QImage frame = window->grabWindow ();
   if (frame.isNull ())
     return std::unexpected (

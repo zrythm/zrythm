@@ -31,7 +31,7 @@ flowchart LR
     TEST["tst_&lt;Name&gt;Visual.qml"]
     BASE["VisualTestCase<br/>verifyPainted, verifyGolden, writeGolden"]
     UTILS["TestUtils<br/>paintedShare, compareWithGolden, writeGolden"]
-    CAP["capture_item<br/>renders the window and keeps the pixels under the item"]
+    CAP["capture_item<br/>waits for the active window, renders it and keeps the pixels under the item"]
     GOLDEN["goldens/&lt;name&gt;.png"]
 
     TEST -->|"calls"| BASE
@@ -68,15 +68,21 @@ flowchart LR
 
 A capture renders the whole window and keeps the pixels under the item, at
 the place of the item in the window. A part of the item must lie inside the
-window. The capture has the device pixel ratio of the frame of the window;
-with the offscreen platform plugin the ratio is 1 unless the environment
-sets `QT_SCALE_FACTOR`. The Qt Quick software renderer renders a capture in
-the call, so a test does not wait for a frame.
+window. The window of the item must be shown, and the capture waits until it
+is the active window: with the offscreen platform plugin, a shown window
+that is not a tooltip becomes the active window through an event that the
+event loop processes. The capture has the device pixel ratio of the frame of
+the window; with the offscreen platform plugin the ratio is 1 unless the
+environment sets `QT_SCALE_FACTOR`. The Qt Quick software renderer renders a
+capture in the call, so a test does not wait for a frame.
 
 ## Rules
 
 - Host the control in a `VisualTestWindow`. The tests run with the
   offscreen platform plugin and the Qt Quick software renderer.
+- A capture needs the window of the item to be the active window. The
+  capture waits for the activation and fails when the window is not shown
+  or does not become the active window.
 - Read only properties of the stock control and pixels. Do not read
   `background`, `contentItem` or `handle` of a style template.
 - Put pixel checks in `tst_<Name>Visual.qml`. The style templates share
