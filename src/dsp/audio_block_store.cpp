@@ -30,7 +30,10 @@
 
 #include <QByteArrayView>
 #include <QCryptographicHash>
+#include <QFile>
+#include <QIODevice>
 #include <QTemporaryFile>
+#include <QtGlobal>
 
 #include <fmt/format.h>
 
@@ -229,17 +232,20 @@ validate_existing_block_file (
   AudioBlockFormat             expected_format,
   uint64_t                     uncompressed_payload_bytes)
 {
-  std::ifstream in (path, std::ios::binary);
-  if (!in.is_open ())
+  QFile in (path);
+  if (!in.open (QIODevice::ReadOnly))
     {
       throw ZrythmException (
-        fmt::format ("Failed to open existing block file '{}'", path));
+        fmt::format (
+          "Failed to open existing block file '{}': {}", path,
+          utils::Utf8String::from_qstring (in.errorString ())));
     }
   std::array<unsigned char, kHeaderSize> header_bytes{};
-  in.read (
-    reinterpret_cast<char *> (header_bytes.data ()),
-    static_cast<std::streamsize> (header_bytes.size ()));
-  if (in.gcount () != static_cast<std::streamsize> (header_bytes.size ()))
+  if (
+    in.read (
+      reinterpret_cast<char *> (header_bytes.data ()),
+      static_cast<qint64> (header_bytes.size ()))
+    != static_cast<qint64> (header_bytes.size ()))
     {
       throw ZrythmException (
         fmt::format ("Existing block file '{}' is truncated", path));
@@ -256,9 +262,8 @@ validate_existing_block_file (
           path));
     }
 
-  in.seekg (0, std::ios::end);
-  const auto end_pos = in.tellg ();
-  if (end_pos < static_cast<std::streamoff> (kHeaderSize))
+  const auto end_pos = in.size ();
+  if (std::cmp_less (end_pos, kHeaderSize))
     {
       throw ZrythmException (
         fmt::format ("Existing block file '{}' is truncated", path));
