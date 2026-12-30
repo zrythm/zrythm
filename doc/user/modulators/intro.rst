@@ -22,9 +22,8 @@ a fixed number of macro knobs.
 .. image:: /_static/img/modulators-tab.png
    :align: center
 
-Modulators and macro knobs are associated with the
-:ref:`Modulator Track <tracks/track-types:Modulator Track>`,
-which contains all modulators in the :term:`Project`.
+Modulators and macro knobs belong to the :term:`Project` and to its
+tracks, which each hold a modulator rack.
 
 Adding Modulators
 -----------------
@@ -51,9 +50,8 @@ Macro Knobs
 
 Macro knobs are simple controls that can be used to
 control multiple parameters. They can be automated
-in the
-:ref:`Modulator Track <tracks/track-types:Modulator Track>`,
-and you can also route envelopes like LFOs to them.
+in the track that holds them, and you can also route
+envelopes like LFOs to them.
 
 Adding Inputs
 ~~~~~~~~~~~~~

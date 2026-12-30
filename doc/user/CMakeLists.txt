@@ -141,6 +141,7 @@ set(src_rst_files
   theming/intro.rst
   theming/overview.rst
   tracks/automation.rst
+  tracks/channel-sends.rst
   tracks/inspector-page.rst
   tracks/intro.rst
   tracks/track-types.rst

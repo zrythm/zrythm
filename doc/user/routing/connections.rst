@@ -49,7 +49,7 @@ Sidechaining
 
 Signal from tracks can be routed to plugins that
 have sidechain inputs via
-:ref:`Aux Sends <tracks/inspector-page:Aux Sends>`.
+:ref:`Channel Sends <track-sends>`.
 
 .. figure:: /_static/img/sidechain-send.png
    :align: center
