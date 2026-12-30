@@ -9,6 +9,9 @@
 #include "utils/io_utils.h"
 #include "utils/qt.h"
 
+#include <QFile>
+#include <QIODevice>
+
 #include <gtest/gtest.h>
 
 using namespace zrythm;
@@ -42,15 +45,17 @@ TEST (IoTest, DirectoryOperations)
 
 TEST (IoTest, FileOperations)
 {
-  // Test file creation and removal
-  auto       tmp_file = zrythm::utils::io::make_tmp_file ();
-  const auto tmp_file_path =
-    utils::Utf8String::from_qstring (tmp_file->fileName ()).to_path ();
+  // The target is a regular file in a temporary directory, which removes
+  // it afterwards
+  const auto tmp_dir = zrythm::utils::io::make_tmp_dir ();
+  const auto tmp_dir_path =
+    utils::Utf8String::from_qstring (tmp_dir->path ()).to_path ();
+  const auto tmp_file_path = tmp_dir_path / u8"file.txt";
+  {
+    QFile file (tmp_file_path);
+    ASSERT_TRUE (file.open (QIODevice::WriteOnly));
+  }
   EXPECT_TRUE (std::filesystem::exists (tmp_file_path));
-
-  // set_file_contents replaces the file by a rename, which Windows refuses
-  // while another handle to the file is open
-  tmp_file->close ();
 
   // Test file contents
   utils::Utf8String test_data = u8"Hello, World!";
