@@ -80,8 +80,7 @@ Cached Plugin Descriptors
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 Plugin descriptor cache for faster scanning.
 This is found at
-:file:`cached_plugin_descriptors.yaml` under the
-:ref:`Zrythm user path <configuration/preferences:Zrythm User Path>`.
+:file:`known_plugins.json` in the cache directory of Zrythm.
 
 Plugin Collections
 ~~~~~~~~~~~~~~~~~~

@@ -30,7 +30,7 @@ Adding Modulators
 Modulator plugins can be drag-n-dropped from the
 :doc:`../plugins-files/plugins/plugin-browser` into
 the Modulators tab. Modulator plugins can be
-:ref:`filtered inside the plugin browser <plugins-files/plugins/plugin-browser:Filter Buttons>`.
+:ref:`filtered inside the plugin browser <plugin-browser>`.
 
 Routing Modulators
 ------------------

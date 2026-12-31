@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: © 2019-2021, 2024 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2019-2021, 2024, 2026 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
@@ -8,166 +8,113 @@
 File Browser
 ============
 
-The File Browser makes it easy to navigate
-through files on your computer or through
-your custom collections.
-
-.. figure:: /_static/img/file-browser.png
+.. figure:: /_static/img/screenshot-pending.svg
    :align: center
 
-   Built-in file browser
+   The File Browser: (1) the tree of folders and files, (2) the line
+   with the path, the type and the size of the selected file
+
+The File Browser shows the files of the system. It is a tab of the
+right panel, and the entry :guilabel:`File Browser` of the submenu
+:guilabel:`Panels` in the View menu shows it (:ref:`panels`).
+
+The panel lists the folders and files of the system as a tree. A
+click on a file selects it, and the line under the tree shows its
+path, its type and its size. A file is imported by dragging it from
+the tree into the project.
 
 Bookmarks
 ---------
-The Bookmarks section contains a list of bookmarked
-directories. Double-clicking on a directory will
-show its contents in the file list at the bottom.
 
-Predefined Bookmarks
-~~~~~~~~~~~~~~~~~~~~
-Zrythm provides a predefined bookmark for the user's :file:`Home` directory.
+.. not-available::
 
-Custom Bookmarks
-~~~~~~~~~~~~~~~~
-Custom bookmarks can be added by right-clicking on
-a directory in the file list and selecting
-:guilabel:`Add Bookmark`.
-
-.. image:: /_static/img/file-browser-add-bookmark.png
-   :align: center
-
-Similarly, custom bookmarks can be removed by
-right-clicking on the bookmark and selecting
-:guilabel:`Delete`.
-
-.. image:: /_static/img/file-browser-delete-bookmark.png
-   :align: center
+   Zrythm 1 had a list of bookmarked folders in the File Browser, with
+   a predefined bookmark for the home directory and entries to add
+   and delete bookmarks. Zrythm 2 has no bookmarks yet. The manual of
+   Zrythm 1 describes them at
+   https://manual.zrythm.org/en/stable/plugins-files/audio-midi-files/file-browser.html.
 
 Filtering
 ---------
 
-Filter Buttons
-~~~~~~~~~~~~~~
-Similarly to the
-:ref:`plugin browser <plugins-files/plugins/plugin-browser:Plugin Browser>`,
-files can be filtered based on their type.
+.. not-available::
 
-.. figure:: /_static/img/file-filter-buttons.png
-   :align: center
-
-   Filtering by audio files
-
-The following toggles are available.
-
-Audio
-  Only show audio files.
-MIDI
-  Only show MIDI files.
-Presets
-  Only show preset files (currently unused/unimplemented).
+   Zrythm 1 had buttons that limited the list to audio files, MIDI
+   files or preset files. Zrythm 2 has no filters in the File Browser
+   yet. The manual of Zrythm 1 describes them at
+   https://manual.zrythm.org/en/stable/plugins-files/audio-midi-files/file-browser.html.
 
 Searching
-~~~~~~~~~
+---------
 
-Files can be filtered by a search term from the provided search box.
+.. not-available::
+
+   Zrythm 1 had a search box that filtered the list by a term. Zrythm
+   2 has no search in the File Browser yet. The manual of Zrythm 1
+   describes it at
+   https://manual.zrythm.org/en/stable/plugins-files/audio-midi-files/file-browser.html.
 
 Auditioning
 -----------
-Audio and MIDI files can be auditioned by making
-use of the auditioning controls at the bottom of the
-file list.
 
-.. figure:: /_static/img/file-auditioning-controls.png
-   :align: center
+.. not-available::
 
-   File auditioning controls
-
-Play
-  Trigger playback of the selected file.
-Stop
-  Stop playback of the selected file.
-Volume
-  Control the loudness of the output audio.
-
-Instrument
-~~~~~~~~~~
-The selected instrument will be used for playing
-back MIDI files. In the above example, the `amsynth`
-instrument is selected.
+   Zrythm 1 could play the selected file in the File Browser, with a
+   volume control and an instrument for MIDI files. Zrythm 2 has no
+   auditioning yet. The manual of Zrythm 1 describes it at
+   https://manual.zrythm.org/en/stable/plugins-files/audio-midi-files/file-browser.html.
 
 Preferences
 -----------
 
-Clicking the cog button on the right side of the auditioning controls will
-bring up the file browser preferences screen. The following settings are
-available.
+.. not-available::
 
-Autoplay
-  Automatically play back the selected file when the selection changes
-Show Unsupported Files
-  By default, only supported files will be shown in
-  the file list. Enabling this option will also show unsupported files.
-Show Hidden Files
-  By default, only files that are not hidden will be
-  shown in the file list. Enabling this option will also show hidden files.
-
-File Info
----------
-Information, such as metadata, for the selected file
-is always shown at the bottom of the file panel.
-
-.. figure:: /_static/img/file-info-label.png
-   :align: center
-
-   Information about the selected audio file
+   Zrythm 1 had settings for the File Browser that played a file when
+   the selection changed and showed unsupported and hidden files.
+   Zrythm 2 has no such settings yet. The manual of Zrythm 1
+   describes them at
+   https://manual.zrythm.org/en/stable/plugins-files/audio-midi-files/file-browser.html.
 
 Importing Files
 ---------------
 
-There are various ways to import MIDI and audio files into a project.
+:guilabel:`Import File…` in the File menu and in the Add track menu
+open the dialog :guilabel:`Import Files`, where several files can be
+chosen at once (:ref:`creating-tracks`). Each file becomes a track of
+its own, with its clips at the start of the project.
 
-Drag and Drop From a File Browser
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A file can also be dropped into the project:
 
-You can drag one or more files from your system's file browser or from the
-built-in file browser into a track (if applicable), into empty space in the timeline or
-into empty space in the tracklist or mixer.
+* onto a track in the timeline, where it is imported into that track
+  at the position of the drop, snapped to the grid: an audio file
+  into an :ref:`audio track <audio-track>`, a MIDI file into a
+  :ref:`MIDI track <midi-track>` or an :ref:`instrument track
+  <instrument-track>`
+* below the last track in the timeline, where it creates its tracks
+  with the clips at the position of the drop
+* onto the area under the tracklist, which reads :guilabel:`Drop
+  files and plugins here`, where it creates its tracks with the clips
+  at the start of the project
+* onto a clip slot of the clip launcher, which imports the first
+  dropped file into that slot
 
-Droping onto an existing track will
-import the file on that track (if possible), and dropping onto empty space
-will create one or more new tracks (depending on the number of dropped files, or number of tracks contained in Type 1 MIDI files).
+A double click on a file in the File Browser does not import it yet.
 
-.. hint:: You can adjust the location where the dropped file will
-   be inserted in the project by dropping at an appropriate spot
+What an Import Creates
+----------------------
 
-.. figure:: /_static/img/file-drop-in-track.png
-   :align: center
+An audio file becomes an :ref:`audio track <audio-track>` named after
+the file, with one clip. A MIDI file becomes a :ref:`MIDI track
+<midi-track>` named after the file, with one :ref:`lane
+<track-lanes>` for each track of the file that has notes, and each
+clip takes the name of its track in the file when it has one.
 
-   Dropping one or more audio files into an existing audio track
+All files of one import form a single undo step named :guilabel:`Import
+Files`. A file that cannot be imported is reported with the
+notification :guilabel:`Cannot Import File` and the reason, and the
+other files are still imported. A file is refused when its type is not
+supported, when a MIDI file cannot be read or has no notes, and when
+it is dropped on a track that cannot hold it.
 
-.. figure:: /_static/img/file-drop-below-track.png
-   :align: center
-
-   Dropping a file at a specific location in a new track
-
-.. figure:: /_static/img/file-drop-in-tracklist.png
-   :align: center
-
-   Dropping a file at empty space in the tracklist
-
-Activating a File From the Built-in File Browser
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-A file (row) can be activated by selecting a row and pressing the return key
-or double-clicking it.
-
-Tracklist/Mixer Context Menu
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Files can also be imported by right-clicking in empty space in the tracklist
-or mixer and selecting :guilabel:`Import File...`
-
-.. figure:: /_static/img/right-click-import-file.png
-   :align: center
-
-   Importing a file via the tracklist context menu
+Zrythm copies the audio of an imported file into the project, so the
+file can be moved or deleted afterwards without changing the project.

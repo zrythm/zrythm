@@ -49,8 +49,7 @@ Auditioning
 
 You can audition chord presets by selecting an
 instrument plugin from the list and using the available
-playback controls. This works similarly to
-:ref:`auditioning in the File Browser <plugins-files/audio-midi-files/file-browser:Auditioning>`.
+playback controls.
 
 Standard Packs
 ~~~~~~~~~~~~~~

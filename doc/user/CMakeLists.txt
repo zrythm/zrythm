@@ -126,12 +126,11 @@ set(src_rst_files
   playback-and-recording/transport-controls.rst
   plugins-files/intro.rst
   plugins-files/audio-midi-files/file-browser.rst
-  plugins-files/audio-midi-files/intro.rst
   plugins-files/audio-midi-files/overview.rst
   plugins-files/plugins/inspector-page.rst
-  plugins-files/plugins/intro.rst
   plugins-files/plugins/plugin-browser.rst
-  plugins-files/plugins/plugin-info.rst
+  plugins-files/plugins/plugin-slots.rst
+  plugins-files/plugins/plugin-types.rst
   plugins-files/plugins/plugin-window.rst
   plugins-files/plugins/scanning.rst
   projects/intro.rst
