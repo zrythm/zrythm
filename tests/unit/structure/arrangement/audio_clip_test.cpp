@@ -11,6 +11,7 @@
 #include "dsp/timebase.h"
 #include "dsp/timestretch_engine.h"
 #include "structure/arrangement/arranger_object_all.h"
+#include "structure/arrangement/audio_clip.h"
 #include "utils/io_utils.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
@@ -557,6 +558,43 @@ TEST_F (AudioClipTest, GetClipFadesOfAClipThatEndsSoonAfterTheTimelineStart)
       - tempo_map->tick_to_samples_rounded (
         dsp::TimelineTick{ units::ticks (100.0) }));
   EXPECT_EQ (fades.at_end[1].end, start + length);
+}
+
+// ========== get_user_fades tests ==========
+
+// The fades of the clip's fade range lie at samples counted from the clip
+// start, without the built-in fades.
+TEST_F (AudioClipTest, GetUserFadesHoldsTheFadesOfTheClip)
+{
+  clip->fadeRange ()->fadeInLength ()->setTicks (100.0);
+  clip->fadeRange ()->fadeOutLength ()->setTicks (100.0);
+  const auto start = tempo_map->tick_to_samples_rounded (
+    dsp::TimelineTick{ units::ticks (1000.0) });
+  const auto length = clip->get_end_position_samples (true) - start;
+
+  const auto fades = get_user_fades (*clip);
+
+  ASSERT_EQ (fades.size (), 2u);
+  EXPECT_EQ (fades[0].start, units::samples (0));
+  EXPECT_EQ (
+    fades[0].end,
+    tempo_map->tick_to_samples_rounded (
+      dsp::TimelineTick{ units::ticks (1100.0) })
+      - start);
+  EXPECT_FALSE (fades[0].start_higher);
+  EXPECT_EQ (
+    fades[1].start,
+    tempo_map->tick_to_samples_rounded (
+      dsp::TimelineTick{ units::ticks (1400.0) })
+      - start);
+  EXPECT_EQ (fades[1].end, length);
+  EXPECT_TRUE (fades[1].start_higher);
+}
+
+// A clip without fades of its own has no user fades.
+TEST_F (AudioClipTest, GetUserFadesOfAClipWithoutFadesIsEmpty)
+{
+  EXPECT_TRUE (get_user_fades (*clip).empty ());
 }
 
 } // namespace zrythm::structure::arrangement

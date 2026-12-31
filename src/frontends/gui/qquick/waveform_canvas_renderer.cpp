@@ -11,6 +11,7 @@
 #include <span>
 #include <vector>
 
+#include "dsp/rendered_clip_reader.h"
 #include "frontends/gui/qquick/audio_clip_waveform_canvas_item.h"
 #include "frontends/gui/qquick/waveform_canvas_item.h"
 #include "frontends/gui/qquick/waveform_canvas_renderer.h"
@@ -41,17 +42,91 @@ struct ChannelExtrema
 };
 
 /**
- * @brief Adds @p count samples of @p clip from the buffer index @p
- * source_start to @p extrema.
+ * @brief Adds the minimum and the maximum of each channel of @p clip to
+ * @p extrema, over @p frame_count samples from the buffer index @p
+ * first_index.
  *
+ * The entries of @p extrema that hold no audio yet are replaced.
+ */
+void
+add_unfaded_buffer_peaks (
+  const dsp::RenderedAudioClip &clip,
+  int                           first_index,
+  std::size_t                   frame_count,
+  ChannelExtrema               &extrema)
+{
+  for (const auto ch : std::views::iota (0zu, extrema.min_values.size ()))
+    {
+      const auto * samples =
+        clip.samples.getReadPointer (static_cast<int> (ch), first_index);
+      const auto range = juce::FloatVectorOperations::findMinAndMax (
+        samples, static_cast<int> (frame_count));
+      extrema.min_values[ch] =
+        extrema.has_audio
+          ? (std::min) (extrema.min_values[ch], range.getStart ())
+          : range.getStart ();
+      extrema.max_values[ch] =
+        extrema.has_audio
+          ? (std::max) (extrema.max_values[ch], range.getEnd ())
+          : range.getEnd ();
+    }
+}
+
+/**
+ * @brief Adds each channel of @p clip to @p extrema with the gains of
+ * @p fades applied, over @p frame_count samples from the buffer index @p
+ * first_index.
+ *
+ * The sample at @p first_index plays at @p at samples after the clip start.
+ * Each sample gets the product of the gains of the fades at its position.
+ * The entries of @p extrema that hold no audio yet are replaced.
+ */
+void
+add_faded_buffer_peaks (
+  const dsp::RenderedAudioClip   &clip,
+  int                             first_index,
+  std::size_t                     frame_count,
+  units::sample_t                 at,
+  std::span<const dsp::AudioFade> fades,
+  ChannelExtrema                 &extrema)
+{
+  const auto num_channels = extrema.min_values.size ();
+  for (const auto i : std::views::iota (std::size_t{ 0 }, frame_count))
+    {
+      float gain = 1.f;
+      for (const auto &fade : fades)
+        gain *= dsp::get_fade_gain (
+          fade, at + units::samples (static_cast<std::int64_t> (i)));
+      // The first value replaces the entries, which hold no audio yet.
+      const bool has_value = extrema.has_audio || i > 0;
+      for (const auto ch : std::views::iota (0zu, num_channels))
+        {
+          const auto value =
+            clip.samples.getReadPointer (static_cast<int> (ch), first_index)[i]
+            * gain;
+          extrema.min_values[ch] =
+            has_value ? (std::min) (extrema.min_values[ch], value) : value;
+          extrema.max_values[ch] =
+            has_value ? (std::max) (extrema.max_values[ch], value) : value;
+        }
+    }
+}
+
+/**
+ * @brief Adds @p count samples of @p clip from the buffer index @p
+ * source_start to @p extrema, with the gains of @p fades applied.
+ *
+ * The first sample plays at @p position samples after the clip start.
  * Samples outside the buffer are left out.
  */
 void
 add_buffer_peaks (
-  const dsp::RenderedAudioClip &clip,
-  units::sample_t               source_start,
-  units::sample_t               count,
-  ChannelExtrema               &extrema)
+  const dsp::RenderedAudioClip   &clip,
+  units::sample_t                 source_start,
+  units::sample_t                 count,
+  units::sample_t                 position,
+  std::span<const dsp::AudioFade> fades,
+  ChannelExtrema                 &extrema)
 {
   const auto total_frames =
     units::samples (static_cast<int64_t> (clip.samples.getNumSamples ()));
@@ -59,21 +134,17 @@ add_buffer_peaks (
   const auto last = min (total_frames, source_start + count);
   if (first >= last)
     return;
-  for (const auto ch : std::views::iota (0zu, extrema.min_values.size ()))
-    {
-      const auto * samples = clip.samples.getReadPointer (
-        static_cast<int> (ch), static_cast<int> (first.in (units::samples)));
-      const auto range = juce::FloatVectorOperations::findMinAndMax (
-        samples, static_cast<int> ((last - first).in (units::samples)));
-      extrema.min_values[ch] =
-        extrema.has_audio
-          ? std::min (extrema.min_values[ch], range.getStart ())
-          : range.getStart ();
-      extrema.max_values[ch] =
-        extrema.has_audio
-          ? std::max (extrema.max_values[ch], range.getEnd ())
-          : range.getEnd ();
-    }
+  // The samples that are left out at the start move the positions of the
+  // samples that are added.
+  const auto at = position + (first - source_start);
+  const auto frames = last - first;
+  const auto frame_count = static_cast<std::size_t> (frames.in (units::samples));
+  const auto first_index = static_cast<int> (first.in (units::samples));
+
+  if (dsp::is_gain_one (fades, at, at + frames))
+    add_unfaded_buffer_peaks (clip, first_index, frame_count, extrema);
+  else
+    add_faded_buffer_peaks (clip, first_index, frame_count, at, fades, extrema);
   extrema.has_audio = true;
 }
 
@@ -99,7 +170,8 @@ map_to_loop_sample (const WaveformLoopRegion &region, units::sample_t position)
  * extrema.
  *
  * Past the last pass of the clip, the positions play @p loop_wrap_region
- * when it is set.
+ * when it is set. The audio of the passes of the clip gets the gains of @p
+ * fades.
  */
 void
 add_range_peaks (
@@ -107,6 +179,7 @@ add_range_peaks (
   units::sample_t                   from,
   units::sample_t                   to,
   std::optional<WaveformLoopRegion> loop_wrap_region,
+  std::span<const dsp::AudioFade>   fades,
   ChannelExtrema                   &extrema)
 {
   auto sample_pos = from;
@@ -118,7 +191,7 @@ add_range_peaks (
           const auto piece_end = min (to, pass->end);
           add_buffer_peaks (
             clip, pass->source_start + (sample_pos - pass->start),
-            piece_end - sample_pos, extrema);
+            piece_end - sample_pos, sample_pos, fades, extrema);
           sample_pos = piece_end;
           continue;
         }
@@ -127,7 +200,9 @@ add_range_peaks (
       const auto &region = *loop_wrap_region;
       const auto  source = map_to_loop_sample (region, sample_pos);
       const auto  piece_end = min (to, sample_pos + (region.end - source));
-      add_buffer_peaks (clip, source, piece_end - sample_pos, extrema);
+      // The loop pass past the end of the clip plays without fades.
+      add_buffer_peaks (
+        clip, source, piece_end - sample_pos, sample_pos, {}, extrema);
       sample_pos = piece_end;
     }
 }
@@ -283,7 +358,8 @@ compute_rendered_clip_peaks (
   const dsp::RenderedAudioClip     &clip,
   const std::vector<int64_t>       &pixel_frames,
   int                               canvas_width,
-  std::optional<WaveformLoopRegion> loop_wrap_region)
+  std::optional<WaveformLoopRegion> loop_wrap_region,
+  std::span<const dsp::AudioFade>   fades)
 {
   const auto &buffer = clip.samples;
   const int   num_channels = buffer.getNumChannels ();
@@ -330,7 +406,7 @@ compute_rendered_clip_peaks (
       };
       add_range_peaks (
         clip, units::samples (start_frame), units::samples (end_frame),
-        loop_wrap_region, extrema);
+        loop_wrap_region, fades, extrema);
 
       for (const auto ch : std::views::iota (0, num_channels))
         {
@@ -379,6 +455,10 @@ WaveformCanvasRenderer::synchronizeData (QCanvasPainterItem * item)
     audio_clip_item != nullptr
       ? audio_clip_item->loopPreviewRegion ()
       : std::nullopt;
+  const auto fades =
+    audio_clip_item != nullptr
+      ? audio_clip_item->userFades ()
+      : std::span<const dsp::AudioFade>{};
   const bool loop_wrap_changed = loop_wrap_region != loop_wrap_region_;
 
   prev_generation_ = new_generation;
@@ -408,18 +488,18 @@ WaveformCanvasRenderer::synchronizeData (QCanvasPainterItem * item)
             canvas_width_int, reference_width_, reference_x_,
             audio_buffer_ != nullptr ? audio_buffer_->getNumSamples () : 0);
         }
-      compute_peaks ();
+      compute_peaks (fades);
     }
 }
 
 void
-WaveformCanvasRenderer::compute_peaks ()
+WaveformCanvasRenderer::compute_peaks (std::span<const dsp::AudioFade> fades)
 {
   if (rendered_clip_ != nullptr)
     {
       peaks_ = compute_rendered_clip_peaks (
         *rendered_clip_, pixel_frames_, static_cast<int> (canvas_width_),
-        loop_wrap_region_);
+        loop_wrap_region_, fades);
       num_channels_ = static_cast<int> (peaks_.size ());
       return;
     }

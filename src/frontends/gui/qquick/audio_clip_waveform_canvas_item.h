@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "dsp/tick_types.h"
@@ -96,6 +97,15 @@ public:
   std::optional<WaveformLoopRegion> loopPreviewRegion () const;
 
   /**
+   * @brief Returns the fades of the fade range of the clip, in samples from
+   * the clip start.
+   *
+   * The fades are empty while the clip has no fade of its own and outside
+   * the RenderedClip mode.
+   */
+  std::span<const dsp::AudioFade> userFades () const { return user_fades_; }
+
+  /**
    * @brief Computes a per-pixel frame mapping for the active display mode.
    *
    * In RenderedClip mode, maps pixels through the tempo map across the
@@ -124,6 +134,9 @@ private Q_SLOTS:
   /** Shows the render of the clip that ended at the provider. */
   void handleRenderEnded (const structure::arrangement::AudioClip * clip);
 
+  /** Repaints the waveform after a change of the fades of the clip. */
+  void handleFadeChange ();
+
 private:
   /**
    * @brief Returns the provider that holds the render of the clip.
@@ -142,6 +155,13 @@ private:
    * @return Whether a sample of a loop marker changed.
    */
   bool update_loop_region ();
+
+  /**
+   * @brief Updates the cached fades of the fade range of the clip.
+   *
+   * @return Whether a fade changed.
+   */
+  bool update_fades ();
 
   /**
    * @brief Shows @p render, or clears the shown audio when @p render is
@@ -223,6 +243,9 @@ private:
   // thread during synchronizeData().
   units::sample_t loop_start_samples_;
   units::sample_t loop_end_samples_;
+  // Cached on the main thread; read on Qt Quick's render thread during
+  // synchronizeData().
+  std::vector<dsp::AudioFade> user_fades_;
   // Cached on the main thread; computeFrameMapping() runs on Qt Quick's render
   // thread during synchronizeData().
   dsp::ContentTick  source_content_ticks_;

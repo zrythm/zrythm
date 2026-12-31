@@ -232,4 +232,16 @@ struct AudioClipFades
 [[nodiscard]] AudioClipFades
 get_clip_fades (const AudioClip &clip, units::sample_t start_sample);
 
+/**
+ * @brief Returns the fades of the fade range of @p clip, in samples from
+ * the clip start.
+ *
+ * These are the fade-in and the fade-out that the clip's fade range sets,
+ * without the built-in fades. A fade keeps its length when it is longer than
+ * the clip: a fade-in longer than the clip extends past the clip end, and a
+ * fade-out longer than the clip starts before the clip start.
+ */
+[[nodiscard]] std::vector<dsp::AudioFade>
+get_user_fades (const AudioClip &clip);
+
 } // namespace zrythm::structure::arrangement

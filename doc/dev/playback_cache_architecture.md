@@ -94,7 +94,7 @@ The MIDI cache stores clip entries with the clip interval in samples, the timeli
 
 Located in [`src/dsp/rendered_clip.h`](src/dsp/rendered_clip.h), [`src/dsp/rendered_clip_reader.h`](src/dsp/rendered_clip_reader.h) and [`src/dsp/rendered_clip_reader.cpp`](src/dsp/rendered_clip_reader.cpp)
 
-**Purpose**: One shared representation of a clip's playback data and one shared reader for the timeline and the clip launcher. The waveform display shows the rendered audio clip that the audio provider of its track holds.
+**Purpose**: One shared representation of a clip's playback data and one shared reader for the timeline and the clip launcher. The waveform display shows the rendered audio clip that the audio provider of its track holds, with the fades of the clip's fade range applied to its peaks.
 
 **Key Features:**
 - `ClipRenderer::render_midi()` renders a MIDI or chord clip to a `RenderedMidiClip` in the layout of `ClipRenderMode`, with event times and pass lengths in ticks.
@@ -106,7 +106,7 @@ Located in [`src/dsp/rendered_clip.h`](src/dsp/rendered_clip.h), [`src/dsp/rende
 - Rendered clips are immutable and shared through `std::shared_ptr<const ...>`.
 - `read_midi_range()` and `read_audio_range()` add the part of a rendered clip that lies in a processing block to the block's MIDI events or stereo output. `read_midi_range()` returns whether it added a note-on. The providers release notes with all-notes-off only after a block added one.
 - A read range carries the timeline sample where the clip ends. The timeline sets it, so the last pass is cut there; the clip launcher leaves it unset and the clip repeats its loop pass without end.
-- Fades live at read time as `AudioFade` ramps with a curve and a direction. Before a ramp the gain is the ramp's start value, from the ramp end on it is its end value, and overlapping fades multiply.
+- Fades live at read time as `AudioFade` ramps with a curve and a direction. Before a ramp the gain is the ramp's start value, from the ramp end on it is its end value, and overlapping fades multiply. `get_fade_gain()` returns the gain of a fade at a sample, and `is_gain_one()` tells whether the fades leave a range at gain 1.
 - `get_note_offs_at()` returns the note-offs of the notes that sound at a clip offset.
 
 `read_midi_range()` and `read_audio_range()` are real-time safe: they are `noexcept`, annotated `[[clang::nonblocking]]`, and do not allocate. `get_note_offs_at()` runs when a cache is built and allocates.

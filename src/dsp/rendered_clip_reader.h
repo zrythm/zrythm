@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <algorithm>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <vector>
 
@@ -15,6 +17,8 @@
 #include "dsp/tempo_map.h"
 #include "dsp/tick_types.h"
 #include "utils/units.h"
+
+#include <au/math.hh>
 
 namespace zrythm::dsp
 {
@@ -88,7 +92,7 @@ read_midi_range (
 [[nodiscard]] std::vector<TickBasedMidiEvent>
 get_note_offs_at (const RenderedMidiClip &clip, TimelineTick clip_offset);
 
-/** A gain ramp over a range of timeline samples. */
+/** A gain ramp over a range of samples. */
 struct AudioFade
 {
   /** First sample of the ramp and the first sample after it. */
@@ -100,7 +104,60 @@ struct AudioFade
    * @ref end on. Otherwise it goes from 0 to 1 and is 0 before
    * @ref start. Samples on the other side of the ramp keep gain 1. */
   bool start_higher{};
+
+  friend bool operator== (const AudioFade &, const AudioFade &) = default;
 };
+
+/**
+ * @brief Returns the gain of @p fade at the sample @p at.
+ *
+ * @p at lies in the same sample coordinates as @ref AudioFade::start and
+ * @ref AudioFade::end.
+ */
+[[nodiscard]] inline float
+get_fade_gain (const AudioFade &fade, units::sample_t at) noexcept
+{
+  if (at <= fade.start)
+    return fade.start_higher ? 1.f : 0.f;
+  if (at >= fade.end)
+    return fade.start_higher ? 0.f : 1.f;
+  // The position inside the ramp, from 0 at its first sample to 1 at its
+  // last sample.
+  const auto ramp_length = max (
+    units::sample_t{ units::samples (1) },
+    (fade.end - fade.start) - units::samples (1));
+  const auto position = au::as_raw_number (
+    static_cast<units::precise_sample_t> (at - fade.start) / ramp_length);
+  return static_cast<float> (fade.curve.get_normalized_y (
+    std::clamp (position, 0.0, 1.0), fade.start_higher));
+}
+
+/**
+ * @brief Returns whether every fade of @p fades has gain 1 over
+ * [@p from, @p to).
+ *
+ * Outside its ramp, a fade-in has gain 0 before its start and gain 1 from
+ * its end on. A fade-out has gain 1 up to its start and gain 0 from its end
+ * on.
+ */
+[[nodiscard]] inline bool
+is_gain_one (
+  std::span<const AudioFade> fades,
+  units::sample_t            from,
+  units::sample_t            to) noexcept
+{
+  return std::ranges::all_of (fades, [from, to] (const AudioFade &fade) {
+    if (to <= fade.start)
+      {
+        return fade.start_higher;
+      }
+    if (from >= fade.end)
+      {
+        return !fade.start_higher;
+      }
+    return false;
+  });
+}
 
 /** The stereo output buffers of a processing cycle. */
 struct StereoOutput

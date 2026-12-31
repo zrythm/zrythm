@@ -31,25 +31,6 @@ namespace zrythm::dsp
 namespace
 {
 
-/** Returns the gain of @p fade at the timeline sample @p at. */
-float
-get_fade_gain (const AudioFade &fade, units::sample_t at) noexcept
-{
-  if (at <= fade.start)
-    return fade.start_higher ? 1.f : 0.f;
-  if (at >= fade.end)
-    return fade.start_higher ? 0.f : 1.f;
-  // The position inside the ramp, from 0 at its first sample to 1 at its
-  // last sample.
-  const auto ramp_length = max (
-    units::sample_t{ units::samples (1) },
-    (fade.end - fade.start) - units::samples (1));
-  const auto position = au::as_raw_number (
-    static_cast<units::precise_sample_t> (at - fade.start) / ramp_length);
-  return static_cast<float> (fade.curve.get_normalized_y (
-    std::clamp (position, 0.0, 1.0), fade.start_higher));
-}
-
 /**
  * @brief Returns the end of the part of a run that starts at @p part_start.
  *
@@ -73,33 +54,6 @@ get_part_end (
         }
     }
   return part_end;
-}
-
-/**
- * @brief Returns whether every fade of @p fades has gain 1 over
- * [@p from, @p to).
- *
- * Outside its ramp, a fade-in has gain 0 before its start and gain 1 from
- * its end on. A fade-out has gain 1 up to its start and gain 0 from its end
- * on.
- */
-bool
-is_gain_one (
-  std::span<const AudioFade> fades,
-  units::sample_t            from,
-  units::sample_t            to) noexcept
-{
-  return std::ranges::all_of (fades, [from, to] (const AudioFade &fade) {
-    if (to <= fade.start)
-      {
-        return fade.start_higher;
-      }
-    if (from >= fade.end)
-      {
-        return !fade.start_higher;
-      }
-    return false;
-  });
 }
 
 /**

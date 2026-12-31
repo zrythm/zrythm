@@ -15,6 +15,7 @@
 #include "dsp/file_audio_source.h"
 #include "dsp/position.h"
 #include "dsp/rendered_clip.h"
+#include "dsp/rendered_clip_reader.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/tick_types.h"
@@ -396,6 +397,127 @@ TEST (WaveformPeakComputationTest, EmptyLoopRegionReturnsNoPeaks)
 
   EXPECT_TRUE (
     compute_rendered_clip_peaks (*clip, frames, 16, loop_region).empty ());
+}
+
+// The gains of the fades scale the peaks of the clip.
+TEST (WaveformPeakComputationTest, FadesScaleThePeaksOfTheClip)
+{
+  const auto clip = make_block_clip ();
+  // A linear fade-in over the first 500 samples and a linear fade-out over
+  // the last 500 samples.
+  const std::array<dsp::AudioFade, 2> fades{
+    dsp::AudioFade{
+                   .start = units::samples (0),
+                   .end = units::samples (500),
+                   .curve = dsp::CurveOptions{},
+                   .start_higher = false,
+                   },
+    dsp::AudioFade{
+                   .start = units::samples (600),
+                   .end = units::samples (1100),
+                   .curve = dsp::CurveOptions{},
+                   .start_higher = true,
+                   },
+  };
+
+  // 11 pixels of 100 samples.
+  const auto frames = compute_linear_frame_mapping (11, 11, 0, 1100);
+  const auto peaks =
+    compute_rendered_clip_peaks (*clip, frames, 11, std::nullopt, fades);
+
+  ASSERT_EQ (peaks.size (), 1u);
+  ASSERT_EQ (peaks[0].size (), 11u);
+  // A linear ramp over n samples has gain i / (n - 1) at its sample i.
+  const auto faded_peak = [] (float value, float gain) {
+    return (value * gain + 1.f) * 0.5f;
+  };
+  // The first sample of the fade-in has gain 0.
+  EXPECT_FLOAT_EQ (peaks[0][0].min, 0.5f);
+  EXPECT_FLOAT_EQ (peaks[0][0].max, 0.5f);
+  // Pixel 1 covers samples 100 to 199 of block 1, which holds 0.1.
+  EXPECT_NEAR (peaks[0][1].min, faded_peak (0.1f, 100.f / 499.f), 1e-6f);
+  EXPECT_NEAR (peaks[0][1].max, faded_peak (0.1f, 199.f / 499.f), 1e-6f);
+  // Pixel 4 covers samples 400 to 499 of block 4, which holds 0.4. The last
+  // sample of the fade-in has gain 1.
+  EXPECT_NEAR (peaks[0][4].min, faded_peak (0.4f, 400.f / 499.f), 1e-6f);
+  EXPECT_FLOAT_EQ (peaks[0][4].max, faded_peak (0.4f, 1.f));
+  // Between the fades the clip plays at full gain.
+  EXPECT_FLOAT_EQ (peaks[0][5].min, 0.75f);
+  EXPECT_FLOAT_EQ (peaks[0][5].max, 0.75f);
+  // Pixel 6 covers samples 600 to 699 of block 6, which holds 0.6. The first
+  // sample of the fade-out has gain 1 and the gain falls from there.
+  EXPECT_FLOAT_EQ (peaks[0][6].max, faded_peak (0.6f, 1.f));
+  EXPECT_NEAR (peaks[0][6].min, faded_peak (0.6f, 1.f - 99.f / 499.f), 1e-6f);
+  // Pixel 10 covers samples 1000 to 1099 of block 10, which holds 1.0. The
+  // last sample of the fade-out has gain 0.
+  EXPECT_NEAR (peaks[0][10].max, faded_peak (1.f, 1.f - 400.f / 499.f), 1e-6f);
+  EXPECT_FLOAT_EQ (peaks[0][10].min, 0.5f);
+}
+
+// The gains of fades that cover one sample multiply.
+TEST (WaveformPeakComputationTest, OverlappingFadesMultiplyTheirGains)
+{
+  const auto clip = make_block_clip ();
+  // Two linear fade-ins over the first 500 samples.
+  const std::array<dsp::AudioFade, 2> fades{
+    dsp::AudioFade{
+                   .start = units::samples (0),
+                   .end = units::samples (500),
+                   .curve = dsp::CurveOptions{},
+                   .start_higher = false,
+                   },
+    dsp::AudioFade{
+                   .start = units::samples (0),
+                   .end = units::samples (500),
+                   .curve = dsp::CurveOptions{},
+                   .start_higher = false,
+                   },
+  };
+
+  // One pixel over samples 100 to 199 of block 1, which holds 0.1.
+  const std::vector<int64_t> frames{ 100, 200 };
+  const auto                 peaks =
+    compute_rendered_clip_peaks (*clip, frames, 1, std::nullopt, fades);
+
+  ASSERT_EQ (peaks.size (), 1u);
+  ASSERT_EQ (peaks[0].size (), 1u);
+  const auto gain = [] (float position) { return position / 499.f; };
+  EXPECT_NEAR (
+    peaks[0][0].min, (0.1f * gain (100.f) * gain (100.f) + 1.f) * 0.5f, 1e-6f);
+  EXPECT_NEAR (
+    peaks[0][0].max, (0.1f * gain (199.f) * gain (199.f) + 1.f) * 0.5f, 1e-6f);
+}
+
+// The loop pass that a loop region shows past the end of the clip plays
+// without fades.
+TEST (WaveformPeakComputationTest, LoopRegionPastTheClipPlaysWithoutFades)
+{
+  const auto               clip = make_block_clip ();
+  const WaveformLoopRegion loop_region{
+    .start = units::samples (200), .end = units::samples (600)
+  };
+  // A linear fade-out over the last 500 samples of the clip.
+  const std::array<dsp::AudioFade, 1> fades{
+    dsp::AudioFade{
+                   .start = units::samples (600),
+                   .end = units::samples (1100),
+                   .curve = dsp::CurveOptions{},
+                   .start_higher = true,
+                   },
+  };
+
+  // 16 pixels of 100 samples: 11 lie inside the clip and 5 past its end.
+  const auto frames = compute_linear_frame_mapping (16, 16, 0, 1600);
+  const auto peaks =
+    compute_rendered_clip_peaks (*clip, frames, 16, loop_region, fades);
+
+  ASSERT_EQ (peaks.size (), 1u);
+  ASSERT_EQ (peaks[0].size (), 16u);
+  // The last pixel of the clip ends with its fade-out.
+  EXPECT_FLOAT_EQ (peaks[0][10].min, 0.5f);
+  // Pixel 11 lies past the end of the clip and plays sample 300 (block 3).
+  EXPECT_FLOAT_EQ (peaks[0][11].min, 0.65f);
+  EXPECT_FLOAT_EQ (peaks[0][11].max, 0.65f);
 }
 
 TEST (WaveformPeakComputationTest, EmptyBufferReturnsEmpty)
@@ -1724,6 +1846,74 @@ TEST_F (
   ASSERT_NE (canvas.renderedClip (), nullptr);
   EXPECT_NE (canvas.renderedClip ().get (), render_before);
   EXPECT_EQ (canvas.bufferGeneration (), generation_before + 2);
+}
+
+// The waveform shows the fades of the clip's fade range and repaints when
+// they change, without rendering the clip again.
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  ShowsTheFadesOfTheClipWithoutRenderingItAgain)
+{
+  auto clip = make_ramp_clip ();
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  // The built-in fades of the clip are left out.
+  EXPECT_TRUE (canvas.userFades ().empty ());
+
+  const auto * render_before = canvas.renderedClip ().get ();
+  const auto   generation_before = canvas.bufferGeneration ();
+  // A fade-in and a fade-out of half a beat each.
+  clip->fadeRange ()->fadeInLength ()->setTicks (480.0);
+  clip->fadeRange ()->fadeOutLength ()->setTicks (480.0);
+
+  ASSERT_EQ (canvas.userFades ().size (), 2u);
+  EXPECT_EQ (canvas.userFades ()[0].start, units::samples (0));
+  EXPECT_EQ (canvas.userFades ()[0].end, units::samples (11025));
+  EXPECT_FALSE (canvas.userFades ()[0].start_higher);
+  EXPECT_EQ (canvas.userFades ()[1].start, units::samples (33075));
+  EXPECT_EQ (canvas.userFades ()[1].end, units::samples (44100));
+  EXPECT_TRUE (canvas.userFades ()[1].start_higher);
+  EXPECT_EQ (canvas.renderedClip ().get (), render_before);
+  // Each change of a fade length repaints the waveform once.
+  EXPECT_EQ (canvas.bufferGeneration (), generation_before + 2);
+}
+
+// The fades of a clip follow its length.
+TEST_F (AudioClipWaveformCanvasItemTest, FadesFollowTheLengthOfTheClip)
+{
+  auto clip = make_ramp_clip ();
+  clip->fadeRange ()->fadeOutLength ()->setTicks (480.0);
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setAudioClip (clip.get ());
+  ASSERT_EQ (canvas.userFades ().size (), 1u);
+  EXPECT_EQ (canvas.userFades ()[0].start, units::samples (33075));
+  EXPECT_EQ (canvas.userFades ()[0].end, units::samples (44100));
+
+  // The clip ends after one beat.
+  clip->setLengthTicks (960.0);
+  QCoreApplication::processEvents ();
+  ASSERT_EQ (canvas.userFades ().size (), 1u);
+  EXPECT_EQ (canvas.userFades ()[0].start, units::samples (11025));
+  EXPECT_EQ (canvas.userFades ()[0].end, units::samples (22050));
+}
+
+// The unwound content shows the source of the clip, which has no fades.
+TEST_F (AudioClipWaveformCanvasItemTest, UnwoundContentHasNoFades)
+{
+  auto clip = make_ramp_clip ();
+  clip->fadeRange ()->fadeInLength ()->setTicks (480.0);
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setDisplayMode (
+    AudioClipWaveformCanvasItem::DisplayMode::UnwoundContent);
+  canvas.setAudioClip (clip.get ());
+  EXPECT_TRUE (canvas.userFades ().empty ());
+
+  canvas.setDisplayMode (AudioClipWaveformCanvasItem::DisplayMode::RenderedClip);
+  EXPECT_EQ (canvas.userFades ().size (), 1u);
 }
 
 // The waveform of a clip in an audio track and the cache entry of the clip

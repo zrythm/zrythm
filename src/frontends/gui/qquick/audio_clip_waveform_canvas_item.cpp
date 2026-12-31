@@ -4,14 +4,18 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #include "dsp/file_audio_source.h"
 #include "dsp/position.h"
 #include "dsp/rendered_clip.h"
+#include "dsp/rendered_clip_reader.h"
 #include "frontends/gui/qquick/audio_clip_waveform_canvas_item.h"
 #include "structure/arrangement/audio_clip.h"
 #include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/audio_source_object.h"
+#include "structure/arrangement/fadeable_object.h"
 #include "structure/arrangement/timeline_data_provider.h"
 #include "structure/tracks/track_processor.h"
 #include "utils/logger.h"
@@ -69,6 +73,15 @@ AudioClipWaveformCanvasItem::handleRenderEnded (
     const auto render = audio_provider ()->render_of_clip (*audio_clip_, *this);
     render != nullptr)
     show_render (render);
+}
+
+void
+AudioClipWaveformCanvasItem::handleFadeChange ()
+{
+  if (audio_clip_ == nullptr || display_mode_ != DisplayMode::RenderedClip)
+    return;
+  if (update_fades ())
+    notifyBufferChanged ();
 }
 
 void
@@ -193,6 +206,19 @@ AudioClipWaveformCanvasItem::update_loop_region ()
          || loop_end_samples_ != loop_end_before;
 }
 
+bool
+AudioClipWaveformCanvasItem::update_fades ()
+{
+  auto fades =
+    audio_clip_ != nullptr
+      ? structure::arrangement::get_user_fades (*audio_clip_)
+      : std::vector<dsp::AudioFade>{};
+  if (fades == user_fades_)
+    return false;
+  user_fades_ = std::move (fades);
+  return true;
+}
+
 void
 AudioClipWaveformCanvasItem::show_render (
   const std::shared_ptr<const dsp::RenderedAudioClip> &render)
@@ -212,6 +238,7 @@ AudioClipWaveformCanvasItem::request_display_render (
   if (audio_clip_ == nullptr)
     return;
   const bool loop_region_changed = update_loop_region ();
+  const bool fades_changed = update_fades ();
   displays_clip_ = true;
   auto * const provider = audio_provider ();
   const auto   render =
@@ -222,9 +249,10 @@ AudioClipWaveformCanvasItem::request_display_render (
   const auto shown_before = rendered_clip_;
   if (render != nullptr)
     show_render (render);
-  // Moved loop markers repaint the waveform without a new render.
+  // Moved loop markers and changed fades repaint the waveform without a new
+  // render.
   if (
-    loop_region_changed && rendered_clip_ != nullptr
+    (loop_region_changed || fades_changed) && rendered_clip_ != nullptr
     && rendered_clip_ == shown_before)
     notifyBufferChanged ();
 }
@@ -241,6 +269,7 @@ AudioClipWaveformCanvasItem::clear_audio ()
   displays_clip_ = false;
   loop_start_samples_ = units::samples (0);
   loop_end_samples_ = units::samples (0);
+  user_fades_.clear ();
   source_content_ticks_ = {};
   source_timeline_ticks_ = {};
   notifyBufferChanged ();
@@ -275,6 +304,7 @@ AudioClipWaveformCanvasItem::populate_buffer ()
       displays_clip_ = false;
       loop_start_samples_ = units::samples (0);
       loop_end_samples_ = units::samples (0);
+      user_fades_.clear ();
       source_content_ticks_ = audio_clip_->source_length_ticks ();
       source_timeline_ticks_ = audio_clip_->source_timeline_length_ticks ();
       notifyBufferChanged ();
@@ -508,6 +538,17 @@ AudioClipWaveformCanvasItem::setAudioClip (
         QObject::connect (
           audio_clip_, &structure::arrangement::AudioClip::gainChanged, this,
           &AudioClipWaveformCanvasItem::handleClipChange));
+      // Repaint when the fades of the clip change, which leaves the render
+      // of the clip as it is.
+      if (auto * fade_range = audio_clip_->fadeRange (); fade_range != nullptr)
+        {
+          clip_connections_.push_back (
+            QObject::connect (
+              fade_range,
+              &structure::arrangement::ArrangerObjectFadeRange::
+                fadePropertiesChanged,
+              this, &AudioClipWaveformCanvasItem::handleFadeChange));
+        }
       // Refresh unwound waveforms on warp changes without rebuilding the
       // source buffer
       if (const auto * warp = audio_clip_->contentWarp (); warp != nullptr)

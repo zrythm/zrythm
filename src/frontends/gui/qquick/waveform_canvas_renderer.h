@@ -6,10 +6,12 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "dsp/content_time_warp.h"
 #include "dsp/rendered_clip.h"
+#include "dsp/rendered_clip_reader.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tick_types.h"
 #include "utils/units.h"
@@ -151,6 +153,10 @@ struct WaveformLoopRegion
  * not repeat. Past the end of the clip, the loop pass of the clip continues
  * in this region as it would at the clip end. A clip that repeats plays its
  * own loop pass and does not use the region.
+ * @param fades The fades whose gains are applied to the samples of the clip,
+ * in samples from the clip start. The gains of the fades that cover a sample
+ * multiply. The loop pass that @p loop_wrap_region shows past the end of the
+ * clip plays without fades.
  *
  * @return Peaks indexed as `[channel][pixel]`. A pixel where no audio plays
  * has zero amplitude. The vector is empty when @p loop_wrap_region is set
@@ -161,7 +167,8 @@ compute_rendered_clip_peaks (
   const dsp::RenderedAudioClip     &clip,
   const std::vector<int64_t>       &pixel_frames,
   int                               canvas_width,
-  std::optional<WaveformLoopRegion> loop_wrap_region = std::nullopt);
+  std::optional<WaveformLoopRegion> loop_wrap_region = std::nullopt,
+  std::span<const dsp::AudioFade>   fades = {});
 
 /**
  * @brief Renders audio waveform peaks using QCanvasPainter.
@@ -179,7 +186,7 @@ public:
   void paint (QCanvasPainter * painter) override;
 
 private:
-  void compute_peaks ();
+  void compute_peaks (std::span<const dsp::AudioFade> fades);
 
   // Cached visual state from the item
   QColor waveform_color_;
