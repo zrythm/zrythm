@@ -48,6 +48,9 @@ if(WIN32)
       # See: https://www.gnu.org/licenses/gpl-faq.html#RedistributingWindows
       --no-compiler-runtime
       -qml -widgets -quick -quickwidgets -test
+      # The test binaries start QGuiApplication on the offscreen platform,
+      # which windeployqt does not deploy by default.
+      --include-plugins qoffscreen
       $<TARGET_FILE:zrythm>
     COMMAND_EXPAND_LISTS
   )

@@ -46,4 +46,11 @@ target_link_libraries(zrythm_frontends_gui_backend_unit_tests PRIVATE
   zrythm_test_warning_suppressions_link_last
 )
 
+if(WIN32)
+  # The test binary starts QGuiApplication on the offscreen platform. The
+  # build-tree deployment of zrythm puts the Qt plugins next to the test and
+  # application binaries.
+  add_dependencies(zrythm_frontends_gui_backend_unit_tests zrythm)
+endif()
+
 zrythm_discover_tests(zrythm_frontends_gui_backend_unit_tests)

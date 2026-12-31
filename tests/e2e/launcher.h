@@ -702,8 +702,8 @@ ZrythmLauncher::environment_from (const QProcessEnvironment &base) const
   env.insert (QStringLiteral ("ZRYTHM_FATAL_DIALOG"), QStringLiteral ("0"));
   env.insert (QStringLiteral ("ZRYTHM_SKIP_PLUGIN_SCAN"), QStringLiteral ("1"));
 #if defined(Q_OS_WIN)
-  // the build tree holds only the Windows platform plugin; the Qt
-  // installation also holds the offscreen plugin
+  // the installed application does not include the offscreen platform
+  // plugin; the Qt installation also holds it
   env.insert (
     QStringLiteral ("QT_PLUGIN_PATH"),
     QString::fromUtf8 (ZRYTHM_E2E_QT_PLUGINS_DIR));

@@ -85,11 +85,11 @@ if(WIN32)
     COMMAND_EXPAND_LISTS
   )
 
-  # DLLs are copied next to the exe (above), so Qt resolves plugin and QML
-  # paths relative to that directory rather than the real Qt installation.
-  # Point Qt back at the installation so it finds the offscreen plugin and
-  # Qt-provided QML modules (e.g. QtTest) that `zrythm` doesn't deploy.
+  # DLLs are copied next to the exe (above), so Qt resolves QML paths relative
+  # to that directory rather than the real Qt installation. Point Qt back at
+  # the installation so it finds the Qt-provided QML modules (e.g. QtTest)
+  # that `zrythm` doesn't deploy.
   set_tests_properties(zrythm_frontends_gui_qml_unit_tests PROPERTIES
-    ENVIRONMENT "QT_PLUGIN_PATH=${QT6_INSTALL_PREFIX}/${QT6_INSTALL_PLUGINS};QML_IMPORT_PATH=${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
+    ENVIRONMENT "QML_IMPORT_PATH=${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
   )
 endif()

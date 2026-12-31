@@ -41,8 +41,9 @@ target_compile_definitions(zrythm_e2e_tests PRIVATE
   ZRYTHM_E2E_HEADLESS_APP_PATH="${ZRYTHM_E2E_HEADLESS_APP_PATH}"
 )
 if(WIN32)
-  # The build tree holds only the Windows platform plugin; the tests give
-  # the application the offscreen plugin through QT_PLUGIN_PATH
+  # The installed application does not include the offscreen platform plugin;
+  # the tests give the application that plugin from the Qt installation
+  # through QT_PLUGIN_PATH.
   target_compile_definitions(zrythm_e2e_tests PRIVATE
     ZRYTHM_E2E_QT_PLUGINS_DIR="${QT6_INSTALL_PREFIX}/${QT6_INSTALL_PLUGINS}"
   )
