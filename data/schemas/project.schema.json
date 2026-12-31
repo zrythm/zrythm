@@ -395,6 +395,19 @@
               "items": {
                 "$ref": "common.schema.json#/definitions/scene"
               }
+            },
+            "launchQuantization": {
+              "type": "string",
+              "description": "Default quantization for launching clips and scenes",
+              "enum": [
+                "Immediate",
+                "NextBar",
+                "NextBeat",
+                "NextQuarterBeat",
+                "NextEighthBeat",
+                "NextSixteenthBeat",
+                "NextThirtySecondBeat"
+              ]
             }
           }
         },

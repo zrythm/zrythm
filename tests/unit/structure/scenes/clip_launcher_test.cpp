@@ -1,16 +1,19 @@
-// SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "structure/scenes/clip_launcher.h"
 #include "structure/tracks/track_collection.h"
+#include "structure/tracks/track_fwd.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
+#include "utils/serialization.h"
 
 #include <QSignalSpy>
 #include <QTest>
 
 #include "unit/dsp/graph_helpers.h"
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 namespace zrythm::structure::scenes
 {
@@ -200,6 +203,52 @@ TEST_F (ClipLauncherTest, SceneListDataAccess)
   auto invalidData =
     clip_launcher_->scenes ()->data (invalidIndex, SceneList::ScenePtrRole);
   EXPECT_FALSE (invalidData.isValid ());
+}
+
+// The launch quantization of a new clip launcher is the next bar.
+TEST_F (ClipLauncherTest, LaunchQuantizationDefaultsToTheNextBar)
+{
+  EXPECT_EQ (
+    clip_launcher_->launchQuantization (), tracks::ClipQuantizeOption::NextBar);
+}
+
+// Setting the launch quantization notifies once per change.
+TEST_F (ClipLauncherTest, SetLaunchQuantizationNotifiesOncePerChange)
+{
+  QSignalSpy spy (
+    clip_launcher_.get (), &ClipLauncher::launchQuantizationChanged);
+
+  clip_launcher_->setLaunchQuantization (tracks::ClipQuantizeOption::NextBeat);
+  clip_launcher_->setLaunchQuantization (tracks::ClipQuantizeOption::NextBeat);
+
+  EXPECT_EQ (spy.size (), 1);
+  EXPECT_EQ (
+    clip_launcher_->launchQuantization (), tracks::ClipQuantizeOption::NextBeat);
+}
+
+// The launch quantization is stored with the clip launcher, as the name of
+// its enumerator.
+TEST_F (ClipLauncherTest, LaunchQuantizationRoundTrips)
+{
+  clip_launcher_->setLaunchQuantization (tracks::ClipQuantizeOption::NextBeat);
+  nlohmann::json json = *clip_launcher_;
+  EXPECT_EQ (json.at ("launchQuantization"), "NextBeat");
+
+  ClipLauncher restored (*registry_, *track_collection_);
+  from_json (json, restored);
+
+  EXPECT_EQ (
+    restored.launchQuantization (), tracks::ClipQuantizeOption::NextBeat);
+}
+
+// A clip launcher without a stored launch quantization keeps the default.
+TEST_F (ClipLauncherTest, LaunchQuantizationStaysAtTheDefaultWithoutAValue)
+{
+  ClipLauncher restored (*registry_, *track_collection_);
+  from_json (nlohmann::json::object (), restored);
+
+  EXPECT_EQ (
+    restored.launchQuantization (), tracks::ClipQuantizeOption::NextBar);
 }
 
 } // namespace zrythm::structure::scenes

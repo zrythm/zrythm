@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include "structure/scenes/clip_launcher.h"
+#include "structure/tracks/track_fwd.h"
+#include "utils/serialization.h"
 
 #include <nlohmann/json.hpp>
 
@@ -27,6 +29,16 @@ ClipLauncher::addScene ()
   return scene_list_->scenes ().back ().get ();
 }
 
+void
+ClipLauncher::setLaunchQuantization (tracks::ClipQuantizeOption quantize)
+{
+  if (quantize == launch_quantization_)
+    return;
+
+  launch_quantization_ = quantize;
+  Q_EMIT launchQuantizationChanged (quantize);
+}
+
 // ============================================================================
 // Serialization
 // ============================================================================
@@ -35,6 +47,7 @@ void
 to_json (nlohmann::json &j, const ClipLauncher &launcher)
 {
   j[ClipLauncher::kScenesKey] = *launcher.scene_list_;
+  j[ClipLauncher::kLaunchQuantizationKey] = launcher.launch_quantization_;
 }
 
 void
@@ -43,6 +56,11 @@ from_json (const nlohmann::json &j, ClipLauncher &launcher)
   if (j.contains (ClipLauncher::kScenesKey))
     {
       j.at (ClipLauncher::kScenesKey).get_to (*launcher.scene_list_);
+    }
+  if (j.contains (ClipLauncher::kLaunchQuantizationKey))
+    {
+      j.at (ClipLauncher::kLaunchQuantizationKey)
+        .get_to (launcher.launch_quantization_);
     }
 }
 
