@@ -298,12 +298,14 @@ private:
  */
 class AudioTimelineDataProvider : public TimelineDataProvider
 {
+  Q_OBJECT
+
 public:
   /**
    * @brief Creates the provider.
    *
    * @param worker Finishes the renders that stretch audio. The default
-   * worker finishes each render inside generate_audio_events().
+   * worker finishes each render inside the call that starts it.
    * @param parent The parent object.
    * @pre @p worker is not null.
    */
@@ -327,8 +329,10 @@ public:
     std::span<float> output_right) noexcept [[clang::nonblocking]];
 
   /**
-   * @brief Removes every entry from the cache. Each record ends, and the
-   * ticket of its job ends with it.
+   * @brief Removes every entry from the cache.
+   *
+   * Each record without a waveform display ends, and the ticket of its
+   * job ends with it. A record with a waveform display keeps its render.
    */
   void clear_all_caches () override;
   void remove_sequences_matching_interval_from_all_caches (
@@ -336,6 +340,74 @@ public:
 
   std::span<const dsp::AudioTimelineDataCache::AudioClipEntry>
   audio_clips () const;
+
+  /**
+   * @brief Makes the waveform display of @p clip show the render of the
+   * current inputs of @p clip.
+   *
+   * @p display identifies the display, so several displays that show
+   * @p clip keep their own render.
+   *
+   * Plans the inputs of @p clip. When a record holds the render of the
+   * inputs, the display shows it. When the display held a render of
+   * inputs that differ from the current inputs only by growth and the
+   * clip plays its source once, that render is extended instead. A clip
+   * whose render needs no stretch is rendered at once when no record
+   * holds it. A clip whose render must be stretched is rendered by the
+   * worker. A render that failed is attempted again.
+   *
+   * The display keeps the record of its render alive while the record
+   * has no cache entry and no clip waits for it.
+   *
+   * @return The render of the inputs of @p clip, or null while the worker
+   * renders it or after the render failed. When the render of @p clip
+   * cannot be planned, the display keeps what it showed and a warning is
+   * logged.
+   * @see end_display_of_clip()
+   */
+  [[nodiscard]] std::shared_ptr<const dsp::RenderedAudioClip>
+  request_render_of_clip (const AudioClip &clip, const QObject &display);
+
+  /**
+   * @brief Makes the waveform display of @p clip show the render of its
+   * current inputs after frames were appended to its audio source.
+   *
+   * Behaves as request_render_of_clip(), except that an extended render
+   * keeps its samples before @p first_new_frame and reads the source of
+   * @p clip from @p first_new_frame on.
+   *
+   * @param first_new_frame The number of frames of the audio source of
+   * @p clip before the append.
+   * @param display Identifies the display of @p clip.
+   * @pre @p first_new_frame is not negative.
+   * @pre Since the render that the display of @p clip showed was made,
+   * the frames of the audio source of @p clip before @p first_new_frame
+   * did not change.
+   */
+  [[nodiscard]] std::shared_ptr<const dsp::RenderedAudioClip>
+  request_render_of_clip_from_source_frame (
+    const AudioClip &clip,
+    units::sample_t  first_new_frame,
+    const QObject   &display);
+
+  /**
+   * @brief Returns the render that the waveform display of @p clip shows
+   * now, without changing anything.
+   *
+   * @param display Identifies the display of @p clip.
+   * @return The render, or null when no display shows @p clip, while the
+   * worker renders it, or after the render failed.
+   */
+  [[nodiscard]] std::shared_ptr<const dsp::RenderedAudioClip>
+  render_of_clip (const AudioClip &clip, const QObject &display) const;
+
+  /**
+   * @brief Ends the waveform display of @p clip.
+   *
+   * @param display Identifies the display of @p clip.
+   * The clip no longer keeps the record of its render alive.
+   */
+  void end_display_of_clip (const AudioClip &clip, const QObject &display);
 
   /**
    * @brief Caches the audio clips whose samples overlap @p affected_range.
@@ -366,6 +438,18 @@ public:
       affected_range);
   }
 
+Q_SIGNALS:
+  /**
+   * @brief Emitted when the job that renders the inputs of @p clip ends
+   * and when a new render of @p clip becomes available to a display
+   * without a job.
+   *
+   * Emitted after the record of the render is updated. A job that ends
+   * with a failure is announced too. A render that fails without a job is
+   * not announced. @p clip is valid during the call.
+   */
+  void renderOfClipEnded (const AudioClip * clip);
+
 protected:
   dsp::TimelineDataCache * get_base_cache () override
   {
@@ -375,8 +459,8 @@ protected:
 private:
   /**
    * @brief One set of render inputs with the render made from them, the
-   * cache entries that belong to it, and the clips that wait for the
-   * render.
+   * cache entries that belong to it, the clips that wait for the render,
+   * and the waveforms that display the render.
    */
   struct Record
   {
@@ -405,8 +489,20 @@ private:
     /** The clips that wait for the render of @ref inputs while the job
      * that renders them is out. */
     std::vector<QPointer<const AudioClip>> waiting;
-    /** The reason why the render failed. Each cache request starts
-     * without it, so the record is rendered again then. */
+    /** A waveform that shows the render of its clip. */
+    struct DisplayedClip
+    {
+      /** The clip the waveform shows. */
+      QPointer<const AudioClip> clip;
+      /** The object that identifies the waveform display. */
+      QPointer<const QObject> display;
+    };
+    /** The waveforms that show the render of @ref inputs. A record with a
+     * display is kept while it has no entry and no waiting clip. */
+    std::vector<DisplayedClip> displayed;
+    /** The reason why the render failed. Each cache request and each
+     * display request starts without it, so the record is rendered again
+     * then. */
     std::optional<utils::Utf8String> failure;
 
     explicit Record (const AudioRenderInputs &render_inputs)
@@ -440,6 +536,21 @@ private:
   start_render (const std::shared_ptr<Record> &record, const AudioClip &clip);
 
   /**
+   * @brief Makes @p display show the render of @p inputs for @p clip, as
+   * request_render_of_clip() and request_render_of_clip_from_source_frame()
+   * describe.
+   *
+   * @param first_new_frame The number of frames of the audio source of
+   * @p clip before the append, or null when no frames were appended.
+   */
+  [[nodiscard]] std::shared_ptr<const dsp::RenderedAudioClip>
+  show_render_of_clip (
+    const AudioClip               &clip,
+    AudioRenderInputs              inputs,
+    std::optional<units::sample_t> first_new_frame,
+    const QObject                 &display);
+
+  /**
    * @brief Receives @p result, the outcome of the job that renders the
    * inputs of the record that @p pending_record refers to.
    *
@@ -447,10 +558,11 @@ private:
    *
    * The result of a record that is gone is dropped. A render becomes the
    * render of its record: the entries of the record play it from then on,
-   * and each clip that waits for it gets an entry. After a failed result
-   * the reason is held in @ref Record::failure, the failure is logged
-   * once for the clip of @p starter and once for each other clip that
-   * waits for the render, and the clips keep the renders they play.
+   * and each clip that waits for it gets an entry. Each clip whose
+   * waveform displays the render is notified. After a failed result the
+   * reason is held in @ref Record::failure, the failure is logged once for
+   * the clip of @p starter and once for each other clip that waits for the
+   * render, and the clips keep the renders they play.
    *
    * When a cache request is in progress, the request publishes the cache
    * and ends the records without work when it ends. Otherwise this call
@@ -465,6 +577,37 @@ private:
   /** Returns the record with @p inputs, or null when there is none. */
   [[nodiscard]] std::shared_ptr<Record>
   find_record (const AudioRenderInputs &inputs) const;
+
+  /** Returns the record whose display @p display shows @p clip, or null
+   * when @p display does not show @p clip. */
+  [[nodiscard]] std::shared_ptr<Record>
+  find_record_displaying (const AudioClip &clip, const QObject &display) const;
+
+  /**
+   * @brief Moves the display @p display of @p clip to @p target.
+   *
+   * The display is removed from its earlier record and added to @p target.
+   */
+  void set_display_of_clip (
+    Record          &target,
+    const AudioClip &clip,
+    const QObject   &display);
+
+  /**
+   * @brief Emits @ref renderOfClipEnded for each clip that a live
+   * display shows the render of @p record for.
+   */
+  void notify_displays (const Record &record);
+
+  /**
+   * @brief Gives each entry of @p record the render of @p record.
+   *
+   * @return Whether @p record holds an entry.
+   */
+  bool update_entry_renders (Record &record);
+
+  /** Publishes the audio cache and the clips that play it. */
+  void publish_audio_cache ();
 
   /**
    * @brief Returns the render that the cache entry of @p clip plays, or
@@ -495,7 +638,8 @@ private:
   void remove_entries_overlapping (IntervalType interval);
 
   /**
-   * @brief Ends each record that holds no entry and waits for no clip.
+   * @brief Ends each record that holds no entry, waits for no clip and
+   * has no display of a live clip.
    *
    * The ticket of the job of a record ends with the record.
    */
@@ -519,8 +663,8 @@ private:
   /** Finishes the renders that stretch audio. */
   std::shared_ptr<AudioRenderWorker> worker_;
 
-  /** Holds one record for each set of render inputs that a cache entry or
-   * a waiting clip needs. */
+  /** Holds one record for each set of render inputs that a cache entry, a
+   * waiting clip or a waveform display needs. */
   std::vector<std::shared_ptr<Record>> records_;
 
   /** Whether a cache request is being built. */

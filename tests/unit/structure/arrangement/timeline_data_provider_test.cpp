@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
-#include <expected>
 #include <filesystem>
 #include <memory>
-#include <stdexcept>
+#include <ranges>
 #include <vector>
 
 #include "dsp/audio_block_store.h"
@@ -31,107 +30,15 @@
 
 #include <QObject>
 
+#include "helpers/deferred_audio_render_worker.h"
+
 #include "gtest/gtest.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 
 namespace zrythm::structure::arrangement
 {
 
-namespace
-{
-
-/** The ticket of a job of the deferred worker. */
-class EndedTicket final : public AudioRenderWorker::Ticket
-{
-};
-
-/** A failed result, as a job that fails returns. */
-AudioRenderResult
-make_failed_result ()
-{
-  return std::unexpected (
-    utils::Utf8String::from_utf8_encoded_string ("the test failed the job"));
-}
-
-/**
- * A worker that holds each job until the test runs it, or that ends
- * each job inside submit() with a failed result.
- */
-class DeferredAudioRenderWorker final : public AudioRenderWorker
-{
-public:
-  std::unique_ptr<Ticket>
-  submit (QObject * /*receiver*/, Job job, Done done) override
-  {
-    if (throw_inside_submit_)
-      throw std::runtime_error ("the test failed the submission");
-    if (fail_inside_submit_)
-      {
-        done (make_failed_result ());
-        return std::make_unique<EndedTicket> ();
-      }
-    jobs_.push_back ({ .job = std::move (job), .done = std::move (done) });
-    return std::make_unique<EndedTicket> ();
-  }
-
-  /**
-   * Ends each job inside submit() with a failed result, as the worker
-   * that finishes each job inside submit() ends a job that fails. With
-   * @p fail false, each job waits for the test again.
-   */
-  void fail_jobs_inside_submit (bool fail) { fail_inside_submit_ = fail; }
-
-  /** Makes submit() throw, as a submission that fails does. With @p
-   * enable false, submit() takes each job again. */
-  void throw_inside_submit (bool enable) { throw_inside_submit_ = enable; }
-
-  /** Runs the job that waited longest and hands its result to the
-   * provider. */
-  void finish_oldest_job ()
-  {
-    ASSERT_FALSE (jobs_.empty ());
-    auto job = std::move (jobs_.front ());
-    jobs_.erase (jobs_.begin ());
-    job.done (job.job ());
-  }
-
-  /** Runs the job that came in last and hands its result to the
-   * provider. */
-  void finish_newest_job ()
-  {
-    ASSERT_FALSE (jobs_.empty ());
-    auto job = std::move (jobs_.back ());
-    jobs_.pop_back ();
-    job.done (job.job ());
-  }
-
-  /** Hands a failed result for the job that waited longest to the
-   * provider. */
-  void fail_oldest_job ()
-  {
-    ASSERT_FALSE (jobs_.empty ());
-    auto job = std::move (jobs_.front ());
-    jobs_.erase (jobs_.begin ());
-    job.done (make_failed_result ());
-  }
-
-  /** Returns how many jobs wait for the test. */
-  [[nodiscard]] size_t job_count () const { return jobs_.size (); }
-
-private:
-  struct PendingJob
-  {
-    Job  job;
-    Done done;
-  };
-  std::vector<PendingJob> jobs_;
-  /** Whether submit() ends each job with a failed result. */
-  bool fail_inside_submit_{};
-  /** Whether submit() throws. */
-  bool throw_inside_submit_{};
-};
-
-} // namespace
+using test_helpers::DeferredAudioRenderWorker;
 
 class TimelineDataProviderTest : public ::testing::Test
 {
@@ -2391,6 +2298,246 @@ TEST_F (TimelineDataProviderTest, UserFadeOutUsesTheTempoAtTheClipEnd)
   // The ramp has 2296 steps. Sample 96091 lies 1000 steps after its start.
   ASSERT_NEAR (full[91], 0.5f, 1e-6f);
   EXPECT_NEAR (faded[91], full[91] * 1296.f / 2296.f, 1e-5f);
+}
+
+// A waveform display keeps the record of a stretched clip's render alive
+// without a cache entry. A cache request after the render starts no job
+// and plays the same render.
+TEST_F (
+  TimelineDataProviderTest,
+  DisplayOfAStretchedClipKeepsTheRecordAndSharesItsRender)
+{
+  use_deferred_audio_worker ();
+  // 16384 frames at 100 BPM, so the clip must be stretched.
+  auto *  clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+  QObject display;
+  std::vector<const AudioClip *> ended_clips;
+  QObject                        listener;
+  QObject::connect (
+    audio_provider_.get (), &AudioTimelineDataProvider::renderOfClipEnded,
+    &listener, [&ended_clips] (const AudioClip * clip_ended) {
+      ended_clips.push_back (clip_ended);
+    });
+
+  EXPECT_EQ (audio_provider_->request_render_of_clip (*clip, display), nullptr);
+  EXPECT_EQ (audio_provider_->render_of_clip (*clip, display), nullptr);
+  ASSERT_EQ (deferred_worker_->job_count (), 1u);
+  EXPECT_TRUE (audio_provider_->audio_clips ().empty ());
+
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (ended_clips.size (), 1u);
+  EXPECT_EQ (ended_clips.front (), clip);
+  const auto render = audio_provider_->render_of_clip (*clip, display);
+  ASSERT_NE (render, nullptr);
+
+  std::vector<const AudioClip *> clips{ clip };
+  audio_provider_->generate_audio_events (
+    *tempo_map_, clips, utils::ExpandableTickRange{});
+  EXPECT_EQ (deferred_worker_->job_count (), 0u);
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  EXPECT_EQ (
+    audio_provider_->audio_clips ().front ().clip.get (), render.get ());
+}
+
+// A waveform display shows a muted clip too, while the cache skips it.
+TEST_F (TimelineDataProviderTest, DisplayOfAMutedClipGetsARender)
+{
+  auto * clip = create_constant_audio_clip (0.0, 1600.0, 0.5f);
+  clip->mute ()->setMuted (true);
+  QObject display;
+
+  const auto render = audio_provider_->request_render_of_clip (*clip, display);
+  ASSERT_NE (render, nullptr);
+  EXPECT_EQ (audio_provider_->render_of_clip (*clip, display), render);
+
+  std::vector<const AudioClip *> clips{ clip };
+  audio_provider_->generate_audio_events (
+    *tempo_map_, clips, utils::ExpandableTickRange{});
+  EXPECT_TRUE (audio_provider_->audio_clips ().empty ());
+  EXPECT_EQ (audio_provider_->render_of_clip (*clip, display), render);
+}
+
+// A waveform display that requests a clip the cache holds shows the render
+// of the cache entry without rendering the clip again.
+TEST_F (TimelineDataProviderTest, ADisplayShowsTheRenderOfTheCacheEntry)
+{
+  use_deferred_audio_worker ();
+  auto *  clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+  QObject display;
+  std::vector<const AudioClip *> clips{ clip };
+  audio_provider_->generate_audio_events (
+    *tempo_map_, clips, utils::ExpandableTickRange{});
+  ASSERT_EQ (deferred_worker_->job_count (), 1u);
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  const auto cache_render = audio_provider_->audio_clips ().front ().clip;
+  EXPECT_EQ (audio_provider_->render_of_clip (*clip, display), nullptr);
+
+  EXPECT_EQ (
+    audio_provider_->request_render_of_clip (*clip, display), cache_render);
+  EXPECT_EQ (deferred_worker_->job_count (), 0u);
+  EXPECT_EQ (audio_provider_->render_of_clip (*clip, display), cache_render);
+
+  // The cache entry keeps the record alive after the display ends.
+  audio_provider_->end_display_of_clip (*clip, display);
+  EXPECT_EQ (audio_provider_->render_of_clip (*clip, display), nullptr);
+  EXPECT_EQ (audio_provider_->audio_clips ().front ().clip, cache_render);
+}
+
+// Ending the display of a clip ends its record when no cache entry holds
+// it. A later cache request renders the clip again.
+TEST_F (TimelineDataProviderTest, EndDisplayOfAClipEndsItsRecord)
+{
+  use_deferred_audio_worker ();
+  auto *  clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+  QObject display;
+  EXPECT_EQ (audio_provider_->request_render_of_clip (*clip, display), nullptr);
+  ASSERT_EQ (deferred_worker_->job_count (), 1u);
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_NE (audio_provider_->render_of_clip (*clip, display), nullptr);
+  EXPECT_TRUE (audio_provider_->audio_clips ().empty ());
+
+  audio_provider_->end_display_of_clip (*clip, display);
+  EXPECT_EQ (audio_provider_->render_of_clip (*clip, display), nullptr);
+
+  std::vector<const AudioClip *> clips{ clip };
+  audio_provider_->generate_audio_events (
+    *tempo_map_, clips, utils::ExpandableTickRange{});
+  EXPECT_EQ (deferred_worker_->job_count (), 1u);
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+}
+
+// Clearing the cache keeps the record of a waveform display.
+TEST_F (TimelineDataProviderTest, ClearAllCachesKeepsTheRecordOfADisplay)
+{
+  use_deferred_audio_worker ();
+  auto *  clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+  QObject display;
+  EXPECT_EQ (audio_provider_->request_render_of_clip (*clip, display), nullptr);
+  deferred_worker_->finish_oldest_job ();
+  const auto render = audio_provider_->render_of_clip (*clip, display);
+  ASSERT_NE (render, nullptr);
+
+  audio_provider_->clear_all_caches ();
+  EXPECT_TRUE (audio_provider_->audio_clips ().empty ());
+  EXPECT_EQ (audio_provider_->render_of_clip (*clip, display), render);
+  EXPECT_EQ (audio_provider_->request_render_of_clip (*clip, display), render);
+  EXPECT_EQ (deferred_worker_->job_count (), 0u);
+}
+
+// Frames appended to the audio source of a clip extend the render of its
+// display. A later cache request reuses the extended render.
+TEST_F (TimelineDataProviderTest, AppendedFramesExtendTheRenderOfTheDisplay)
+{
+  use_deferred_audio_worker ();
+  const auto source_ref = create_constant_file_source (0.5f);
+  auto *     clip = create_clip_of_source (
+    source_ref, 0.0,
+    tempo_map_->samples_to_tick (units::samples (16384)).asDouble ());
+  QObject    display;
+  const auto render_before =
+    audio_provider_->request_render_of_clip (*clip, display);
+  ASSERT_NE (render_before, nullptr);
+  ASSERT_EQ (render_before->samples.getNumSamples (), 16384);
+
+  auto *     source = source_ref.get_object_as<dsp::FileAudioSource> ();
+  const auto temp_dir = utils::io::make_tmp_dir ();
+  auto       store = std::make_shared<dsp::AudioBlockStore> (
+    utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "blocks");
+  source->set_store (store);
+  source->flush_tail ();
+  constexpr int             appended_frames = 2000;
+  utils::audio::AudioBuffer frames (2, appended_frames);
+  frames.clear ();
+  for (const auto i : std::views::iota (0, appended_frames))
+    {
+      frames.setSample (0, i, 0.25f);
+      frames.setSample (1, i, 0.25f);
+    }
+  source->append_frames (frames);
+  clip->length ()->setTicks (
+    tempo_map_->samples_to_tick (units::samples (16384 + appended_frames))
+      .asDouble ());
+
+  const auto render = audio_provider_->request_render_of_clip_from_source_frame (
+    *clip, units::samples (16384), display);
+  ASSERT_NE (render, nullptr);
+  ASSERT_EQ (render->samples.getNumSamples (), 16384 + appended_frames);
+  EXPECT_FLOAT_EQ (render->samples.getSample (0, 100), 0.5f);
+  EXPECT_FLOAT_EQ (render->samples.getSample (0, 16384 + 100), 0.25f);
+  EXPECT_EQ (audio_provider_->render_of_clip (*clip, display), render);
+
+  std::vector<const AudioClip *> clips{ clip };
+  audio_provider_->generate_audio_events (
+    *tempo_map_, clips, utils::ExpandableTickRange{});
+  EXPECT_EQ (deferred_worker_->job_count (), 0u);
+  ASSERT_EQ (audio_provider_->audio_clips ().size (), 1u);
+  EXPECT_EQ (
+    audio_provider_->audio_clips ().front ().clip.get (), render.get ());
+}
+
+// A failed render of a display is not attempted again by a lookup, and a
+// new display request attempts it again.
+TEST_F (TimelineDataProviderTest, ANewDisplayRequestRetriesAFailedRender)
+{
+  use_deferred_audio_worker ();
+  auto *  clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+  QObject display;
+  std::vector<const AudioClip *> ended_clips;
+  QObject                        listener;
+  QObject::connect (
+    audio_provider_.get (), &AudioTimelineDataProvider::renderOfClipEnded,
+    &listener, [&ended_clips] (const AudioClip * clip_ended) {
+      ended_clips.push_back (clip_ended);
+    });
+
+  EXPECT_EQ (audio_provider_->request_render_of_clip (*clip, display), nullptr);
+  ASSERT_EQ (deferred_worker_->job_count (), 1u);
+  deferred_worker_->fail_oldest_job ();
+  ASSERT_EQ (ended_clips.size (), 1u);
+  EXPECT_EQ (audio_provider_->render_of_clip (*clip, display), nullptr);
+  EXPECT_EQ (deferred_worker_->job_count (), 0u);
+
+  EXPECT_EQ (audio_provider_->request_render_of_clip (*clip, display), nullptr);
+  EXPECT_EQ (deferred_worker_->job_count (), 1u);
+  deferred_worker_->finish_oldest_job ();
+  ASSERT_EQ (ended_clips.size (), 2u);
+  EXPECT_NE (audio_provider_->render_of_clip (*clip, display), nullptr);
+}
+
+// Two waveform displays of one clip keep the record of the render alive
+// until both displays end.
+TEST_F (TimelineDataProviderTest, TwoDisplaysOfAClipKeepTheirOwnRender)
+{
+  use_deferred_audio_worker ();
+  auto *  clip = create_constant_audio_clip (0.0, 1600.0, 0.5f, 100.0);
+  QObject first;
+  QObject second;
+  EXPECT_EQ (audio_provider_->request_render_of_clip (*clip, first), nullptr);
+  ASSERT_EQ (deferred_worker_->job_count (), 1u);
+  EXPECT_EQ (audio_provider_->request_render_of_clip (*clip, second), nullptr);
+  EXPECT_EQ (deferred_worker_->job_count (), 1u);
+
+  deferred_worker_->finish_oldest_job ();
+  const auto render = audio_provider_->render_of_clip (*clip, first);
+  ASSERT_NE (render, nullptr);
+  EXPECT_EQ (audio_provider_->render_of_clip (*clip, second), render);
+
+  // Ending one display keeps the render for the other.
+  audio_provider_->end_display_of_clip (*clip, first);
+  EXPECT_EQ (audio_provider_->render_of_clip (*clip, first), nullptr);
+  EXPECT_EQ (audio_provider_->render_of_clip (*clip, second), render);
+  EXPECT_EQ (audio_provider_->request_render_of_clip (*clip, second), render);
+  EXPECT_EQ (deferred_worker_->job_count (), 0u);
+
+  // Without a display and without a cache entry, the record ends.
+  audio_provider_->end_display_of_clip (*clip, second);
+  EXPECT_EQ (audio_provider_->render_of_clip (*clip, second), nullptr);
+  std::vector<const AudioClip *> clips{ clip };
+  audio_provider_->generate_audio_events (
+    *tempo_map_, clips, utils::ExpandableTickRange{});
+  EXPECT_EQ (deferred_worker_->job_count (), 1u);
 }
 
 // ========== Automation Provider Tests ==========

@@ -12,15 +12,12 @@
 #include "frontends/gui/qquick/waveform_canvas_item.h"
 #include "frontends/gui/qquick/waveform_canvas_renderer.h"
 #include "structure/arrangement/audio_clip.h"
+#include "structure/arrangement/timeline_data_provider.h"
+#include "structure/tracks/track.h"
 #include "utils/units.h"
 
 #include <QPointer>
 #include <QtQmlIntegration/qqmlintegration.h>
-
-namespace zrythm::dsp
-{
-struct RenderedAudioClip;
-}
 
 namespace zrythm::frontends::gui::qquick
 {
@@ -30,7 +27,9 @@ namespace zrythm::frontends::gui::qquick
  *
  * Supports two display modes:
  * - RenderedClip: shows the clip's rendered playback audio (clip start,
- *   loops, gain, timestretch), held as one rendered clip.
+ *   loops, gain, timestretch). The render comes from the audio timeline
+ *   data provider of the track, which shares it with the playback cache.
+ *   A clip without a track has a provider of its own.
  * - UnwoundContent: shows the clip's full audio source with enabled
  *   transform entries applied, mapped through ContentTimeWarp with no loop
  *   wrapping or clip-start offset.
@@ -43,6 +42,9 @@ class AudioClipWaveformCanvasItem : public WaveformCanvasItem
   Q_PROPERTY (
     zrythm::structure::arrangement::AudioClip * audioClip READ audioClip WRITE
       setAudioClip NOTIFY audioClipChanged)
+  Q_PROPERTY (
+    zrythm::structure::tracks::Track * track READ track WRITE setTrack NOTIFY
+      trackChanged)
   Q_PROPERTY (
     QObject * tempoMap READ tempoMap WRITE setTempoMap NOTIFY tempoMapChanged)
   Q_PROPERTY (
@@ -58,9 +60,13 @@ public:
   Q_ENUM (DisplayMode)
 
   explicit AudioClipWaveformCanvasItem (QQuickItem * parent = nullptr);
+  ~AudioClipWaveformCanvasItem () override;
 
   structure::arrangement::AudioClip * audioClip () const { return audio_clip_; }
   void setAudioClip (structure::arrangement::AudioClip * clip);
+
+  structure::tracks::Track * track () const { return track_; }
+  void                       setTrack (structure::tracks::Track * track);
 
   QObject * tempoMap () const { return tempo_map_; }
   void      setTempoMap (QObject * tempoMap);
@@ -103,97 +109,120 @@ public:
 
 Q_SIGNALS:
   void audioClipChanged ();
+  void trackChanged ();
   void tempoMapChanged ();
   void displayModeChanged ();
 
 protected:
   void componentComplete () override;
 
+private Q_SLOTS:
+  /** Requests the render of the clip after a change that affects its
+   * audio. */
+  void handleClipChange ();
+
+  /** Shows the render of the clip that ended at the provider. */
+  void handleRenderEnded (const structure::arrangement::AudioClip * clip);
+
 private:
   /**
-   * @brief Snapshot of clip properties that affect the rendered audio.
+   * @brief Returns the provider that holds the render of the clip.
+   *
+   * This is the timeline audio data provider of the track when the track has
+   * an audio processor, and a provider owned by this item otherwise.
    */
-  struct ClipSnapshot
-  {
-    /** Samples of the clip start marker after the clip position. */
-    units::sample_t clip_start_samples{};
-    /** Samples of the loop start marker after the clip start marker. */
-    units::sample_t loop_start_samples{};
-    /** Samples of the loop end marker after the clip start marker. */
-    units::sample_t loop_end_samples{};
-    /** Samples from the clip position to the clip end. */
-    units::sample_t length_samples{};
-    float           gain{ 1.0f };
-    /** Whether the clip plays its audio source once, as
-     * ClipRenderer::plays_the_source_once() tells. */
-    bool plays_the_source_once{};
+  structure::arrangement::AudioTimelineDataProvider * audio_provider ();
 
-    friend bool
-    operator== (const ClipSnapshot &, const ClipSnapshot &) = default;
-
-    /** Returns whether @p other has the same clip start marker, loop
-     * markers and gain as this snapshot. The loop end of a clip that
-     * tracks its bounds moves with its end, so its distance from the clip
-     * end is compared. */
-    [[nodiscard]] bool
-    has_same_markers_and_gain (const ClipSnapshot &other) const
-    {
-      return clip_start_samples == other.clip_start_samples
-             && loop_start_samples == other.loop_start_samples
-             && loop_end_samples - length_samples
-                  == other.loop_end_samples - other.length_samples
-             && gain == other.gain;
-    }
-
-    /** Returns whether @p other has the same markers and gain as this
-     * snapshot, and a shorter length. */
-    [[nodiscard]] bool is_longer_than (const ClipSnapshot &other) const
-    {
-      return length_samples > other.length_samples
-             && has_same_markers_and_gain (other);
-    }
-  };
-
-  ClipSnapshot take_snapshot () const;
-
-private Q_SLOTS:
-  void handle_property_change ();
-  void schedule_rerender ();
+  /** Ends the waveform display that the clip holds at its provider. */
+  void end_display ();
 
   /**
-   * @brief Shows the frames that were appended to the audio source of the
-   * clip, with one render per event loop pass.
+   * @brief Updates the cached samples of the loop markers from the clip.
+   *
+   * @return Whether a sample of a loop marker changed.
+   */
+  bool update_loop_region ();
+
+  /**
+   * @brief Shows @p render, or clears the shown audio when @p render is
+   * null.
+   *
+   * A render that equals the shown render changes nothing.
+   */
+  void
+  show_render (const std::shared_ptr<const dsp::RenderedAudioClip> &render);
+
+  /**
+   * @brief Updates the samples of the loop markers, asks the provider for
+   * the render of the clip and shows it when the provider has it.
+   *
+   * The render shown before stays until a new render arrives. The waveform
+   * is repainted when the loop markers moved and the shown render stayed.
+   *
+   * @param first_new_frame The number of frames of the audio source before
+   * an append, or null when no frames were appended.
+   */
+  void request_display_render (std::optional<units::sample_t> first_new_frame);
+
+  /**
+   * @brief Requests the render of the clip on the next event loop pass.
+   *
+   * Requests that arrive before the event loop pass coalesce into one.
+   */
+  void schedule_request ();
+
+  /**
+   * @brief Requests the render of the clip again after a change of its
+   * source content.
+   *
+   * Appended frames that wait for their render are read again with the
+   * whole source.
+   */
+  void schedule_rerender ();
+
+  void rerender ();
+
+  /**
+   * @brief Records the frames appended to the audio source of the clip,
+   * with one render per event loop pass.
    *
    * @param first_new_frame The number of frames of the audio source of the
    * clip before this append.
    */
   void handle_frames_appended (units::sample_t first_new_frame);
 
-  /// Re-renders the buffer without comparing the snapshot.
-  void rerender ();
-  /// Shows the frames appended to the audio source of the clip from
-  /// @p first_new_frame on.
-  void show_appended_frames (units::sample_t first_new_frame);
-
-private:
   void populate_buffer ();
+  /** Clears the shown audio and releases the waveform display. */
+  void clear_audio ();
   void cancel_pending_rerender ();
   void connect_audio_source_signals ();
 
   QPointer<structure::arrangement::AudioClip> audio_clip_;
+  QPointer<structure::tracks::Track>          track_;
   std::vector<QMetaObject::Connection>        clip_connections_;
   std::vector<QMetaObject::Connection>        source_connections_;
   QPointer<QObject>                           tempo_map_;
   std::vector<QMetaObject::Connection>        tempo_map_connections_;
-  ClipSnapshot                                last_snapshot_;
+  QMetaObject::Connection                     provider_connection_;
+  QPointer<structure::arrangement::AudioTimelineDataProvider> connected_provider_;
+  std::unique_ptr<structure::arrangement::AudioTimelineDataProvider>
+              own_provider_;
   DisplayMode display_mode_{ DisplayMode::RenderedClip };
   uint64_t    rerender_token_{};
   bool        rerender_pending_{};
-  /// First frame that the appends since the last render of the clip added,
-  /// while their render waits in the event loop.
+  /** Whether the clip holds a waveform display at the connected provider. */
+  bool displays_clip_{};
+  /** First frame that the appends since the last render of the clip added,
+   * while their render waits in the event loop. */
   std::optional<units::sample_t> pending_first_new_frame_;
+  /** Whether the pending request renders the whole clip again. */
+  bool pending_full_render_{};
   /** Rendered audio of the RenderedClip mode. */
   std::shared_ptr<const dsp::RenderedAudioClip> rendered_clip_;
+  // Cached on the main thread; loopPreviewRegion() runs on Qt Quick's render
+  // thread during synchronizeData().
+  units::sample_t loop_start_samples_;
+  units::sample_t loop_end_samples_;
   // Cached on the main thread; computeFrameMapping() runs on Qt Quick's render
   // thread during synchronizeData().
   dsp::ContentTick  source_content_ticks_;

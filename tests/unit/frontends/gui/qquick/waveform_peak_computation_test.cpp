@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -24,6 +25,11 @@
 #include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/audio_source_object.h"
 #include "structure/arrangement/clip_renderer.h"
+#include "structure/arrangement/timeline_data_provider.h"
+#include "structure/tracks/track.h"
+#include "structure/tracks/track_factory.h"
+#include "structure/tracks/track_processor.h"
+#include "utils/expandable_tick_range.h"
 #include "utils/io_utils.h"
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
@@ -33,6 +39,7 @@
 #include <QCoreApplication>
 #include <QSignalSpy>
 
+#include "helpers/deferred_audio_render_worker.h"
 #include "helpers/scoped_qcoreapplication.h"
 
 #include <gtest/gtest.h>
@@ -1536,6 +1543,263 @@ TEST_F (
   clip->position ()->setTicks (1920.0);
   QCoreApplication::processEvents ();
   EXPECT_EQ (canvas.bufferGeneration (), gen_before);
+}
+
+// A change of the stretch map of a clip renders the clip again, also when
+// the clip and loop markers keep their positions.
+TEST_F (AudioClipWaveformCanvasItemTest, RendersTheClipAgainWhenItsWarpChanges)
+{
+  // 44100 frames at 100 BPM, stretched at the project tempo of 120 BPM.
+  auto clip = make_ramp_clip (units::bpm (100.0), 44100);
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_EQ (canvas.renderedClip ()->samples.getNumSamples (), 36750);
+
+  const std::array<dsp::ContentTimeWarp::WarpPoint, 3> identity_markers{
+    dsp::ContentTimeWarp::WarpPoint{
+                                    .content_ticks = dsp::ContentTick{ units::ticks (0.0) },
+                                    .timeline_delta_ticks = dsp::TimelineTick{ units::ticks (0.0) },
+                                    },
+    dsp::ContentTimeWarp::WarpPoint{
+                                    .content_ticks = dsp::ContentTick{ units::ticks (800.0) },
+                                    .timeline_delta_ticks = dsp::TimelineTick{ units::ticks (800.0) },
+                                    },
+    dsp::ContentTimeWarp::WarpPoint{
+                                    .content_ticks = dsp::ContentTick{ units::ticks (1600.0) },
+                                    .timeline_delta_ticks = dsp::TimelineTick{ units::ticks (1600.0) },
+                                    },
+  };
+  clip->contentWarp ()->configure_as_warped (
+    units::bpm (100.0), identity_markers);
+  QCoreApplication::processEvents ();
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  const auto * render_before = canvas.renderedClip ().get ();
+
+  const std::array<dsp::ContentTimeWarp::WarpPoint, 3> changed_markers{
+    dsp::ContentTimeWarp::WarpPoint{
+                                    .content_ticks = dsp::ContentTick{ units::ticks (0.0) },
+                                    .timeline_delta_ticks = dsp::TimelineTick{ units::ticks (0.0) },
+                                    },
+    dsp::ContentTimeWarp::WarpPoint{
+                                    .content_ticks = dsp::ContentTick{ units::ticks (800.0) },
+                                    .timeline_delta_ticks = dsp::TimelineTick{ units::ticks (1000.0) },
+                                    },
+    dsp::ContentTimeWarp::WarpPoint{
+                                    .content_ticks = dsp::ContentTick{ units::ticks (1600.0) },
+                                    .timeline_delta_ticks = dsp::TimelineTick{ units::ticks (1600.0) },
+                                    },
+  };
+  clip->contentWarp ()->configure_as_warped (
+    units::bpm (100.0), changed_markers);
+  QCoreApplication::processEvents ();
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  EXPECT_NE (canvas.renderedClip ().get (), render_before);
+}
+
+// Moving a clip without a source BPM to a place with another tempo renders
+// the clip at the tempo of its new start.
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  RendersTheClipAgainWhenItsStartMovesToAnotherTempo)
+{
+  tempo_map_->add_tempo_event (
+    units::ticks (1920), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+  auto clip = make_ramp_clip (units::bpm (0.0), 44100);
+  clip->setLengthTicks (1920.0);
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_EQ (canvas.renderedClip ()->samples.getNumSamples (), 44100);
+
+  // One second of the clip at 60 BPM spans two seconds of samples.
+  clip->position ()->setTicks (1920.0);
+  QCoreApplication::processEvents ();
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  EXPECT_EQ (canvas.renderedClip ()->samples.getNumSamples (), 88200);
+}
+
+// Rewritten source content and appended frames in one event loop pass show
+// the rewritten content in the render of the clip.
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  RendersTheWholeClipWhenItsSourceChangesBeforeAnAppend)
+{
+  auto clip = make_ramp_clip (units::bpm (120.0), 44100);
+  clip->setLengthTicks (1920.0);
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_EQ (canvas.renderedClip ()->samples.getNumSamples (), 44100);
+
+  auto &source =
+    clip
+      ->structure::arrangement::ArrangerObjectOwner<
+        structure::arrangement::AudioSourceObject>::get_children_view ()
+      .front ()
+      ->file_audio_source ();
+  const auto temp_dir = utils::io::make_tmp_dir ();
+  auto       store = std::make_shared<dsp::AudioBlockStore> (
+    utils::Utf8String::from_qstring (temp_dir->path ()).to_path () / "blocks");
+  source.set_store (store);
+
+  // The source content is rewritten, then frames are appended, before the
+  // queued render runs.
+  utils::audio::AudioBuffer rewritten (2, 44100);
+  rewritten.clear ();
+  for (const auto i : std::views::iota (0, 44100))
+    {
+      rewritten.setSample (0, i, 0.25f);
+      rewritten.setSample (1, i, 0.25f);
+    }
+  source.set_content (rewritten, units::sample_rate (44100));
+  utils::audio::AudioBuffer appended (2, 2000);
+  appended.clear ();
+  for (const auto i : std::views::iota (0, 2000))
+    {
+      appended.setSample (0, i, 0.5f);
+      appended.setSample (1, i, 0.5f);
+    }
+  source.append_frames (appended);
+  clip->length ()->setTicks (
+    tempo_map_->samples_to_tick (units::samples (46100)).asDouble ());
+  QCoreApplication::processEvents ();
+
+  // The whole clip is rendered again from the rewritten source.
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  ASSERT_EQ (canvas.renderedClip ()->samples.getNumSamples (), 46100);
+  EXPECT_FLOAT_EQ (canvas.renderedClip ()->samples.getSample (0, 0), 0.25f);
+  EXPECT_FLOAT_EQ (canvas.renderedClip ()->samples.getSample (0, 44100), 0.5f);
+  EXPECT_FLOAT_EQ (canvas.renderedClip ()->samples.getSample (0, 46099), 0.5f);
+}
+
+// The loop markers of a clip that must be stretched again move while its
+// new render waits on the worker. The waveform keeps the earlier render and
+// repaints for the loop markers.
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  RepaintsWhenTheLoopRegionMovesWithoutANewRender)
+{
+  // 44100 frames at 120 BPM, as long as the project tempo of 120 BPM.
+  auto clip = make_ramp_clip (units::bpm (120.0), 44100);
+  auto worker = std::make_shared<test_helpers::DeferredAudioRenderWorker> ();
+  structure::tracks::FinalTrackDependencies deps{
+    *tempo_map_wrapper_, registry_, {}, registry_, worker
+  };
+  structure::tracks::TrackFactory factory (
+    [deps] () -> structure::tracks::FinalTrackDependencies { return deps; });
+  auto track_ref =
+    factory.create_empty_track (structure::tracks::Track::Type::Audio);
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setTrack (track_ref.get ());
+  canvas.setTempoMap (tempo_map_wrapper_.get ());
+  canvas.setLoopPreview (true);
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  const auto * render_before = canvas.renderedClip ().get ();
+  auto         region = canvas.loopPreviewRegion ();
+  ASSERT_TRUE (region.has_value ());
+  ASSERT_EQ (region->end, units::samples (44100));
+  const auto generation_before = canvas.bufferGeneration ();
+
+  // The project tempo drops to half the tempo of the source. The clip must
+  // be stretched again, and its loop end lies at twice the samples.
+  tempo_map_wrapper_->setBaseBpm (60.0);
+  QCoreApplication::processEvents ();
+  ASSERT_EQ (worker->job_count (), 1u);
+  EXPECT_EQ (canvas.renderedClip ().get (), render_before);
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  region = canvas.loopPreviewRegion ();
+  ASSERT_TRUE (region.has_value ());
+  EXPECT_EQ (region->end, units::samples (88200));
+  EXPECT_EQ (canvas.bufferGeneration (), generation_before + 1);
+
+  // The waveform shows the render of the worker when its end is delivered.
+  worker->finish_oldest_job ();
+  QCoreApplication::processEvents ();
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+  EXPECT_NE (canvas.renderedClip ().get (), render_before);
+  EXPECT_EQ (canvas.bufferGeneration (), generation_before + 2);
+}
+
+// The waveform of a clip in an audio track and the cache entry of the clip
+// share one rendered clip.
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  WaveformAndCacheEntryShareTheRenderOfAClip)
+{
+  // 44100 frames at 100 BPM, stretched at the project tempo of 120 BPM.
+  auto clip = make_ramp_clip (units::bpm (100.0), 44100);
+
+  structure::tracks::FinalTrackDependencies deps{
+    *tempo_map_wrapper_, registry_, {}, registry_
+  };
+  structure::tracks::TrackFactory factory (
+    [deps] () -> structure::tracks::FinalTrackDependencies { return deps; });
+  auto track_ref =
+    factory.create_empty_track (structure::tracks::Track::Type::Audio);
+  auto * track = track_ref.get ();
+  auto  &provider =
+    track->get_track_processor ()->timeline_audio_data_provider ();
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setTrack (track);
+  canvas.setAudioClip (clip.get ());
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+
+  provider.generate_audio_events (
+    *tempo_map_,
+    std::vector<const structure::arrangement::AudioClip *>{ clip.get () },
+    utils::ExpandableTickRange{});
+  ASSERT_EQ (provider.audio_clips ().size (), 1u);
+  EXPECT_EQ (
+    provider.audio_clips ().front ().clip.get (), canvas.renderedClip ().get ());
+}
+
+// The waveform shows the render of a stretched clip in an audio track when
+// the worker that renders it finishes.
+TEST_F (
+  AudioClipWaveformCanvasItemTest,
+  WaveformShowsTheRenderItsTrackMadeAfterTheWorkerFinishes)
+{
+  auto clip = make_ramp_clip (units::bpm (100.0), 44100);
+  auto worker = std::make_shared<test_helpers::DeferredAudioRenderWorker> ();
+  structure::tracks::FinalTrackDependencies deps{
+    *tempo_map_wrapper_, registry_, {}, registry_, worker
+  };
+  structure::tracks::TrackFactory factory (
+    [deps] () -> structure::tracks::FinalTrackDependencies { return deps; });
+  auto track_ref =
+    factory.create_empty_track (structure::tracks::Track::Type::Audio);
+  auto * track = track_ref.get ();
+  auto  &provider =
+    track->get_track_processor ()->timeline_audio_data_provider ();
+
+  AudioClipWaveformCanvasItem canvas;
+  canvas.setTrack (track);
+  canvas.setAudioClip (clip.get ());
+  EXPECT_EQ (canvas.renderedClip (), nullptr);
+  ASSERT_EQ (worker->job_count (), 1u);
+
+  worker->finish_oldest_job ();
+  // The waveform shows the render after the event loop delivers the end
+  // of the job.
+  EXPECT_EQ (canvas.renderedClip (), nullptr);
+  QCoreApplication::processEvents ();
+  ASSERT_NE (canvas.renderedClip (), nullptr);
+
+  provider.generate_audio_events (
+    *tempo_map_,
+    std::vector<const structure::arrangement::AudioClip *>{ clip.get () },
+    utils::ExpandableTickRange{});
+  EXPECT_EQ (worker->job_count (), 0u);
+  ASSERT_EQ (provider.audio_clips ().size (), 1u);
+  EXPECT_EQ (
+    provider.audio_clips ().front ().clip.get (), canvas.renderedClip ().get ());
 }
 
 } // namespace zrythm::frontends::gui::qquick

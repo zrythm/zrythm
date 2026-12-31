@@ -220,6 +220,46 @@ is_stretched (const PreparedAudioRender &prepared)
     prepared.sources, &PreparedAudioRender::Source::needs_stretch);
 }
 
+/**
+ * @brief Returns whether @p inputs describe a render of a clip that plays
+ * its source once, as ClipRenderer::plays_the_source_once() describes it.
+ */
+bool
+renders_the_source_once (const AudioRenderInputs &inputs)
+{
+  return !inputs.looping && inputs.clip_start == dsp::ContentTick{}
+         && inputs.transform_entries.empty () && inputs.sources.size () == 1
+         && inputs.sources.front ().position == dsp::ContentTick{}
+         && !inputs.sources.front ().needs_stretch
+         && inputs.loop_end - inputs.clip_start >= inputs.render_end;
+}
+
+/**
+ * @brief Returns whether @p now and @p earlier differ only in the length
+ * of the render and in the frames of the source that the render read.
+ *
+ * Both must describe a clip that plays its source once (see
+ * renders_the_source_once()).
+ */
+bool
+differs_only_by_growth (
+  const AudioRenderInputs &earlier,
+  const AudioRenderInputs &now)
+{
+  return earlier.algorithm == now.algorithm
+         && earlier.sample_rate == now.sample_rate && earlier.gain == now.gain
+         && earlier.sources.size () == now.sources.size ()
+         && std::ranges::equal (
+           earlier.sources, now.sources,
+           [] (
+             const AudioRenderInputs::Source &before,
+             const AudioRenderInputs::Source &after) {
+             return before.source_id == after.source_id
+                    && before.position == after.position
+                    && before.needs_stretch == after.needs_stretch;
+           });
+}
+
 } // namespace
 
 void
@@ -235,8 +275,19 @@ void
 AudioTimelineDataProvider::clear_all_caches ()
 {
   audio_cache_->clear ();
-  // No entry is left, so no record keeps an entry or a waiting clip.
-  records_.clear ();
+  for (const auto &record : records_)
+    {
+      std::erase_if (record->displayed, [] (const Record::DisplayedClip &shown) {
+        return shown.clip == nullptr || shown.display == nullptr;
+      });
+      record->entries.clear ();
+      record->waiting.clear ();
+    }
+  // Each record without a waveform display ends. Erasing it destroys its
+  // ticket, which withdraws its job.
+  std::erase_if (records_, [] (const auto &record) {
+    return record->displayed.empty ();
+  });
   decltype (active_audio_clips_)::ScopedAccess<farbot::ThreadType::nonRealtime>
     rt_clips{ active_audio_clips_ };
   rt_clips->clear ();
@@ -285,7 +336,7 @@ AudioTimelineDataProvider::cache_audio_clips (
       if (!inputs.has_value ())
         {
           z_warning (
-            "Cannot cache the audio clip {}: {}", clip->get_uuid (),
+            "Cannot render the audio clip {}: {}", clip->get_uuid (),
             to_string (inputs.error ()));
           continue;
         }
@@ -313,7 +364,7 @@ AudioTimelineDataProvider::cache_audio_clips (
           // The clip shares a render that failed in this request, so it
           // is not rendered again in this request.
           z_warning (
-            "Cannot cache the audio clip {}: {}", clip.get_uuid (),
+            "Cannot render the audio clip {}: {}", clip.get_uuid (),
             *record->failure);
         }
       else if (
@@ -345,8 +396,7 @@ AudioTimelineDataProvider::cache_audio_clips (
   // The request ends the records that have nothing left to do.
   end_records_without_work ();
 
-  audio_cache_->finalize_changes ();
-  set_audio_clips (audio_cache_->audio_clips ());
+  publish_audio_cache ();
 }
 
 void
@@ -357,7 +407,7 @@ AudioTimelineDataProvider::start_render (
   // Logs @p reason for the clip and holds it as the failure of the
   // record.
   const auto fail = [&] (const utils::Utf8String &reason) {
-    z_warning ("Cannot cache the audio clip {}: {}", clip.get_uuid (), reason);
+    z_warning ("Cannot render the audio clip {}: {}", clip.get_uuid (), reason);
     record->failure = reason;
   };
   // Reads the sources of the clip. The result holds the reason when the
@@ -394,6 +444,7 @@ AudioTimelineDataProvider::start_render (
         {
           record->rendered =
             ClipRenderer::finish_audio_render (std::move (*prepared));
+          notify_displays (*record);
         }
       catch (const std::exception &error)
         {
@@ -444,6 +495,137 @@ AudioTimelineDataProvider::start_render (
     }
 }
 
+std::shared_ptr<const dsp::RenderedAudioClip>
+AudioTimelineDataProvider::request_render_of_clip (
+  const AudioClip &clip,
+  const QObject   &display)
+{
+  auto inputs = ClipRenderer::plan_audio_render (clip, ClipRenderMode::Timeline);
+  if (!inputs.has_value ())
+    {
+      z_warning (
+        "Cannot render the audio clip {}: {}", clip.get_uuid (),
+        to_string (inputs.error ()));
+      return nullptr;
+    }
+  return show_render_of_clip (clip, std::move (*inputs), std::nullopt, display);
+}
+
+std::shared_ptr<const dsp::RenderedAudioClip>
+AudioTimelineDataProvider::request_render_of_clip_from_source_frame (
+  const AudioClip &clip,
+  units::sample_t  first_new_frame,
+  const QObject   &display)
+{
+  assert (first_new_frame >= units::samples (0));
+  auto inputs = ClipRenderer::plan_audio_render (clip, ClipRenderMode::Timeline);
+  if (!inputs.has_value ())
+    {
+      z_warning (
+        "Cannot render the audio clip {}: {}", clip.get_uuid (),
+        to_string (inputs.error ()));
+      return nullptr;
+    }
+  return show_render_of_clip (
+    clip, std::move (*inputs), first_new_frame, display);
+}
+
+std::shared_ptr<const dsp::RenderedAudioClip>
+AudioTimelineDataProvider::show_render_of_clip (
+  const AudioClip               &clip,
+  AudioRenderInputs              inputs,
+  std::optional<units::sample_t> first_new_frame,
+  const QObject                 &display)
+{
+  // A record holds the render of the inputs already, or makes it.
+  if (const auto record = find_record (inputs); record != nullptr)
+    {
+      set_display_of_clip (*record, clip, display);
+      // Each display request is a new attempt after a failed render.
+      record->failure.reset ();
+      if (record->rendered == nullptr && !record->job_out)
+        {
+          start_render (record, clip);
+        }
+      end_records_without_work ();
+      return record->rendered;
+    }
+
+  // A render of an earlier set of inputs is extended when the clip plays
+  // its source once and the inputs differ only by growth. Extending the
+  // length of the clip keeps the whole earlier render, so the frames of
+  // the source must not change then.
+  const auto earlier = find_record_displaying (clip, display);
+  const bool source_unchanged =
+    first_new_frame.has_value ()
+    || (earlier != nullptr
+        && earlier->inputs.sources.front ().frames
+             == inputs.sources.front ().frames
+        && earlier->inputs.sources.front ().content_version
+             == inputs.sources.front ().content_version);
+  if (
+    earlier != nullptr && earlier->rendered != nullptr
+    && renders_the_source_once (earlier->inputs)
+    && renders_the_source_once (inputs)
+    && differs_only_by_growth (earlier->inputs, inputs) && source_unchanged)
+    {
+      auto extended =
+        first_new_frame.has_value ()
+          ? ClipRenderer::render_audio_from_source_frame (
+              clip, *earlier->rendered, *first_new_frame)
+          : ClipRenderer::extend_audio_render (clip, *earlier->rendered);
+      if (!extended.has_value ())
+        {
+          z_warning (
+            "Cannot render the audio clip {}: {}", clip.get_uuid (),
+            to_string (extended.error ()));
+          return nullptr;
+        }
+      earlier->inputs = std::move (inputs);
+      earlier->rendered = std::move (*extended);
+      const bool changed = update_entry_renders (*earlier);
+      if (changed && !caching_)
+        {
+          publish_audio_cache ();
+        }
+      notify_displays (*earlier);
+      return earlier->rendered;
+    }
+
+  auto record = std::make_shared<Record> (std::move (inputs));
+  records_.push_back (record);
+  set_display_of_clip (*record, clip, display);
+  start_render (record, clip);
+  end_records_without_work ();
+  return record->rendered;
+}
+
+std::shared_ptr<const dsp::RenderedAudioClip>
+AudioTimelineDataProvider::render_of_clip (
+  const AudioClip &clip,
+  const QObject   &display) const
+{
+  const auto record = find_record_displaying (clip, display);
+  return record != nullptr ? record->rendered : nullptr;
+}
+
+void
+AudioTimelineDataProvider::end_display_of_clip (
+  const AudioClip &clip,
+  const QObject   &display)
+{
+  for (const auto &record : records_)
+    {
+      std::erase_if (
+        record->displayed,
+        [&clip, &display] (const Record::DisplayedClip &shown) {
+          return shown.clip == nullptr || shown.display == nullptr
+                 || (shown.clip.data () == &clip && shown.display.data () == &display);
+        });
+    }
+  end_records_without_work ();
+}
+
 void
 AudioTimelineDataProvider::call_when_render_ended (
   const std::weak_ptr<Record> &pending_record,
@@ -465,13 +647,14 @@ AudioTimelineDataProvider::call_when_render_ended (
       record->failure = result.error ();
       // The clip that started the render waits for it only when the job
       // ended after submit() returned.
-      z_warning ("Cannot cache the audio clip {}: {}", starter, result.error ());
+      z_warning (
+        "Cannot render the audio clip {}: {}", starter, result.error ());
       for (const auto &clip : record->waiting)
         {
           if (clip != nullptr && clip->get_uuid () != starter)
             {
               z_warning (
-                "Cannot cache the audio clip {}: {}", clip->get_uuid (),
+                "Cannot render the audio clip {}: {}", clip->get_uuid (),
                 result.error ());
             }
         }
@@ -479,12 +662,7 @@ AudioTimelineDataProvider::call_when_render_ended (
   else
     {
       record->rendered = std::move (*result);
-      changed = !record->entries.empty ();
-      for (auto &owned : record->entries)
-        {
-          audio_cache_->replace_audio_clip (owned.entry, record->rendered);
-          owned.entry.clip = record->rendered;
-        }
+      changed = update_entry_renders (*record);
       // A clip that had no earlier render gets its entry now.
       for (const auto &clip : record->waiting)
         {
@@ -508,16 +686,15 @@ AudioTimelineDataProvider::call_when_render_ended (
   // A cache request in progress publishes the cache when it ends. It
   // adds the entries of its clips to the records, so the records that
   // have nothing left to do end when it ends.
-  if (caching_)
+  if (!caching_)
     {
-      return;
+      end_records_without_work ();
+      if (changed)
+        {
+          publish_audio_cache ();
+        }
     }
-  end_records_without_work ();
-  if (changed)
-    {
-      audio_cache_->finalize_changes ();
-      set_audio_clips (audio_cache_->audio_clips ());
-    }
+  notify_displays (*record);
 }
 
 std::shared_ptr<AudioTimelineDataProvider::Record>
@@ -525,6 +702,84 @@ AudioTimelineDataProvider::find_record (const AudioRenderInputs &inputs) const
 {
   const auto it = std::ranges::find (records_, inputs, &Record::inputs);
   return it != records_.end () ? *it : nullptr;
+}
+
+std::shared_ptr<AudioTimelineDataProvider::Record>
+AudioTimelineDataProvider::find_record_displaying (
+  const AudioClip &clip,
+  const QObject   &display) const
+{
+  for (const auto &record : records_)
+    {
+      const auto found = std::ranges::find_if (
+        record->displayed,
+        [&clip, &display] (const Record::DisplayedClip &shown) {
+          return shown.clip.data () == &clip && shown.display.data () == &display;
+        });
+      if (found != record->displayed.end ())
+        {
+          return record;
+        }
+    }
+  return nullptr;
+}
+
+void
+AudioTimelineDataProvider::set_display_of_clip (
+  Record          &target,
+  const AudioClip &clip,
+  const QObject   &display)
+{
+  for (const auto &record : records_)
+    {
+      std::erase_if (
+        record->displayed,
+        [&clip, &display] (const Record::DisplayedClip &shown) {
+          return shown.clip == nullptr || shown.display == nullptr
+                 || (shown.clip.data () == &clip && shown.display.data () == &display);
+        });
+    }
+  target.displayed.push_back (
+    Record::DisplayedClip{ .clip = &clip, .display = &display });
+}
+
+void
+AudioTimelineDataProvider::notify_displays (const Record &record)
+{
+  const auto                     displayed = record.displayed;
+  std::vector<const AudioClip *> clips;
+  for (const auto &shown : displayed)
+    {
+      if (shown.clip == nullptr || shown.display == nullptr)
+        continue;
+      const auto * clip = shown.clip.data ();
+      if (std::ranges::find (clips, clip) == clips.end ())
+        {
+          clips.push_back (clip);
+        }
+    }
+  for (const auto * clip : clips)
+    {
+      Q_EMIT renderOfClipEnded (clip);
+    }
+}
+
+bool
+AudioTimelineDataProvider::update_entry_renders (Record &record)
+{
+  for (auto &owned : record.entries)
+    {
+      audio_cache_->replace_audio_clip (owned.entry, record.rendered);
+      owned.entry.clip = record.rendered;
+    }
+  return !record.entries.empty ();
+}
+
+void
+AudioTimelineDataProvider::publish_audio_cache ()
+{
+  audio_cache_->finalize_changes ();
+  set_audio_clips (audio_cache_->audio_clips ());
 }
 
 std::shared_ptr<const dsp::RenderedAudioClip>
@@ -555,7 +810,7 @@ AudioTimelineDataProvider::add_entry_of_clip (
   if (start_sample >= end_sample)
     {
       z_warning (
-        "Cannot cache the audio clip {}: it has no length on the timeline",
+        "Cannot render the audio clip {}: it has no length on the timeline",
         clip.get_uuid ());
       return false;
     }
@@ -602,10 +857,18 @@ AudioTimelineDataProvider::remove_sequences_matching_interval_from_all_caches (
 void
 AudioTimelineDataProvider::end_records_without_work ()
 {
-  // A record without an entry and without a waiting clip has nothing
-  // left to do. Erasing it destroys its ticket, which withdraws its job.
+  for (const auto &record : records_)
+    {
+      std::erase_if (record->displayed, [] (const Record::DisplayedClip &shown) {
+        return shown.clip == nullptr || shown.display == nullptr;
+      });
+    }
+  // A record without an entry, without a waiting clip and without a
+  // waveform display has nothing left to do. Erasing it destroys its
+  // ticket, which withdraws its job.
   std::erase_if (records_, [] (const auto &record) {
-    return record->entries.empty () && record->waiting.empty ();
+    return record->entries.empty () && record->waiting.empty ()
+           && record->displayed.empty ();
   });
 }
 
@@ -705,8 +968,8 @@ constexpr double kSubdivisionThreshold = 0.001;
 // yields at most 2^8 = 256 split points per ramp region — generous for
 // even the longest ramps while protecting against pathological tempos.
 constexpr int kMaxSubdivisionDepth = 8;
-/// Evaluates a single cached automation segment at the given ratio [0, 1].
-/// Shared between the in-segment path and the latched last-known-value path.
+/** Evaluates a single cached automation segment at the given ratio [0, 1].
+ * Shared between the in-segment path and the latched last-known-value path. */
 float
 eval_segment (
   const dsp::AutomationTimelineDataCache::CachedAutomationSegment &seg,
@@ -848,10 +1111,10 @@ namespace
 
 using Seg = dsp::AutomationTimelineDataCache::CachedAutomationSegment;
 
-/// Recursively subdivides a linear-ramp region [ta, tb] until the linear
-/// sample-space approximation error at the midpoint falls below the
-/// threshold. This ensures the RT reader's linear interpolation within each
-/// segment is accurate even when the tempo ramps continuously.
+/** Recursively subdivides a linear-ramp region [ta, tb] until the linear
+ * sample-space approximation error at the midpoint falls below the
+ * threshold. This ensures the RT reader's linear interpolation within each
+ * segment is accurate even when the tempo ramps continuously. */
 void
 subdivide_ramp (
   std::vector<dsp::TimelineTick> &splits,
@@ -897,12 +1160,12 @@ subdivide_ramp (
     }
 }
 
-/// Builds constant-tempo segments for a pair of control points, splitting at
-/// tempo change boundaries so the RT reader never needs the tempo map.
-/// Ratios and endpoint values are computed against the original AP-pair domain
-/// (@p domain_start / @p domain_end), not the potentially-truncated segment
-/// span, so that non-linear curves are not reshaped when a boundary splits an
-/// AP pair.
+/** Builds constant-tempo segments for a pair of control points, splitting at
+ * tempo change boundaries so the RT reader never needs the tempo map.
+ * Ratios and endpoint values are computed against the original AP-pair domain
+ * (@p domain_start / @p domain_end), not the potentially-truncated segment
+ * span, so that non-linear curves are not reshaped when a boundary splits an
+ * AP pair. */
 void
 build_segments_for_pair (
   std::vector<Seg>            &segments,

@@ -54,6 +54,7 @@ Control {
         contentHeight: parent.height
         contentWidth: parent.width
         audioClip: root.clipSlot.clipObject as AudioClip
+        track: root.track
       }
     }
 

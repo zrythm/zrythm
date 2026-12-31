@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <cstdint>
-#include <expected>
+#include <memory>
 #include <optional>
 
 #include "dsp/file_audio_source.h"
@@ -12,7 +12,8 @@
 #include "structure/arrangement/audio_clip.h"
 #include "structure/arrangement/audio_function.h"
 #include "structure/arrangement/audio_source_object.h"
-#include "structure/arrangement/clip_renderer.h"
+#include "structure/arrangement/timeline_data_provider.h"
+#include "structure/tracks/track_processor.h"
 #include "utils/logger.h"
 #include "utils/units.h"
 
@@ -23,199 +24,76 @@
 namespace zrythm::frontends::gui::qquick
 {
 
-namespace
-{
-
-/** Returns the rendered clip of @p rendered, or nullptr after a warning
- * that names @p clip and the reason of the error. */
-std::shared_ptr<const dsp::RenderedAudioClip>
-unpack_render (
-  const structure::arrangement::AudioClip &clip,
-  const std::expected<
-    std::shared_ptr<const dsp::RenderedAudioClip>,
-    structure::arrangement::ClipRenderError> &rendered)
-{
-  if (!rendered.has_value ())
-    {
-      z_warning (
-        "Cannot show the audio of clip {}: {}", clip.get_uuid (),
-        structure::arrangement::to_string (rendered.error ()));
-      return nullptr;
-    }
-  return *rendered;
-}
-
-} // namespace
-
 AudioClipWaveformCanvasItem::AudioClipWaveformCanvasItem (QQuickItem * parent)
     : WaveformCanvasItem (parent)
 {
 }
 
-auto
-AudioClipWaveformCanvasItem::take_snapshot () const -> ClipSnapshot
+AudioClipWaveformCanvasItem::~AudioClipWaveformCanvasItem ()
 {
-  ClipSnapshot snap;
-  if (audio_clip_ == nullptr)
-    return snap;
-
-  const auto &tempo_map = audio_clip_->get_tempo_map ();
-  const auto  clip_start_samples =
-    tempo_map.tick_to_samples_rounded (audio_clip_->position ()->asTick ());
-  auto * warp = audio_clip_->contentWarp ();
-
-  // Loop positions are content-space. Their samples are counted from the
-  // clip position on the timeline, through ContentTimeWarp.
-  const auto content_offset_samples =
-    [&] (dsp::ContentPosition * pos) -> units::sample_t {
-    if (pos == nullptr || warp == nullptr)
-      return units::samples (0);
-    const auto abs_samples = warp->contentToTimelineSamples (pos->asTick ());
-    return abs_samples - clip_start_samples;
-  };
-
-  snap.length_samples =
-    audio_clip_->get_end_position_samples (true) - clip_start_samples;
-  snap.gain = audio_clip_->gain ();
-
-  snap.clip_start_samples =
-    content_offset_samples (audio_clip_->clipStartPosition ());
-  // The rendered clip starts at the clip start marker, so the samples of
-  // the loop markers are counted from there.
-  snap.loop_start_samples =
-    content_offset_samples (audio_clip_->loopStartPosition ())
-    - snap.clip_start_samples;
-  snap.loop_end_samples =
-    content_offset_samples (audio_clip_->loopEndPosition ())
-    - snap.clip_start_samples;
-  snap.plays_the_source_once =
-    structure::arrangement::ClipRenderer::plays_the_source_once (*audio_clip_);
-
-  return snap;
+  end_display ();
 }
 
 std::optional<WaveformLoopRegion>
 AudioClipWaveformCanvasItem::loopPreviewRegion () const
 {
-  const auto &snapshot = last_snapshot_;
   if (
     display_mode_ != DisplayMode::RenderedClip || !loopPreview ()
     || rendered_clip_ == nullptr || rendered_clip_->repeats ()
-    || snapshot.loop_start_samples < units::samples (0)
-    || snapshot.loop_end_samples <= snapshot.loop_start_samples)
+    || loop_start_samples_ < units::samples (0)
+    || loop_end_samples_ <= loop_start_samples_)
     return std::nullopt;
   return WaveformLoopRegion{
-    .start = snapshot.loop_start_samples,
-    .end = snapshot.loop_end_samples,
+    .start = loop_start_samples_,
+    .end = loop_end_samples_,
   };
 }
 
 void
-AudioClipWaveformCanvasItem::handle_property_change ()
+AudioClipWaveformCanvasItem::handleClipChange ()
+{
+  if (audio_clip_ == nullptr || display_mode_ != DisplayMode::RenderedClip)
+    return;
+  schedule_request ();
+}
+
+void
+AudioClipWaveformCanvasItem::handleRenderEnded (
+  const structure::arrangement::AudioClip * clip)
 {
   if (
-    audio_clip_ == nullptr || display_mode_ == DisplayMode::UnwoundContent
-    || audio_clip_->get_children_view ().empty ())
+    audio_clip_ == nullptr || display_mode_ != DisplayMode::RenderedClip
+    || clip != audio_clip_.data ())
     return;
-
-  const auto current = take_snapshot ();
-  // Skip if nothing changed (multiple signals often fire for the same
-  // underlying change).
-  if (current == last_snapshot_)
-    return;
-
-  // When only the length of the clip grew, and the clip plays its source
-  // once as the last render does, the audio of the new part is appended to
-  // the last render. A recording grows its clip with every packet.
-  const bool grew_only =
-    rendered_clip_ != nullptr && last_snapshot_.plays_the_source_once
-    && current.plays_the_source_once && current.is_longer_than (last_snapshot_);
-  // The number of samples of the last render, which an extension keeps.
-  const auto earlier_render_length =
-    rendered_clip_ != nullptr
-      ? units::samples (rendered_clip_->samples.getNumSamples ())
-      : units::samples (0);
-  const auto rendered =
-    grew_only
-      ? structure::arrangement::ClipRenderer::extend_audio_render (
-          *audio_clip_, *rendered_clip_)
-      : structure::arrangement::ClipRenderer::render_audio (
-          *audio_clip_, structure::arrangement::ClipRenderMode::Timeline);
-  rendered_clip_ = unpack_render (*audio_clip_, rendered);
-  setAudioBufferSource (
-    rendered_clip_ != nullptr ? &rendered_clip_->samples : nullptr);
-  last_snapshot_ = current;
-  // A render of the whole clip reads the source after the appends, so their
-  // queued render has nothing to add. An extension keeps the samples of the
-  // earlier render, which were read before the appends, and reads the source
-  // after the appends from the end of the earlier render on. The queued
-  // render has something to add when the first appended frame lies before
-  // that end.
   if (
-    pending_first_new_frame_.has_value ()
-    && (!grew_only || *pending_first_new_frame_ >= earlier_render_length))
-    pending_first_new_frame_.reset ();
-  notifyBufferChanged ();
+    const auto render = audio_provider ()->render_of_clip (*audio_clip_, *this);
+    render != nullptr)
+    show_render (render);
 }
 
 void
 AudioClipWaveformCanvasItem::handle_frames_appended (
   units::sample_t first_new_frame)
 {
-  // The appends that arrive before the queued render runs are shown by one
-  // render. It starts at the first frame they appended. The render is
-  // queued when the first of them arrives.
+  if (audio_clip_ == nullptr)
+    return;
+  if (display_mode_ != DisplayMode::RenderedClip)
+    {
+      schedule_request ();
+      return;
+    }
+  if (pending_full_render_)
+    return;
   if (pending_first_new_frame_.has_value ())
     {
       pending_first_new_frame_ =
         min (*pending_first_new_frame_, first_new_frame);
-      return;
     }
-  pending_first_new_frame_ = first_new_frame;
-  QMetaObject::invokeMethod (
-    this,
-    [this] {
-      const auto pending = pending_first_new_frame_;
-      pending_first_new_frame_.reset ();
-      if (pending.has_value ())
-        show_appended_frames (*pending);
-    },
-    Qt::QueuedConnection);
-}
-
-void
-AudioClipWaveformCanvasItem::show_appended_frames (
-  units::sample_t first_new_frame)
-{
-  // The unwound content shows the whole source. The samples of the last
-  // render are the frames of the source only when the clip played its
-  // source once and kept its markers and gain, so the clip is rendered
-  // again otherwise.
-  if (
-    display_mode_ != DisplayMode::RenderedClip || audio_clip_ == nullptr
-    || rendered_clip_ == nullptr || !last_snapshot_.plays_the_source_once)
+  else
     {
-      schedule_rerender ();
-      return;
+      pending_first_new_frame_ = first_new_frame;
     }
-  const auto current = take_snapshot ();
-  if (!current.has_same_markers_and_gain (last_snapshot_))
-    {
-      schedule_rerender ();
-      return;
-    }
-
-  // The render keeps its samples up to the first appended frame and reads
-  // the rest again.
-  rendered_clip_ = unpack_render (
-    *audio_clip_,
-    structure::arrangement::ClipRenderer::render_audio_from_source_frame (
-      *audio_clip_, *rendered_clip_, first_new_frame));
-  setAudioBufferSource (
-    rendered_clip_ != nullptr ? &rendered_clip_->samples : nullptr);
-  // The render shows the clip as it was when this snapshot was taken.
-  last_snapshot_ = current;
-  notifyBufferChanged ();
+  schedule_request ();
 }
 
 void
@@ -227,21 +105,157 @@ AudioClipWaveformCanvasItem::componentComplete ()
     populate_buffer ();
 }
 
+structure::arrangement::AudioTimelineDataProvider *
+AudioClipWaveformCanvasItem::audio_provider ()
+{
+  structure::arrangement::AudioTimelineDataProvider * provider = nullptr;
+  if (track_ != nullptr)
+    {
+      if (
+        auto * processor = track_->get_track_processor ();
+        processor != nullptr && processor->is_audio ())
+        {
+          provider = &processor->timeline_audio_data_provider ();
+        }
+    }
+  if (provider == nullptr)
+    {
+      if (own_provider_ == nullptr)
+        {
+          own_provider_ = std::make_unique<
+            structure::arrangement::AudioTimelineDataProvider> ();
+        }
+      provider = own_provider_.get ();
+    }
+  if (connected_provider_.data () != provider)
+    {
+      QObject::disconnect (provider_connection_);
+      connected_provider_ = provider;
+      provider_connection_ = QObject::connect (
+        provider,
+        &structure::arrangement::AudioTimelineDataProvider::renderOfClipEnded,
+        this, &AudioClipWaveformCanvasItem::handleRenderEnded,
+        Qt::ConnectionType::QueuedConnection);
+    }
+  return provider;
+}
+
+void
+AudioClipWaveformCanvasItem::end_display ()
+{
+  if (!displays_clip_ || audio_clip_ == nullptr)
+    return;
+  if (const auto provider = connected_provider_.data (); provider != nullptr)
+    provider->end_display_of_clip (*audio_clip_, *this);
+  displays_clip_ = false;
+}
+
+bool
+AudioClipWaveformCanvasItem::update_loop_region ()
+{
+  const auto loop_start_before = loop_start_samples_;
+  const auto loop_end_before = loop_end_samples_;
+  if (audio_clip_ == nullptr)
+    {
+      loop_start_samples_ = units::samples (0);
+      loop_end_samples_ = units::samples (0);
+    }
+  else
+    {
+      const auto &tempo_map = audio_clip_->get_tempo_map ();
+      const auto  clip_position_samples =
+        tempo_map.tick_to_samples_rounded (audio_clip_->position ()->asTick ());
+      auto * warp = audio_clip_->contentWarp ();
+
+      // Loop positions are content-space. Their samples are counted from the
+      // clip position on the timeline, through ContentTimeWarp.
+      const auto content_offset_samples =
+        [&] (dsp::ContentPosition * pos) -> units::sample_t {
+        if (pos == nullptr || warp == nullptr)
+          return units::samples (0);
+        return (
+          warp->contentToTimelineSamples (pos->asTick ())
+          - clip_position_samples);
+      };
+
+      const auto clip_start_samples =
+        content_offset_samples (audio_clip_->clipStartPosition ());
+      // The rendered clip starts at the clip start marker, so the samples of
+      // the loop markers are counted from there.
+      loop_start_samples_ =
+        content_offset_samples (audio_clip_->loopStartPosition ())
+        - clip_start_samples;
+      loop_end_samples_ =
+        content_offset_samples (audio_clip_->loopEndPosition ())
+        - clip_start_samples;
+    }
+  return loop_start_samples_ != loop_start_before
+         || loop_end_samples_ != loop_end_before;
+}
+
+void
+AudioClipWaveformCanvasItem::show_render (
+  const std::shared_ptr<const dsp::RenderedAudioClip> &render)
+{
+  if (render == rendered_clip_)
+    return;
+  rendered_clip_ = render;
+  setAudioBufferSource (
+    rendered_clip_ != nullptr ? &rendered_clip_->samples : nullptr);
+  notifyBufferChanged ();
+}
+
+void
+AudioClipWaveformCanvasItem::request_display_render (
+  std::optional<units::sample_t> first_new_frame)
+{
+  if (audio_clip_ == nullptr)
+    return;
+  const bool loop_region_changed = update_loop_region ();
+  displays_clip_ = true;
+  auto * const provider = audio_provider ();
+  const auto   render =
+    first_new_frame.has_value ()
+      ? provider->request_render_of_clip_from_source_frame (
+          *audio_clip_, *first_new_frame, *this)
+      : provider->request_render_of_clip (*audio_clip_, *this);
+  const auto shown_before = rendered_clip_;
+  if (render != nullptr)
+    show_render (render);
+  // Moved loop markers repaint the waveform without a new render.
+  if (
+    loop_region_changed && rendered_clip_ != nullptr
+    && rendered_clip_ == shown_before)
+    notifyBufferChanged ();
+}
+
+void
+AudioClipWaveformCanvasItem::clear_audio ()
+{
+  pending_first_new_frame_.reset ();
+  pending_full_render_ = false;
+  end_display ();
+  audio_buffer_ = juce::AudioSampleBuffer ();
+  rendered_clip_.reset ();
+  setAudioBufferSource (nullptr);
+  displays_clip_ = false;
+  loop_start_samples_ = units::samples (0);
+  loop_end_samples_ = units::samples (0);
+  source_content_ticks_ = {};
+  source_timeline_ticks_ = {};
+  notifyBufferChanged ();
+}
+
 void
 AudioClipWaveformCanvasItem::populate_buffer ()
 {
   // A render made here reads the source after the appends, so their queued
   // render has nothing to add.
   pending_first_new_frame_.reset ();
+  pending_full_render_ = false;
   if (audio_clip_ == nullptr || audio_clip_->get_children_view ().empty ())
     {
-      audio_buffer_ = juce::AudioSampleBuffer ();
-      rendered_clip_.reset ();
-      setAudioBufferSource (nullptr);
-      last_snapshot_ = {};
-      source_content_ticks_ = {};
-      source_timeline_ticks_ = {};
-      notifyBufferChanged ();
+      clear_audio ();
       return;
     }
 
@@ -258,23 +272,21 @@ AudioClipWaveformCanvasItem::populate_buffer ()
           audio_clip_->get_uuid (), window.error ());
       rendered_clip_.reset ();
       setAudioBufferSource (nullptr);
-      last_snapshot_ = {};
+      displays_clip_ = false;
+      loop_start_samples_ = units::samples (0);
+      loop_end_samples_ = units::samples (0);
       source_content_ticks_ = audio_clip_->source_length_ticks ();
       source_timeline_ticks_ = audio_clip_->source_timeline_length_ticks ();
+      notifyBufferChanged ();
+      return;
     }
-  else
-    {
-      audio_buffer_ = juce::AudioSampleBuffer ();
-      const auto rendered = structure::arrangement::ClipRenderer::render_audio (
-        *audio_clip_, structure::arrangement::ClipRenderMode::Timeline);
-      rendered_clip_ = unpack_render (*audio_clip_, rendered);
-      setAudioBufferSource (
-        rendered_clip_ != nullptr ? &rendered_clip_->samples : nullptr);
-      last_snapshot_ = take_snapshot ();
-      source_content_ticks_ = {};
-      source_timeline_ticks_ = {};
-    }
-  notifyBufferChanged ();
+
+  audio_buffer_ = juce::AudioSampleBuffer ();
+  if (rendered_clip_ != nullptr)
+    show_render (nullptr);
+  source_content_ticks_ = {};
+  source_timeline_ticks_ = {};
+  request_display_render (std::nullopt);
 }
 
 void
@@ -282,10 +294,12 @@ AudioClipWaveformCanvasItem::cancel_pending_rerender ()
 {
   ++rerender_token_;
   rerender_pending_ = false;
+  pending_first_new_frame_.reset ();
+  pending_full_render_ = false;
 }
 
 void
-AudioClipWaveformCanvasItem::schedule_rerender ()
+AudioClipWaveformCanvasItem::schedule_request ()
 {
   if (!isComponentComplete () || rerender_pending_)
     return;
@@ -302,13 +316,46 @@ AudioClipWaveformCanvasItem::schedule_rerender ()
 }
 
 void
+AudioClipWaveformCanvasItem::schedule_rerender ()
+{
+  pending_first_new_frame_.reset ();
+  pending_full_render_ = true;
+  schedule_request ();
+}
+
+void
 AudioClipWaveformCanvasItem::rerender ()
 {
   rerender_pending_ = false;
   if (audio_clip_ == nullptr)
     return;
   connect_audio_source_signals ();
-  populate_buffer ();
+  if (display_mode_ == DisplayMode::UnwoundContent)
+    {
+      populate_buffer ();
+      return;
+    }
+  if (audio_clip_->get_children_view ().empty ())
+    {
+      clear_audio ();
+      return;
+    }
+  if (pending_full_render_)
+    {
+      pending_full_render_ = false;
+      pending_first_new_frame_.reset ();
+      request_display_render (std::nullopt);
+      return;
+    }
+  if (pending_first_new_frame_.has_value ())
+    {
+      const auto first_new_frame = *pending_first_new_frame_;
+      pending_first_new_frame_.reset ();
+      request_display_render (first_new_frame);
+      return;
+    }
+  pending_first_new_frame_.reset ();
+  request_display_render (std::nullopt);
 }
 
 void
@@ -377,6 +424,8 @@ AudioClipWaveformCanvasItem::setDisplayMode (DisplayMode mode)
 {
   if (display_mode_ == mode)
     return;
+  if (display_mode_ == DisplayMode::RenderedClip)
+    end_display ();
   display_mode_ = mode;
   cancel_pending_rerender ();
   if (isComponentComplete () && audio_clip_ != nullptr)
@@ -385,11 +434,30 @@ AudioClipWaveformCanvasItem::setDisplayMode (DisplayMode mode)
 }
 
 void
+AudioClipWaveformCanvasItem::setTrack (structure::tracks::Track * track)
+{
+  if (track_ == track)
+    return;
+  end_display ();
+  track_ = track;
+  if (
+    isComponentComplete () && audio_clip_ != nullptr
+    && display_mode_ == DisplayMode::RenderedClip
+    && !audio_clip_->get_children_view ().empty ())
+    {
+      cancel_pending_rerender ();
+      request_display_render (std::nullopt);
+    }
+  Q_EMIT trackChanged ();
+}
+
+void
 AudioClipWaveformCanvasItem::setAudioClip (
   structure::arrangement::AudioClip * clip)
 {
   if (audio_clip_ == clip)
     return;
+  end_display ();
   audio_clip_ = clip;
   cancel_pending_rerender ();
 
@@ -412,14 +480,13 @@ AudioClipWaveformCanvasItem::setAudioClip (
       clip_connections_.push_back (
         QObject::connect (
           audio_clip_, &structure::arrangement::Clip::loopablePropertiesChanged,
-          this, &AudioClipWaveformCanvasItem::handle_property_change,
-          Qt::ConnectionType::QueuedConnection));
-      // Re-render when warp map changes (e.g. switching to/from absolute mode)
+          this, &AudioClipWaveformCanvasItem::handleClipChange));
+      // Re-render when the warp map changes (e.g. switching to/from absolute
+      // mode)
       clip_connections_.push_back (
         QObject::connect (
           audio_clip_, &structure::arrangement::Clip::timelineLengthTicksChanged,
-          this, &AudioClipWaveformCanvasItem::handle_property_change,
-          Qt::ConnectionType::QueuedConnection));
+          this, &AudioClipWaveformCanvasItem::handleClipChange));
       // Re-render when the clip's source or transform entries change
       clip_connections_.push_back (
         QObject::connect (
@@ -435,13 +502,12 @@ AudioClipWaveformCanvasItem::setAudioClip (
           &structure::arrangement::AudioClip::sourceLengthTicksChanged, this,
           [this] {
             if (display_mode_ == DisplayMode::UnwoundContent)
-              schedule_rerender ();
+              schedule_request ();
           }));
       clip_connections_.push_back (
         QObject::connect (
           audio_clip_, &structure::arrangement::AudioClip::gainChanged, this,
-          &AudioClipWaveformCanvasItem::handle_property_change,
-          Qt::ConnectionType::QueuedConnection));
+          &AudioClipWaveformCanvasItem::handleClipChange));
       // Refresh unwound waveforms on warp changes without rebuilding the
       // source buffer
       if (const auto * warp = audio_clip_->contentWarp (); warp != nullptr)
@@ -463,8 +529,11 @@ AudioClipWaveformCanvasItem::setAudioClip (
       clip_connections_.push_back (
         QObject::connect (
           audio_clip_->length (), &dsp::Position::positionChanged, this,
-          &AudioClipWaveformCanvasItem::handle_property_change,
-          Qt::ConnectionType::QueuedConnection));
+          &AudioClipWaveformCanvasItem::handleClipChange));
+      clip_connections_.push_back (
+        QObject::connect (
+          audio_clip_->position (), &dsp::Position::positionChanged, this,
+          &AudioClipWaveformCanvasItem::handleClipChange));
     }
 
   Q_EMIT audioClipChanged ();
@@ -487,8 +556,7 @@ AudioClipWaveformCanvasItem::setTempoMap (QObject * tempoMap)
       tempo_map_connections_.push_back (
         QObject::connect (
           tempo_map_, SIGNAL (tempoEventsChanged ()), this,
-          SLOT (handle_property_change ()),
-          Qt::ConnectionType::QueuedConnection));
+          SLOT (handleClipChange ())));
     }
 
   Q_EMIT tempoMapChanged ();

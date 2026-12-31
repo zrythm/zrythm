@@ -23,6 +23,7 @@ ClipBaseView {
     referenceWidth: root.referenceWidth
     referenceX: root.referenceX
     tempoMap: root.tempoMap
+    track: root.track
   }
   headerExtra: Item {
     id: badgeContainer

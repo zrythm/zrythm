@@ -19,8 +19,10 @@ Item {
   property real referenceWidth: 0
   property real referenceX: 0
   required property TempoMap tempoMap
+  required property Track track
 
   AudioClipWaveformCanvas {
+    track: root.track
     audioClip: root.audioClip
     height: root.contentHeight
     loopPreview: root.loopPreview
