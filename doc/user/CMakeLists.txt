@@ -103,7 +103,6 @@ set(src_rst_files
   editing/timeline.rst
   exporting/audio-and-midi.rst
   exporting/intro.rst
-  exporting/routing-graph.rst
   getting-started/faq.rst
   getting-started/getting-plugins.rst
   getting-started/intro.rst
