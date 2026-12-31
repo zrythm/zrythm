@@ -3,11 +3,13 @@
 
 #include <chrono>
 #include <functional>
+#include <span>
 #include <utility>
 
 #include "utils/format_qt.h"
 
 #include "dsp/engine.h"
+#include "dsp/graph.h"
 #include "dsp/hardware_midi_interface.h"
 #include "dsp/juce_hardware_audio_interface.h"
 #include "dsp/port_observer.h"
@@ -185,7 +187,17 @@ Project::Project (
       graph_dispatcher_ (
         std::unique_ptr<dsp::graph::IGraphBuilder> (
           new ProjectGraphBuilder (*this, metronome, monitor_fader)),
-        [this] () { return std::span (playback_graph_endpoints_); },
+        [this] (const dsp::graph::Graph &graph) {
+          playback_graph_endpoints_ = fixed_graph_endpoints_;
+          for (auto * observer : port_observation_manager_->observers ())
+            {
+              if (graph.find_node_for_processable (*observer) != nullptr)
+                {
+                  playback_graph_endpoints_.push_back (observer);
+                }
+            }
+          return std::span (playback_graph_endpoints_);
+        },
         hw_interface_,
         [this] (const std::function<void ()> &callable) {
           audio_engine_->run_with_processing_suspended (callable);
@@ -257,14 +269,8 @@ Project::Project (
 
   QObject::connect (
     port_observation_manager_.get (),
-    &dsp::PortObservationManager::observationChanged, this, [this] () {
-      playback_graph_endpoints_ = fixed_graph_endpoints_;
-      for (auto * observer : port_observation_manager_->observers ())
-        {
-          playback_graph_endpoints_.push_back (observer);
-        }
-      graph_dispatcher_.rebuild_graph ();
-    });
+    &dsp::PortObservationManager::observationChanged, this,
+    [this] () { graph_dispatcher_.rebuild_graph (); });
 
   // The audio thread reads the solo state from the channel faders, so each
   // change of a solo state or of the track list is pushed into them

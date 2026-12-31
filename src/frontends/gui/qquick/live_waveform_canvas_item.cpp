@@ -70,22 +70,10 @@ LiveWaveformCanvasItem::setStereoPort (zrythm::dsp::AudioPort * port)
   if (impl_->port_ == port)
     return;
 
-  if (impl_->port_ != nullptr)
-    {
-      impl_->observation_token_.reset ();
-      QObject::disconnect (impl_->port_, &QObject::destroyed, this, nullptr);
-      impl_->port_.clear ();
-    }
-
+  impl_->observation_token_.reset ();
+  // The port is held by the observation token, so it lives until the
+  // token is released above
   impl_->port_ = port;
-  if (impl_->port_ != nullptr)
-    {
-      connect (impl_->port_, &QObject::destroyed, this, [this] () {
-        impl_->observation_token_.reset ();
-        impl_->port_.clear ();
-        update_timer ();
-      });
-    }
 
   try_create_token ();
   Q_EMIT stereoPortChanged ();

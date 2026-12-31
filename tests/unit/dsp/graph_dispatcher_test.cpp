@@ -110,8 +110,10 @@ protected:
   {
     dispatcher_ = std::make_unique<DspGraphDispatcher> (
       std::move (mock_graph_builder_),
-      [this] () { return std::span (terminal_processables_); }, *hw_interface_,
-      run_function_with_engine_lock_,
+      [this] (const graph::Graph &) {
+        return std::span (terminal_processables_);
+      },
+      *hw_interface_, run_function_with_engine_lock_,
       [this] (std::function<void ()> func) { run_on_main_thread (func); },
       graph_test::take_no_reference (registry_),
       [this] (std::function<void ()> func, std::chrono::nanoseconds delay) {

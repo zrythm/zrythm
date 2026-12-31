@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <optional>
+
 #include "dsp/audio_port.h"
 #include "dsp/cv_port.h"
 #include "dsp/midi_event.h"
@@ -278,6 +280,29 @@ TEST_F (PortObserverTest, ObserverStoresPortUuid)
 
   PortObserver observer (registry_, *port);
   EXPECT_EQ (observer.observed_port_uuid (), port->get_uuid ());
+}
+
+// The observer holds its port alive, and the port is deleted once the
+// observer is gone
+TEST_F (PortObserverTest, ObservedPortLivesAsLongAsTheObserver)
+{
+  std::optional<PortObserver> observer;
+  const Port *                port = nullptr;
+  QUuid                       port_uuid;
+  {
+    auto port_ref = utils::create_object<AudioPort> (
+      registry_, u8"Test", PortFlow::Output, SpeakerArrangement::mono ());
+    port = port_ref.get_object_as<AudioPort> ();
+    port_uuid = port->raw_uuid ();
+    observer.emplace (registry_, *port);
+    ASSERT_EQ (&observer->observed_port (), port);
+  }
+
+  EXPECT_EQ (&observer->observed_port (), port);
+  EXPECT_EQ (type_safe::get (observer->observed_port_uuid ()), port_uuid);
+
+  observer.reset ();
+  EXPECT_FALSE (registry_.contains (port_uuid));
 }
 
 TEST_F (PortObserverTest, HasRingBuffersByPortType)

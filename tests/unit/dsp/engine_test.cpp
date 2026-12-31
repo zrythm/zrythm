@@ -76,9 +76,11 @@ protected:
 
     graph_dispatcher_ = std::make_unique<DspGraphDispatcher> (
       std::move (graph_builder_),
-      [this] () { return std::span (terminal_processables_); }, *hw_interface_,
-      run_function_with_engine_lock, run_function_with_engine_lock,
-      graph_test::take_no_reference (registry_),
+      [this] (const graph::Graph &) {
+        return std::span (terminal_processables_);
+      },
+      *hw_interface_, run_function_with_engine_lock,
+      run_function_with_engine_lock, graph_test::take_no_reference (registry_),
       // The drains of these tests may stay posted
       [] (std::function<void ()>, std::chrono::nanoseconds) { });
   }
@@ -93,9 +95,11 @@ protected:
     };
     return std::make_unique<DspGraphDispatcher> (
       std::move (graph_builder),
-      [this] () { return std::span (terminal_processables_); }, *hw_interface_,
-      run_function_with_engine_lock, run_function_with_engine_lock,
-      dsp::acquire_processable_reference,
+      [this] (const graph::Graph &) {
+        return std::span (terminal_processables_);
+      },
+      *hw_interface_, run_function_with_engine_lock,
+      run_function_with_engine_lock, dsp::acquire_processable_reference,
       [] (std::function<void ()>, std::chrono::nanoseconds) { });
   }
 

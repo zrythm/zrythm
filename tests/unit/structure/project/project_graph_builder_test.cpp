@@ -7,8 +7,12 @@
 #include "dsp/audio_input_selection.h"
 #include "dsp/audio_port.h"
 #include "dsp/cv_port.h"
+#include "dsp/engine.h"
 #include "dsp/graph.h"
 #include "dsp/graph_node.h"
+#include "dsp/port_observation_manager.h"
+#include "dsp/port_observation_token.h"
+#include "dsp/port_observer.h"
 #include "plugins/modulators/engines/macro_engine.h"
 #include "plugins/modulators/modulator.h"
 #include "plugins/plugin_catalog.h"
@@ -237,6 +241,61 @@ TEST_F (ProjectGraphBuilderTest, DefaultTracksGraphIsValid)
 
   EXPECT_TRUE (graph.is_valid ())
     << "Default tracks should produce a valid graph";
+}
+
+// An observer of a port that lives outside the processing registry of the
+// project gets a node, connected to the node of the port
+TEST_F (ProjectGraphBuilderTest, ObserverOfAForeignRegistryPortIsConnected)
+{
+  auto project = create_project ();
+  project->add_default_tracks ();
+
+  auto * monitor_out = &monitor_fader_->get_stereo_out_port ();
+  auto * manager = project->portObservationManager ();
+  ASSERT_NE (manager, nullptr);
+  dsp::ObservationToken token (*manager, *monitor_out);
+  auto *                observer = manager->get_observer (*monitor_out);
+  ASSERT_NE (observer, nullptr);
+  ASSERT_NE (monitor_out->owning_registry (), &observer->registry ());
+
+  dsp::graph::Graph   graph;
+  ProjectGraphBuilder builder (*project, *metronome_, *monitor_fader_);
+  builder.build_graph (graph);
+
+  EXPECT_TRUE (feeds (graph, *monitor_out, *observer));
+}
+
+// An observer whose port belongs to no processor of the graph gets no
+// node, and a graph build through the dispatcher leaves it out of the
+// terminals
+TEST_F (ProjectGraphBuilderTest, ObserverOfAPortWithoutANodeHasNoNode)
+{
+  auto project = create_project ();
+  project->add_default_tracks ();
+
+  auto * manager = project->portObservationManager ();
+  ASSERT_NE (manager, nullptr);
+  auto port_ref = utils::create_object<dsp::AudioPort> (
+    registry_, u8"Unconnected", dsp::PortFlow::Output,
+    dsp::SpeakerArrangement::mono ());
+  auto *                port = port_ref.get_object_as<dsp::AudioPort> ();
+  dsp::ObservationToken token (*manager, *port);
+  auto *                observer = manager->get_observer (*port);
+  ASSERT_NE (observer, nullptr);
+
+  dsp::graph::Graph   graph;
+  ProjectGraphBuilder builder (*project, *metronome_, *monitor_fader_);
+  builder.build_graph (graph);
+
+  EXPECT_EQ (graph.find_node_for_processable (*port), nullptr);
+  EXPECT_EQ (graph.find_node_for_processable (*observer), nullptr);
+
+  // Registering the observer above already had the dispatcher build the
+  // graph, since the manager announces each new observer. Build it once
+  // more through the engine: the terminal provider of Project leaves
+  // the observer out, so every terminal has a node
+  project->audio_engine_->run_then_rebuild_graph ([] { });
+  EXPECT_NE (manager->get_observer (*port), nullptr);
 }
 
 // The record of the monitor node lists the channel faders of the tracks

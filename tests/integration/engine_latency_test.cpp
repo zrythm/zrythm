@@ -212,7 +212,9 @@ protected:
     // is constructed after the dispatcher.
     graph_dispatcher_ = std::make_unique<DspGraphDispatcher> (
       std::make_unique<RoutesGraphBuilder> (route_ptrs_),
-      [this] () { return std::span<graph::IProcessable *> (route_ptrs_); },
+      [this] (const graph::Graph &) {
+        return std::span<graph::IProcessable *> (route_ptrs_);
+      },
       hw_interface_,
       [this] (const std::function<void ()> &func) {
         ++engine_lock_calls_;

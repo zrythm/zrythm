@@ -247,21 +247,12 @@ MeterProcessor::try_create_token ()
 void
 MeterProcessor::setPort (dsp::Port * port)
 {
-  if (impl_->port_ != nullptr)
-    {
-      impl_->observation_token_.reset ();
-      QObject::disconnect (impl_->port_, &QObject::destroyed, this, nullptr);
-      impl_->port_.clear ();
-    }
+  impl_->observation_token_.reset ();
+  // The port is held by the observation token, so it lives until the
+  // token is released above
   impl_->port_ = port;
   if (impl_->port_ != nullptr)
     {
-      QObject::connect (impl_->port_, &QObject::destroyed, this, [this] () {
-        impl_->observation_token_.reset ();
-        impl_->port_.clear ();
-        update_timer ();
-      });
-
       z_trace ("setting port to {}", impl_->port_->get_label ());
 
       try_create_token ();

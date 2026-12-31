@@ -45,8 +45,14 @@ class DspGraphDispatcher final
 public:
   using RunFunctionWithEngineLock = std::function<void (std::function<void ()>)>;
 
+  /**
+   * @brief Returns the terminal processables of @p graph, the nodes that
+   * pruning keeps.
+   *
+   * Every returned processable must have a node in @p graph.
+   */
   using TerminalProcessablesProvider =
-    std::function<std::span<graph::IProcessable *> ()>;
+    std::function<std::span<graph::IProcessable *> (const graph::Graph &)>;
 
   /**
    * @brief Posts a function to the main thread and returns at once.

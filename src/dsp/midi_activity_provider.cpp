@@ -125,23 +125,10 @@ MidiActivityProvider::setPort (dsp::Port * port)
 
   reset_state ();
 
-  if (impl_->port_ != nullptr)
-    {
-      QObject::disconnect (impl_->port_, &QObject::destroyed, this, nullptr);
-      impl_->port_.clear ();
-    }
-
+  // The port is held by the observation token, so it lives until the
+  // token is released above
   impl_->port_ = port;
-
-  if (impl_->port_ != nullptr)
-    {
-      QObject::connect (impl_->port_, &QObject::destroyed, this, [this] () {
-        reset_state ();
-        impl_->port_.clear ();
-        Q_EMIT portChanged ();
-      });
-      try_create_token ();
-    }
+  try_create_token ();
 
   Q_EMIT portChanged ();
 }

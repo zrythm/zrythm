@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <cassert>
+#include <variant>
+
 #include "dsp/audio_port.h"
 #include "dsp/cv_port.h"
 #include "dsp/midi_port.h"
@@ -12,23 +15,34 @@
 namespace zrythm::dsp
 {
 
+namespace
+{
+
+// The registry of the port. The port must be registered.
+utils::IObjectRegistry &
+get_owning_registry (const Port &port)
+{
+  auto * registry = port.owning_registry ();
+  assert (registry != nullptr);
+  return *registry;
+}
+
+} // namespace
+
 PortObserver::PortObserver (
   utils::IObjectRegistry &registry,
   const Port             &observed_port)
     : ProcessorBase (
         registry,
         observed_port.get_full_designation () + u8"/Observer"),
-      observed_port_uuid_ (observed_port.get_uuid ())
+      observed_port_ (observed_port.get_uuid (), get_owning_registry (observed_port))
 {
-  if (const auto * audio_port = qobject_cast<const AudioPort *> (&observed_port))
-    typed_port_ = audio_port;
-  else if (const auto * cv_port = qobject_cast<const CVPort *> (&observed_port))
-    typed_port_ = cv_port;
-  else if (
-    const auto * midi_port = qobject_cast<const MidiPort *> (&observed_port))
-    typed_port_ = midi_port;
-  else
-    throw std::runtime_error ("Unknown port type in PortObserver");
+}
+
+const Port &
+PortObserver::observed_port () const
+{
+  return *observed_port_.get ();
 }
 
 void
@@ -37,16 +51,25 @@ PortObserver::custom_prepare_for_processing (
   units::sample_u32_t  max_block_length)
 {
   dropped_blocks_.store (0, std::memory_order_relaxed);
+  const auto &port = observed_port ();
+  if (const auto * audio_port = qobject_cast<const AudioPort *> (&port))
+    typed_port_ = audio_port;
+  else if (const auto * cv_port = qobject_cast<const CVPort *> (&port))
+    typed_port_ = cv_port;
+  else if (const auto * midi_port = qobject_cast<const MidiPort *> (&port))
+    typed_port_ = midi_port;
+  else
+    throw std::runtime_error ("Unknown port type in PortObserver");
   std::visit (
-    [&] (const auto &port) {
-      using T = utils::base_type<decltype (port)>;
+    [&] (const auto &typed_port) {
+      using T = utils::base_type<decltype (typed_port)>;
       if constexpr (std::is_same_v<T, AudioPort> || std::is_same_v<T, CVPort>)
         {
           const auto ring_size =
             sample_rate.in<size_t> (units::sample_rate) * kAudioRingSeconds;
           const int num_channels = [&] {
             if constexpr (std::is_same_v<T, AudioPort>)
-              return static_cast<int> (port->num_channels ());
+              return static_cast<int> (typed_port->num_channels ());
             else
               return 1;
           }();

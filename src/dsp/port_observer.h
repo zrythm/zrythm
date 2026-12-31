@@ -22,6 +22,7 @@ class AudioPort;
 class MidiPort;
 class CVPort;
 
+/** The observed port as the pointer of its type, for the cycle. */
 using ObservedPortPtr =
   std::variant<const AudioPort *, const CVPort *, const MidiPort *>;
 
@@ -37,6 +38,9 @@ using ObservedPortPtr =
  * A block that does not fit in a ring is dropped and counted; the drain
  * timer then continues from the samples the ring still holds.
  *
+ * Holds a reference on the observed port, so the port lives as long as
+ * the observer.
+ *
  * @note Only made a QObject so that GraphExport can get its class name.
  */
 class PortObserver : public ProcessorBase
@@ -47,9 +51,16 @@ public:
   static constexpr size_t kAudioRingSeconds = 5;
   static constexpr size_t kMidiRingSize = 8192;
 
+  /**
+   * @param registry The registry of this observer.
+   * @pre @p observed_port is registered in a registry.
+   */
   PortObserver (utils::IObjectRegistry &registry, const Port &observed_port);
 
-  PortUuid observed_port_uuid () const { return observed_port_uuid_; }
+  PortUuid observed_port_uuid () const { return observed_port_.id (); }
+
+  /** @brief The observed port, which lives as long as this observer. */
+  [[nodiscard]] const Port &observed_port () const [[clang::blocking]];
 
   int num_channels () const { return static_cast<int> (audio_rings_.size ()); }
 
@@ -106,7 +117,8 @@ private:
   /** Counts a dropped block and logs the first drop and each power of two. */
   void log_dropped_block () noexcept;
 
-  PortUuid        observed_port_uuid_;
+  PortUuidReference observed_port_;
+  /** The observed port as the pointer of its type, set by the preparation. */
   ObservedPortPtr typed_port_;
 
   std::vector<std::unique_ptr<RingBuffer<float>>> audio_rings_;

@@ -169,7 +169,7 @@ DspGraphDispatcher::build_graph () const
   // Prune graph
   {
     std::vector<std::reference_wrapper<graph::GraphNode>> terminals;
-    for (const auto &processable : terminal_processables_provider_ ())
+    for (const auto &processable : terminal_processables_provider_ (graph))
       {
         auto * node = graph.find_node_for_processable (*processable);
         // A terminal processable that the builder left out is a bug of

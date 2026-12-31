@@ -438,8 +438,8 @@ private:
   /**
    * @brief Processables that the graph must be pruned to during playback.
    *
-   * Contains fixed endpoints and dynamic observer endpoints (PortObserver
-   * instances). Rebuilt from @p fixed_graph_endpoints_ when observers change.
+   * Contains @p fixed_graph_endpoints_ and the port observers that have a
+   * node in the graph. Rebuilt on each graph build.
    */
   std::vector<dsp::graph::IProcessable *> playback_graph_endpoints_;
 

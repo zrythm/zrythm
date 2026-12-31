@@ -95,23 +95,6 @@ process_track_connections (
     }
 }
 
-// The node of the observed port, or null when the port has no node in the
-// graph. The port is resolved through the registry: the pointer the
-// observer holds to it is stale once the port is deleted
-static dsp::graph::GraphNode *
-find_observed_port_node (
-  const dsp::graph::Graph &graph,
-  const dsp::PortObserver &observer)
-{
-  const auto * port = utils::try_get_typed<dsp::Port> (
-    observer.registry (), observer.observed_port_uuid ());
-  if (port == nullptr)
-    {
-      return nullptr;
-    }
-  return graph.find_node_for_processable (*port);
-}
-
 void
 ProjectGraphBuilder::build_graph_impl (dsp::graph::Graph &graph)
 {
@@ -197,7 +180,9 @@ ProjectGraphBuilder::build_graph_impl (dsp::graph::Graph &graph)
     {
       for (auto * observer : observation_manager->observers ())
         {
-          if (find_observed_port_node (graph, *observer) != nullptr)
+          if (
+            graph.find_node_for_processable (observer->observed_port ())
+            != nullptr)
             {
               dsp::ProcessorGraphBuilder::add_nodes (graph, *observer);
             }
@@ -544,7 +529,8 @@ ProjectGraphBuilder::build_graph_impl (dsp::graph::Graph &graph)
     {
       for (auto * observer : observation_manager->observers ())
         {
-          auto * port_node = find_observed_port_node (graph, *observer);
+          auto * port_node =
+            graph.find_node_for_processable (observer->observed_port ());
           if (port_node != nullptr)
             {
               auto * observer_node = graph.find_node_for_processable (*observer);
