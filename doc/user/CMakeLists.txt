@@ -133,9 +133,11 @@ set(src_rst_files
   plugins-files/plugins/plugin-types.rst
   plugins-files/plugins/plugin-window.rst
   plugins-files/plugins/scanning.rst
+  projects/creating-projects.rst
   projects/intro.rst
-  projects/project-structure.rst
-  projects/saving-loading.rst
+  projects/opening-projects.rst
+  projects/project-folder.rst
+  projects/saving-projects.rst
   scripting/intro.rst
   scripting/overview.rst
   theming/intro.rst

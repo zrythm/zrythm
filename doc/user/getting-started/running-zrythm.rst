@@ -48,7 +48,7 @@ start
 Project Selection
 -----------------
 Finally, Zrythm will ask you to
-:doc:`load or create a project <../projects/saving-loading>`
+:doc:`load or create a project <../projects/opening-projects>`
 and then the
 :doc:`main interface <../zrythm-interface/overview>`
 will show up.
