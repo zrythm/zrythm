@@ -371,6 +371,7 @@ shown; `blend` means "button background blended toward contrast × 1.3"
   registers the bundled Arabic, Hebrew, Korean, Simplified/Traditional
   Chinese, Thai, and Symbols fonts as the fallbacks of their scripts
   (`set_up_bundled_fonts()` in `src/frontends/gui/backend/bundled_fonts.h`).
+  The Symbols fonts also follow the fonts of every script.
   Characters that no bundled font has come from a system font.
 * **Base size:** 10 pt (`fontPointSize`); text roles are defined in pixels.
 * **Line height:** automatic (font default); text roles do not override it.

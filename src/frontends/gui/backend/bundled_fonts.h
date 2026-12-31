@@ -18,6 +18,9 @@ namespace zrythm::frontends::gui
  * the symbols that the main font lacks. The family names are the ones
  * under which the platform registers the files.
  *
+ * The symbol fonts follow the fonts of every script, so symbols in
+ * text of any script come from the bundled files.
+ *
  * Every character that a bundled font has is drawn from the bundled
  * files. Characters that no bundled font has are drawn with a system
  * font.

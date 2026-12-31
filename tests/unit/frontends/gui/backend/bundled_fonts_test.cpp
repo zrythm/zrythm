@@ -38,12 +38,10 @@ namespace zrythm::frontends::gui
 namespace
 {
 
-// The scripts that the bundled fonts are the fallbacks of
-constexpr std::array scripts{
-  QChar::Script_Arabic,   QChar::Script_Hebrew, QChar::Script_Thai,
-  QChar::Script_Hangul,   QChar::Script_Han,    QChar::Script_Hiragana,
-  QChar::Script_Katakana, QChar::Script_Common,
-};
+// The scripts whose application fallback lists the setup changes
+constexpr auto scripts = std::views::iota (
+  static_cast<int> (QChar::Script_Common),
+  static_cast<int> (QChar::ScriptCount));
 
 // The styles that a platform can add to the family name of a file
 // whose default instance is not the regular one
@@ -103,8 +101,9 @@ protected:
   void SetUp () override
   {
     app_ = std::make_unique<test_helpers::ScopedQGuiApplication> ();
-    for (const auto script : scripts)
+    for (const auto script_value : scripts)
       {
+        const auto script = static_cast<QChar::Script> (script_value);
         fallbacks_before_.emplace_back (
           script, QFontDatabase::applicationFallbackFontFamilies (script));
       }
@@ -160,8 +159,9 @@ TEST_F (BundledFontsTest, EveryBundledFamilyIsRegistered)
     }
 }
 
-// Each script falls back to the bundled fonts in the table order, and
-// every fallback is a registered family.
+// Every script falls back to the bundled symbol fonts, after the fonts
+// of its own script when it has one, and every fallback is a registered
+// family.
 TEST_F (BundledFontsTest, FallbackListsFollowTheScriptTable)
 {
   const std::array lists{
@@ -180,20 +180,30 @@ TEST_F (BundledFontsTest, FallbackListsFollowTheScriptTable)
                  .script = QChar::Script_Hiragana, .families = { u"Zrythm Sans SC"_s }         },
     FallbackList{
                  .script = QChar::Script_Katakana, .families = { u"Zrythm Sans SC"_s }         },
-    // Latin and Common characters share one list
-    FallbackList{
-                 .script = QChar::Script_Latin,
-                 .families = { u"Zrythm Sans Symbols"_s, u"Zrythm Sans Symbols 2"_s }          },
+  };
+  const QStringList symbol_families{
+    u"Zrythm Sans Symbols"_s,
+    u"Zrythm Sans Symbols 2"_s,
   };
   const QStringList registered = QFontDatabase::families ();
-  for (const auto &list : lists)
+  for (const auto script_value : scripts)
     {
+      const auto  script = static_cast<QChar::Script> (script_value);
+      QStringList expected_families;
+      const auto  script_list =
+        std::ranges::find (lists, script, &FallbackList::script);
+      if (script_list != lists.end ())
+        {
+          expected_families = script_list->families;
+        }
+      expected_families << symbol_families;
+
       const QStringList fallbacks =
-        QFontDatabase::applicationFallbackFontFamilies (list.script);
-      ASSERT_EQ (fallbacks.size (), list.families.size ()) << list.script;
+        QFontDatabase::applicationFallbackFontFamilies (script);
+      ASSERT_EQ (fallbacks.size (), expected_families.size ()) << script;
       for (
         const auto &[fallback, expected] :
-        std::views::zip (fallbacks, list.families))
+        std::views::zip (fallbacks, expected_families))
         {
           EXPECT_TRUE (family_matches (fallback, expected))
             << fallback.toStdString ();

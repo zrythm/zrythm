@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <ranges>
 #include <string_view>
 
 #include "utils/format_qt.h"
@@ -62,7 +64,8 @@ constexpr std::size_t max_fallback_fonts = 3;
 
 /**
  * @brief The fonts tried for the characters of a script that the main
- * font does not have, first to last. An empty path ends the list.
+ * font does not have, first to last. An empty path ends the list. The
+ * symbol fonts follow the list for every script.
  */
 struct ScriptFallbacks
 {
@@ -70,6 +73,13 @@ struct ScriptFallbacks
   std::array<std::string_view, max_fallback_fonts> fonts;
 };
 
+// The fonts tried for symbols in a run of any script, after the fonts
+// the run uses. A symbol run can inherit the script of the text before
+// it.
+constexpr std::array symbol_fallbacks{ symbols_font, symbols2_font };
+
+// The scripts that have a bundled font of their own. Every script also
+// falls back to the symbol fonts.
 constexpr std::array script_fallbacks{
   ScriptFallbacks{
                   .script = QChar::Script_Arabic,
@@ -99,12 +109,6 @@ constexpr std::array script_fallbacks{
   ScriptFallbacks{
                   .script = QChar::Script_Katakana,
                   .fonts = { han_simplified_font },
-                  },
-  // Qt also takes the fallbacks of Script_Common for Latin characters
-  // and symbols
-  ScriptFallbacks{
-                  .script = QChar::Script_Common,
-                  .fonts = { symbols_font, symbols2_font },
                   },
 };
 
@@ -160,10 +164,9 @@ set_up_bundled_fonts ()
       QGuiApplication::setFont (application_font);
     }
 
-  for (const auto &fallback : script_fallbacks)
-    {
-      QStringList fallback_families;
-      for (const auto path : fallback.fonts)
+  const auto append_font_families =
+    [&family_by_path] (QStringList &families, const auto &paths) {
+      for (const auto path : paths)
         {
           if (path.empty ())
             {
@@ -172,11 +175,29 @@ set_up_bundled_fonts ()
           const QString family = family_by_path.value (to_qstring (path));
           if (!family.isEmpty ())
             {
-              fallback_families << family;
+              families << family;
             }
         }
+    };
+  QStringList symbol_families;
+  append_font_families (symbol_families, symbol_fallbacks);
+
+  for (
+    const auto script_value : std::views::iota (
+      static_cast<int> (QChar::Script_Common),
+      static_cast<int> (QChar::ScriptCount)))
+    {
+      const auto  script = static_cast<QChar::Script> (script_value);
+      QStringList fallback_families;
+      const auto  script_fonts =
+        std::ranges::find (script_fallbacks, script, &ScriptFallbacks::script);
+      if (script_fonts != script_fallbacks.end ())
+        {
+          append_font_families (fallback_families, script_fonts->fonts);
+        }
+      fallback_families << symbol_families;
       QFontDatabase::setApplicationFallbackFontFamilies (
-        fallback.script, fallback_families);
+        script, fallback_families);
     }
 }
 
