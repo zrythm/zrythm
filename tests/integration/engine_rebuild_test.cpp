@@ -107,12 +107,12 @@ public:
     process_count_.fetch_add (1, std::memory_order_relaxed);
     if (block_once_.exchange (false, std::memory_order_acq_rel))
       {
-        blocked_.release ();
         // Holding a cycle is a test device: the wait blocks the graph
         // thread on purpose until the test proceeds
 #if defined(__has_feature) && __has_feature(realtime_sanitizer)
         __rtsan::ScopedDisabler disabler;
 #endif
+        blocked_.release ();
         proceed_.acquire ();
         base_bpm_after_hold_.store (
           tempo_map.base_bpm ().in (units::bpm), std::memory_order_relaxed);
