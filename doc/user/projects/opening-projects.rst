@@ -97,5 +97,5 @@ A project that cannot be opened is reported in the dialog
 :guilabel:`Project Loading Failed`. It shows the text of the error, or
 a sentence that points to the log for details. The startup window
 returns to the page :guilabel:`Open a Project`. The section
-:ref:`Compatibility <project-compatibility>` says which files Zrythm 2
+:ref:`Compatibility <project-compatibility>` says which files Zrythm
 opens.

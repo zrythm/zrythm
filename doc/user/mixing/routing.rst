@@ -21,7 +21,7 @@ output of the track (:ref:`signal-flow`). It is set in the route
 control at the bottom of the strip in the :ref:`Mixer <mixer>`. The
 control is a combo box that lists the tracks the track can be routed
 to, by name and in the order of the tracklist, and it shows the current
-destination. The Track Inspector of Zrythm 2 has no routing control
+destination. The Track Inspector has no routing control
 (:ref:`track-inspector`).
 
 .. figure:: /_static/img/screenshot-pending.svg
@@ -111,6 +111,6 @@ point at it, in the same undo step as the deletion. Undo restores them.
 Direct Connections
 ------------------
 
-Zrythm 2 makes direct connections between ports in the Modular panel
+Zrythm makes direct connections between ports in the Modular panel
 (:ref:`panels`), which draws the processing graph as nodes and cables.
 This chapter covers the routing of tracks.

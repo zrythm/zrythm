@@ -154,7 +154,7 @@ Punch In/Out
 punch mode on. With it on, the recording of every armed track starts
 when the playhead reaches the punch in position and stops at the punch
 out position, while the playback runs on. :ref:`loop-points-and-markers`
-describes the punch range and its state in Zrythm 2.
+describes the punch range and its state.
 
 Start on MIDI Input
 -------------------

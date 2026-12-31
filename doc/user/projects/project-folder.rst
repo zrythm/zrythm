@@ -22,7 +22,7 @@ can be copied to another disk or to another computer as a whole.
 
     MyProject
     ├── project.zpj    the project file
-    ├── backups        stays empty in Zrythm 2
+    ├── backups        stays empty
     ├── exports        the exported audio, with the folder stems
     └── pool
         └── blocks     the audio of the project
@@ -43,7 +43,7 @@ step is in the history.
 
 The folder :file:`exports` receives what the :ref:`Export dialog
 <export-audio-and-midi>` writes. The folder :file:`backups` is created
-by Zrythm 2 and stays empty (:ref:`Backups <project-backups>`).
+by Zrythm and stays empty (:ref:`Backups <project-backups>`).
 
 Moving a Project
 ----------------
@@ -59,10 +59,9 @@ projects from then on. To give a project another name, use
 Compatibility
 -------------
 
-Zrythm 2 does not open projects of Zrythm 1, and nothing converts
-them. It also refuses project files that an earlier build of Zrythm 2
+Zrythm does not open projects of Zrythm 1, and nothing converts
+them. It also refuses project files that an earlier build of Zrythm
 wrote in a different format. In both cases the dialog
 :guilabel:`Project Loading Failed` appears. To take audio from a
-project of Zrythm 1 into a project of Zrythm 2, export the audio from
-Zrythm 1 and :doc:`import the files
-</plugins-files/audio-midi-files/overview>` into a project of Zrythm 2.
+project of Zrythm 1 into Zrythm, export the audio from Zrythm 1 and
+:doc:`import the files </plugins-files/audio-midi-files/overview>`.

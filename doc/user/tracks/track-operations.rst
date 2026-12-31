@@ -171,14 +171,14 @@ Entries of the Zrythm 1 Context Menu
    https://manual.zrythm.org/en/stable/tracks/track-operations.html.
 
 The table lists every entry of the context menu of Zrythm 1 and where
-its function is in Zrythm 2.
+its function is now.
 
 .. list-table:: The entries of the Zrythm 1 context menu
    :header-rows: 1
    :widths: 40 60
 
    * - Entry in Zrythm 1
-     - In Zrythm 2
+     - In Zrythm
    * - Delete
      - :guilabel:`Delete Track`
    * - Duplicate

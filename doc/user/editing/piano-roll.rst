@@ -138,8 +138,8 @@ transpose that would take a note below C-1 or above G9 is refused as a
 whole. A double click on a note does nothing. :kbd:`Shift+M` and Toggle
 Mute in the context menu mute notes, and a muted note is drawn without
 color. Paste puts the copied notes into the open clip at the playhead
-and selects them. Quantize, which moved the notes onto the grid in
-Zrythm 1, is not ported yet (:ref:`common-operations`).
+and selects them. Quantize, which moves notes onto the grid, is not
+ported yet (:ref:`common-operations`).
 
 Ghost Notes
 ~~~~~~~~~~~

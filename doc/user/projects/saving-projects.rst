@@ -122,7 +122,7 @@ Backups
    and at
    https://manual.zrythm.org/en/stable/projects/project-structure.html.
 
-Zrythm 2 creates the folder :file:`backups` in every project and
+Zrythm creates the folder :file:`backups` in every project and
 writes nothing into it. To keep versions of a project aside, use
 :ref:`Save As <project-save-as>`: each Save As leaves the project
 file of the previous folder as it was at its last save.
