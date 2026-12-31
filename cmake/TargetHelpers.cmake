@@ -11,3 +11,12 @@ function (zrythm_target_disable_warnings target)
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>
   )
 endfunction ()
+
+# Reuses the precompiled header artifact of SOURCE_TARGET for TARGET.
+# Does nothing when precompiled headers are disabled globally, so that
+# PCH-disabled configurations do not warn that the reuse is ignored.
+function (zrythm_target_reuse_precompile_headers target source_target)
+  if(NOT CMAKE_DISABLE_PRECOMPILE_HEADERS)
+    target_precompile_headers(${target} REUSE_FROM ${source_target})
+  endif ()
+endfunction ()

@@ -36,6 +36,6 @@ target_compile_definitions(zrythm_integration_tests PRIVATE
 )
 add_dependencies(zrythm_integration_tests plugin-scanner)
 
-target_precompile_headers(zrythm_integration_tests REUSE_FROM zrythm_structure_project_unit_tests)
+zrythm_target_reuse_precompile_headers(zrythm_integration_tests zrythm_structure_project_unit_tests)
 
 zrythm_discover_tests(zrythm_integration_tests)

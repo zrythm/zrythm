@@ -44,7 +44,7 @@ target_include_directories(zrythm_bootstrap_lib
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-target_precompile_headers(zrythm_bootstrap_lib REUSE_FROM zrythm_plugins_lib)
+zrythm_target_reuse_precompile_headers(zrythm_bootstrap_lib zrythm_plugins_lib)
 
 target_link_libraries(zrythm_bootstrap_lib
   PUBLIC

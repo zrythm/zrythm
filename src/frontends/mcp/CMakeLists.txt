@@ -27,7 +27,7 @@ set_target_properties(zrythm_frontends_mcp_lib PROPERTIES
   VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
 )
 
-target_precompile_headers(zrythm_frontends_mcp_lib REUSE_FROM zrythm_operations_lib)
+zrythm_target_reuse_precompile_headers(zrythm_frontends_mcp_lib zrythm_operations_lib)
 
 target_link_libraries(zrythm_frontends_mcp_lib
   PUBLIC

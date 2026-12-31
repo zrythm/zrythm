@@ -38,7 +38,7 @@ set_target_properties(zrythm_mcp_server_lib PROPERTIES
   VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
 )
 
-target_precompile_headers(zrythm_mcp_server_lib REUSE_FROM zrythm_utils_lib)
+zrythm_target_reuse_precompile_headers(zrythm_mcp_server_lib zrythm_utils_lib)
 
 # The library depends on Qt and on zrythm_utils_lib only. That library
 # brings the compile options, the formatter and the logger.

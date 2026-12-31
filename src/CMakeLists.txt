@@ -91,7 +91,7 @@ target_link_libraries(zrythm_frontends_gui_lib
     Qt6::CanvasPainter
     Qt6::GuiPrivate
 )
-target_precompile_headers(zrythm_frontends_gui_lib REUSE_FROM zrythm_undo_lib)
+zrythm_target_reuse_precompile_headers(zrythm_frontends_gui_lib zrythm_undo_lib)
 
 # libX11 for the X11 plugin host window (native plugin embedding on
 # GNU/Linux); already a runtime requirement via JUCE (which dlopens it)
@@ -115,7 +115,7 @@ target_link_libraries(zrythm PRIVATE
   zrythm_frontends_gui_qml_lib
   Qt6::Svg
 )
-target_precompile_headers(zrythm REUSE_FROM zrythm_frontends_gui_lib)
+zrythm_target_reuse_precompile_headers(zrythm zrythm_frontends_gui_lib)
 
 if(OS_GNU)
   add_dependencies(zrythm appdata-xml desktop-file)

@@ -31,7 +31,7 @@ set_target_properties(zrythm_structure_scenes_lib PROPERTIES
   VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
 )
 
-target_precompile_headers(zrythm_structure_scenes_lib REUSE_FROM zrythm_structure_tracks_lib)
+zrythm_target_reuse_precompile_headers(zrythm_structure_scenes_lib zrythm_structure_tracks_lib)
 
 qt_add_qml_module(zrythm_structure_scenes_lib
   URI ZrythmScenes

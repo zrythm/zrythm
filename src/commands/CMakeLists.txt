@@ -64,7 +64,7 @@ set_target_properties(zrythm_commands_lib PROPERTIES
   VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
 )
 
-target_precompile_headers(zrythm_commands_lib REUSE_FROM zrythm_structure_project_lib)
+zrythm_target_reuse_precompile_headers(zrythm_commands_lib zrythm_structure_project_lib)
 
 target_link_libraries(zrythm_commands_lib
   PUBLIC

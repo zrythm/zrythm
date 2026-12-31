@@ -24,7 +24,7 @@ set_target_properties(zrythm_services_lib PROPERTIES
   VERIFY_INTERFACE_HEADER_SETS ${ZRYTHM_VERIFY_INTERFACE_HEADER_SETS}
 )
 
-target_precompile_headers(zrythm_services_lib REUSE_FROM zrythm_undo_lib)
+zrythm_target_reuse_precompile_headers(zrythm_services_lib zrythm_undo_lib)
 
 target_link_libraries(zrythm_services_lib
   PUBLIC
