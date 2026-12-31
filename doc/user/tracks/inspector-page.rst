@@ -19,7 +19,7 @@ The Track Inspector sits in the left panel and shows the selected track.
 When the selection becomes empty, it keeps showing the track that was
 selected last. It is a column of sections that can be folded by their
 headers, and which sections a track has depends on
-its type. A click on a plugin slot opens that plugin in the
+its type. A click on a plugin slot shows that plugin in the
 :ref:`Plugin Inspector <plugin-inspector-page>`, where its parameters
 are.
 
@@ -195,10 +195,12 @@ The sections :guilabel:`MIDI FX`, :guilabel:`Instrument` and
 :guilabel:`Inserts` list the plugins of the track in the order in which
 the signal passes through them: the MIDI effects first, then the
 instrument, then the audio effects. The table above shows which of them
-a track has. A click on a slot opens the plugin in the :ref:`Plugin
-Inspector <plugin-inspector-page>`, whose switch :guilabel:`Show UI`
-opens the window of the plugin. Plugins are placed in the slots from the
-:ref:`Plugin Browser <plugin-browser>`.
+a track has. A click on a slot shows the plugin in the :ref:`Plugin
+Inspector <plugin-inspector-page>`, which is the other tab of the left
+panel and has to be clicked to be seen; a click on a slot in the
+Mixer brings that tab to the front (:ref:`plugin-slots`). Its switch
+:guilabel:`Show UI` opens the window of the plugin. Plugins are placed
+in the slots from the :ref:`Plugin Browser <plugin-browser>`.
 
 Sends
 -----
