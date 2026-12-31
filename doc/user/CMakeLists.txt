@@ -79,8 +79,9 @@ set(src_rst_files
   appendix/files-and-directories.rst
   appendix/gnu-free-documentation-license.rst
   appendix/intro.rst
-  chords-and-scales/intro.rst
   chords-and-scales/chord-pad.rst
+  chords-and-scales/chord-track.rst
+  chords-and-scales/intro.rst
   configuration/device-setup.rst
   configuration/intro.rst
   configuration/preferences.rst

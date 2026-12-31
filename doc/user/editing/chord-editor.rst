@@ -94,14 +94,19 @@ The Chord Selector
 
    The Chord Selector: (1) the tabs Custom and Diatonic, (2) the root
    notes, (3) the chord types, (4) the accents, (5) the bass notes and
-   the inversions, (6) the Ok and Cancel buttons
+   the inversions, (6) the OK and Cancel buttons
 
 The Chord Selector builds a chord from its parts. On the Custom tab, a
 root note, a chord type (Maj, min, dim, sus4, sus2 or aug), an accent
 such as 7, j7 or 9, a bass note and an inversion are chosen; the
 preview at the top shows the name of the chord. A new chord starts as C
-Major. The check box Constrain to the scale, shown when a scale is
-active at the playhead, disables the notes and the chords outside that
-scale. The Diatonic tab lists the diatonic chords of the scale at the
-playhead. Every change plays the chord for 400 milliseconds, and Ok
-accepts it.
+Major. The check box :guilabel:`Constrain to A Aeolian`, named after
+the scale at the playhead and shown only when a scale is active there,
+disables the root notes, the chord types, the accents and the bass
+notes outside that scale. The Diatonic tab lists the diatonic chords of
+the scale at the playhead, each with its degree as a roman numeral, in
+lower case for a minor chord and with a degree sign for a diminished
+chord; without a scale at the playhead the tab says :guilabel:`No scale
+at playhead`. Every choice of a note, a chord type, an accent, a bass
+note, an inversion or a diatonic chord plays the chord for 400
+milliseconds, and OK accepts it.

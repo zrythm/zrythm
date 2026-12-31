@@ -95,12 +95,15 @@ belong to the harmony of the project, as the Chord track defines it
 and is Scale + Chord by default; Chord and Scale tint one of the two,
 and No Highlight tints nothing. The keys take the chord and the scale
 that are active at the playhead, and each note the ones active at its
-own position. When the project has no Chord track, or no chord or scale
-is active there, nothing is tinted.
+own position. When the project has no Chord track, nothing is tinted.
 
-A note gets one of four tints. The bass note of the chord has its own
-tint, and so has a note that lies in the chord and in the scale, a note
-of the scale and a note of the chord. The tints are derived from the
+With Scale + Chord, a note gets one of four tints. The bass note of the
+chord has its own tint, which is the root note when the chord has no
+bass note, and so has a note that lies in the chord and in the scale, a
+note of the scale and a note of the chord. Where no chord is active,
+the notes of the scale alone are tinted, and where no scale is active,
+the notes of the chord alone. Chord tints the notes of the chord only,
+and Scale the notes of the scale only. The tints are derived from the
 highlight color of the theme by turning its hue.
 
 .. _piano-roll-notes:
