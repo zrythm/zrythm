@@ -46,11 +46,11 @@ automation tracks.
 Ports can be routed to other ports anywhere within Zrythm by double clicking
 on them.
 
-.. seealso:: Ports are explained in more detail in :ref:`ports`.
+.. seealso:: Ports are explained in more detail in the Modular panel.
 
 Display
 ~~~~~~~
 The number in the top right of each port name will
 display the current number of connections to/from
 this port. See
-:ref:`routing/connections:Connections` for details.
+the Modular panel for details.

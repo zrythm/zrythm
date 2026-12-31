@@ -113,8 +113,10 @@ set(src_rst_files
   glossary/intro.rst
   invoking-from-command-line/intro.rst
   mixing/intro.rst
-  mixing/overview.rst
+  mixing/mixer.rst
+  mixing/monitor-section.rst
   mixing/routing.rst
+  mixing/signal-flow.rst
   modulators/intro.rst
   playback-and-recording/bpm-and-time-signatures.rst
   playback-and-recording/intro.rst
@@ -135,10 +137,6 @@ set(src_rst_files
   projects/intro.rst
   projects/project-structure.rst
   projects/saving-loading.rst
-  routing/connections.rst
-  routing/intro.rst
-  routing/monitor-section.rst
-  routing/ports.rst
   scripting/intro.rst
   scripting/overview.rst
   theming/intro.rst

@@ -50,13 +50,14 @@ only; their tooltips give the names.
    * - Monitor Section
      - The volume, the mono, the dim and the mute controls of the monitor
        outputs
-     - :doc:`/routing/monitor-section`
+     - :doc:`/mixing/monitor-section`
    * - Editor
      - The editor of the selected clip, for example the piano roll
      - :doc:`/editing/intro`
    * - Mixer
-     - A channel strip for each track and for the master
-     - :doc:`/mixing/overview`
+     - A channel strip for each track with a channel, and one for the
+       master
+     - :doc:`/mixing/mixer`
    * - Chord Pad
      - Pads that play chords
      - :doc:`/chords-and-scales/chord-pad`

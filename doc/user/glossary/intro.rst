@@ -46,7 +46,7 @@ Glossary
     See :ref:`clips`.
 
   Control
-    A control is a :doc:`port <../routing/ports>`
+    A control is a port
     with a user-changeable control value that
     affects a processor, such as a plugin. For
     example, a gain control. Used interchangeably

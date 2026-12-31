@@ -41,7 +41,6 @@ Welcome to the Zrythm manual.
    editing/intro
    mixing/intro
    playback-and-recording/intro
-   routing/intro
    chords-and-scales/intro
    modulators/intro
    exporting/intro

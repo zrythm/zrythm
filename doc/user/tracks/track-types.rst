@@ -253,8 +253,9 @@ Master Track
    Inspector, which has no Sends section
 
 Every track that puts out audio is routed to the master track when it is
-added, and the master hands the summed audio to the audio device. Every
-project has one,
+added, and the master hands the summed audio to the
+:ref:`Monitor Section <monitor-section>`, which sends it to the audio
+device. Every project has one,
 below the pinned tracks, and it cannot be added, deleted, copied or cut;
 the context menu entries for those actions are disabled when it is
 selected. It can be dragged to another position like any other track.

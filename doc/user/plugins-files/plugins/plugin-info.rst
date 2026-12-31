@@ -27,7 +27,7 @@ Plugins are classified into the following categories.
 |icon_audio-insert| Effect
   These plugins can be dragged into the insert slots
   of existing channels in the
-  :ref:`mixer <mixing/overview:Mixer>` or can be
+  :ref:`mixer <mixer>` or can be
   instantiated to create new FX tracks.
 
 |icon_modulator| Modulator
@@ -51,7 +51,7 @@ Plugin Ports
 ------------
 Plugins consist of controls (parameters) and
 a variety of audio, :term:`MIDI` and :term:`CV`
-:ref:`ports <ports>`.
+ports.
 
 Zrythm first creates all plugins with the following
 special control ports.

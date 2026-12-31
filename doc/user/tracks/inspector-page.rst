@@ -234,9 +234,10 @@ dBFS, and a click on the box resets it.
    and the peak in the error color above 0 dBFS
 
 The row of buttons under the knob holds :guilabel:`M` (mute),
-:guilabel:`S` (solo), :guilabel:`●` (record) and :guilabel:`L`
-(listen). Listen dims the other tracks instead of muting them, which the
-:ref:`Monitor Section <routing/monitor-section:Monitor Section>`
+:guilabel:`S` (solo) and :guilabel:`L` (listen), and on the tracks that
+can record :guilabel:`●` (record).
+Listen dims the other tracks instead of muting them, which the
+:ref:`Monitor Section <mixing/monitor-section:Monitor Section>`
 describes. The second row holds a button for mono
 compatibility and a button that swaps the phase, both on tracks with an
 audio channel, and on audio tracks the monitor button, which steps
