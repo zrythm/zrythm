@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <memory>
@@ -82,8 +83,9 @@ public:
   {
     assert (input.size () == channels ());
     assert (frames > 0 && frames <= max_frames_per_process ());
-    for (const auto * buffer : input)
-      assert (buffer != nullptr);
+    assert (std::ranges::all_of (input, [] (const float * buffer) {
+      return buffer != nullptr;
+    }));
     process_impl (input.data (), frames);
   }
 
@@ -115,8 +117,9 @@ public:
   {
     assert (output.size () == channels ());
     assert (frames > 0);
-    for (const auto * buffer : output)
-      assert (buffer != nullptr);
+    assert (std::ranges::all_of (output, [] (const float * buffer) {
+      return buffer != nullptr;
+    }));
     return retrieve_impl (output.data (), frames);
   }
 
