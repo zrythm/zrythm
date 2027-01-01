@@ -1,9 +1,11 @@
-// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -12,6 +14,7 @@
 #include "dsp/itransport.h"
 #include "dsp/midi_event_buffer.h"
 #include "dsp/port_fwd.h"
+#include "dsp/realtime_stretch_engine.h"
 #include "dsp/tempo_map.h"
 #include "structure/tracks/clip_quantization.h"
 #include "structure/tracks/track_fwd.h"
@@ -42,11 +45,18 @@ namespace zrythm::structure::tracks
  *
  * A clip is rendered when it launches. The first pass and one loop pass lie
  * where the tempo map puts them at that moment, and every later pass repeats
- * that loop pass at the length it was rendered with. A tempo change or a
- * ramp after the loop pass therefore leaves the clip playing at its launch
- * tempo and out of step with the tempo map. This holds for the samples of an
- * audio clip and for the tick lengths of a source-mode MIDI clip; the events
- * of a musical-mode MIDI clip follow the live tempo map.
+ * that loop pass at the length it was rendered with.
+ *
+ * An audio clip whose content warp is in Project mode, whose sources share
+ * one positive source BPM and whose stretch algorithm is not Repitch
+ * follows the live tempo map through a real-time stretch player. The launch
+ * render plays while the tempo map agrees with it. From the first block
+ * where they differ, the player bridges the lookahead of its stretch engine
+ * while the render plays, then crossfades to the stretched stream aligned to
+ * the live tempo grid. A timeline jump restarts the player. The events of a
+ * musical-mode MIDI clip follow the live tempo map; the tick lengths of a
+ * source-mode MIDI clip and the samples of the other audio clips keep
+ * repeating the rendered loop pass.
  *
  * Each processing cycle is passed to process_midi_events() on a MIDI track
  * and to process_audio_events() on an audio track.
@@ -110,6 +120,36 @@ public:
   std::uint64_t launch_audio_clip (
     const arrangement::AudioClip &clip,
     const LaunchOptions          &options);
+
+  /** Creates the real-time stretch engine of a launched audio clip. */
+  using StretchEngineFactory = std::function<std::unique_ptr<
+    dsp::IRealtimeStretchEngine> (
+    const dsp::StretchOptions &options,
+    units::sample_rate_t       sample_rate,
+    std::size_t                channels,
+    std::size_t                max_frames_per_process)>;
+
+  /**
+   * @brief Sets the largest block length that launched audio clips process.
+   *
+   * The stretch player of a launched audio clip is created for blocks of at
+   * most @p max_block_length frames. A clip that is already launched keeps
+   * its block length. The default is 1024 frames.
+   *
+   * @pre @p max_block_length is positive.
+   */
+  void set_max_block_length (units::sample_u32_t max_block_length);
+
+  /**
+   * @brief Sets the factory that creates the stretch engines of launched
+   * audio clips.
+   *
+   * The factory is called when an audio clip launches. The default factory
+   * is dsp::create_realtime_stretch_engine().
+   *
+   * @pre @p factory is not empty.
+   */
+  void set_stretch_engine_factory (StretchEngineFactory factory);
 
   /**
    * @brief Queues the playing clip to stop at a boundary of @p quantize.

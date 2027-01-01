@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2026-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
@@ -51,6 +51,18 @@ class ContentTimeWarp : public QObject
   QML_UNCREATABLE ("")
 
 public:
+  /** How the warp maps the content of a clip to the timeline. */
+  enum class Mode
+  {
+    /** The content follows the project tempo map. */
+    Project,
+    /** The content plays at its source BPM regardless of the project tempo
+     * map. */
+    Source,
+    /** The content maps through user warp markers. */
+    Warped,
+  };
+
   struct WarpPoint
   {
     ContentTick  content_ticks;
@@ -65,6 +77,9 @@ public:
   ~ContentTimeWarp () override = default;
 
   std::span<const WarpPoint> warpPoints () const { return warp_points_; }
+
+  /** Returns the mode of the warp. */
+  [[nodiscard]] Mode mode () const noexcept { return mode_; }
 
   /**
    * @brief Returns the warp points of the clip up to @p length_ticks of
@@ -199,13 +214,6 @@ private:
   //      start position (asserted).
   TimelineTick source_content_to_timeline (ContentTick content) const;
   ContentTick  source_timeline_to_content (TimelineTick timeline) const;
-
-  enum class Mode
-  {
-    Project,
-    Source,
-    Warped
-  };
 
   const TempoMapWrapper   &tempo_map_wrapper_;
   const TimelinePosition * clip_position_;

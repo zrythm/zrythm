@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
@@ -18,6 +18,7 @@
 #include <fmt/std.h>
 
 #include "dsp/chord_descriptor.h"
+#include "dsp/content_time_warp.h"
 #include "dsp/curve.h"
 #include "dsp/midi_event.h"
 #include "dsp/rendered_clip.h"
@@ -1069,6 +1070,7 @@ ClipRenderer::prepare_audio_render (
 
       PreparedAudioRender::Source prepared_source;
       prepared_source.native = std::move (native->buffer);
+      prepared_source.stream_start = native->stream_start;
       prepared_source.needs_stretch = plan.needs_stretch;
       prepared_source.timeline_offset =
         dsp::get_output_frame_at (plan.warp, native->stream_start);
@@ -1116,6 +1118,79 @@ ClipRenderer::finish_audio_render (PreparedAudioRender &&prepared)
     }
   return make_rendered_clip (
     std::move (mix), prepared.intro_length, prepared.loop_length);
+}
+
+std::optional<ClipRenderer::StretchSource>
+ClipRenderer::make_stretch_source (
+  const AudioClip           &clip,
+  const AudioRenderInputs   &inputs,
+  const PreparedAudioRender &prepared)
+{
+  if (
+    !inputs.looping
+    || clip.contentWarp ()->mode () != dsp::ContentTimeWarp::Mode::Project
+    || inputs.sources.empty ()
+    || inputs.algorithm == dsp::StretchOptions::Algorithm::Repitch)
+    return std::nullopt;
+
+  const auto sources = clip.get_children_view ();
+  assert (sources.size () == inputs.sources.size ());
+  if (sources.empty ())
+    return std::nullopt;
+  const auto bpm = sources.front ()->file_audio_source ().source_bpm ();
+  if (bpm <= units::bpm (0.0))
+    return std::nullopt;
+  const auto same_bpm =
+    std::ranges::all_of (sources, [&] (const AudioSourceObject * source) {
+      return source->file_audio_source ().source_bpm () == bpm;
+    });
+  if (!same_bpm)
+    return std::nullopt;
+
+  LoopParameters bounds;
+  bounds.clip_start = inputs.clip_start;
+  bounds.loop_start = inputs.loop_start;
+  bounds.loop_end = inputs.loop_end;
+  const auto layout = make_native_layout (
+    bounds, dsp::ContentTick{}, bpm, inputs.sample_rate, true);
+  const auto first_pass = layout.first_pass_length ();
+  const auto loop_length = layout.loop_length ();
+  const auto frames = first_pass + loop_length;
+  if (
+    first_pass <= units::samples (0)
+    || frames > units::samples (
+         static_cast<int64_t> ((std::numeric_limits<int32_t>::max) ())))
+    return std::nullopt;
+
+  utils::audio::AudioBuffer samples (2, frames.in<int> (units::samples));
+  samples.clear ();
+  const auto total_frames = frames.in<int64_t> (units::samples);
+  for (const auto &source : prepared.sources)
+    {
+      const auto source_start = source.stream_start.in<int64_t> (units::samples);
+      const auto source_frames =
+        static_cast<int64_t> (source.native.getNumSamples ());
+      const auto begin = (std::max) (int64_t{ 0 }, -source_start);
+      const auto end = (std::min) (source_frames, total_frames - source_start);
+      if (begin >= end)
+        continue;
+      const auto channels = (std::min) (2, source.native.getNumChannels ());
+      const auto count = static_cast<int> (end - begin);
+      for (const auto channel : std::views::iota (0, channels))
+        {
+          samples.addFrom (
+            channel, static_cast<int> (source_start + begin), source.native,
+            channel, static_cast<int> (begin), count);
+        }
+    }
+  apply_gain (samples, prepared.gain);
+
+  return StretchSource{
+    .samples = std::move (samples),
+    .layout = layout,
+    .bpm = bpm,
+    .render_warp = inputs.sources.front ().warp,
+  };
 }
 
 bool

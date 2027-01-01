@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
@@ -21,6 +21,7 @@
 #include "dsp/tempo_map_qml_adapter.h"
 #include "dsp/tick_types.h"
 #include "dsp/timebase.h"
+#include "dsp/timestretch_engine.h"
 #include "structure/arrangement/clip_renderer.h"
 #include "utils/io_utils.h"
 #include "utils/midi.h"
@@ -3600,6 +3601,197 @@ TEST_F (
   ASSERT_TRUE (launcher.has_value ());
   EXPECT_DOUBLE_EQ ((*launcher)->intro_length.asDouble (), 5000.0);
   EXPECT_DOUBLE_EQ ((*launcher)->loop_length.asDouble (), 1160.0);
+}
+
+// ========== Stretch source ==========
+
+// The stretch source holds the stream of the clip from the clip start marker
+// through the first pass and one loop pass, with the transform entries and
+// the gain applied.
+TEST_F (ClipRendererTest, MakeStretchSourceBuildsTheFirstPassAndOneLoopPass)
+{
+  auto clip =
+    std::make_unique<AudioClip> (*tempo_map_wrapper, registry, nullptr);
+  add_constant_source (*clip, 0.25f, 22050, units::bpm (120.0), 0.0);
+  add_constant_source (*clip, 0.125f, 11025, units::bpm (120.0), 480.0);
+  clip->position ()->setTicks (0.0);
+  clip->length ()->setTicks (1920.0);
+  clip->set_loop_range (
+    dsp::ContentTick{}, dsp::ContentTick{ units::ticks (480.0) },
+    dsp::ContentTick{ units::ticks (960.0) });
+  clip->set_transform_entries (
+    {
+      AudioFunction::Entry{
+                           .start = dsp::ContentTick{ units::ticks (0.0) },
+                           .end = dsp::ContentTick{ units::ticks (1920.0) },
+                           .enabled = true,
+                           .kind = AudioFunction::Invert{} },
+  });
+  clip->setGain (0.5f);
+
+  auto inputs =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Launcher);
+  ASSERT_TRUE (inputs.has_value ());
+  auto prepared = ClipRenderer::prepare_audio_render (*clip, *inputs);
+  ASSERT_TRUE (prepared.has_value ());
+  ASSERT_EQ (prepared->sources.size (), 2u);
+  EXPECT_EQ (prepared->sources[0].stream_start, units::samples (0));
+  EXPECT_EQ (prepared->sources[1].stream_start, units::samples (11025));
+
+  const auto source =
+    ClipRenderer::make_stretch_source (*clip, *inputs, *prepared);
+  ASSERT_TRUE (source.has_value ());
+  EXPECT_EQ (source->layout.clip_start, units::samples (0));
+  EXPECT_EQ (source->layout.first_pass_length (), units::samples (22050));
+  EXPECT_EQ (source->layout.loop_length (), units::samples (11025));
+  EXPECT_EQ (source->bpm, units::bpm (120.0));
+  EXPECT_EQ (source->samples.getNumChannels (), 2);
+  EXPECT_EQ (source->samples.getNumSamples (), 33075);
+  EXPECT_EQ (
+    source->render_warp.source_length,
+    inputs->sources.front ().warp.source_length);
+  EXPECT_EQ (
+    source->render_warp.output_length,
+    inputs->sources.front ().warp.output_length);
+  EXPECT_EQ (source->render_warp.anchors, inputs->sources.front ().warp.anchors);
+
+  const auto check = [&] (int frame, float expected) {
+    EXPECT_NEAR (source->samples.getSample (0, frame), expected, 1e-6f)
+      << "frame " << frame;
+    EXPECT_NEAR (source->samples.getSample (1, frame), expected, 1e-6f)
+      << "frame " << frame;
+  };
+  check (0, -0.125f);
+  check (11024, -0.125f);
+  check (11025, -0.1875f);
+  check (22049, -0.1875f);
+  check (22050, -0.1875f);
+  check (33074, -0.1875f);
+}
+
+// A render of one pass has no loop pass to repeat, so it has no stretch
+// source.
+TEST_F (ClipRendererTest, MakeStretchSourceIsAbsentForNonLoopingInputs)
+{
+  auto clip = create_musical_test_clip (units::bpm (100.0), 4410);
+  auto inputs =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (inputs.has_value ());
+  ASSERT_FALSE (inputs->looping);
+  auto prepared = ClipRenderer::prepare_audio_render (*clip, *inputs);
+  ASSERT_TRUE (prepared.has_value ());
+  EXPECT_FALSE (
+    ClipRenderer::make_stretch_source (*clip, *inputs, *prepared).has_value ());
+}
+
+TEST_F (ClipRendererTest, MakeStretchSourceIsAbsentOutsideProjectMode)
+{
+  auto       clip = create_musical_test_clip (units::bpm (100.0), 4410);
+  const auto make_source = [&] {
+    auto inputs =
+      ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Launcher);
+    EXPECT_TRUE (inputs.has_value ());
+    if (!inputs.has_value ())
+      return std::optional<ClipRenderer::StretchSource>{};
+    auto prepared = ClipRenderer::prepare_audio_render (*clip, *inputs);
+    EXPECT_TRUE (prepared.has_value ());
+    if (!prepared.has_value ())
+      return std::optional<ClipRenderer::StretchSource>{};
+    return ClipRenderer::make_stretch_source (*clip, *inputs, *prepared);
+  };
+
+  clip->contentWarp ()->configure_as_source (units::bpm (100.0));
+  EXPECT_EQ (clip->contentWarp ()->mode (), dsp::ContentTimeWarp::Mode::Source);
+  EXPECT_FALSE (make_source ().has_value ());
+
+  clip->contentWarp ()->configure_as_warped (
+    units::bpm (100.0), std::span<const dsp::ContentTimeWarp::WarpPoint>{});
+  EXPECT_EQ (clip->contentWarp ()->mode (), dsp::ContentTimeWarp::Mode::Warped);
+  EXPECT_FALSE (make_source ().has_value ());
+}
+
+TEST_F (ClipRendererTest, MakeStretchSourceIsAbsentForRepitch)
+{
+  auto clip = create_musical_test_clip (units::bpm (120.0), 4410);
+  clip->setStretchAlgorithm (dsp::StretchOptions::Algorithm::Repitch);
+
+  auto inputs =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Launcher);
+  ASSERT_TRUE (inputs.has_value ());
+  auto prepared = ClipRenderer::prepare_audio_render (*clip, *inputs);
+  ASSERT_TRUE (prepared.has_value ());
+  EXPECT_FALSE (
+    ClipRenderer::make_stretch_source (*clip, *inputs, *prepared).has_value ());
+}
+
+TEST_F (ClipRendererTest, MakeStretchSourceIsAbsentWhenTheSourceBpmsDiffer)
+{
+  auto clip =
+    std::make_unique<AudioClip> (*tempo_map_wrapper, registry, nullptr);
+  add_constant_source (*clip, 0.25f, 4410, units::bpm (120.0), 0.0);
+  add_constant_source (*clip, 0.25f, 4410, units::bpm (100.0), 0.0);
+  clip->position ()->setTicks (0.0);
+  clip->length ()->setTicks (960.0);
+  clip->set_loop_range (
+    dsp::ContentTick{}, dsp::ContentTick{},
+    dsp::ContentTick{ units::ticks (960.0) });
+
+  auto inputs =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Launcher);
+  ASSERT_TRUE (inputs.has_value ());
+  auto prepared = ClipRenderer::prepare_audio_render (*clip, *inputs);
+  ASSERT_TRUE (prepared.has_value ());
+  EXPECT_FALSE (
+    ClipRenderer::make_stretch_source (*clip, *inputs, *prepared).has_value ());
+}
+
+// A source without a source BPM has no stretch source.
+TEST_F (ClipRendererTest, MakeStretchSourceIsAbsentWithoutASourceBpm)
+{
+  auto clip =
+    std::make_unique<AudioClip> (*tempo_map_wrapper, registry, nullptr);
+  add_constant_source (*clip, 0.25f, 4410, units::bpm (0.0), 0.0);
+  clip->position ()->setTicks (0.0);
+  clip->length ()->setTicks (960.0);
+  clip->set_loop_range (
+    dsp::ContentTick{}, dsp::ContentTick{},
+    dsp::ContentTick{ units::ticks (960.0) });
+
+  auto inputs =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Launcher);
+  ASSERT_TRUE (inputs.has_value ());
+  auto prepared = ClipRenderer::prepare_audio_render (*clip, *inputs);
+  ASSERT_TRUE (prepared.has_value ());
+  EXPECT_FALSE (
+    ClipRenderer::make_stretch_source (*clip, *inputs, *prepared).has_value ());
+}
+
+// The stretch layout measures its passes from the start of the content, so
+// the prepared stream and the player wrap at the same frames.
+TEST_F (ClipRendererTest, MakeStretchSourceMeasuresItsPassesFromTheContentStart)
+{
+  auto clip =
+    std::make_unique<AudioClip> (*tempo_map_wrapper, registry, nullptr);
+  add_constant_source (*clip, 0.25f, 22050, units::bpm (120.0), 0.0);
+  clip->position ()->setTicks (0.0);
+  clip->length ()->setTicks (1920.0);
+  clip->set_loop_range (
+    dsp::ContentTick{ units::ticks (0.2) },
+    dsp::ContentTick{ units::ticks (480.2) },
+    dsp::ContentTick{ units::ticks (720.2) });
+
+  auto inputs =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Launcher);
+  ASSERT_TRUE (inputs.has_value ());
+  auto prepared = ClipRenderer::prepare_audio_render (*clip, *inputs);
+  ASSERT_TRUE (prepared.has_value ());
+  const auto source =
+    ClipRenderer::make_stretch_source (*clip, *inputs, *prepared);
+  ASSERT_TRUE (source.has_value ());
+  EXPECT_EQ (source->layout.clip_start, units::samples (5));
+  EXPECT_EQ (source->layout.first_pass_length (), units::samples (16537));
+  EXPECT_EQ (source->layout.loop_length (), units::samples (5512));
+  EXPECT_EQ (source->samples.getNumSamples (), 22049);
 }
 
 } // namespace zrythm::structure::arrangement

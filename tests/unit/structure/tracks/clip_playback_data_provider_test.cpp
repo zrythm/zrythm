@@ -1,12 +1,14 @@
-// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <latch>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -14,9 +16,13 @@
 #include <utility>
 #include <vector>
 
+#include "dsp/content_time_warp.h"
 #include "dsp/midi_event.h"
+#include "dsp/realtime_stretch_engine.h"
 #include "dsp/tempo_map.h"
 #include "dsp/tempo_map_qml_adapter.h"
+#include "dsp/timebase.h"
+#include "dsp/timestretch_engine.h"
 #include "structure/arrangement/arranger_object_all.h"
 #include "structure/arrangement/audio_clip.h"
 #include "structure/arrangement/midi_clip.h"
@@ -27,9 +33,12 @@
 #include "utils/object_registry.h"
 #include "utils/registry_utils.h"
 #include "utils/types.h"
+#include "utils/units.h"
 
 #include "helpers/in_memory_settings_backend.h"
 
+#include "unit/dsp/fake_realtime_stretch_engine.h"
+#include <au/math.hh>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -59,6 +68,7 @@ protected:
   {
     clip_refs_.clear ();
     provider_.reset ();
+    fake_engines_.clear ();
     tempo_map_wrapper_.reset ();
     tempo_map_.reset ();
     registry_.reset ();
@@ -110,8 +120,72 @@ protected:
 
   void use_audio_provider ()
   {
+    provider_.reset ();
+    fake_engines_.clear ();
     provider_ =
       std::make_unique<ClipPlaybackDataProvider> (dsp::PortType::Audio);
+    provider_->set_max_block_length (units::samples (kBlock));
+    provider_->set_stretch_engine_factory (
+      [this] (
+        const dsp::StretchOptions &, units::sample_rate_t, std::size_t channels,
+        std::size_t max_frames) {
+        auto engine = std::make_unique<dsp::FakeRealtimeStretchEngine> (
+          channels, max_frames, fake_lead);
+        fake_engines_.push_back (engine.get ());
+        return engine;
+      });
+  }
+
+  /** Replaces the tempo map, the registry and the provider of the test, and
+   * resets the block position and the fake engines. */
+  void reset_project ()
+  {
+    clip_refs_.clear ();
+    provider_.reset ();
+    fake_engines_.clear ();
+    tempo_map_wrapper_.reset ();
+    tempo_map_.reset ();
+    registry_.reset ();
+    tempo_map_ = std::make_unique<dsp::TempoMap> (units::sample_rate (44100));
+    tempo_map_wrapper_ = std::make_unique<dsp::TempoMapWrapper> (*tempo_map_);
+    registry_ = std::make_unique<utils::ObjectRegistry> ();
+    position_ = 0;
+    fake_lead = 0;
+  }
+
+  /**
+   * @brief Returns the stream position of the live tempo grid at @p at for
+   * a clip at the timeline start with a source at @p source_bpm.
+   */
+  int64_t live_stream_position (int64_t at, double source_bpm) const
+  {
+    const auto tick = tempo_map_->samples_to_tick (
+      static_cast<units::precise_sample_t> (units::samples (at)));
+    return au::round_as<int64_t> (
+             units::samples,
+             tick.asQuantity () / units::bpm (source_bpm)
+               * tempo_map_->get_sample_rate ())
+      .in<int64_t> (units::samples);
+  }
+
+  /** Returns the sample of the ramp clip at the stream position @p stream. */
+  static float ramp_sample (int64_t stream)
+  {
+    const auto in_clip = stream % kBeat;
+    return static_cast<float> (
+      static_cast<double> (in_clip) / static_cast<double> (kBeat));
+  }
+
+  /**
+   * @brief Returns whether @p value is the ramp sample at @p stream within
+   * one stream frame.
+   */
+  static bool ramp_within_one_frame (float value, int64_t stream)
+  {
+    return std::ranges::any_of (
+      std::views::iota (-1, 2), [value, stream] (int delta) {
+        return std::abs (value - ramp_sample (stream + delta)) < 1e-6f;
+      });
   }
 
   // Returns the rounded sample position of @p ticks.
@@ -407,6 +481,10 @@ protected:
   std::unique_ptr<utils::ObjectRegistry>                registry_;
   std::unique_ptr<utils::AppSettings>                   app_settings_;
   std::vector<arrangement::ArrangerObjectUuidReference> clip_refs_;
+  /** Lead of the fake stretch engines that launches create. */
+  std::size_t fake_lead{};
+  /** Fake stretch engines created by launches. */
+  std::vector<dsp::FakeRealtimeStretchEngine *> fake_engines_;
   /** Timeline position of the next block. */
   int64_t position_{};
 };
@@ -1554,6 +1632,418 @@ TEST_F (ClipPlaybackDataProviderTest, RefusesAnAudioClipWithoutLength)
 
   EXPECT_EQ (launch_audio (*clip), 0u);
   EXPECT_TRUE (provider_->is_idle ());
+}
+
+// ========== Following the live tempo map ==========
+
+// While the tempo map matches the launch render, the launch render plays
+// unchanged and the stretch engine stays idle.
+TEST_F (
+  ClipPlaybackDataProviderTest,
+  AudioClipKeepsItsRenderWhileTheTempoMapMatches)
+{
+  use_audio_provider ();
+  auto * clip = create_ramp_audio_clip (kBeat);
+  ASSERT_NE (launch_audio (*clip), 0u);
+  ASSERT_EQ (fake_engines_.size (), 1u);
+  auto * engine = fake_engines_.front ();
+
+  // The first block holds the built-in fade-in of the clip start.
+  process_audio (position_, kRolling);
+  position_ += kBlock;
+
+  // 86 more blocks end at 22272, so the last block crosses the loop point
+  // at 22050.
+  for (const auto _ : std::views::iota (0, 86))
+    {
+      const auto out = process_audio (position_, kRolling);
+      const auto block_start = position_;
+      for (const auto i : std::views::iota (uint32_t{ 0 }, kBlock))
+        {
+          const auto expected =
+            ramp_sample (block_start + static_cast<int64_t> (i));
+          EXPECT_NEAR (out.left[i], expected, 1e-6f)
+            << "sample " << block_start + i;
+          EXPECT_NEAR (out.right[i], -expected, 1e-6f)
+            << "sample " << block_start + i;
+        }
+      position_ += kBlock;
+    }
+  EXPECT_EQ (engine->reset_count (), 0u);
+}
+
+// A tempo step makes the launch render leave the live tempo grid. The
+// stretch engine starts and its output follows the live grid.
+TEST_F (
+  ClipPlaybackDataProviderTest,
+  AudioClipStretchesOnTheLiveTempoGridAfterATempoStep)
+{
+  use_audio_provider ();
+  auto * clip = create_ramp_audio_clip (kBeat);
+  ASSERT_NE (launch_audio (*clip), 0u);
+  ASSERT_EQ (fake_engines_.size (), 1u);
+  auto * engine = fake_engines_.front ();
+
+  // From tick 480 on, which is sample 11025, the tempo halves.
+  tempo_map_->add_tempo_event (
+    units::ticks (480), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+
+  while (position_ < 11008)
+    {
+      process_audio (position_, kRolling);
+      position_ += kBlock;
+    }
+  ASSERT_EQ (position_, 11008);
+  // The block starts before the tempo step, so the render plays unchanged.
+  const auto before = process_audio (position_, kRolling);
+  EXPECT_EQ (engine->reset_count (), 0u);
+  for (const auto i : std::views::iota (uint32_t{ 0 }, kBlock))
+    {
+      const auto expected = ramp_sample (11008 + static_cast<int64_t> (i));
+      EXPECT_NEAR (before.left[i], expected, 1e-6f) << "sample " << i;
+    }
+  position_ += kBlock;
+
+  // Run past the bridge and the crossfade.
+  while (position_ < 14080)
+    {
+      process_audio (position_, kRolling);
+      position_ += kBlock;
+    }
+  ASSERT_EQ (position_, 14080);
+  EXPECT_EQ (engine->reset_count (), 1u);
+
+  const auto out = process_audio (position_, kRolling);
+  for (const auto i : std::views::iota (uint32_t{ 0 }, kBlock))
+    {
+      const auto t = 14080 + static_cast<int64_t> (i);
+      const auto stream = live_stream_position (t, 120.0);
+      EXPECT_TRUE (ramp_within_one_frame (out.left[i], stream))
+        << "sample " << t;
+      EXPECT_TRUE (ramp_within_one_frame (-out.right[i], stream))
+        << "sample " << t;
+    }
+  // The live grid has left the launch render far behind.
+  EXPECT_GT (
+    std::abs (
+      ramp_sample (live_stream_position (14080, 120.0)) - ramp_sample (14080)),
+    0.02f);
+}
+
+// The stretched stream keeps its loop point on the live tempo grid.
+TEST_F (ClipPlaybackDataProviderTest, AudioClipWrapsItsLoopPassOnTheLiveTempoGrid)
+{
+  use_audio_provider ();
+  auto * clip = create_ramp_audio_clip (kBeat);
+  ASSERT_NE (launch_audio (*clip), 0u);
+  ASSERT_EQ (fake_engines_.size (), 1u);
+  tempo_map_->add_tempo_event (
+    units::ticks (480), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+
+  // At the half tempo the live stream reaches the loop point at 22050
+  // around the timeline sample 33075, inside the block at 33024.
+  while (position_ < 33024)
+    {
+      process_audio (position_, kRolling);
+      position_ += kBlock;
+    }
+  ASSERT_EQ (position_, 33024);
+  const auto out = process_audio (position_, kRolling);
+
+  bool wrapped = false;
+  for (const auto i : std::views::iota (uint32_t{ 0 }, kBlock))
+    {
+      const auto t = 33024 + static_cast<int64_t> (i);
+      EXPECT_TRUE (
+        ramp_within_one_frame (out.left[i], live_stream_position (t, 120.0)))
+        << "sample " << t;
+      if (i > 0 && out.left[i - 1] > 0.9f && out.left[i] < 0.1f)
+        wrapped = true;
+    }
+  EXPECT_TRUE (wrapped);
+}
+
+// The stop fade applies to the stretched output.
+TEST_F (ClipPlaybackDataProviderTest, AudioStopFadesTheStretchedOutput)
+{
+  use_audio_provider ();
+  auto * clip = create_audio_clip (kBeat, 0.5f, -0.5f);
+  ASSERT_NE (launch_audio (*clip), 0u);
+  ASSERT_EQ (fake_engines_.size (), 1u);
+  auto * engine = fake_engines_.front ();
+  tempo_map_->add_tempo_event (
+    units::ticks (480), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+
+  while (position_ < 14336)
+    {
+      process_audio (position_, kRolling);
+      position_ += kBlock;
+    }
+  ASSERT_EQ (position_, 14336);
+  ASSERT_GT (engine->reset_count (), 0u);
+
+  provider_->queue_stop_playback (ClipQuantizeOption::Immediate);
+  const auto out = process_audio (position_, kRolling);
+
+  EXPECT_NEAR (out.left[0], 0.5f, 1e-5f);
+  EXPECT_NEAR (out.left[44], kHalfGainMidFadeOut, 1e-5f);
+  EXPECT_FLOAT_EQ (out.left[kFade], 0.f);
+  EXPECT_FLOAT_EQ (out.right[kBlock - 1], 0.f);
+  EXPECT_FALSE (provider_->has_active_clip ());
+}
+
+// The crossfade from the launch render to the stretched stream keeps the
+// level of a constant clip.
+TEST_F (
+  ClipPlaybackDataProviderTest,
+  AudioCrossfadeFromRenderToStretchedStreamKeepsTheLevel)
+{
+  use_audio_provider ();
+  auto * clip = create_audio_clip (kBeat, 0.5f, -0.5f);
+  ASSERT_NE (launch_audio (*clip), 0u);
+  ASSERT_EQ (fake_engines_.size (), 1u);
+  auto * engine = fake_engines_.front ();
+  tempo_map_->add_tempo_event (
+    units::ticks (480), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+
+  while (position_ < 11520)
+    {
+      process_audio (position_, kRolling);
+      position_ += kBlock;
+    }
+  ASSERT_EQ (position_, 11520);
+  ASSERT_EQ (engine->reset_count (), 1u);
+
+  // The block lies inside the 10 millisecond crossfade.
+  const auto out = process_audio (position_, kRolling);
+  for (const auto i : std::views::iota (uint32_t{ 0 }, kBlock))
+    {
+      EXPECT_NEAR (out.left[i], 0.5f, 1e-5f) << "sample " << i;
+      EXPECT_NEAR (out.right[i], -0.5f, 1e-5f) << "sample " << i;
+    }
+}
+
+// A clip in Source mode keeps repeating its launch render.
+TEST_F (ClipPlaybackDataProviderTest, AudioClipInSourceModeKeepsItsLaunchRender)
+{
+  use_audio_provider ();
+  auto * clip = create_ramp_audio_clip (kBeat);
+  clip->timebaseProvider ()->setOverride (dsp::Timebase::Absolute);
+  ASSERT_EQ (clip->contentWarp ()->mode (), dsp::ContentTimeWarp::Mode::Source);
+  ASSERT_NE (launch_audio (*clip), 0u);
+  EXPECT_TRUE (fake_engines_.empty ());
+  tempo_map_->add_tempo_event (
+    units::ticks (480), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+
+  while (position_ < 14336)
+    {
+      process_audio (position_, kRolling);
+      position_ += kBlock;
+    }
+  const auto out = process_audio (position_, kRolling);
+
+  EXPECT_NEAR (out.left[0], ramp_sample (14336), 1e-6f);
+  EXPECT_GT (
+    std::abs (
+      ramp_sample (14336) - ramp_sample (live_stream_position (14336, 120.0))),
+    0.02f);
+}
+
+// A timeline jump returns the player to its launch render, and the player
+// starts the stretch engine again at the next tempo step.
+TEST_F (
+  ClipPlaybackDataProviderTest,
+  AudioClipRestartsTheStretcherAfterATimelineJump)
+{
+  use_audio_provider ();
+  auto * clip = create_ramp_audio_clip (kBeat);
+  ASSERT_NE (launch_audio (*clip), 0u);
+  ASSERT_EQ (fake_engines_.size (), 1u);
+  auto * engine = fake_engines_.front ();
+  tempo_map_->add_tempo_event (
+    units::ticks (480), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+
+  while (position_ < 14336)
+    {
+      process_audio (position_, kRolling);
+      position_ += kBlock;
+    }
+  ASSERT_EQ (engine->reset_count (), 1u);
+
+  // The transport jumps back to the timeline start, where the launch
+  // render matches the live tempo map again.
+  position_ = 0;
+  const auto restarted = process_audio (position_, kRolling);
+  EXPECT_EQ (engine->reset_count (), 1u);
+  EXPECT_NEAR (restarted.left[200], ramp_sample (200), 1e-5f);
+  position_ += kBlock;
+
+  while (position_ < 14336)
+    {
+      process_audio (position_, kRolling);
+      position_ += kBlock;
+    }
+  EXPECT_EQ (engine->reset_count (), 2u);
+
+  const auto out = process_audio (position_, kRolling);
+  const auto t = 14336 + 7;
+  EXPECT_TRUE (
+    ramp_within_one_frame (out.left[7], live_stream_position (t, 120.0)))
+    << "sample " << t;
+}
+
+// The stretched stream is the same for blocks of 256 and of 1024 frames.
+TEST_F (
+  ClipPlaybackDataProviderTest,
+  StretchedAudioIsTheSameForSmallAndLargeBlocks)
+{
+  const auto collect = [&] (uint32_t block) {
+    reset_project ();
+    use_audio_provider ();
+    provider_->set_max_block_length (units::samples (block));
+    auto * clip = create_ramp_audio_clip (kBeat);
+    EXPECT_NE (launch_audio (*clip), 0u);
+    // From tick 960 on, which is sample 22050, the tempo halves.
+    tempo_map_->add_tempo_event (
+      units::ticks (960), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+
+    constexpr int64_t  kStart = 28672;
+    const auto         kEnd = kStart + static_cast<int64_t> (kBlock);
+    std::vector<float> result (kBlock);
+    while (position_ < kEnd)
+      {
+        const auto out = process_audio (position_, kRolling, 0, block);
+        const auto begin = (std::max) (position_, kStart);
+        const auto finish =
+          (std::min) (position_ + static_cast<int64_t> (block), kEnd);
+        if (begin < finish)
+          {
+            for (const auto t : std::views::iota (begin, finish))
+              {
+                result[static_cast<std::size_t> (t - kStart)] =
+                  out.left[static_cast<std::size_t> (t - position_)];
+              }
+          }
+        position_ += block;
+      }
+    return result;
+  };
+
+  const auto small = collect (256);
+  const auto large = collect (1024);
+  ASSERT_EQ (small.size (), kBlock);
+  ASSERT_EQ (large.size (), kBlock);
+  for (const auto i : std::views::iota (0u, kBlock))
+    {
+      const auto stream =
+        live_stream_position (28672 + static_cast<int64_t> (i), 120.0);
+      EXPECT_FLOAT_EQ (small[i], large[i]) << "sample " << i;
+      EXPECT_TRUE (ramp_within_one_frame (small[i], stream)) << "sample " << i;
+      EXPECT_TRUE (ramp_within_one_frame (large[i], stream)) << "sample " << i;
+    }
+}
+
+// The engine lookahead is bridged over as many blocks as its budget needs,
+// while the launch render keeps playing.
+TEST_F (
+  ClipPlaybackDataProviderTest,
+  AudioClipBridgesTheEngineLookaheadAcrossBlocks)
+{
+  fake_lead = 3000;
+  use_audio_provider ();
+  auto * clip = create_ramp_audio_clip (kBeat);
+  ASSERT_NE (launch_audio (*clip), 0u);
+  ASSERT_EQ (fake_engines_.size (), 1u);
+  auto * engine = fake_engines_.front ();
+  // From tick 960 on, which is sample 22050, the tempo halves.
+  tempo_map_->add_tempo_event (
+    units::ticks (960), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+
+  while (position_ < 22272)
+    {
+      process_audio (position_, kRolling);
+      position_ += kBlock;
+    }
+  ASSERT_EQ (position_, 22272);
+  ASSERT_EQ (engine->reset_count (), 0u);
+
+  const auto first = process_audio (position_, kRolling);
+  EXPECT_EQ (engine->reset_count (), 1u);
+  for (const auto i : std::views::iota (uint32_t{ 0 }, kBlock))
+    {
+      EXPECT_NEAR (
+        first.left[i], ramp_sample (22272 + static_cast<int64_t> (i)), 1e-6f)
+        << "sample " << i;
+    }
+  position_ += kBlock;
+
+  // The engine has no output yet, so the render plays this block too.
+  const auto second = process_audio (position_, kRolling);
+  for (const auto i : std::views::iota (uint32_t{ 0 }, kBlock))
+    {
+      EXPECT_NEAR (
+        second.left[i], ramp_sample (22528 + static_cast<int64_t> (i)), 1e-6f)
+        << "sample " << i;
+    }
+  position_ += kBlock;
+
+  while (position_ < 28672)
+    {
+      process_audio (position_, kRolling);
+      position_ += kBlock;
+    }
+  const auto out = process_audio (position_, kRolling);
+  for (const auto i : std::views::iota (uint32_t{ 0 }, kBlock))
+    {
+      const auto t = 28672 + static_cast<int64_t> (i);
+      EXPECT_TRUE (
+        ramp_within_one_frame (out.left[i], live_stream_position (t, 120.0)))
+        << "sample " << t;
+    }
+}
+
+// Engine output that the player cannot produce within the bridge budget is
+// played as silence, and the later engine output is discarded so that the
+// following blocks stay on the live tempo grid.
+TEST_F (
+  ClipPlaybackDataProviderTest,
+  AudioClipRecoversFromAnEngineOutputShortfall)
+{
+  use_audio_provider ();
+  auto * clip = create_ramp_audio_clip (kBeat);
+  ASSERT_NE (launch_audio (*clip), 0u);
+  ASSERT_EQ (fake_engines_.size (), 1u);
+  auto * engine = fake_engines_.front ();
+  // From tick 960 on, which is sample 22050, the tempo halves.
+  tempo_map_->add_tempo_event (
+    units::ticks (960), units::bpm (60.0), dsp::TempoMap::CurveType::Constant);
+
+  while (position_ < 28672)
+    {
+      process_audio (position_, kRolling);
+      position_ += kBlock;
+    }
+  ASSERT_EQ (position_, 28672);
+  ASSERT_EQ (engine->reset_count (), 1u);
+
+  // The engine withholds its output for one block.
+  engine->set_available_limit (0);
+  const auto missing = process_audio (position_, kRolling);
+  EXPECT_EQ (missing.left, silence ());
+  position_ += kBlock;
+  engine->set_available_limit ((std::numeric_limits<std::size_t>::max) ());
+
+  const auto out = process_audio (position_, kRolling);
+  for (const auto i : std::views::iota (uint32_t{ 0 }, kBlock))
+    {
+      const auto t = 28928 + static_cast<int64_t> (i);
+      EXPECT_TRUE (
+        ramp_within_one_frame (out.left[i], live_stream_position (t, 120.0)))
+        << "sample " << t;
+      EXPECT_TRUE (
+        ramp_within_one_frame (-out.right[i], live_stream_position (t, 120.0)))
+        << "sample " << t;
+    }
 }
 
 }

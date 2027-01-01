@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
@@ -61,9 +61,9 @@ enum class ClipRenderMode : std::uint8_t
   Timeline,
   /** The clip plays its first pass and repeats its loop pass for as long as
    * it plays. Both passes lie where the tempo map puts them when the clip is
-   * rendered. A later pass repeats the loop pass at its rendered length, so
-   * a tempo change or ramp after the loop pass leaves the clip out of step
-   * with the tempo map. */
+   * rendered. A later pass repeats the loop pass at its rendered length. A
+   * launched audio clip that follows the live tempo map switches from its
+   * launch render to a stretched stream when the tempo map changes. */
   Launcher,
 };
 
@@ -161,6 +161,9 @@ struct PreparedAudioRender
     /** The playback stream of the source from its first sample that holds
      * audio of the source to its last one. */
     utils::audio::AudioBuffer native;
+    /** The position of the first sample of @ref native on the playback
+     * stream of the clip, in native samples from the clip start marker. */
+    units::sample_t stream_start{};
     /** The stretch map of @ref native: both of its axes count from the
      * first frame of @ref native, and its source length equals the
      * number of frames of @ref native. A source without BPM leaves the
@@ -199,6 +202,67 @@ struct PreparedAudioRender
 class ClipRenderer final
 {
 public:
+  /**
+   * @brief Positions of the passes of a clip on its playback stream, in
+   * native samples of the audio source.
+   *
+   * The first pass reads from @ref clip_start to @ref loop_end. Each later
+   * pass reads from @ref loop_start to @ref loop_end.
+   */
+  struct NativeLoopLayout
+  {
+    units::sample_t clip_start{};
+    units::sample_t loop_start{};
+    units::sample_t loop_end{};
+    /** Whether the stream repeats the loop region after the first pass. */
+    bool loop{};
+
+    /** Returns the length of the first pass, in stream samples. */
+    [[nodiscard]] units::sample_t first_pass_length () const
+    {
+      return loop_end - clip_start;
+    }
+
+    /** Returns the length of the loop region, in stream samples. */
+    [[nodiscard]] units::sample_t loop_length () const
+    {
+      return max (units::sample_t{ units::samples (1) }, loop_end - loop_start);
+    }
+
+    /** Returns the source position played at @p stream_pos. */
+    [[nodiscard]] units::sample_t
+    source_position_at (units::sample_t stream_pos) const
+    {
+      if (!loop)
+        return clip_start + stream_pos;
+      const auto first_pass = first_pass_length ();
+      if (stream_pos < first_pass)
+        return clip_start + stream_pos;
+      return loop_start + ((stream_pos - first_pass) % loop_length ());
+    }
+  };
+
+  /**
+   * @brief Audio stream of a launched clip that follows the live tempo map.
+   *
+   * make_stretch_source() returns it. @ref samples holds the playback stream
+   * from the clip start marker through the first pass and one loop pass, in
+   * two channels, with the clip gain applied. Its first
+   * @ref NativeLoopLayout::first_pass_length() frames are the first pass and
+   * its next @ref NativeLoopLayout::loop_length() frames are one loop pass.
+   * The loop pass repeats by wrapping from its end to its start.
+   */
+  struct StretchSource
+  {
+    utils::audio::AudioBuffer samples;
+    NativeLoopLayout          layout;
+    /** The tempo at which the playback stream advances, in quarter notes
+     * per minute. */
+    units::bpm_t bpm{};
+    /** The map from playback stream frames to launch render frames. */
+    dsp::TimeWarpMap render_warp;
+  };
+
   /**
    * @brief Renders the MIDI events of @p clip in the layout of @p mode.
    *
@@ -294,6 +358,26 @@ public:
    */
   [[nodiscard]] static std::shared_ptr<const dsp::RenderedAudioClip>
   finish_audio_render (PreparedAudioRender &&prepared);
+
+  /**
+   * @brief Returns the stream of @p clip that a real-time stretch player
+   * follows the live tempo map with.
+   *
+   * The samples of the sources are summed, with the transform entries of
+   * @p clip and the gain of @p prepared applied. Nothing is read: the stream
+   * is built from @p inputs and @p prepared.
+   *
+   * @return std::nullopt when @p clip does not play a loop pass, when its
+   * content warp is not in Project mode, when it has no audio source, when
+   * its sources do not share one positive source BPM, when its stretch
+   * algorithm is Repitch, or when its first pass has no frames or its stream
+   * does not fit in one audio buffer.
+   * @pre @p prepared was made from @p inputs for @p clip.
+   */
+  [[nodiscard]] static std::optional<StretchSource> make_stretch_source (
+    const AudioClip           &clip,
+    const AudioRenderInputs   &inputs,
+    const PreparedAudioRender &prepared);
 
   /**
    * @brief Returns whether the Timeline render of @p clip is its audio
@@ -479,46 +563,6 @@ private:
     const AudioClip            &clip,
     const dsp::FileAudioSource &source,
     dsp::ContentTick            render_end);
-
-  /**
-   * @brief Positions of the passes of a clip on its playback stream, in
-   * native samples of the audio source.
-   *
-   * The first pass reads from @ref clip_start to @ref loop_end. Each later
-   * pass reads from @ref loop_start to @ref loop_end.
-   */
-  struct NativeLoopLayout
-  {
-    units::sample_t clip_start{};
-    units::sample_t loop_start{};
-    units::sample_t loop_end{};
-    /// Whether the stream repeats the loop region after the first pass.
-    bool loop{};
-
-    /// Length of the first pass, in stream samples.
-    [[nodiscard]] units::sample_t first_pass_length () const
-    {
-      return loop_end - clip_start;
-    }
-
-    /// Length of the loop region, in stream samples (at least one sample).
-    [[nodiscard]] units::sample_t loop_length () const
-    {
-      return max (units::sample_t{ units::samples (1) }, loop_end - loop_start);
-    }
-
-    /// Returns the source position played at @p stream_pos.
-    [[nodiscard]] units::sample_t
-    source_position_at (units::sample_t stream_pos) const
-    {
-      if (!loop)
-        return clip_start + stream_pos;
-      const auto first_pass = first_pass_length ();
-      if (stream_pos < first_pass)
-        return clip_start + stream_pos;
-      return loop_start + ((stream_pos - first_pass) % loop_length ());
-    }
-  };
 
   /** A range of a clip's playback stream that holds audio. */
   struct NativeLoopRead

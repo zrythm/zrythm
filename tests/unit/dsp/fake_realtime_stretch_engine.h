@@ -7,6 +7,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <ranges>
 #include <vector>
 
@@ -23,6 +24,9 @@ namespace zrythm::dsp
  *
  * A lead withholds all output until the engine has produced @p lead output
  * frames, which models the output lag of a real stretcher.
+ *
+ * An available limit caps the output that @ref available reports and
+ * @ref retrieve returns.
  */
 class FakeRealtimeStretchEngine final : public IRealtimeStretchEngine
 {
@@ -68,6 +72,13 @@ public:
   /** Returns the time ratio in effect. */
   [[nodiscard]] double time_ratio () const noexcept { return ratio_; }
 
+  /** Caps the number of output frames that @ref available reports and
+   * @ref retrieve returns. */
+  void set_available_limit (std::size_t limit) noexcept
+  {
+    available_limit_ = limit;
+  }
+
 private:
   void set_time_ratio_impl (double ratio) noexcept override { ratio_ = ratio; }
 
@@ -89,13 +100,13 @@ private:
 
   [[nodiscard]] std::size_t available_impl () const noexcept override
   {
-    return produced_ < lead_ ? 0 : size_;
+    return produced_ < lead_ ? 0 : (std::min) (size_, available_limit_);
   }
 
   std::size_t
   retrieve_impl (float * const * output, std::size_t frames) noexcept override
   {
-    const auto count = (std::min) (frames, size_);
+    const auto count = (std::min) (frames, available ());
     for (const auto frame : std::views::iota (std::size_t{ 0 }, count))
       {
         const auto slot = (read_ + frame) % capacity_;
@@ -134,10 +145,11 @@ private:
     ++produced_;
   }
 
-  std::size_t        channels_;
-  std::size_t        max_frames_per_process_;
-  std::size_t        lead_;
-  std::size_t        capacity_;
+  std::size_t channels_;
+  std::size_t max_frames_per_process_;
+  std::size_t lead_;
+  std::size_t available_limit_{ (std::numeric_limits<std::size_t>::max) () };
+  std::size_t capacity_;
   std::vector<float> ring_;
   std::size_t        write_{ 0 };
   std::size_t        read_{ 0 };

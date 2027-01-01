@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
+# SPDX-FileCopyrightText: © 2025-2027 Alexandros Theodotou <alex@zrythm.org>
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 qt_add_library(zrythm_structure_tracks_lib STATIC)
@@ -41,6 +41,7 @@ target_sources(zrythm_structure_tracks_lib
     playback_cache_activity_tracker.cpp
     plugin_owner_lookup.cpp
     singleton_tracks.cpp
+    stretch_player.cpp
     track.cpp
     track_collection.cpp
     track_lane.cpp
@@ -79,6 +80,7 @@ target_sources(zrythm_structure_tracks_lib
       playback_cache_activity_tracker.h
       plugin_owner_lookup.h
       singleton_tracks.h
+      stretch_player.h
       track.h
       track_all.h
       track_collection.h

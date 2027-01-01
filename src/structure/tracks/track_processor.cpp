@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2019-2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2019-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
@@ -1058,6 +1058,7 @@ TrackProcessor::custom_prepare_for_processing (
   units::sample_u32_t  max_block_length)
 {
   impl_->processing_caches_ = std::make_unique<Impl::ProcessingCaches> ();
+  impl_->clip_playback_data_provider_->set_max_block_length (max_block_length);
 
   if (is_audio ())
     {

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "dsp/midi_event.h"
+#include "dsp/realtime_stretch_engine.h"
 #include "dsp/rendered_clip.h"
 #include "dsp/rendered_clip_reader.h"
 #include "dsp/tempo_map.h"
@@ -25,6 +26,7 @@
 #include "structure/arrangement/clip_renderer.h"
 #include "structure/tracks/clip_playback_data_provider.h"
 #include "structure/tracks/clip_quantization.h"
+#include "structure/tracks/stretch_player.h"
 #include "utils/logger.h"
 #include "utils/midi.h"
 #include "utils/units.h"
@@ -49,6 +51,10 @@ namespace
  */
 constexpr std::size_t kNumRequestSlots = 16;
 
+/** Blocks of extra stretch input that the provider lets all its players
+ * feed in one block. */
+constexpr std::size_t kBridgeBudgetInBlocks = 8;
+
 /**
  * @brief Length of the fades of the clip launcher at a start, a stop, a
  * switch and a jump.
@@ -64,6 +70,9 @@ struct AudioClipData
   std::shared_ptr<const dsp::RenderedAudioClip> clip;
   /** Fades at the clip start, relative to the clip start. */
   std::vector<dsp::AudioFade> fades;
+  /** Plays the clip and follows the live tempo map, or nullptr when the
+   * clip keeps its launch render. */
+  std::unique_ptr<StretchPlayer> player;
 };
 
 /** Rendered data of a launched clip. */
@@ -184,7 +193,11 @@ struct AudioRenderer
   dsp::ReadBlock   block;
   units::sample_t  fade_length;
   /** Timeline position where the fade-in of the rendered clip ends. */
-  units::sample_t fade_in_end{};
+  units::sample_t      fade_in_end{};
+  const dsp::TempoMap &tempo_map;
+  /** Frames of extra stretch engine input that all players of the provider
+   * may feed in this block. */
+  std::size_t bridge_budget{};
 
   static units::sample_t
   get_fade_length (const dsp::TempoMap &tempo_map) noexcept
@@ -289,6 +302,27 @@ struct AudioRenderer
     // clip start.
     const auto clip_start = max (from, clip.anchor_sample);
     const auto pre_end = min (clip_start, to);
+    if (audio->player != nullptr)
+      {
+        if (pre_end > from)
+          {
+            audio->player->render_range (
+              from, pre_end, clip.anchor_sample, clip.anchor_tick, tempo_map,
+              block,
+              std::span<const dsp::AudioFade>{ range_fades.data (), fade_count },
+              bridge_budget, output);
+          }
+        if (clip_start < to)
+          {
+            audio->player->render_range (
+              clip_start, to, clip.anchor_sample, clip.anchor_tick, tempo_map,
+              block,
+              std::span<const dsp::AudioFade>{
+                start_fades.data (), start_fade_count },
+              bridge_budget, output);
+          }
+        return;
+      }
     if (pre_end > from)
       {
         dsp::read_audio_range (
@@ -357,7 +391,31 @@ struct ClipPlaybackDataProvider::Impl
   {
   }
 
+  /**
+   * @brief Creates a stretch engine for a clip with @p algorithm.
+   */
+  [[nodiscard]] std::unique_ptr<dsp::IRealtimeStretchEngine>
+  create_stretch_engine (
+    dsp::StretchOptions::Algorithm algorithm,
+    units::precise_sample_rate_t   sample_rate) const
+  {
+    dsp::StretchOptions options;
+    options.algorithm = algorithm;
+    return engine_factory_ (
+      options, au::round_as<int> (units::sample_rate, sample_rate), 2,
+      max_block_length_);
+  }
+
   const bool is_audio;
+
+  // --- Written by the non-realtime thread only ---
+
+  /** Creates the stretch engine of a launched audio clip. */
+  ClipPlaybackDataProvider::StretchEngineFactory engine_factory_{
+    dsp::create_realtime_stretch_engine
+  };
+  /** Largest block that a stretch player processes. */
+  std::size_t max_block_length_{ 1024 };
 
   // --- Shared between the threads ---
 
@@ -764,13 +822,24 @@ struct ClipPlaybackDataProvider::Impl
   {
     if constexpr (Renderer::kFadesOut)
       renderer.fade_in_end = fade_in_end_;
+    const ClipData * active_data = nullptr;
+    if (active_.has_value ())
+      active_data = get_clip_data (requests, *active_);
     if (!continues)
-      renderer.on_timeline_jump (active_.has_value (), block_start);
+      {
+        renderer.on_timeline_jump (active_.has_value (), block_start);
+        if (active_data != nullptr)
+          {
+            if (
+              const auto * audio = std::get_if<AudioClipData> (active_data);
+              audio != nullptr && audio->player != nullptr)
+              audio->player->reset ();
+          }
+      }
 
     if (active_.has_value ())
       {
-        const ClipData * data = get_clip_data (requests, *active_);
-        if (data != nullptr)
+        if (active_data != nullptr)
           {
             std::optional<FadeRange> fade_out;
             units::sample_t          play_until = block_end;
@@ -815,7 +884,7 @@ struct ClipPlaybackDataProvider::Impl
                   }
               }
             renderer.render_range (
-              block_start, play_until, *active_, *data, fade_out);
+              block_start, play_until, *active_, *active_data, fade_out);
           }
         if (resolved.request != nullptr)
           renderer.release_notes (resolved.request->boundary);
@@ -985,21 +1054,45 @@ ClipPlaybackDataProvider::launch_audio_clip (
 
   try
     {
-      auto rendered = arrangement::ClipRenderer::render_audio (
+      auto inputs = arrangement::ClipRenderer::plan_audio_render (
         clip, arrangement::ClipRenderMode::Launcher);
-      if (!rendered.has_value ())
+      if (!inputs.has_value ())
         {
           z_warning (
             "The audio clip \"{}\" cannot be launched: {}",
-            get_clip_name (clip), arrangement::to_string (rendered.error ()));
+            get_clip_name (clip), arrangement::to_string (inputs.error ()));
           return 0;
         }
-      if ((*rendered)->samples.getNumSamples () == 0)
+      auto prepared =
+        arrangement::ClipRenderer::prepare_audio_render (clip, *inputs);
+      if (!prepared.has_value ())
+        {
+          z_warning (
+            "The audio clip \"{}\" cannot be launched: {}",
+            get_clip_name (clip), arrangement::to_string (prepared.error ()));
+          return 0;
+        }
+      auto stretch_source = arrangement::ClipRenderer::make_stretch_source (
+        clip, *inputs, *prepared);
+      auto rendered =
+        arrangement::ClipRenderer::finish_audio_render (std::move (*prepared));
+      if (rendered->samples.getNumSamples () == 0)
         {
           z_warning (
             "The audio clip \"{}\" cannot be launched: it has no audio",
             get_clip_name (clip));
           return 0;
+        }
+      std::unique_ptr<StretchPlayer> player;
+      if (stretch_source.has_value ())
+        {
+          auto engine = impl_->create_stretch_engine (
+            clip.effectiveStretchAlgorithm (), inputs->sample_rate);
+          player = std::make_unique<StretchPlayer> (
+            rendered,
+            std::make_shared<const arrangement::ClipRenderer::StretchSource> (
+              std::move (*stretch_source)),
+            std::move (engine), inputs->sample_rate);
         }
       auto fades = arrangement::get_clip_fades (clip, units::samples (0));
       return impl_->post_request (
@@ -1007,8 +1100,9 @@ ClipPlaybackDataProvider::launch_audio_clip (
         options.aligned_timeline_start,
         std::make_shared<const ClipData> (ClipData{
           AudioClipData{
-                        .clip = std::move (*rendered),
-                        .fades = std::move (fades.at_start) }
+                        .clip = std::move (rendered),
+                        .fades = std::move (fades.at_start),
+                        .player = std::move (player) }
       }));
     }
   catch (const std::exception &error)
@@ -1018,6 +1112,23 @@ ClipPlaybackDataProvider::launch_audio_clip (
         error.what ());
       return 0;
     }
+}
+
+void
+ClipPlaybackDataProvider::set_max_block_length (
+  units::sample_u32_t max_block_length)
+{
+  const auto frames = max_block_length.in (units::samples);
+  assert (frames > 0u);
+  impl_->max_block_length_ = static_cast<std::size_t> (frames);
+}
+
+void
+ClipPlaybackDataProvider::set_stretch_engine_factory (
+  StretchEngineFactory factory)
+{
+  assert (factory != nullptr);
+  impl_->engine_factory_ = std::move (factory);
 }
 
 void
@@ -1065,7 +1176,11 @@ ClipPlaybackDataProvider::process_audio_events (
     .right = right_buffer,
     .block = dsp::ReadBlock::from (time_nfo),
     .fade_length = AudioRenderer::get_fade_length (tempo_map),
-    .fade_in_end = impl_->fade_in_end_
+    .fade_in_end = impl_->fade_in_end_,
+    .tempo_map = tempo_map,
+    .bridge_budget =
+      static_cast<std::size_t> (time_nfo.nframes_.in (units::samples))
+      * kBridgeBudgetInBlocks
   };
   impl_->process_block (time_nfo, tempo_map, play_state, renderer);
 }
