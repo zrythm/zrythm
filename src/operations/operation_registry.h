@@ -32,6 +32,7 @@ public:
   template <typename Handler, std::size_t NumParams>
   Operation (const TypedOperation<Handler, NumParams> &op)
       : kind_ (op.kind ()), id_ (op.id ()), summary_ (op.summary ()),
+        result_description_ (op.result_description ()),
         parameter_names_ (parameter_names_of (op)),
         requires_expected_revision_ (op.requires_expected_revision ()),
         make_tool_definition_ ([op] (std::string_view tool_name) -> nlohmann::json {
@@ -50,6 +51,9 @@ public:
   OperationKind      kind () const { return kind_; }
   const OperationId &id () const { return id_; }
   const std::string &summary () const { return summary_; }
+
+  /** What an applied report of the operation holds in its result. */
+  const std::string &result_description () const { return result_description_; }
 
   /** Whether a dispatch of the operation must carry the expected revision. */
   bool requires_expected_revision () const
@@ -97,6 +101,7 @@ private:
   OperationKind                                    kind_;
   OperationId                                      id_;
   std::string                                      summary_;
+  std::string                                      result_description_;
   std::vector<std::string_view>                    parameter_names_;
   bool                                             requires_expected_revision_;
   std::function<nlohmann::json (std::string_view)> make_tool_definition_;

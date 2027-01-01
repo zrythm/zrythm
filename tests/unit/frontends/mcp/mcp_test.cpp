@@ -770,6 +770,7 @@ TEST_F (McpFrontendTest, ToolCatalogRefusesAToolNameOverTheLimit)
       operations::TypedOperation (
         operations::OperationKind::Query, long_id, "A query with a long name",
         std::array<operations::ParamSpec, 1>{ { { "name", "A name" } } },
+        "Returns nothing.",
         [] (operations::OperationContext &ctx, operations::StringParam<1, 128>)
           -> operations::OperationReport { return ctx.applied (); })));
 
@@ -827,6 +828,27 @@ TEST_F (McpFrontendTest, ToolCatalogNamesTheGrantEachToolNeeds)
         << tool_name;
       EXPECT_EQ (catalog->by_name.at (tool_name).required_grant, McpGrant::Full)
         << tool_name;
+    }
+}
+
+// The description of a tool states what the operation does, then what
+// its applied report holds in its result
+TEST_F (McpFrontendTest, ToolDescriptionStatesTheSummaryAndTheResult)
+{
+  const auto * set_name =
+    operation_registry_.find (operations::OperationId{ "track", "set_name" });
+  ASSERT_NE (set_name, nullptr);
+  EXPECT_EQ (
+    set_name->tool_definition ("track_set_name").at ("description"),
+    "Rename a track. Returns nothing.");
+  for (const auto &operation : operation_registry_.operations ())
+    {
+      const auto description =
+        operation.tool_definition (mcp_tool_name (operation.id ()))
+          .at ("description")
+          .get<std::string> ();
+      EXPECT_TRUE (description.ends_with (operation.result_description ()))
+        << operation.id ().to_string ();
     }
 }
 
@@ -1205,7 +1227,7 @@ TEST_F (McpFrontendTest, CallWhoseDispatchStopsTheEndpointGetsItsReply)
     operations::Operation{ operations::TypedOperation (
       operations::OperationKind::Control, { "test", "stop_endpoint" },
       "Stop the endpoint on the next turn of the main event loop",
-      std::array<operations::ParamSpec, 0>{},
+      std::array<operations::ParamSpec, 0>{}, "Returns nothing.",
       [this] (operations::OperationContext &ctx) -> operations::OperationReport {
         // A project load replaces the session on the next turn of the main
         // event loop, and the endpoint ends with the session.

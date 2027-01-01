@@ -111,6 +111,10 @@ project_import_files_operation ()
         { "lane",
           "UUID of the lane of the track where the first clip lands; "
           "absent starts at the first lane" } } },
+    "Returns the created tracks and clips and the failures: `tracks` "
+    "holds the UUIDs of the created tracks, `clips` holds the UUIDs "
+    "of the created clips, and `warnings` holds one object per failed "
+    "file or clip, each with `path` and `message`.",
     [] (
       OperationContext &ctx, FilePathsParam paths,
       OptionalParam<TimelineTicksParam> ticks, OptionalParam<TrackParam> track,
@@ -148,6 +152,7 @@ clip_import_file_operation ()
     std::array<ParamSpec, 2>{
       { { "clip_slot", "UUID of the clip slot that receives the clip" },
         { "path", "Path of the audio or MIDI file to import" } } },
+    "Returns the UUID of the imported clip under `clip`.",
     [] (
       OperationContext &ctx, ClipSlotParam clip_slot,
       StringParam<1, kMaxPathBytes> path) -> OperationReport {

@@ -26,7 +26,8 @@ transport_play_operation ()
 {
   static const auto operation = TypedOperation (
     OperationKind::Control, { "transport", "play" }, "Start playback",
-    std::array<ParamSpec, 0>{}, [] (OperationContext &ctx) -> OperationReport {
+    std::array<ParamSpec, 0>{}, "Returns nothing.",
+    [] (OperationContext &ctx) -> OperationReport {
       auto * transport = ctx.environment ().transport ();
       if (transport == nullptr)
         {
@@ -49,7 +50,8 @@ transport_pause_operation ()
 {
   static const auto operation = TypedOperation (
     OperationKind::Control, { "transport", "pause" }, "Pause playback",
-    std::array<ParamSpec, 0>{}, [] (OperationContext &ctx) -> OperationReport {
+    std::array<ParamSpec, 0>{}, "Returns nothing.",
+    [] (OperationContext &ctx) -> OperationReport {
       auto * transport = ctx.environment ().transport ();
       if (transport == nullptr)
         {
@@ -79,6 +81,7 @@ transport_set_playhead_position_operation ()
     std::array<ParamSpec, 2>{
       { { "ticks", "Target position in ticks; 960 ticks per quarter note" },
         { "set_cue_point", "Whether the cue point moves with the playhead" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, TickParam<dsp::TimelineTick, 0.0, kMaxTicks> ticks,
       BoolParam set_cue_point) -> OperationReport {

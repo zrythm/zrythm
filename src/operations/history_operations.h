@@ -46,6 +46,7 @@ history_undo_operation ()
   static const auto operation = TypedOperation (
     OperationKind::Control, { "history", "undo" }, "Undo the last edit",
     std::array<ParamSpec, 0>{},
+    "Returns the text of the command the step undid, under `undone`.",
     [] (OperationContext &ctx) -> OperationReport {
       return history_detail::step (ctx, history_detail::HistoryStep::Undo);
     },
@@ -64,6 +65,7 @@ history_redo_operation ()
   static const auto operation = TypedOperation (
     OperationKind::Control, { "history", "redo" },
     "Redo the edit that was undone last", std::array<ParamSpec, 0>{},
+    "Returns the text of the command the step redid, under `redone`.",
     [] (OperationContext &ctx) -> OperationReport {
       return history_detail::step (ctx, history_detail::HistoryStep::Redo);
     },

@@ -296,6 +296,27 @@ clip_get_operation ()
         { "limit", "Maximum number of objects to return" },
         { "cursor",
           "Opaque pagination cursor from a previous response's next_cursor" } } },
+    "Returns the clip under `clip` with `uuid`, `kind`, `name`, "
+    "`ticks`, `length_ticks`, `content_length_ticks`, "
+    "`clip_start_ticks`, `loop_start_ticks`, `loop_end_ticks`, "
+    "`looped`, `muted`, `color` (hex string or null), "
+    "`timebase_override` (string or null) and `effective_timebase` "
+    "(string or null), plus `timestretch_mode` and "
+    "`transform_entries` for an audio clip. The result also holds one "
+    "page of the clip's objects: `items` is an array of object "
+    "descriptions, each with `uuid`, `kind` and `ticks`, plus "
+    "`length_ticks`, `pitch`, `velocity`, `midi_channel` and `muted` "
+    "for a MIDI note, `event_type`, `channel`, `controller` and "
+    "`value` for a control event, `root_note`, `chord_type`, "
+    "`chord_accent`, `bass_note` (string or null), `inversion` and "
+    "`muted` for a chord object, or `value`, `curve_algorithm` and "
+    "`curve_curviness` for an automation point; `total_count` is the "
+    "total number of objects; `next_cursor` is the cursor of the next "
+    "page or null; `revision_changed` states whether the revision "
+    "moved since the cursor was made. A transform entry holds "
+    "`start_ticks`, `end_ticks`, `enabled` and `kind`, with `gain` "
+    "for a normalization entry and `curve_algorithm` and `curviness` "
+    "for a fade entry.",
     [] (
       OperationContext &ctx, ClipParam clip, LimitParam limit,
       CursorParam cursor) -> OperationReport {
@@ -330,6 +351,12 @@ marker_list_operation ()
       { { "limit", "Maximum number of markers to return" },
         { "cursor",
           "Opaque pagination cursor from a previous response's next_cursor" } } },
+    "Returns one page of markers: `items` is an array of objects with "
+    "`uuid`, `kind` (`marker`), `name`, `ticks` and `marker_type` "
+    "(`Start`, `End` or `Custom`); `total_count` is the total number "
+    "of markers; `next_cursor` is the cursor of the next page or "
+    "null; `revision_changed` states whether the revision moved since "
+    "the cursor was made.",
     [] (OperationContext &ctx, LimitParam limit, CursorParam cursor)
       -> OperationReport {
       const auto * marker_track =
@@ -368,6 +395,12 @@ scale_list_operation ()
       { { "limit", "Maximum number of scale objects to return" },
         { "cursor",
           "Opaque pagination cursor from a previous response's next_cursor" } } },
+    "Returns one page of scale objects: `items` is an array of "
+    "objects with `uuid`, `kind` (`scale`), `ticks`, `root_note`, "
+    "`scale_type` and `muted`; `total_count` is the total number of "
+    "scale objects; `next_cursor` is the cursor of the next page or "
+    "null; `revision_changed` states whether the revision moved since "
+    "the cursor was made.",
     [] (OperationContext &ctx, LimitParam limit, CursorParam cursor)
       -> OperationReport {
       const auto * chord_track =
@@ -410,6 +443,15 @@ tempo_list_operation ()
       { { "limit", "Maximum number of events to return" },
         { "cursor",
           "Opaque pagination cursor from a previous response's next_cursor" } } },
+    "Returns one page of tempo and time signature events: `items` is "
+    "an array of objects with `uuid`, `kind` (`tempo` or "
+    "`time_signature`) and `ticks`, where a tempo event holds `bpm` "
+    "and `curve_type` and a time signature event holds `numerator` "
+    "and `denominator`; `total_count` is the total number of events; "
+    "`next_cursor` is the cursor of the next page or null; "
+    "`revision_changed` states whether the revision moved since the "
+    "cursor was made; `base` holds the `bpm`, `numerator` and "
+    "`denominator` that apply from tick 0 to the first event.",
     [] (OperationContext &ctx, LimitParam limit, CursorParam cursor)
       -> OperationReport {
       const auto &tempo_map = ctx.environment ().tempo_map ().get_tempo_map ();

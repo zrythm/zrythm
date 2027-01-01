@@ -124,6 +124,48 @@ doc_line (std::string_view text, std::size_t indent)
   return line;
 }
 
+/**
+ * A doc comment of one or more paragraphs, indented by @p indent and
+ * wrapped to the width of the file.
+ */
+std::string
+doc_block (std::span<const std::string> paragraphs, std::size_t indent)
+{
+  constexpr std::size_t kLineWidth = 80;
+  const std::string     blank (indent, ' ');
+  const std::string     prefix = blank + " * ";
+  std::string           block = blank + "/**\n";
+  for (const auto &paragraph : paragraphs)
+    {
+      if (block != blank + "/**\n")
+        {
+          block += blank + " *\n";
+        }
+      std::string line = prefix;
+      for (const auto word : paragraph | std::views::split (' '))
+        {
+          const std::string_view token (word);
+          if (
+            line != prefix && line.length () + 1 + token.length () > kLineWidth)
+            {
+              block += line + '\n';
+              line = prefix;
+            }
+          if (line != prefix)
+            {
+              line += ' ';
+            }
+          line += token;
+        }
+      if (line != prefix)
+        {
+          block += line + '\n';
+        }
+    }
+  block += blank + " */\n";
+  return block;
+}
+
 /** @p name in PascalCase: `set_name` becomes `SetName`. */
 std::string
 pascal_case (std::string_view name)
@@ -512,9 +554,12 @@ method_of (const nlohmann::json &operation)
     {
       doc += '.';
     }
-  std::string text = doc_line (
-    doc + " Kind: " + operation.at ("kind").get<std::string> () + ".", kIndent);
-  const auto indent = std::string (kIndent, ' ');
+  const auto                     indent = std::string (kIndent, ' ');
+  const std::vector<std::string> paragraphs{
+    doc + " Kind: " + operation.at ("kind").get<std::string> () + ".",
+    operation.at ("result").at ("description").get<std::string> ()
+  };
+  std::string text = doc_block (paragraphs, kIndent);
   text += indent + function + " (";
   const auto args_type = args_type_name (id);
   if (has_required_parameter)

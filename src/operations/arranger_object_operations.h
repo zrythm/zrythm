@@ -753,6 +753,7 @@ marker_add_operation ()
         { "ticks",
           "Position on the timeline in ticks; 960 ticks per quarter "
           "note" } } },
+    "Returns the UUID of the new marker, under `marker`.",
     [] (
       OperationContext &ctx, TrackParam track, StringParam<1, 128> name,
       detail::TimelineTicksParam ticks) -> OperationReport {
@@ -804,6 +805,7 @@ tempo_add_operation ()
           "note" },
         { "bpm", "Tempo of the event in beats per minute (1 to 1000)" },
         { "curve_type", "Curve from this event to the next one" } } },
+    "Returns the UUID of the new tempo event, under `tempo`.",
     [] (
       OperationContext &ctx, detail::TimelineTicksParam ticks,
       BoundedFloatParam<kMinBpm, kMaxBpm> bpm,
@@ -848,6 +850,8 @@ tempo_add_time_signature_operation ()
         { "numerator", "Number of beats per bar (1 to 255)" },
         { "denominator",
           "Note value of one beat: a power of two from 1 to 128" } } },
+    "Returns the UUID of the new time signature event, under "
+    "`time_signature`.",
     [] (
       OperationContext &ctx, detail::TimelineTicksParam ticks,
       TimeSignatureNumeratorParam   numerator,
@@ -894,6 +898,7 @@ tempo_set_base_bpm_operation ()
       { { "bpm",
           "Tempo from tick 0 up to the first tempo event, in beats per "
           "minute (1 to 1000)" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, BoundedFloatParam<kMinBpm, kMaxBpm> bpm)
       -> OperationReport { return detail::set_base_bpm (ctx, bpm.value ()); });
   return operation;
@@ -931,6 +936,7 @@ tempo_set_base_time_signature_operation ()
           "Note value of one beat from tick 0 up to the first time "
           "signature event: a power of two from 1 to 128; keeps the current "
           "value when absent" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, OptionalParam<TimeSignatureNumeratorParam> numerator,
       OptionalParam<TimeSignatureDenominatorParam> denominator)
@@ -963,6 +969,7 @@ tempo_set_tempo_operation ()
     std::array<ParamSpec, 2>{
       { { "tempo_event", "UUID of the tempo event" },
         { "bpm", "Tempo of the event in beats per minute (1 to 1000)" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, TempoObjectParam tempo_event,
       BoundedFloatParam<kMinBpm, kMaxBpm> bpm) -> OperationReport {
@@ -994,6 +1001,7 @@ tempo_set_curve_operation ()
     std::array<ParamSpec, 2>{
       { { "tempo_event", "UUID of the tempo event" },
         { "curve", "Curve from the event to the next one" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, TempoObjectParam tempo_event,
       EnumParam<dsp::TempoEventWrapper::CurveType> curve) -> OperationReport {
@@ -1035,6 +1043,7 @@ tempo_set_time_signature_operation ()
         { "denominator",
           "Note value of one beat: a power of two from 1 to 128; keeps the "
           "current value when absent" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, TimeSignatureObjectParam time_signature_event,
       OptionalParam<TimeSignatureNumeratorParam>   numerator,
@@ -1096,6 +1105,7 @@ clip_add_midi_operation ()
         { "name",
           "Name of the clip (0 to 1024 bytes); the track names the clip "
           "when it is absent or empty" } } },
+    "Returns the UUID of the new MIDI clip, under `midi_clip`.",
     [] (
       OperationContext &ctx, ClipOwnerParam owner,
       OptionalParam<detail::TimelineTicksParam>            ticks,
@@ -1178,6 +1188,7 @@ clip_add_audio_operation ()
         { "path",
           "Path of the audio file the clip plays; the clip has no audio "
           "when absent" } } },
+    "Returns the UUID of the new audio clip, under `audio_clip`.",
     [] (
       OperationContext &ctx, ClipOwnerParam owner,
       OptionalParam<detail::TimelineTicksParam>    ticks,
@@ -1255,6 +1266,7 @@ clip_add_chord_operation ()
         { "chords",
           "Chord objects of the clip, each with its position in ticks from "
           "the start of the clip" } } },
+    "Returns the UUID of the new chord clip, under `chord_clip`.",
     [] (
       OperationContext &ctx, TrackParam track, detail::TimelineTicksParam ticks,
       OptionalParam<TickLengthParam> length_ticks,
@@ -1326,6 +1338,8 @@ clip_add_automation_operation ()
         { "points",
           "Automation points of the clip, each with its position in ticks "
           "from the start of the clip and its value" } } },
+    "Returns the UUID of the new automation clip, under "
+    "`automation_clip`.",
     [] (
       OperationContext &ctx, TrackParam track,
       AutomationTrackParam automation_track, detail::TimelineTicksParam ticks,
@@ -1405,6 +1419,7 @@ clip_resize_loop_operation ()
         { "ticks",
           "Number of ticks to make each clip longer by; a negative "
           "number makes it shorter; 960 ticks per quarter note" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, ClipsParam clips, EnumParam<ResizeEdge> edge,
       TickDeltaParam ticks) -> OperationReport {
@@ -1446,6 +1461,7 @@ clip_resize_fade_operation ()
         { "ticks",
           "Number of ticks to make the fade longer by; a negative number "
           "makes it shorter; 960 ticks per quarter note" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, AudioClipsParam clips, EnumParam<ResizeEdge> edge,
       TickDeltaParam ticks) -> OperationReport {
@@ -1494,6 +1510,7 @@ clip_set_fade_curve_operation ()
         { "curviness",
           "Curviness of the curve, from -1 to 1; keeps the current value "
           "when absent" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, AudioClipsParam clips, EnumParam<ResizeEdge> edge,
       OptionalParam<EnumParam<dsp::CurveOptions::Algorithm>> curve_algorithm,
@@ -1529,6 +1546,7 @@ clip_set_color_operation ()
     std::array<ParamSpec, 2>{
       { { "clips", "UUIDs of the clips (1 to 100000)" },
         { "color", "New color as a hex string, e.g. \"#ff5588\"" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, ClipsParam clips, HexColorParam color)
       -> OperationReport {
       return detail::set_clips_color (ctx, clips.value (), color.value ());
@@ -1555,6 +1573,7 @@ clip_unset_color_operation ()
     "Reset the color of one or more clips to their owner's color",
     std::array<ParamSpec, 1>{
       { { "clips", "UUIDs of the clips (1 to 100000)" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, ClipsParam clips) -> OperationReport {
       return detail::set_clips_color (ctx, clips.value (), std::nullopt);
     });
@@ -1585,6 +1604,7 @@ clip_set_timebase_operation ()
     std::array<ParamSpec, 2>{
       { { "clips", "UUIDs of the clips (1 to 100000)" },
         { "timebase", "New timebase override" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, ClipsParam clips,
       EnumParam<dsp::Timebase> timebase) -> OperationReport {
@@ -1613,6 +1633,7 @@ clip_clear_timebase_operation ()
     "Clear the timebase override on one or more clips",
     std::array<ParamSpec, 1>{
       { { "clips", "UUIDs of the clips (1 to 100000)" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, ClipsParam clips) -> OperationReport {
       return detail::set_clips_timebase (ctx, clips.value (), std::nullopt);
     });
@@ -1643,6 +1664,7 @@ clip_set_timestretch_mode_operation ()
     std::array<ParamSpec, 2>{
       { { "clips", "UUIDs of the audio clips (1 to 100000)" },
         { "mode", "New timestretch mode (Repitch is not supported yet)" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, AudioClipsParam clips,
       EnumParam<dsp::StretchOptions::Algorithm> mode) -> OperationReport {
@@ -1698,6 +1720,7 @@ clip_set_loop_points_operation ()
             "End of the loop in content ticks; keeps the current value when "
             "absent; 960 ticks per quarter note",
         } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, AnyClipParam clip,
       OptionalParam<detail::ContentTicksParam> clip_start_ticks,
@@ -1733,6 +1756,7 @@ clip_reset_loop_points_operation ()
     "Reset the loop points of a clip to its bounds",
     std::array<ParamSpec, 1>{
       { ParamSpec{ .name = "clip", .description = "UUID of the clip" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, AnyClipParam clip) -> OperationReport {
       return detail::reset_clip_loop_points (ctx, *clip.value ());
     });
@@ -1775,6 +1799,12 @@ clip_add_audio_transform_operation ()
         { "range",
           "Affected range in ticks from the start of the clip; covers the "
           "clip's full audio source when absent" } } },
+    "Returns the zero-based `index` of the appended transform entry "
+    "and the entry object under `entry`. The entry holds "
+    "`start_ticks` and `end_ticks` in content ticks, `enabled`, the "
+    "wire `kind` name, and the kind's parameters: `gain` for the "
+    "normalization kinds, and `curve_algorithm` and `curviness` for "
+    "the fade kinds.",
     [] (
       OperationContext &ctx, AudioClipParam clip, AudioFunctionParam transform,
       OptionalParam<ContentTickRangeParam> range) -> OperationReport {
@@ -1808,6 +1838,7 @@ clip_move_audio_transform_operation ()
       { { "clip", "UUID of the audio clip" },
         { "from_index", "Zero-based current index of the transform entry" },
         { "to_index", "Zero-based target index for the transform entry" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, AudioClipParam clip,
       BoundedIntParam<0, kMaxAudioTransformIndex> from_index,
@@ -1839,6 +1870,7 @@ clip_remove_audio_transform_operation ()
     std::array<ParamSpec, 2>{
       { { "clip", "UUID of the audio clip" },
         { "index", "Zero-based index of the transform entry to remove" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, AudioClipParam clip,
       BoundedIntParam<0, kMaxAudioTransformIndex> index) -> OperationReport {
@@ -1874,6 +1906,7 @@ clip_set_audio_transform_enabled_operation ()
         { "enabled",
           "Whether the transform entry is applied when the clip is "
           "rendered" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, AudioClipParam clip,
       BoundedIntParam<0, kMaxAudioTransformIndex> index,
@@ -1903,6 +1936,7 @@ clip_bake_audio_operation ()
     OperationKind::Edit, { "clip", "bake_audio" },
     "Bake an audio clip's transform stack into its audio source",
     std::array<ParamSpec, 1>{ { { "clip", "UUID of the audio clip" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, AudioClipParam clip) -> OperationReport {
       return detail::bake_audio_clip (ctx, *clip.value ());
     });
@@ -1934,6 +1968,9 @@ clip_split_contents_operation ()
         { "ticks",
           "Content position to split at, in content ticks of the clip; "
           "960 ticks per quarter note" } } },
+    "Returns the split pairs under `splits`, one object per split "
+    "with the `left` and `right` UUIDs; the array is empty when "
+    "nothing inside the clip can be split.",
     [] (OperationContext &ctx, SplittableClipParam clip, ContentTicksParam ticks)
       -> OperationReport {
       return detail::split_clip_contents (ctx, clip.value (), ticks.value ());
@@ -1974,6 +2011,8 @@ clip_paste_contents_operation ()
         { "ticks",
           "Content position where the copied group's earliest object lands, "
           "in ticks from the start of the clip; 960 ticks per quarter note" } } },
+    "Returns the UUIDs of the pasted objects, as an array under "
+    "`objects`.",
     [] (OperationContext &ctx, PasteableClipParam clip, ContentTicksParam ticks)
       -> OperationReport {
       return detail::paste_clip_contents (ctx, clip.value (), ticks.value ());
@@ -2003,6 +2042,7 @@ scale_add_operation ()
           "per quarter note" },
         { "root_note", "Root note of the scale" },
         { "scale_type", "Type of the scale" } } },
+    "Returns the UUID of the new scale object, under `scale`.",
     [] (
       OperationContext &ctx, TrackParam track, detail::TimelineTicksParam ticks,
       MusicalNoteParam                        root_note,
@@ -2061,6 +2101,7 @@ scale_set_operation ()
           "Root note of the scale; keeps the current value when absent" },
         { "scale_type",
           "Type of the scale; keeps the current value when absent" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, ScaleObjectParam scale_object,
       OptionalParam<MusicalNoteParam>                        root_note,
@@ -2103,6 +2144,7 @@ note_add_operation ()
           "setting) when absent" },
         { "velocity", "Velocity of the note (0 to 127)" },
         { "midi_channel", "MIDI channel of the note (0 to 15)" } } },
+    "Returns the UUID of the new MIDI note, under `midi_note`.",
     [] (
       OperationContext &ctx, MidiClipParam clip, detail::ContentTicksParam ticks,
       BoundedIntParam<0, 127> pitch, OptionalParam<TickLengthParam> length_ticks,
@@ -2173,6 +2215,7 @@ note_transpose_operation ()
         { "semitones",
           "Number of semitones to raise the pitch of each note by; a "
           "negative number lowers it (-127 to 127)" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, ArrayParam<MidiNoteParam, 1, kMaxNotesPerCall> notes,
       BoundedIntParam<-127, 127> semitones) -> OperationReport {
@@ -2209,6 +2252,7 @@ note_shift_velocities_operation ()
         { "delta",
           "Number to add to each note's velocity (-127 to 127); each velocity "
           "is clamped to 0 to 127" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, ArrayParam<MidiNoteParam, 1, kMaxNotesPerCall> notes,
       BoundedIntParam<-127, 127> delta) -> OperationReport {
@@ -2252,6 +2296,7 @@ note_ramp_velocities_operation ()
           "Timeline position of the end of the ramp, in ticks; 960 ticks per "
           "quarter note" },
         { "end_velocity", "Velocity at the end of the ramp (0 to 127)" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, ArrayParam<MidiNoteParam, 1, kMaxNotesPerCall> notes,
       detail::TimelineTicksParam start_ticks,
@@ -2286,6 +2331,8 @@ automation_add_point_operation ()
           "Position of the point, in ticks from the start of the "
           "clip; 960 ticks per quarter note" },
         { "value", "Value of the point, from 0 to 1" } } },
+    "Returns the UUID of the new automation point, under "
+    "`automation_point`.",
     [] (
       OperationContext &ctx, AutomationClipParam clip,
       detail::ContentTicksParam   ticks,
@@ -2332,6 +2379,7 @@ automation_shift_values_operation ()
       { { "automation_points",
           "UUIDs of the automation points to shift (1 to 100000)" },
         { "value", "Number to add to the value of each point, from -1 to 1" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, AutomationPointsParam automation_points,
       BoundedFloatParam<-1.0, 1.0> value) -> OperationReport {
@@ -2376,6 +2424,7 @@ automation_set_curve_operation ()
         { "curviness",
           "Curviness of the curve, from -1 to 1; keeps the current value "
           "when absent" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, AutomationPointsParam automation_points,
       OptionalParam<EnumParam<dsp::CurveOptions::Algorithm>> curve_algorithm,
@@ -2412,6 +2461,7 @@ automation_apply_function_operation ()
           "UUIDs of the automation points (1 to 100000); all points must "
           "belong to the same clip" },
         { "function", "Function to apply" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, AutomationPointsParam automation_points,
       AutomationFunctionParam function) -> OperationReport {
@@ -2450,6 +2500,7 @@ chord_add_operation ()
           "Bass note of the chord; the chord has none when "
           "absent" },
         { "inversion", "Inversion of the chord (-16 to 16)" } } },
+    "Returns the UUID of the new chord object, under `chord_object`.",
     [] (
       OperationContext &ctx, ChordClipParam clip, detail::ContentTicksParam ticks,
       MusicalNoteParam root_note, EnumParam<dsp::ChordType> chord_type,
@@ -2506,6 +2557,7 @@ chord_set_descriptor_operation ()
           "Bass note of the chord; the chord has none when "
           "absent" },
         { "inversion", "Inversion of the chord (-16 to 16)" } } },
+    "Returns nothing.",
     [] (
       OperationContext                                        &ctx,
       ArrayParam<ChordObjectParam, 1, kMaxChordObjectsPerCall> chord_objects,
@@ -2604,6 +2656,8 @@ midi_add_control_event_operation ()
         { "value",
           "Value of the event (0 to 127; 0 to 16383 for a pitch "
           "bend)" } } },
+    "Returns the UUID of the new MIDI control event, under "
+    "`midi_control_event`.",
     [] (
       OperationContext &ctx, MidiClipParam clip, detail::ContentTicksParam ticks,
       EnumParam<structure::arrangement::MidiControlEvent::EventType> event_type,
@@ -2677,6 +2731,9 @@ midi_apply_function_operation ()
           "UUIDs of the MIDI notes (1 to 100000); all notes must belong to "
           "the same clip" },
         { "function", "Function to apply and its parameters" } } },
+    "Returns the UUIDs of the notes the function added, as an array "
+    "under `added_notes`; the array is empty when the function added "
+    "no note.",
     [] (
       OperationContext &ctx, ArrayParam<MidiNoteParam, 1, kMaxNotesPerCall> notes,
       MidiFunctionParam function) -> OperationReport {

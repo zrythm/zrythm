@@ -42,6 +42,15 @@ job_get_operation ()
     OperationKind::Query, kJobGetId,
     "Return the report of the call that started a job, as it is now",
     std::array<ParamSpec, 1>{ { { "id", "UUID of the job" } } },
+    "Returns the report of the call that started the job: `status` is "
+    "`\"applied\"` while the job runs and after it succeeded, and "
+    "`\"error\"` after the job failed or was canceled; `message` holds "
+    "the reason after the job failed or was canceled; `result` holds "
+    "the result of the call when it has one; `command_texts` lists "
+    "the command texts; `affected_objects` lists the changed objects "
+    "with `uuid` and `kind`; `revision_before` and `revision_after` "
+    "are the revisions; and `job` holds the job's `id`, `kind`, "
+    "`state` and, after failure, `error`.",
     [] (OperationContext &ctx, UuidParam id) -> OperationReport {
       const auto started =
         ctx.environment ().jobs ().report_of (id.uuid_string ());
@@ -76,6 +85,11 @@ job_list_operation ()
        { "cursor",
           "Opaque pagination cursor from a previous response's next_cursor" } }
   },
+    "Returns one page of jobs: `items` holds one object per job with "
+    "`id`, `kind` and `state`, and `error` after the job failed; "
+    "`total_count` is the number of jobs; `next_cursor` is the cursor "
+    "of the next page, or null on the last page; `revision_changed` "
+    "states whether the jobs changed since the cursor was made.",
     [] (OperationContext &ctx, LimitParam limit, CursorParam cursor)
       -> OperationReport {
       const auto &jobs = ctx.environment ().jobs ();

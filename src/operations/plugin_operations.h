@@ -228,6 +228,14 @@ plugin_list_operation ()
        { "cursor",
           "Opaque pagination cursor from a previous response's next_cursor" } }
   },
+    "Returns one page of installed plugins. `items` holds one object "
+    "per plugin with `protocol`, `unique_id`, `name`, `author`, "
+    "`category`, the flags `is_instrument`, `is_midi_modifier`, "
+    "`is_modulator` and `is_effect`, and `path_or_id` when the plugin "
+    "has an install location. `total_count` is the number of "
+    "installed plugins, `next_cursor` is the cursor of the next page "
+    "or null on the last page, and `revision_changed` states whether "
+    "the catalog changed since the cursor was made.",
     [] (OperationContext &ctx, LimitParam limit, CursorParam cursor)
       -> OperationReport {
       const auto * catalog = ctx.environment ().plugins ().catalog ();
@@ -306,6 +314,16 @@ plugin_add_operation ()
           "Position of the plugin in its group, counting from 0; absent puts "
           "it at the end" } }
   },
+    "Returns the UUID of the new plugin under `plugin`, the name of "
+    "its group under `group`, and under `track` the UUID of the given "
+    "track, or null when the call creates a track or targets the rack "
+    "of modulators that belong to no track. The call starts a job for "
+    "the instantiation; after the job succeeded, the report of the "
+    "job holds the same keys, and `track` names the track the plugin "
+    "joined, including a track the call created, or null in the rack "
+    "of modulators that belong to no track. When the instantiation "
+    "ended before the call returned, the report holds the final "
+    "result and no job.",
     [] (
       OperationContext &ctx, PluginDescriptorParam descriptor,
       OptionalParam<TrackParam> track,
@@ -338,6 +356,15 @@ plugin_get_operation ()
     OperationKind::Query, kPluginGetId,
     "Describe a plugin: its group, its state and its parameters",
     std::array<ParamSpec, 1>{ { { "plugin", "UUID of the plugin" } } },
+    "Returns the plugin's UUID under `uuid`, its name under `name`, "
+    "its identity under `identity` as an object with `protocol` and "
+    "`unique_id`, and its category under `category`. Returns its "
+    "track UUID under `track` (null in the rack of modulators that "
+    "belong to no track), its group name under `group`, its 0-based "
+    "position in the group under `index`, whether it is bypassed "
+    "under `bypassed`, its instantiation status under "
+    "`instantiation_status` and its parameters under `parameters`, "
+    "each with `uuid` and `label`.",
     [] (OperationContext &ctx, PluginParam plugin) -> OperationReport {
       return detail::describe_plugin (ctx, *plugin.value ());
     });
@@ -356,6 +383,9 @@ modulator_list_operation ()
   static const auto operation = TypedOperation (
     OperationKind::Query, kModulatorListId,
     "List the modulators that belong to no track", std::array<ParamSpec, 0>{},
+    "Returns the modulators of the rack under `modulators`, each an "
+    "object with the modulator's UUID under `uuid` and its name under "
+    "`name`, in rack order.",
     [] (OperationContext &ctx) -> OperationReport {
       const auto * rack = ctx.environment ().plugins ().global_modulators ();
       if (rack == nullptr)
@@ -393,6 +423,7 @@ plugin_remove_operation ()
     "Remove one or more plugins from the project",
     std::array<ParamSpec, 1>{
       { { "plugins", "UUIDs of the plugins to remove (1 to 1000)" } } },
+    "Returns the UUIDs of the removed plugins under `plugins`.",
     [] (OperationContext &ctx, PluginsParam plugins) -> OperationReport {
       return detail::remove_plugins (ctx, plugins.value ());
     });
@@ -443,6 +474,9 @@ plugin_move_operation ()
           "Position of the first plugin in the target group, counting from "
           "0; absent puts the plugins at the end" } }
   },
+    "Returns the UUIDs of the moved plugins under `plugins`, the UUID "
+    "of the track under `track` (null for the rack of modulators that "
+    "belong to no track) and the name of the group under `group`.",
     [] (
       OperationContext &ctx, PluginsParam plugins,
       OptionalParam<TrackParam> track, PluginGroupParam group,
@@ -472,6 +506,7 @@ plugin_copy_operation ()
     OperationKind::Control, kPluginCopyId, "Copy plugins to the clipboard",
     std::array<ParamSpec, 1>{
       { { "plugins", "UUIDs of the plugins to copy (1 to 1000)" } } },
+    "Returns the UUIDs of the copied plugins under `plugins`.",
     [] (OperationContext &ctx, PluginsParam plugins) -> OperationReport {
       return detail::copy_plugins (ctx, plugins.value ());
     });
@@ -499,6 +534,7 @@ plugin_cut_operation ()
     "Cut plugins to the clipboard and remove them from the project",
     std::array<ParamSpec, 1>{
       { { "plugins", "UUIDs of the plugins to cut (1 to 1000)" } } },
+    "Returns the UUIDs of the cut plugins under `plugins`.",
     [] (OperationContext &ctx, PluginsParam plugins) -> OperationReport {
       return detail::cut_plugins (ctx, plugins.value ());
     });
@@ -551,6 +587,13 @@ plugin_paste_operation ()
           "Position of the first plugin in the target group, counting from "
           "0; absent puts the plugins at the end" } }
   },
+    "Returns the UUIDs of the pasted plugins under `plugins`, the "
+    "UUID of the track under `track` (null for the rack of modulators "
+    "that belong to no track) and the name of the group under "
+    "`group`. The call starts one job for the instantiations; after "
+    "the job succeeded, the report of the job holds the same result. "
+    "When every instantiation ended before the call returned, the "
+    "report holds the result and no job.",
     [] (
       OperationContext &ctx, OptionalParam<TrackParam> track,
       PluginGroupParam          group,
@@ -590,6 +633,13 @@ plugin_duplicate_operation ()
     OperationKind::Edit, kPluginDuplicateId, "Duplicate plugins in their group",
     std::array<ParamSpec, 1>{
       { { "plugins", "UUIDs of the plugins to duplicate (1 to 1000)" } } },
+    "Returns the UUIDs of the copies under `plugins`, the UUID of the "
+    "track under `track` (null for the rack of modulators that belong "
+    "to no track) and the name of the group under `group`. The call "
+    "starts one job for the instantiations; after the job succeeded, "
+    "the report of the job holds the same result. When every "
+    "instantiation ended before the call returned, the report holds "
+    "the result and no job.",
     [] (OperationContext &ctx, PluginsParam plugins) -> OperationReport {
       return detail::duplicate_plugins (ctx, plugins.value ());
     });
@@ -634,6 +684,16 @@ plugin_replace_operation ()
           "The plugin to add in place of the old one: its format and its "
           "identifier, as plugin.list reports them" } }
   },
+    "Returns the UUID of the new plugin under `plugin`, the UUID of "
+    "the old plugin under `replaced`, the UUID of the track under "
+    "`track` (null for the rack of modulators that belong to no "
+    "track), the name of the group under `group` and the position "
+    "under `index`. The call starts a job for the new plugin's "
+    "instantiation; after the job succeeded, the report of the job "
+    "holds the same keys, with `index` the position the new plugin "
+    "takes at the old plugin's place. When the instantiation ended "
+    "before the call returned, the report holds the final result and "
+    "no job.",
     [] (
       OperationContext &ctx, PluginParam plugin,
       PluginDescriptorParam descriptor) -> OperationReport {

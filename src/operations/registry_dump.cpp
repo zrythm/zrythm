@@ -69,12 +69,13 @@ dump_registry (const OperationRegistry &registry)
     {
       operations.push_back (
         {
-          { "id",                         operation.id ().to_string ()  },
-          { "kind",                       kind_name (operation.kind ()) },
-          { "summary",                    operation.summary ()          },
+          { "id",                         operation.id ().to_string ()                           },
+          { "kind",                       kind_name (operation.kind ())                          },
+          { "summary",                    operation.summary ()                                   },
+          { "result",                     { { "description", operation.result_description () } } },
           { "requires_expected_revision",
-           operation.requires_expected_revision ()                      },
-          { "parameters",                 parameters_of (operation)     }
+           operation.requires_expected_revision ()                                               },
+          { "parameters",                 parameters_of (operation)                              }
       });
     }
   nlohmann::json dump = nlohmann::json::object ();

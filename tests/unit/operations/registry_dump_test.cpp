@@ -63,7 +63,7 @@ protected:
 } // namespace
 
 // Each operation is described after the one registered before it, with
-// its kind, its summary and the parameters it declares
+// its kind, its summary, its result and the parameters it declares
 TEST_F (RegistryDumpTest, DescribesEveryOperationInRegistrationOrder)
 {
   const auto  dump = dump_registry (registry_);
@@ -81,6 +81,10 @@ TEST_F (RegistryDumpTest, DescribesEveryOperationInRegistrationOrder)
         << id;
       EXPECT_EQ (
         description.at ("summary").get<std::string> (), operation.summary ())
+        << id;
+      EXPECT_EQ (
+        description.at ("result").at ("description").get<std::string> (),
+        operation.result_description ())
         << id;
       EXPECT_EQ (
         description.at ("requires_expected_revision").get<bool> (),

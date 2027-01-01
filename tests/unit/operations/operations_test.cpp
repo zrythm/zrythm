@@ -814,7 +814,7 @@ TEST_F (OperationsTest, RegistrationIgnoresAnInvalidId)
   const OperationId invalid_id{ "track_set", "list" };
   operation_registry_.register_operation (Operation (TypedOperation (
     OperationKind::Query, invalid_id, "Lists tracks under a broken id",
-    std::array<ParamSpec, 1>{ { { "name", "A name" } } },
+    std::array<ParamSpec, 1>{ { { "name", "A name" } } }, "Returns nothing.",
     [] (OperationContext &ctx, StringParam<1, 128>) -> OperationReport {
       return ctx.applied ();
     })));
@@ -841,7 +841,7 @@ TEST_F (OperationsTest, RegistrationIgnoresAReservedParameterName)
   const auto register_with_parameters =
     [&] (OperationKind kind, OperationId id, std::array<ParamSpec, 2> specs) {
       operation_registry_.register_operation (Operation (TypedOperation (
-        kind, id, "An operation with two parameters", specs,
+        kind, id, "An operation with two parameters", specs, "Returns nothing.",
         [] (OperationContext &ctx, StringParam<1, 128>, StringParam<1, 128>)
           -> OperationReport { return ctx.applied (); })));
     };
@@ -887,6 +887,7 @@ TEST_F (OperationsTest, RegistrationIgnoresARepeatedParameterName)
     std::array<ParamSpec, 2>{
       { { "track", "A track" }, { "track", "A track" } }
   },
+    "Returns nothing.",
     [] (OperationContext &ctx, StringParam<1, 128>, StringParam<1, 128>)
       -> OperationReport { return ctx.applied (); })));
 
@@ -902,6 +903,7 @@ TEST_F (OperationsTest, RegistrationIgnoresAParameterNameThatIsNotSnakeCase)
       operation_registry_.register_operation (Operation (TypedOperation (
         OperationKind::Query, id, "An operation with one parameter",
         std::array<ParamSpec, 1>{ { { parameter_name, "A parameter" } } },
+        "Returns nothing.",
         [] (OperationContext &ctx, StringParam<1, 128>) -> OperationReport {
           return ctx.applied ();
         })));
@@ -3257,7 +3259,7 @@ TEST_F (OperationsTest, AJobIsAttachedToTheErrorReportOfRefusedPushes)
   const OperationId id{ "track", "add_and_bounce" };
   operation_registry_.register_operation (Operation (TypedOperation (
     OperationKind::Edit, id, "Add a track and start a bounce",
-    std::array<ParamSpec, 0>{},
+    std::array<ParamSpec, 0>{}, "Returns nothing. The call starts a job.",
     [work = promise.future ()] (OperationContext &ctx) -> OperationReport {
       auto &env = ctx.environment ();
       auto  track_ref = env.track_factory ().create_empty_track (
@@ -3300,6 +3302,9 @@ register_add_and_bounce (OperationRegistry &registry, QFuture<QString> work)
   registry.register_operation (Operation (TypedOperation (
     OperationKind::Edit, kAddAndBounceId, "Add a track and start a bounce",
     std::array<ParamSpec, 0>{},
+    "Returns the UUID of the added track under `track`. The call starts "
+    "a job; after the job succeeded, the report of the job also holds "
+    "`bounced` set to true.",
     [work_future = std::move (work)] (OperationContext &ctx) -> OperationReport {
       auto &env = ctx.environment ();
       auto  track_ref = env.track_factory ().create_empty_track (
@@ -3417,6 +3422,8 @@ TEST_F (OperationsTest, AJobCompletionThatReportsAnErrorFailsTheJob)
   operation_registry_.register_operation (Operation (TypedOperation (
     OperationKind::Edit, id, "Add a plugin that fails to instantiate",
     std::array<ParamSpec, 0>{},
+    "Returns `7c0d3f4e` under `plugin`. The call starts a job that "
+    "fails when the work ended.",
     [work = promise.future ()] (OperationContext &ctx) -> OperationReport {
       return ctx.job_started (
         work,
@@ -3461,6 +3468,8 @@ TEST_F (OperationsTest, AJobCompletionWithARefusedPushFailsTheJob)
   operation_registry_.register_operation (Operation (TypedOperation (
     OperationKind::Edit, id, "Add a track when the work ended",
     std::array<ParamSpec, 0>{},
+    "Returns nothing. The call starts a job that adds the track when "
+    "the work ended.",
     [work = promise.future ()] (OperationContext &ctx) -> OperationReport {
       return ctx.job_started (work, nullptr, [] (OperationContext &completion) {
         auto &env = completion.environment ();
@@ -3506,6 +3515,8 @@ TEST_F (OperationsTest, AJobCompletionThatFailsAfterAPushKeepsWhatRanInTheReport
   operation_registry_.register_operation (Operation (TypedOperation (
     OperationKind::Edit, id, "Rename a track, then fail when the work ended",
     std::array<ParamSpec, 0>{},
+    "Returns nothing. The call starts a job that renames the track and "
+    "then fails when the work ended.",
     [work = promise.future ()] (OperationContext &ctx) -> OperationReport {
       auto &env = ctx.environment ();
       auto  track_ref = env.track_factory ().create_empty_track (
@@ -3857,6 +3868,7 @@ TEST_F (OperationsTest, SelectionRefResolvesItsScopeWhenTheOperationRuns)
     "Return the selected timeline objects",
     std::array<ParamSpec, 1>{
       { { "objects", "The selected timeline objects" } } },
+    "Returns the UUIDs of the selected timeline objects under `uuids`.",
     [] (OperationContext &ctx, SelectionRef<SelectionScope::Timeline> objects)
       -> OperationReport {
       auto uuids = nlohmann::json::array ();

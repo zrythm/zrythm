@@ -25,6 +25,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Rename a track"
     },
     {
@@ -51,6 +54,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set a track's color"
     },
     {
@@ -68,6 +74,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Reset a track's color to its type-derived default"
     },
     {
@@ -95,6 +104,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set a track's comment"
     },
     {
@@ -124,6 +136,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set a track's timebase override"
     },
     {
@@ -150,6 +165,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Route a track to another track"
     },
     {
@@ -167,6 +185,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Remove a track's route"
     },
     {
@@ -208,6 +229,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUIDs of the moved tracks, including descendants, under `tracks` as an array of strings."
+      },
       "summary": "Move tracks to a new position in the track list"
     },
     {
@@ -230,6 +254,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUIDs of the removed tracks, including descendants, under `tracks` as an array of strings."
+      },
       "summary": "Remove tracks from the project"
     },
     {
@@ -247,6 +274,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the deleted lane under `lane` and the UUID of its track under `track`."
+      },
       "summary": "Delete a track lane"
     },
     {
@@ -254,6 +284,9 @@
       "kind": "edit",
       "parameters": [],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUIDs of the parameters the call changed, under `parameters` as an array of strings; the array is empty when no track is soloed."
+      },
       "summary": "Unsolo all tracks"
     },
     {
@@ -261,6 +294,9 @@
       "kind": "edit",
       "parameters": [],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUIDs of the parameters the call changed, under `parameters` as an array of strings; the array is empty when no track is muted."
+      },
       "summary": "Unmute all tracks"
     },
     {
@@ -268,6 +304,9 @@
       "kind": "edit",
       "parameters": [],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUIDs of the parameters the call changed, under `parameters` as an array of strings; the array is empty when no track is listened to."
+      },
       "summary": "Unlisten all tracks"
     },
     {
@@ -290,6 +329,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns the UUIDs of the copied tracks, including descendants, under `tracks` as an array of strings, in collection order."
+      },
       "summary": "Copy tracks to the clipboard"
     },
     {
@@ -312,6 +354,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUIDs of the cut tracks, including descendants, under `tracks` as an array of strings."
+      },
       "summary": "Cut tracks to the clipboard and remove them from the project"
     },
     {
@@ -330,6 +375,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUIDs of the pasted tracks under `tracks` as an array of strings, the counts of discarded audio objects and severed references under `dropped_audio_objects` and `severed_references` as integers, and whether the clipboard came from another project under `cross_project` as a boolean. The call starts a job that waits for the pasted tracks' plugins to instantiate; after the job succeeded, the report of the job holds the same keys with the same values. When every plugin has already instantiated inside the call, the tracks join the collection during the call, the report carries no job, and the result has the same shape."
+      },
       "summary": "Paste the tracks of the clipboard into the track list"
     },
     {
@@ -352,6 +400,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUIDs of the duplicated tracks under `tracks` as an array of strings, the counts of discarded audio objects and severed references under `dropped_audio_objects` and `severed_references` as integers, and whether the source came from another project under `cross_project` as a boolean. The call starts a job that waits for the duplicated tracks' plugins to instantiate; after the job succeeded, the report of the job holds the same keys with the same values. When every plugin has already instantiated inside the call, the tracks join the collection during the call, the report carries no job, and the result has the same shape."
+      },
       "summary": "Duplicate tracks"
     },
     {
@@ -377,6 +428,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the new send under `send`."
+      },
       "summary": "Add a send to a track's channel"
     },
     {
@@ -403,6 +457,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Remove a send from a track's channel"
     },
     {
@@ -428,6 +485,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Move a send's tap point before or after the channel fader"
     },
     {
@@ -463,6 +523,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Point a channel send at a track"
     },
     {
@@ -498,6 +561,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Point a channel send at a plugin sidechain input"
     },
     {
@@ -524,6 +590,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Clear a channel send's destination"
     },
     {
@@ -553,6 +622,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the new track under `track` and its name under `name`."
+      },
       "summary": "Add a new empty track"
     },
     {
@@ -582,6 +654,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns one page of tracks: `items` is an array of objects with `uuid`, `name` and `type` as strings, where `type` is the track type's enumerator name; `total_count` is the total number of tracks; `next_cursor` is the cursor of the next page or null on the last page; `revision_changed` is true when a cursor was supplied and the revision moved since it was made."
+      },
       "summary": "List the project's tracks"
     },
     {
@@ -599,6 +674,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns an object describing the track. `track` holds `uuid`, `name`, `type` and `folder_parent`; `lanes` is an array of `uuid`, `name` and `clips`; a clip has `uuid`, `kind`, `name`, `ticks` and `length_ticks`; `clip_slots` is an array of `scene_name`, `uuid` and `clip` (a UUID or null); `automation_tracks` is an array of `uuid` and `clips` and, only when the automation track has a parameter, `label` and `parameter`; `plugins` holds arrays of `uuid` and `name` under `instrument`, `midi_fx`, `inserts` and `modulators`; `fader_parameters` holds the UUIDs of `mute`, `solo` and `listen` or is null when the track has no channel or fader; `objects` holds the described markers, scales and chord clips."
+      },
       "summary": "Describe a track: its lanes, its clip slots, its automation tracks, its plugins, its fader parameters and the objects it owns"
     },
     {
@@ -636,6 +714,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the new marker, under `marker`."
+      },
       "summary": "Add a custom marker to a marker track"
     },
     {
@@ -676,6 +757,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the new tempo event, under `tempo`."
+      },
       "summary": "Add a tempo event to the tempo map"
     },
     {
@@ -714,6 +798,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the new time signature event, under `time_signature`."
+      },
       "summary": "Add a time signature event to the tempo map"
     },
     {
@@ -732,6 +819,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set the base tempo of the tempo map"
     },
     {
@@ -760,6 +850,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set the base time signature of the tempo map"
     },
     {
@@ -787,6 +880,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set the tempo of a tempo event"
     },
     {
@@ -816,6 +912,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set the curve from a tempo event to the next one"
     },
     {
@@ -853,6 +952,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set the time signature of a time signature event"
     },
     {
@@ -962,6 +1064,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the new MIDI clip, under `midi_clip`."
+      },
       "summary": "Add a MIDI clip to a track, a lane or a clip slot"
     },
     {
@@ -1014,6 +1119,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the new audio clip, under `audio_clip`."
+      },
       "summary": "Add an audio clip to a track, a lane or a clip slot"
     },
     {
@@ -1165,6 +1273,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the new chord clip, under `chord_clip`."
+      },
       "summary": "Add a chord clip to the chord track"
     },
     {
@@ -1240,6 +1351,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the new automation clip, under `automation_clip`."
+      },
       "summary": "Add an automation clip to an automation track"
     },
     {
@@ -1284,6 +1398,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Make clips longer or shorter; their loop points stay"
     },
     {
@@ -1328,6 +1445,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Make the fade-in or the fade-out of audio clips longer or shorter"
     },
     {
@@ -1387,6 +1507,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set the curve of the fade-in or the fade-out of audio clips"
     },
     {
@@ -1418,6 +1541,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set the color of one or more clips"
     },
     {
@@ -1440,6 +1566,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Reset the color of one or more clips to their owner's color"
     },
     {
@@ -1474,6 +1603,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set a timebase override on one or more clips"
     },
     {
@@ -1496,6 +1628,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Clear the timebase override on one or more clips"
     },
     {
@@ -1532,6 +1667,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set the timestretch mode of one or more audio clips"
     },
     {
@@ -1579,6 +1717,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set the loop points of a clip"
     },
     {
@@ -1596,6 +1737,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Reset the loop points of a clip to its bounds"
     },
     {
@@ -1783,6 +1927,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the zero-based `index` of the appended transform entry and the entry object under `entry`. The entry holds `start_ticks` and `end_ticks` in content ticks, `enabled`, the wire `kind` name, and the kind's parameters: `gain` for the normalization kinds, and `curve_algorithm` and `curviness` for the fade kinds."
+      },
       "summary": "Append a non-destructive audio transform to an audio clip"
     },
     {
@@ -1820,6 +1967,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Move an audio transform entry within an audio clip's transform stack"
     },
     {
@@ -1847,6 +1997,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Remove an audio transform entry from an audio clip"
     },
     {
@@ -1882,6 +2035,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Enable or bypass an audio transform entry on an audio clip"
     },
     {
@@ -1899,6 +2055,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Bake an audio clip's transform stack into its audio source"
     },
     {
@@ -1936,6 +2095,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the split pairs under `splits`, one object per split with the `left` and `right` UUIDs; the array is empty when nothing inside the clip can be split."
+      },
       "summary": "Split every MIDI note or chord object inside a clip at a position"
     },
     {
@@ -1978,6 +2140,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUIDs of the pasted objects, as an array under `objects`."
+      },
       "summary": "Paste arranger objects from the clipboard into a clip"
     },
     {
@@ -2117,6 +2282,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the new scale object, under `scale`."
+      },
       "summary": "Add a scale to the chord track"
     },
     {
@@ -2246,6 +2414,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set the root note and the scale type of a scale object"
     },
     {
@@ -2313,6 +2484,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the new MIDI note, under `midi_note`."
+      },
       "summary": "Add a MIDI note to a MIDI clip"
     },
     {
@@ -2345,6 +2519,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Transpose MIDI notes"
     },
     {
@@ -2377,6 +2554,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Shift the velocities of MIDI notes"
     },
     {
@@ -2439,6 +2619,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Ramp the velocities of MIDI notes linearly"
     },
     {
@@ -2476,6 +2659,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the new automation point, under `automation_point`."
+      },
       "summary": "Add an automation point to an automation clip"
     },
     {
@@ -2508,6 +2694,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Shift the values of automation points"
     },
     {
@@ -2555,6 +2744,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set the curve from automation points to the next ones"
     },
     {
@@ -2590,6 +2782,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Apply an editor function to automation points"
     },
     {
@@ -2729,6 +2924,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the new chord object, under `chord_object`."
+      },
       "summary": "Add a chord object to a chord clip"
     },
     {
@@ -2863,6 +3061,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set the chord of one or more chord objects"
     },
     {
@@ -2935,6 +3136,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the new MIDI control event, under `midi_control_event`."
+      },
       "summary": "Add a MIDI control event to a MIDI clip"
     },
     {
@@ -3172,6 +3376,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUIDs of the notes the function added, as an array under `added_notes`; the array is empty when the function added no note."
+      },
       "summary": "Apply an editor function to MIDI notes"
     },
     {
@@ -3230,6 +3437,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns the clip under `clip` with `uuid`, `kind`, `name`, `ticks`, `length_ticks`, `content_length_ticks`, `clip_start_ticks`, `loop_start_ticks`, `loop_end_ticks`, `looped`, `muted`, `color` (hex string or null), `timebase_override` (string or null) and `effective_timebase` (string or null), plus `timestretch_mode` and `transform_entries` for an audio clip. The result also holds one page of the clip's objects: `items` is an array of object descriptions, each with `uuid`, `kind` and `ticks`, plus `length_ticks`, `pitch`, `velocity`, `midi_channel` and `muted` for a MIDI note, `event_type`, `channel`, `controller` and `value` for a control event, `root_note`, `chord_type`, `chord_accent`, `bass_note` (string or null), `inversion` and `muted` for a chord object, or `value`, `curve_algorithm` and `curve_curviness` for an automation point; `total_count` is the total number of objects; `next_cursor` is the cursor of the next page or null; `revision_changed` states whether the revision moved since the cursor was made. A transform entry holds `start_ticks`, `end_ticks`, `enabled` and `kind`, with `gain` for a normalization entry and `curve_algorithm` and `curviness` for a fade entry."
+      },
       "summary": "Describe a clip and list its objects"
     },
     {
@@ -3259,6 +3469,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns one page of markers: `items` is an array of objects with `uuid`, `kind` (`marker`), `name`, `ticks` and `marker_type` (`Start`, `End` or `Custom`); `total_count` is the total number of markers; `next_cursor` is the cursor of the next page or null; `revision_changed` states whether the revision moved since the cursor was made."
+      },
       "summary": "List the markers of the project"
     },
     {
@@ -3288,6 +3501,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns one page of scale objects: `items` is an array of objects with `uuid`, `kind` (`scale`), `ticks`, `root_note`, `scale_type` and `muted`; `total_count` is the total number of scale objects; `next_cursor` is the cursor of the next page or null; `revision_changed` states whether the revision moved since the cursor was made."
+      },
       "summary": "List the scale objects of the project"
     },
     {
@@ -3317,6 +3533,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns one page of tempo and time signature events: `items` is an array of objects with `uuid`, `kind` (`tempo` or `time_signature`) and `ticks`, where a tempo event holds `bpm` and `curve_type` and a time signature event holds `numerator` and `denominator`; `total_count` is the total number of events; `next_cursor` is the cursor of the next page or null; `revision_changed` states whether the revision moved since the cursor was made; `base` holds the `bpm`, `numerator` and `denominator` that apply from tick 0 to the first event."
+      },
       "summary": "List the tempo events and the time signature events of the project"
     },
     {
@@ -3339,6 +3558,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Remove one or more arranger objects"
     },
     {
@@ -3371,6 +3593,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Move arranger objects in time"
     },
     {
@@ -3415,6 +3640,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Make arranger objects longer or shorter"
     },
     {
@@ -3447,6 +3675,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns `splits` as an array of objects with `left` and `right`, the UUID of the original object and the UUID of its new right half, in input order."
+      },
       "summary": "Split arranger objects at a timeline position"
     },
     {
@@ -3465,6 +3696,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns `splits` as an array of objects with `left` and `right`, the UUID of each split original and the UUID of its new right half; the array is empty when no clip can be split."
+      },
       "summary": "Split every clip on the timeline at a position"
     },
     {
@@ -3497,6 +3731,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns `duplicates` as an array of the new objects' UUIDs in input order."
+      },
       "summary": "Duplicate arranger objects"
     },
     {
@@ -3519,6 +3756,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns `copied`, the number of objects copied, as an integer."
+      },
       "summary": "Copy arranger objects to the clipboard"
     },
     {
@@ -3541,6 +3781,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns `cut`, the number of objects cut, as an integer."
+      },
       "summary": "Cut arranger objects to the clipboard"
     },
     {
@@ -3577,6 +3820,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns `objects` as an array of the pasted objects' UUIDs; when audio content was skipped because its audio file is absent from the project, the result also holds `warnings` as an array of warning strings."
+      },
       "summary": "Paste arranger objects from the clipboard onto the timeline"
     },
     {
@@ -3599,6 +3845,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Mute one or more arranger objects"
     },
     {
@@ -3621,6 +3870,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Unmute one or more arranger objects"
     },
     {
@@ -3628,6 +3880,9 @@
       "kind": "query",
       "parameters": [],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns the contents of the clipboard: `empty` states whether the clipboard is empty and `count` is the number of roots, which is 0 when it is empty. When the clipboard holds a payload, `type` is `arranger_objects`, `tracks` or `plugins` and `same_project` states whether the payload comes from the current project."
+      },
       "summary": "Describe the current contents of the clipboard"
     },
     {
@@ -3635,6 +3890,9 @@
       "kind": "control",
       "parameters": [],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Start playback"
     },
     {
@@ -3642,6 +3900,9 @@
       "kind": "control",
       "parameters": [],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Pause playback"
     },
     {
@@ -3668,6 +3929,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Move the playhead to a position in ticks"
     },
     {
@@ -3694,6 +3958,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Connect two ports"
     },
     {
@@ -3720,6 +3987,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Remove a port connection"
     },
     {
@@ -3756,6 +4026,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Change a port connection's strength"
     },
     {
@@ -3790,6 +4063,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Enable or disable a port connection"
     },
     {
@@ -3817,6 +4093,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set a parameter's base value"
     },
     {
@@ -3844,6 +4123,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set a parameter's base value as live, non-undoable state"
     },
     {
@@ -3873,6 +4155,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns one page of installed plugins. `items` holds one object per plugin with `protocol`, `unique_id`, `name`, `author`, `category`, the flags `is_instrument`, `is_midi_modifier`, `is_modulator` and `is_effect`, and `path_or_id` when the plugin has an install location. `total_count` is the number of installed plugins, `next_cursor` is the cursor of the next page or null on the last page, and `revision_changed` states whether the catalog changed since the cursor was made."
+      },
       "summary": "List the plugins installed on this system"
     },
     {
@@ -3890,6 +4175,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns the plugin's UUID under `uuid`, its name under `name`, its identity under `identity` as an object with `protocol` and `unique_id`, and its category under `category`. Returns its track UUID under `track` (null in the rack of modulators that belong to no track), its group name under `group`, its 0-based position in the group under `index`, whether it is bypassed under `bypassed`, its instantiation status under `instantiation_status` and its parameters under `parameters`, each with `uuid` and `label`."
+      },
       "summary": "Describe a plugin: its group, its state and its parameters"
     },
     {
@@ -3961,6 +4249,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the new plugin under `plugin`, the name of its group under `group`, and under `track` the UUID of the given track, or null when the call creates a track or targets the rack of modulators that belong to no track. The call starts a job for the instantiation; after the job succeeded, the report of the job holds the same keys, and `track` names the track the plugin joined, including a track the call created, or null in the rack of modulators that belong to no track. When the instantiation ended before the call returned, the report holds the final result and no job."
+      },
       "summary": "Add an installed plugin to a track, or to a new track of the type it needs"
     },
     {
@@ -3983,6 +4274,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUIDs of the removed plugins under `plugins`."
+      },
       "summary": "Remove one or more plugins from the project"
     },
     {
@@ -4038,6 +4332,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUIDs of the moved plugins under `plugins`, the UUID of the track under `track` (null for the rack of modulators that belong to no track) and the name of the group under `group`."
+      },
       "summary": "Move one or more plugins to another group, or to another position"
     },
     {
@@ -4060,6 +4357,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns the UUIDs of the copied plugins under `plugins`."
+      },
       "summary": "Copy plugins to the clipboard"
     },
     {
@@ -4082,6 +4382,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUIDs of the cut plugins under `plugins`."
+      },
       "summary": "Cut plugins to the clipboard and remove them from the project"
     },
     {
@@ -4123,6 +4426,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUIDs of the pasted plugins under `plugins`, the UUID of the track under `track` (null for the rack of modulators that belong to no track) and the name of the group under `group`. The call starts one job for the instantiations; after the job succeeded, the report of the job holds the same result. When every instantiation ended before the call returned, the report holds the result and no job."
+      },
       "summary": "Paste the plugins of the clipboard into a group"
     },
     {
@@ -4145,6 +4451,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUIDs of the copies under `plugins`, the UUID of the track under `track` (null for the rack of modulators that belong to no track) and the name of the group under `group`. The call starts one job for the instantiations; after the job succeeded, the report of the job holds the same result. When every instantiation ended before the call returned, the report holds the result and no job."
+      },
       "summary": "Duplicate plugins in their group"
     },
     {
@@ -4206,6 +4515,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the new plugin under `plugin`, the UUID of the old plugin under `replaced`, the UUID of the track under `track` (null for the rack of modulators that belong to no track), the name of the group under `group` and the position under `index`. The call starts a job for the new plugin's instantiation; after the job succeeded, the report of the job holds the same keys, with `index` the position the new plugin takes at the old plugin's place. When the instantiation ended before the call returned, the report holds the final result and no job."
+      },
       "summary": "Replace a plugin with an installed plugin at the same position"
     },
     {
@@ -4213,6 +4525,9 @@
       "kind": "query",
       "parameters": [],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns the modulators of the rack under `modulators`, each an object with the modulator's UUID under `uuid` and its name under `name`, in rack order."
+      },
       "summary": "List the modulators that belong to no track"
     },
     {
@@ -4242,6 +4557,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns one page of chord pads: `items` holds one object per pad with `index`, `root_note`, `chord_type`, `chord_accent`, `bass_note` (null when the pad has no bass note) and `inversion`; `total_count` is the number of pads; `next_cursor` is the cursor of the next page, or null on the last page; `revision_changed` states whether the revision changed since the cursor was made."
+      },
       "summary": "List the chord pads of the project"
     },
     {
@@ -4372,6 +4690,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the position of the new chord pad under `index`, counting from 0."
+      },
       "summary": "Add a chord pad"
     },
     {
@@ -4502,6 +4823,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Set the chord of one chord pad"
     },
     {
@@ -4520,6 +4844,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Remove one chord pad"
     },
     {
@@ -4548,6 +4875,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Move one chord pad to another position"
     },
     {
@@ -4566,6 +4896,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Transpose every chord pad"
     },
     {
@@ -4686,6 +5019,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Replace the chord pads with the diatonic triads of a scale"
     },
     {
@@ -4802,6 +5138,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Replace every chord pad"
     },
     {
@@ -4809,6 +5148,9 @@
       "kind": "control",
       "parameters": [],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the text of the command the step undid, under `undone`."
+      },
       "summary": "Undo the last edit"
     },
     {
@@ -4816,6 +5158,9 @@
       "kind": "control",
       "parameters": [],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the text of the command the step redid, under `redone`."
+      },
       "summary": "Redo the edit that was undone last"
     },
     {
@@ -4834,6 +5179,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns the UUID of the transaction, under `id`."
+      },
       "summary": "Begin a transaction: the edits that follow, up to transaction.commit or transaction.abort, become one undo step"
     },
     {
@@ -4851,6 +5199,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns the UUID of the transaction, under `id`."
+      },
       "summary": "Commit the transaction as one undo step"
     },
     {
@@ -4868,6 +5219,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns the UUID of the transaction, under `id`."
+      },
       "summary": "Abort the transaction: its edits are reverted and leave no undo entry"
     },
     {
@@ -4886,6 +5240,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Write a message to the application log"
     },
     {
@@ -4904,6 +5261,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Show a status message to the user"
     },
     {
@@ -4922,6 +5282,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns an object with an `errors` array of at most one object holding the first syntax error's `line` (integer) and `message` (string); the array is empty when the script parses."
+      },
       "summary": "Check the syntax of a JavaScript script without running it"
     },
     {
@@ -4950,6 +5313,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns nothing. The call starts a job that runs the script; after the job succeeded, the report of the job holds the value the script returned at its top level as JSON, under `value`, or null there when the script returned nothing."
+      },
       "summary": "Run a JavaScript script against the project as a job"
     },
     {
@@ -4957,6 +5323,9 @@
       "kind": "control",
       "parameters": [],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns nothing."
+      },
       "summary": "Ask the application to quit"
     },
     {
@@ -4982,6 +5351,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns the objects selected in the given view under `items`, each an object with the object's UUID under `uuid` and its kind under `kind`, in view order."
+      },
       "summary": "Return the objects the user selected in a view"
     },
     {
@@ -4989,6 +5361,9 @@
       "kind": "control",
       "parameters": [],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns the directory the save writes to, under `path`. The call starts a job that saves the project; after the job succeeded, the report of the job holds the same result."
+      },
       "summary": "Start saving the project to its directory"
     },
     {
@@ -5015,6 +5390,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns the directory the save writes to, under `path`, which becomes the project directory. The call starts a job that saves the project; after the job succeeded, the report of the job holds the same result."
+      },
       "summary": "Start saving the project to another directory, which becomes the directory of the project"
     },
     {
@@ -5041,6 +5419,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns the project directory the host was asked to open, under `path`."
+      },
       "summary": "Ask the host to open the project at the path in place of this one"
     },
     {
@@ -5092,6 +5473,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the created tracks and clips and the failures: `tracks` holds the UUIDs of the created tracks, `clips` holds the UUIDs of the created clips, and `warnings` holds one object per failed file or clip, each with `path` and `message`."
+      },
       "summary": "Import audio and MIDI files into the project"
     },
     {
@@ -5119,6 +5503,9 @@
         }
       ],
       "requires_expected_revision": true,
+      "result": {
+        "description": "Returns the UUID of the imported clip under `clip`."
+      },
       "summary": "Import an audio or MIDI file into a clip slot"
     },
     {
@@ -5136,6 +5523,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns the report of the call that started the job: `status` is `\"applied\"` while the job runs and after it succeeded, and `\"error\"` after the job failed or was canceled; `message` holds the reason after the job failed or was canceled; `result` holds the result of the call when it has one; `command_texts` lists the command texts; `affected_objects` lists the changed objects with `uuid` and `kind`; `revision_before` and `revision_after` are the revisions; and `job` holds the job's `id`, `kind`, `state` and, after failure, `error`."
+      },
       "summary": "Return the report of the call that started a job, as it is now"
     },
     {
@@ -5165,6 +5555,9 @@
         }
       ],
       "requires_expected_revision": false,
+      "result": {
+        "description": "Returns one page of jobs: `items` holds one object per job with `id`, `kind` and `state`, and `error` after the job failed; `total_count` is the number of jobs; `next_cursor` is the cursor of the next page, or null on the last page; `revision_changed` states whether the jobs changed since the cursor was made."
+      },
       "summary": "List the jobs of the session"
     }
   ]

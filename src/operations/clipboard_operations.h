@@ -55,8 +55,14 @@ clipboard_get_operation ()
 {
   static const auto operation = TypedOperation (
     OperationKind::Query, { "clipboard", "get" },
-    "Describe the current contents of the clipboard",
-    std::array<ParamSpec, 0>{}, [] (OperationContext &ctx) -> OperationReport {
+    "Describe the current contents of the clipboard", std::array<ParamSpec, 0>{},
+    "Returns the contents of the clipboard: `empty` states whether "
+    "the clipboard is empty and `count` is the number of roots, which "
+    "is 0 when it is empty. When the clipboard holds a payload, "
+    "`type` is `arranger_objects`, `tracks` or `plugins` and "
+    "`same_project` states whether the payload comes from the current "
+    "project.",
+    [] (OperationContext &ctx) -> OperationReport {
       const auto  &env = ctx.environment ();
       const auto * clipboard = env.clipboard ();
       if (clipboard == nullptr)

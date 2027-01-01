@@ -32,6 +32,7 @@ parameter_set_value_live_operation ()
     std::array<ParamSpec, 2>{
       { { "parameter", "UUID of the processor parameter" },
         { "value", "New base value in the normalized 0.0-1.0 range" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, ProcessorParameterParam parameter,
       BoundedFloatParam<0.0, 1.0> value) -> OperationReport {
@@ -81,6 +82,7 @@ parameter_set_value_operation ()
     std::array<ParamSpec, 2>{
       { { "parameter", "UUID of the processor parameter" },
         { "value", "New base value in the normalized 0.0-1.0 range" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, ProcessorParameterParam parameter,
       BoundedFloatParam<0.0, 1.0> value) -> OperationReport {

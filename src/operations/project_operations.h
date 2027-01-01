@@ -40,6 +40,9 @@ project_save_operation ()
   static const auto operation = TypedOperation (
     OperationKind::Control, { "project", "save" },
     "Start saving the project to its directory", std::array<ParamSpec, 0>{},
+    "Returns the directory the save writes to, under `path`. The call "
+    "starts a job that saves the project; after the job succeeded, "
+    "the report of the job holds the same result.",
     [] (OperationContext &ctx) -> OperationReport {
       const auto &save = ctx.environment ().save_request ();
       if (!save)
@@ -85,6 +88,10 @@ project_save_as_operation ()
        { "overwrite",
           "Whether to replace a project that exists at the path" } }
   },
+    "Returns the directory the save writes to, under `path`, which "
+    "becomes the project directory. The call starts a job that saves "
+    "the project; after the job succeeded, the report of the job "
+    "holds the same result.",
     [] (
       OperationContext &ctx, StringParam<1, kMaxProjectPathBytes> path,
       BoolParam overwrite) -> OperationReport {
@@ -141,6 +148,8 @@ project_load_operation ()
        { "discard_unsaved_changes",
           "Whether the open project may end with unsaved changes" } }
   },
+    "Returns the project directory the host was asked to open, under "
+    "`path`.",
     [] (
       OperationContext &ctx, StringParam<1, kMaxProjectPathBytes> path,
       BoolParam discard_unsaved_changes) -> OperationReport {

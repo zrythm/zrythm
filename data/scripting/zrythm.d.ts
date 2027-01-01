@@ -1151,333 +1151,1032 @@ interface ZrythmJobListArgs {
  */
 declare const zrythm: {
   app: {
-    /** Write a message to the application log. Kind: control. */
+    /**
+     * Write a message to the application log. Kind: control.
+     *
+     * Returns nothing.
+     */
     log (args: ZrythmAppLogArgs): ZrythmOperationReport;
-    /** Show a status message to the user. Kind: control. */
+    /**
+     * Show a status message to the user. Kind: control.
+     *
+     * Returns nothing.
+     */
     notify (args: ZrythmAppNotifyArgs): ZrythmOperationReport;
-    /** Check the syntax of a JavaScript script without running it. Kind: query. */
+    /**
+     * Check the syntax of a JavaScript script without running it. Kind: query.
+     *
+     * Returns an object with an `errors` array of at most one object holding
+     * the first syntax error's `line` (integer) and `message` (string); the
+     * array is empty when the script parses.
+     */
     check_script (args: ZrythmAppCheckScriptArgs): ZrythmOperationReport;
-    /** Run a JavaScript script against the project as a job. Kind: control. */
+    /**
+     * Run a JavaScript script against the project as a job. Kind: control.
+     *
+     * Returns nothing. The call starts a job that runs the script; after the
+     * job succeeded, the report of the job holds the value the script returned
+     * at its top level as JSON, under `value`, or null there when the script
+     * returned nothing.
+     */
     run_script (args: ZrythmAppRunScriptArgs): ZrythmOperationReport;
-    /** Ask the application to quit. Kind: control. */
+    /**
+     * Ask the application to quit. Kind: control.
+     *
+     * Returns nothing.
+     */
     quit (): ZrythmOperationReport;
   };
 
   arranger: {
-    /** Remove one or more arranger objects. Kind: edit. */
+    /**
+     * Remove one or more arranger objects. Kind: edit.
+     *
+     * Returns nothing.
+     */
     remove (args: ZrythmArrangerRemoveArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Move arranger objects in time. Kind: edit. */
+    /**
+     * Move arranger objects in time. Kind: edit.
+     *
+     * Returns nothing.
+     */
     move (args: ZrythmArrangerMoveArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Make arranger objects longer or shorter. Kind: edit. */
+    /**
+     * Make arranger objects longer or shorter. Kind: edit.
+     *
+     * Returns nothing.
+     */
     resize (args: ZrythmArrangerResizeArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Split arranger objects at a timeline position. Kind: edit. */
+    /**
+     * Split arranger objects at a timeline position. Kind: edit.
+     *
+     * Returns `splits` as an array of objects with `left` and `right`, the UUID
+     * of the original object and the UUID of its new right half, in input
+     * order.
+     */
     split (args: ZrythmArrangerSplitArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Split every clip on the timeline at a position. Kind: edit. */
+    /**
+     * Split every clip on the timeline at a position. Kind: edit.
+     *
+     * Returns `splits` as an array of objects with `left` and `right`, the UUID
+     * of each split original and the UUID of its new right half; the array is
+     * empty when no clip can be split.
+     */
     split_timeline (args: ZrythmArrangerSplitTimelineArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Duplicate arranger objects. Kind: edit. */
+    /**
+     * Duplicate arranger objects. Kind: edit.
+     *
+     * Returns `duplicates` as an array of the new objects' UUIDs in input
+     * order.
+     */
     duplicate (args: ZrythmArrangerDuplicateArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Copy arranger objects to the clipboard. Kind: control. */
+    /**
+     * Copy arranger objects to the clipboard. Kind: control.
+     *
+     * Returns `copied`, the number of objects copied, as an integer.
+     */
     copy (args: ZrythmArrangerCopyArgs): ZrythmOperationReport;
-    /** Cut arranger objects to the clipboard. Kind: edit. */
+    /**
+     * Cut arranger objects to the clipboard. Kind: edit.
+     *
+     * Returns `cut`, the number of objects cut, as an integer.
+     */
     cut (args: ZrythmArrangerCutArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Paste arranger objects from the clipboard onto the timeline. Kind: edit. */
+    /**
+     * Paste arranger objects from the clipboard onto the timeline. Kind: edit.
+     *
+     * Returns `objects` as an array of the pasted objects' UUIDs; when audio
+     * content was skipped because its audio file is absent from the project,
+     * the result also holds `warnings` as an array of warning strings.
+     */
     paste (args: ZrythmArrangerPasteArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Mute one or more arranger objects. Kind: edit. */
+    /**
+     * Mute one or more arranger objects. Kind: edit.
+     *
+     * Returns nothing.
+     */
     mute (args: ZrythmArrangerMuteArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Unmute one or more arranger objects. Kind: edit. */
+    /**
+     * Unmute one or more arranger objects. Kind: edit.
+     *
+     * Returns nothing.
+     */
     unmute (args: ZrythmArrangerUnmuteArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   automation: {
-    /** Add an automation point to an automation clip. Kind: edit. */
+    /**
+     * Add an automation point to an automation clip. Kind: edit.
+     *
+     * Returns the UUID of the new automation point, under `automation_point`.
+     */
     add_point (args: ZrythmAutomationAddPointArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Shift the values of automation points. Kind: edit. */
+    /**
+     * Shift the values of automation points. Kind: edit.
+     *
+     * Returns nothing.
+     */
     shift_values (args: ZrythmAutomationShiftValuesArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set the curve from automation points to the next ones. Kind: edit. */
+    /**
+     * Set the curve from automation points to the next ones. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_curve (args: ZrythmAutomationSetCurveArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Apply an editor function to automation points. Kind: edit. */
+    /**
+     * Apply an editor function to automation points. Kind: edit.
+     *
+     * Returns nothing.
+     */
     apply_function (args: ZrythmAutomationApplyFunctionArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   chord: {
-    /** Add a chord object to a chord clip. Kind: edit. */
+    /**
+     * Add a chord object to a chord clip. Kind: edit.
+     *
+     * Returns the UUID of the new chord object, under `chord_object`.
+     */
     add (args: ZrythmChordAddArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set the chord of one or more chord objects. Kind: edit. */
+    /**
+     * Set the chord of one or more chord objects. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_descriptor (args: ZrythmChordSetDescriptorArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   chordpad: {
-    /** List the chord pads of the project. Kind: query. */
+    /**
+     * List the chord pads of the project. Kind: query.
+     *
+     * Returns one page of chord pads: `items` holds one object per pad with
+     * `index`, `root_note`, `chord_type`, `chord_accent`, `bass_note` (null
+     * when the pad has no bass note) and `inversion`; `total_count` is the
+     * number of pads; `next_cursor` is the cursor of the next page, or null on
+     * the last page; `revision_changed` states whether the revision changed
+     * since the cursor was made.
+     */
     list (args?: ZrythmChordpadListArgs): ZrythmOperationReport;
-    /** Add a chord pad. Kind: edit. */
+    /**
+     * Add a chord pad. Kind: edit.
+     *
+     * Returns the position of the new chord pad under `index`, counting from 0.
+     */
     add (args: ZrythmChordpadAddArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set the chord of one chord pad. Kind: edit. */
+    /**
+     * Set the chord of one chord pad. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_descriptor (args: ZrythmChordpadSetDescriptorArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Remove one chord pad. Kind: edit. */
+    /**
+     * Remove one chord pad. Kind: edit.
+     *
+     * Returns nothing.
+     */
     remove (args: ZrythmChordpadRemoveArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Move one chord pad to another position. Kind: edit. */
+    /**
+     * Move one chord pad to another position. Kind: edit.
+     *
+     * Returns nothing.
+     */
     move (args: ZrythmChordpadMoveArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Transpose every chord pad. Kind: edit. */
+    /**
+     * Transpose every chord pad. Kind: edit.
+     *
+     * Returns nothing.
+     */
     transpose (args: ZrythmChordpadTransposeArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Replace the chord pads with the diatonic triads of a scale. Kind: edit. */
+    /**
+     * Replace the chord pads with the diatonic triads of a scale. Kind: edit.
+     *
+     * Returns nothing.
+     */
     apply_scale (args: ZrythmChordpadApplyScaleArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Replace every chord pad. Kind: edit. */
+    /**
+     * Replace every chord pad. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_chords (args: ZrythmChordpadSetChordsArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   clip: {
-    /** Add a MIDI clip to a track, a lane or a clip slot. Kind: edit. */
+    /**
+     * Add a MIDI clip to a track, a lane or a clip slot. Kind: edit.
+     *
+     * Returns the UUID of the new MIDI clip, under `midi_clip`.
+     */
     add_midi (args: ZrythmClipAddMidiArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Add an audio clip to a track, a lane or a clip slot. Kind: edit. */
+    /**
+     * Add an audio clip to a track, a lane or a clip slot. Kind: edit.
+     *
+     * Returns the UUID of the new audio clip, under `audio_clip`.
+     */
     add_audio (args: ZrythmClipAddAudioArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Add a chord clip to the chord track. Kind: edit. */
+    /**
+     * Add a chord clip to the chord track. Kind: edit.
+     *
+     * Returns the UUID of the new chord clip, under `chord_clip`.
+     */
     add_chord (args: ZrythmClipAddChordArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Add an automation clip to an automation track. Kind: edit. */
+    /**
+     * Add an automation clip to an automation track. Kind: edit.
+     *
+     * Returns the UUID of the new automation clip, under `automation_clip`.
+     */
     add_automation (args: ZrythmClipAddAutomationArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Make clips longer or shorter; their loop points stay. Kind: edit. */
+    /**
+     * Make clips longer or shorter; their loop points stay. Kind: edit.
+     *
+     * Returns nothing.
+     */
     resize_loop (args: ZrythmClipResizeLoopArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Make the fade-in or the fade-out of audio clips longer or shorter. Kind: edit. */
+    /**
+     * Make the fade-in or the fade-out of audio clips longer or shorter. Kind:
+     * edit.
+     *
+     * Returns nothing.
+     */
     resize_fade (args: ZrythmClipResizeFadeArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set the curve of the fade-in or the fade-out of audio clips. Kind: edit. */
+    /**
+     * Set the curve of the fade-in or the fade-out of audio clips. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_fade_curve (args: ZrythmClipSetFadeCurveArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set the color of one or more clips. Kind: edit. */
+    /**
+     * Set the color of one or more clips. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_color (args: ZrythmClipSetColorArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Reset the color of one or more clips to their owner's color. Kind: edit. */
+    /**
+     * Reset the color of one or more clips to their owner's color. Kind: edit.
+     *
+     * Returns nothing.
+     */
     unset_color (args: ZrythmClipUnsetColorArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set a timebase override on one or more clips. Kind: edit. */
+    /**
+     * Set a timebase override on one or more clips. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_timebase (args: ZrythmClipSetTimebaseArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Clear the timebase override on one or more clips. Kind: edit. */
+    /**
+     * Clear the timebase override on one or more clips. Kind: edit.
+     *
+     * Returns nothing.
+     */
     clear_timebase (args: ZrythmClipClearTimebaseArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set the timestretch mode of one or more audio clips. Kind: edit. */
+    /**
+     * Set the timestretch mode of one or more audio clips. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_timestretch_mode (args: ZrythmClipSetTimestretchModeArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set the loop points of a clip. Kind: edit. */
+    /**
+     * Set the loop points of a clip. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_loop_points (args: ZrythmClipSetLoopPointsArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Reset the loop points of a clip to its bounds. Kind: edit. */
+    /**
+     * Reset the loop points of a clip to its bounds. Kind: edit.
+     *
+     * Returns nothing.
+     */
     reset_loop_points (args: ZrythmClipResetLoopPointsArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Append a non-destructive audio transform to an audio clip. Kind: edit. */
+    /**
+     * Append a non-destructive audio transform to an audio clip. Kind: edit.
+     *
+     * Returns the zero-based `index` of the appended transform entry and the
+     * entry object under `entry`. The entry holds `start_ticks` and `end_ticks`
+     * in content ticks, `enabled`, the wire `kind` name, and the kind's
+     * parameters: `gain` for the normalization kinds, and `curve_algorithm` and
+     * `curviness` for the fade kinds.
+     */
     add_audio_transform (args: ZrythmClipAddAudioTransformArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Move an audio transform entry within an audio clip's transform stack. Kind: edit. */
+    /**
+     * Move an audio transform entry within an audio clip's transform stack.
+     * Kind: edit.
+     *
+     * Returns nothing.
+     */
     move_audio_transform (args: ZrythmClipMoveAudioTransformArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Remove an audio transform entry from an audio clip. Kind: edit. */
+    /**
+     * Remove an audio transform entry from an audio clip. Kind: edit.
+     *
+     * Returns nothing.
+     */
     remove_audio_transform (args: ZrythmClipRemoveAudioTransformArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Enable or bypass an audio transform entry on an audio clip. Kind: edit. */
+    /**
+     * Enable or bypass an audio transform entry on an audio clip. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_audio_transform_enabled (args: ZrythmClipSetAudioTransformEnabledArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Bake an audio clip's transform stack into its audio source. Kind: edit. */
+    /**
+     * Bake an audio clip's transform stack into its audio source. Kind: edit.
+     *
+     * Returns nothing.
+     */
     bake_audio (args: ZrythmClipBakeAudioArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Split every MIDI note or chord object inside a clip at a position. Kind: edit. */
+    /**
+     * Split every MIDI note or chord object inside a clip at a position. Kind:
+     * edit.
+     *
+     * Returns the split pairs under `splits`, one object per split with the
+     * `left` and `right` UUIDs; the array is empty when nothing inside the clip
+     * can be split.
+     */
     split_contents (args: ZrythmClipSplitContentsArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Paste arranger objects from the clipboard into a clip. Kind: edit. */
+    /**
+     * Paste arranger objects from the clipboard into a clip. Kind: edit.
+     *
+     * Returns the UUIDs of the pasted objects, as an array under `objects`.
+     */
     paste_contents (args: ZrythmClipPasteContentsArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Describe a clip and list its objects. Kind: query. */
+    /**
+     * Describe a clip and list its objects. Kind: query.
+     *
+     * Returns the clip under `clip` with `uuid`, `kind`, `name`, `ticks`,
+     * `length_ticks`, `content_length_ticks`, `clip_start_ticks`,
+     * `loop_start_ticks`, `loop_end_ticks`, `looped`, `muted`, `color` (hex
+     * string or null), `timebase_override` (string or null) and
+     * `effective_timebase` (string or null), plus `timestretch_mode` and
+     * `transform_entries` for an audio clip. The result also holds one page of
+     * the clip's objects: `items` is an array of object descriptions, each with
+     * `uuid`, `kind` and `ticks`, plus `length_ticks`, `pitch`, `velocity`,
+     * `midi_channel` and `muted` for a MIDI note, `event_type`, `channel`,
+     * `controller` and `value` for a control event, `root_note`, `chord_type`,
+     * `chord_accent`, `bass_note` (string or null), `inversion` and `muted` for
+     * a chord object, or `value`, `curve_algorithm` and `curve_curviness` for
+     * an automation point; `total_count` is the total number of objects;
+     * `next_cursor` is the cursor of the next page or null; `revision_changed`
+     * states whether the revision moved since the cursor was made. A transform
+     * entry holds `start_ticks`, `end_ticks`, `enabled` and `kind`, with `gain`
+     * for a normalization entry and `curve_algorithm` and `curviness` for a
+     * fade entry.
+     */
     get (args: ZrythmClipGetArgs): ZrythmOperationReport;
-    /** Import an audio or MIDI file into a clip slot. Kind: edit. */
+    /**
+     * Import an audio or MIDI file into a clip slot. Kind: edit.
+     *
+     * Returns the UUID of the imported clip under `clip`.
+     */
     import_file (args: ZrythmClipImportFileArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   clipboard: {
-    /** Describe the current contents of the clipboard. Kind: query. */
+    /**
+     * Describe the current contents of the clipboard. Kind: query.
+     *
+     * Returns the contents of the clipboard: `empty` states whether the
+     * clipboard is empty and `count` is the number of roots, which is 0 when it
+     * is empty. When the clipboard holds a payload, `type` is
+     * `arranger_objects`, `tracks` or `plugins` and `same_project` states
+     * whether the payload comes from the current project.
+     */
     get (): ZrythmOperationReport;
   };
 
   history: {
-    /** Undo the last edit. Kind: control. */
+    /**
+     * Undo the last edit. Kind: control.
+     *
+     * Returns the text of the command the step undid, under `undone`.
+     */
     undo (expectedRevision: number): ZrythmOperationReport;
-    /** Redo the edit that was undone last. Kind: control. */
+    /**
+     * Redo the edit that was undone last. Kind: control.
+     *
+     * Returns the text of the command the step redid, under `redone`.
+     */
     redo (expectedRevision: number): ZrythmOperationReport;
   };
 
   job: {
-    /** Return the report of the call that started a job, as it is now. Kind: query. */
+    /**
+     * Return the report of the call that started a job, as it is now. Kind:
+     * query.
+     *
+     * Returns the report of the call that started the job: `status` is
+     * `"applied"` while the job runs and after it succeeded, and `"error"`
+     * after the job failed or was canceled; `message` holds the reason after
+     * the job failed or was canceled; `result` holds the result of the call
+     * when it has one; `command_texts` lists the command texts;
+     * `affected_objects` lists the changed objects with `uuid` and `kind`;
+     * `revision_before` and `revision_after` are the revisions; and `job` holds
+     * the job's `id`, `kind`, `state` and, after failure, `error`.
+     */
     get (args: ZrythmJobGetArgs): ZrythmOperationReport;
-    /** List the jobs of the session. Kind: query. */
+    /**
+     * List the jobs of the session. Kind: query.
+     *
+     * Returns one page of jobs: `items` holds one object per job with `id`,
+     * `kind` and `state`, and `error` after the job failed; `total_count` is
+     * the number of jobs; `next_cursor` is the cursor of the next page, or null
+     * on the last page; `revision_changed` states whether the jobs changed
+     * since the cursor was made.
+     */
     list (args?: ZrythmJobListArgs): ZrythmOperationReport;
   };
 
   marker: {
-    /** Add a custom marker to a marker track. Kind: edit. */
+    /**
+     * Add a custom marker to a marker track. Kind: edit.
+     *
+     * Returns the UUID of the new marker, under `marker`.
+     */
     add (args: ZrythmMarkerAddArgs, expectedRevision: number): ZrythmOperationReport;
-    /** List the markers of the project. Kind: query. */
+    /**
+     * List the markers of the project. Kind: query.
+     *
+     * Returns one page of markers: `items` is an array of objects with `uuid`,
+     * `kind` (`marker`), `name`, `ticks` and `marker_type` (`Start`, `End` or
+     * `Custom`); `total_count` is the total number of markers; `next_cursor` is
+     * the cursor of the next page or null; `revision_changed` states whether
+     * the revision moved since the cursor was made.
+     */
     list (args?: ZrythmMarkerListArgs): ZrythmOperationReport;
   };
 
   midi: {
-    /** Add a MIDI control event to a MIDI clip. Kind: edit. */
+    /**
+     * Add a MIDI control event to a MIDI clip. Kind: edit.
+     *
+     * Returns the UUID of the new MIDI control event, under
+     * `midi_control_event`.
+     */
     add_control_event (args: ZrythmMidiAddControlEventArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Apply an editor function to MIDI notes. Kind: edit. */
+    /**
+     * Apply an editor function to MIDI notes. Kind: edit.
+     *
+     * Returns the UUIDs of the notes the function added, as an array under
+     * `added_notes`; the array is empty when the function added no note.
+     */
     apply_function (args: ZrythmMidiApplyFunctionArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   modulator: {
-    /** List the modulators that belong to no track. Kind: query. */
+    /**
+     * List the modulators that belong to no track. Kind: query.
+     *
+     * Returns the modulators of the rack under `modulators`, each an object
+     * with the modulator's UUID under `uuid` and its name under `name`, in rack
+     * order.
+     */
     list (): ZrythmOperationReport;
   };
 
   note: {
-    /** Add a MIDI note to a MIDI clip. Kind: edit. */
+    /**
+     * Add a MIDI note to a MIDI clip. Kind: edit.
+     *
+     * Returns the UUID of the new MIDI note, under `midi_note`.
+     */
     add (args: ZrythmNoteAddArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Transpose MIDI notes. Kind: edit. */
+    /**
+     * Transpose MIDI notes. Kind: edit.
+     *
+     * Returns nothing.
+     */
     transpose (args: ZrythmNoteTransposeArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Shift the velocities of MIDI notes. Kind: edit. */
+    /**
+     * Shift the velocities of MIDI notes. Kind: edit.
+     *
+     * Returns nothing.
+     */
     shift_velocities (args: ZrythmNoteShiftVelocitiesArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Ramp the velocities of MIDI notes linearly. Kind: edit. */
+    /**
+     * Ramp the velocities of MIDI notes linearly. Kind: edit.
+     *
+     * Returns nothing.
+     */
     ramp_velocities (args: ZrythmNoteRampVelocitiesArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   parameter: {
-    /** Set a parameter's base value. Kind: edit. */
+    /**
+     * Set a parameter's base value. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_value (args: ZrythmParameterSetValueArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set a parameter's base value as live, non-undoable state. Kind: control. */
+    /**
+     * Set a parameter's base value as live, non-undoable state. Kind: control.
+     *
+     * Returns nothing.
+     */
     set_value_live (args: ZrythmParameterSetValueLiveArgs): ZrythmOperationReport;
   };
 
   plugin: {
-    /** List the plugins installed on this system. Kind: query. */
+    /**
+     * List the plugins installed on this system. Kind: query.
+     *
+     * Returns one page of installed plugins. `items` holds one object per
+     * plugin with `protocol`, `unique_id`, `name`, `author`, `category`, the
+     * flags `is_instrument`, `is_midi_modifier`, `is_modulator` and
+     * `is_effect`, and `path_or_id` when the plugin has an install location.
+     * `total_count` is the number of installed plugins, `next_cursor` is the
+     * cursor of the next page or null on the last page, and `revision_changed`
+     * states whether the catalog changed since the cursor was made.
+     */
     list (args?: ZrythmPluginListArgs): ZrythmOperationReport;
-    /** Describe a plugin: its group, its state and its parameters. Kind: query. */
+    /**
+     * Describe a plugin: its group, its state and its parameters. Kind: query.
+     *
+     * Returns the plugin's UUID under `uuid`, its name under `name`, its
+     * identity under `identity` as an object with `protocol` and `unique_id`,
+     * and its category under `category`. Returns its track UUID under `track`
+     * (null in the rack of modulators that belong to no track), its group name
+     * under `group`, its 0-based position in the group under `index`, whether
+     * it is bypassed under `bypassed`, its instantiation status under
+     * `instantiation_status` and its parameters under `parameters`, each with
+     * `uuid` and `label`.
+     */
     get (args: ZrythmPluginGetArgs): ZrythmOperationReport;
-    /** Add an installed plugin to a track, or to a new track of the type it needs. Kind: edit. */
+    /**
+     * Add an installed plugin to a track, or to a new track of the type it
+     * needs. Kind: edit.
+     *
+     * Returns the UUID of the new plugin under `plugin`, the name of its group
+     * under `group`, and under `track` the UUID of the given track, or null
+     * when the call creates a track or targets the rack of modulators that
+     * belong to no track. The call starts a job for the instantiation; after
+     * the job succeeded, the report of the job holds the same keys, and `track`
+     * names the track the plugin joined, including a track the call created, or
+     * null in the rack of modulators that belong to no track. When the
+     * instantiation ended before the call returned, the report holds the final
+     * result and no job.
+     */
     add (args: ZrythmPluginAddArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Remove one or more plugins from the project. Kind: edit. */
+    /**
+     * Remove one or more plugins from the project. Kind: edit.
+     *
+     * Returns the UUIDs of the removed plugins under `plugins`.
+     */
     remove (args: ZrythmPluginRemoveArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Move one or more plugins to another group, or to another position. Kind: edit. */
+    /**
+     * Move one or more plugins to another group, or to another position. Kind:
+     * edit.
+     *
+     * Returns the UUIDs of the moved plugins under `plugins`, the UUID of the
+     * track under `track` (null for the rack of modulators that belong to no
+     * track) and the name of the group under `group`.
+     */
     move (args: ZrythmPluginMoveArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Copy plugins to the clipboard. Kind: control. */
+    /**
+     * Copy plugins to the clipboard. Kind: control.
+     *
+     * Returns the UUIDs of the copied plugins under `plugins`.
+     */
     copy (args: ZrythmPluginCopyArgs): ZrythmOperationReport;
-    /** Cut plugins to the clipboard and remove them from the project. Kind: edit. */
+    /**
+     * Cut plugins to the clipboard and remove them from the project. Kind:
+     * edit.
+     *
+     * Returns the UUIDs of the cut plugins under `plugins`.
+     */
     cut (args: ZrythmPluginCutArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Paste the plugins of the clipboard into a group. Kind: edit. */
+    /**
+     * Paste the plugins of the clipboard into a group. Kind: edit.
+     *
+     * Returns the UUIDs of the pasted plugins under `plugins`, the UUID of the
+     * track under `track` (null for the rack of modulators that belong to no
+     * track) and the name of the group under `group`. The call starts one job
+     * for the instantiations; after the job succeeded, the report of the job
+     * holds the same result. When every instantiation ended before the call
+     * returned, the report holds the result and no job.
+     */
     paste (args: ZrythmPluginPasteArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Duplicate plugins in their group. Kind: edit. */
+    /**
+     * Duplicate plugins in their group. Kind: edit.
+     *
+     * Returns the UUIDs of the copies under `plugins`, the UUID of the track
+     * under `track` (null for the rack of modulators that belong to no track)
+     * and the name of the group under `group`. The call starts one job for the
+     * instantiations; after the job succeeded, the report of the job holds the
+     * same result. When every instantiation ended before the call returned, the
+     * report holds the result and no job.
+     */
     duplicate (args: ZrythmPluginDuplicateArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Replace a plugin with an installed plugin at the same position. Kind: edit. */
+    /**
+     * Replace a plugin with an installed plugin at the same position. Kind:
+     * edit.
+     *
+     * Returns the UUID of the new plugin under `plugin`, the UUID of the old
+     * plugin under `replaced`, the UUID of the track under `track` (null for
+     * the rack of modulators that belong to no track), the name of the group
+     * under `group` and the position under `index`. The call starts a job for
+     * the new plugin's instantiation; after the job succeeded, the report of
+     * the job holds the same keys, with `index` the position the new plugin
+     * takes at the old plugin's place. When the instantiation ended before the
+     * call returned, the report holds the final result and no job.
+     */
     replace (args: ZrythmPluginReplaceArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   port: {
-    /** Connect two ports. Kind: edit. */
+    /**
+     * Connect two ports. Kind: edit.
+     *
+     * Returns nothing.
+     */
     connect (args: ZrythmPortConnectArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Remove a port connection. Kind: edit. */
+    /**
+     * Remove a port connection. Kind: edit.
+     *
+     * Returns nothing.
+     */
     disconnect (args: ZrythmPortDisconnectArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Change a port connection's strength. Kind: edit. */
+    /**
+     * Change a port connection's strength. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_connection_multiplier (args: ZrythmPortSetConnectionMultiplierArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Enable or disable a port connection. Kind: edit. */
+    /**
+     * Enable or disable a port connection. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_connection_enabled (args: ZrythmPortSetConnectionEnabledArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   project: {
-    /** Start saving the project to its directory. Kind: control. */
+    /**
+     * Start saving the project to its directory. Kind: control.
+     *
+     * Returns the directory the save writes to, under `path`. The call starts a
+     * job that saves the project; after the job succeeded, the report of the
+     * job holds the same result.
+     */
     save (): ZrythmOperationReport;
-    /** Start saving the project to another directory, which becomes the directory of the project. Kind: control. */
+    /**
+     * Start saving the project to another directory, which becomes the
+     * directory of the project. Kind: control.
+     *
+     * Returns the directory the save writes to, under `path`, which becomes the
+     * project directory. The call starts a job that saves the project; after
+     * the job succeeded, the report of the job holds the same result.
+     */
     save_as (args: ZrythmProjectSaveAsArgs): ZrythmOperationReport;
-    /** Ask the host to open the project at the path in place of this one. Kind: control. */
+    /**
+     * Ask the host to open the project at the path in place of this one. Kind:
+     * control.
+     *
+     * Returns the project directory the host was asked to open, under `path`.
+     */
     load (args: ZrythmProjectLoadArgs): ZrythmOperationReport;
-    /** Import audio and MIDI files into the project. Kind: edit. */
+    /**
+     * Import audio and MIDI files into the project. Kind: edit.
+     *
+     * Returns the created tracks and clips and the failures: `tracks` holds the
+     * UUIDs of the created tracks, `clips` holds the UUIDs of the created
+     * clips, and `warnings` holds one object per failed file or clip, each with
+     * `path` and `message`.
+     */
     import_files (args: ZrythmProjectImportFilesArgs, expectedRevision: number): ZrythmOperationReport;
   };
 
   scale: {
-    /** Add a scale to the chord track. Kind: edit. */
+    /**
+     * Add a scale to the chord track. Kind: edit.
+     *
+     * Returns the UUID of the new scale object, under `scale`.
+     */
     add (args: ZrythmScaleAddArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set the root note and the scale type of a scale object. Kind: edit. */
+    /**
+     * Set the root note and the scale type of a scale object. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set (args: ZrythmScaleSetArgs, expectedRevision: number): ZrythmOperationReport;
-    /** List the scale objects of the project. Kind: query. */
+    /**
+     * List the scale objects of the project. Kind: query.
+     *
+     * Returns one page of scale objects: `items` is an array of objects with
+     * `uuid`, `kind` (`scale`), `ticks`, `root_note`, `scale_type` and `muted`;
+     * `total_count` is the total number of scale objects; `next_cursor` is the
+     * cursor of the next page or null; `revision_changed` states whether the
+     * revision moved since the cursor was made.
+     */
     list (args?: ZrythmScaleListArgs): ZrythmOperationReport;
   };
 
   selection: {
-    /** Return the objects the user selected in a view. Kind: query. */
+    /**
+     * Return the objects the user selected in a view. Kind: query.
+     *
+     * Returns the objects selected in the given view under `items`, each an
+     * object with the object's UUID under `uuid` and its kind under `kind`, in
+     * view order.
+     */
     get (args: ZrythmSelectionGetArgs): ZrythmOperationReport;
   };
 
   tempo: {
-    /** Add a tempo event to the tempo map. Kind: edit. */
+    /**
+     * Add a tempo event to the tempo map. Kind: edit.
+     *
+     * Returns the UUID of the new tempo event, under `tempo`.
+     */
     add (args: ZrythmTempoAddArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Add a time signature event to the tempo map. Kind: edit. */
+    /**
+     * Add a time signature event to the tempo map. Kind: edit.
+     *
+     * Returns the UUID of the new time signature event, under `time_signature`.
+     */
     add_time_signature (args: ZrythmTempoAddTimeSignatureArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set the base tempo of the tempo map. Kind: edit. */
+    /**
+     * Set the base tempo of the tempo map. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_base_bpm (args: ZrythmTempoSetBaseBpmArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set the base time signature of the tempo map. Kind: edit. */
+    /**
+     * Set the base time signature of the tempo map. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_base_time_signature (args: ZrythmTempoSetBaseTimeSignatureArgs | undefined, expectedRevision: number): ZrythmOperationReport;
-    /** Set the tempo of a tempo event. Kind: edit. */
+    /**
+     * Set the tempo of a tempo event. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_tempo (args: ZrythmTempoSetTempoArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set the curve from a tempo event to the next one. Kind: edit. */
+    /**
+     * Set the curve from a tempo event to the next one. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_curve (args: ZrythmTempoSetCurveArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set the time signature of a time signature event. Kind: edit. */
+    /**
+     * Set the time signature of a time signature event. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_time_signature (args: ZrythmTempoSetTimeSignatureArgs, expectedRevision: number): ZrythmOperationReport;
-    /** List the tempo events and the time signature events of the project. Kind: query. */
+    /**
+     * List the tempo events and the time signature events of the project. Kind:
+     * query.
+     *
+     * Returns one page of tempo and time signature events: `items` is an array
+     * of objects with `uuid`, `kind` (`tempo` or `time_signature`) and `ticks`,
+     * where a tempo event holds `bpm` and `curve_type` and a time signature
+     * event holds `numerator` and `denominator`; `total_count` is the total
+     * number of events; `next_cursor` is the cursor of the next page or null;
+     * `revision_changed` states whether the revision moved since the cursor was
+     * made; `base` holds the `bpm`, `numerator` and `denominator` that apply
+     * from tick 0 to the first event.
+     */
     list (args?: ZrythmTempoListArgs): ZrythmOperationReport;
   };
 
   track: {
-    /** Rename a track. Kind: edit. */
+    /**
+     * Rename a track. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_name (args: ZrythmTrackSetNameArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set a track's color. Kind: edit. */
+    /**
+     * Set a track's color. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_color (args: ZrythmTrackSetColorArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Reset a track's color to its type-derived default. Kind: edit. */
+    /**
+     * Reset a track's color to its type-derived default. Kind: edit.
+     *
+     * Returns nothing.
+     */
     unset_color (args: ZrythmTrackUnsetColorArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set a track's comment. Kind: edit. */
+    /**
+     * Set a track's comment. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_comment (args: ZrythmTrackSetCommentArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Set a track's timebase override. Kind: edit. */
+    /**
+     * Set a track's timebase override. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_timebase (args: ZrythmTrackSetTimebaseArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Route a track to another track. Kind: edit. */
+    /**
+     * Route a track to another track. Kind: edit.
+     *
+     * Returns nothing.
+     */
     route (args: ZrythmTrackRouteArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Remove a track's route. Kind: edit. */
+    /**
+     * Remove a track's route. Kind: edit.
+     *
+     * Returns nothing.
+     */
     unroute (args: ZrythmTrackUnrouteArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Move tracks to a new position in the track list. Kind: edit. */
+    /**
+     * Move tracks to a new position in the track list. Kind: edit.
+     *
+     * Returns the UUIDs of the moved tracks, including descendants, under
+     * `tracks` as an array of strings.
+     */
     move (args: ZrythmTrackMoveArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Remove tracks from the project. Kind: edit. */
+    /**
+     * Remove tracks from the project. Kind: edit.
+     *
+     * Returns the UUIDs of the removed tracks, including descendants, under
+     * `tracks` as an array of strings.
+     */
     remove (args: ZrythmTrackRemoveArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Delete a track lane. Kind: edit. */
+    /**
+     * Delete a track lane. Kind: edit.
+     *
+     * Returns the UUID of the deleted lane under `lane` and the UUID of its
+     * track under `track`.
+     */
     remove_lane (args: ZrythmTrackRemoveLaneArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Unsolo all tracks. Kind: edit. */
+    /**
+     * Unsolo all tracks. Kind: edit.
+     *
+     * Returns the UUIDs of the parameters the call changed, under `parameters`
+     * as an array of strings; the array is empty when no track is soloed.
+     */
     unsolo_all (expectedRevision: number): ZrythmOperationReport;
-    /** Unmute all tracks. Kind: edit. */
+    /**
+     * Unmute all tracks. Kind: edit.
+     *
+     * Returns the UUIDs of the parameters the call changed, under `parameters`
+     * as an array of strings; the array is empty when no track is muted.
+     */
     unmute_all (expectedRevision: number): ZrythmOperationReport;
-    /** Unlisten all tracks. Kind: edit. */
+    /**
+     * Unlisten all tracks. Kind: edit.
+     *
+     * Returns the UUIDs of the parameters the call changed, under `parameters`
+     * as an array of strings; the array is empty when no track is listened to.
+     */
     unlisten_all (expectedRevision: number): ZrythmOperationReport;
-    /** Copy tracks to the clipboard. Kind: control. */
+    /**
+     * Copy tracks to the clipboard. Kind: control.
+     *
+     * Returns the UUIDs of the copied tracks, including descendants, under
+     * `tracks` as an array of strings, in collection order.
+     */
     copy (args: ZrythmTrackCopyArgs): ZrythmOperationReport;
-    /** Cut tracks to the clipboard and remove them from the project. Kind: edit. */
+    /**
+     * Cut tracks to the clipboard and remove them from the project. Kind: edit.
+     *
+     * Returns the UUIDs of the cut tracks, including descendants, under
+     * `tracks` as an array of strings.
+     */
     cut (args: ZrythmTrackCutArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Paste the tracks of the clipboard into the track list. Kind: edit. */
+    /**
+     * Paste the tracks of the clipboard into the track list. Kind: edit.
+     *
+     * Returns the UUIDs of the pasted tracks under `tracks` as an array of
+     * strings, the counts of discarded audio objects and severed references
+     * under `dropped_audio_objects` and `severed_references` as integers, and
+     * whether the clipboard came from another project under `cross_project` as
+     * a boolean. The call starts a job that waits for the pasted tracks'
+     * plugins to instantiate; after the job succeeded, the report of the job
+     * holds the same keys with the same values. When every plugin has already
+     * instantiated inside the call, the tracks join the collection during the
+     * call, the report carries no job, and the result has the same shape.
+     */
     paste (args: ZrythmTrackPasteArgs | undefined, expectedRevision: number): ZrythmOperationReport;
-    /** Duplicate tracks. Kind: edit. */
+    /**
+     * Duplicate tracks. Kind: edit.
+     *
+     * Returns the UUIDs of the duplicated tracks under `tracks` as an array of
+     * strings, the counts of discarded audio objects and severed references
+     * under `dropped_audio_objects` and `severed_references` as integers, and
+     * whether the source came from another project under `cross_project` as a
+     * boolean. The call starts a job that waits for the duplicated tracks'
+     * plugins to instantiate; after the job succeeded, the report of the job
+     * holds the same keys with the same values. When every plugin has already
+     * instantiated inside the call, the tracks join the collection during the
+     * call, the report carries no job, and the result has the same shape.
+     */
     duplicate (args: ZrythmTrackDuplicateArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Add a send to a track's channel. Kind: edit. */
+    /**
+     * Add a send to a track's channel. Kind: edit.
+     *
+     * Returns the UUID of the new send under `send`.
+     */
     add_send (args: ZrythmTrackAddSendArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Remove a send from a track's channel. Kind: edit. */
+    /**
+     * Remove a send from a track's channel. Kind: edit.
+     *
+     * Returns nothing.
+     */
     remove_send (args: ZrythmTrackRemoveSendArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Move a send's tap point before or after the channel fader. Kind: edit. */
+    /**
+     * Move a send's tap point before or after the channel fader. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_send_prefader (args: ZrythmTrackSetSendPrefaderArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Point a channel send at a track. Kind: edit. */
+    /**
+     * Point a channel send at a track. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_send_target_track (args: ZrythmTrackSetSendTargetTrackArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Point a channel send at a plugin sidechain input. Kind: edit. */
+    /**
+     * Point a channel send at a plugin sidechain input. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_send_target_port (args: ZrythmTrackSetSendTargetPortArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Clear a channel send's destination. Kind: edit. */
+    /**
+     * Clear a channel send's destination. Kind: edit.
+     *
+     * Returns nothing.
+     */
     clear_send_target (args: ZrythmTrackClearSendTargetArgs, expectedRevision: number): ZrythmOperationReport;
-    /** Add a new empty track. Kind: edit. */
+    /**
+     * Add a new empty track. Kind: edit.
+     *
+     * Returns the UUID of the new track under `track` and its name under
+     * `name`.
+     */
     add (args: ZrythmTrackAddArgs, expectedRevision: number): ZrythmOperationReport;
-    /** List the project's tracks. Kind: query. */
+    /**
+     * List the project's tracks. Kind: query.
+     *
+     * Returns one page of tracks: `items` is an array of objects with `uuid`,
+     * `name` and `type` as strings, where `type` is the track type's enumerator
+     * name; `total_count` is the total number of tracks; `next_cursor` is the
+     * cursor of the next page or null on the last page; `revision_changed` is
+     * true when a cursor was supplied and the revision moved since it was made.
+     */
     list (args?: ZrythmTrackListArgs): ZrythmOperationReport;
-    /** Describe a track: its lanes, its clip slots, its automation tracks, its plugins, its fader parameters and the objects it owns. Kind: query. */
+    /**
+     * Describe a track: its lanes, its clip slots, its automation tracks, its
+     * plugins, its fader parameters and the objects it owns. Kind: query.
+     *
+     * Returns an object describing the track. `track` holds `uuid`, `name`,
+     * `type` and `folder_parent`; `lanes` is an array of `uuid`, `name` and
+     * `clips`; a clip has `uuid`, `kind`, `name`, `ticks` and `length_ticks`;
+     * `clip_slots` is an array of `scene_name`, `uuid` and `clip` (a UUID or
+     * null); `automation_tracks` is an array of `uuid` and `clips` and, only
+     * when the automation track has a parameter, `label` and `parameter`;
+     * `plugins` holds arrays of `uuid` and `name` under `instrument`,
+     * `midi_fx`, `inserts` and `modulators`; `fader_parameters` holds the UUIDs
+     * of `mute`, `solo` and `listen` or is null when the track has no channel
+     * or fader; `objects` holds the described markers, scales and chord clips.
+     */
     get (args: ZrythmTrackGetArgs): ZrythmOperationReport;
   };
 
   transaction: {
-    /** Begin a transaction: the edits that follow, up to transaction.commit or transaction.abort, become one undo step. Kind: control. */
+    /**
+     * Begin a transaction: the edits that follow, up to transaction.commit or
+     * transaction.abort, become one undo step. Kind: control.
+     *
+     * Returns the UUID of the transaction, under `id`.
+     */
     begin (args?: ZrythmTransactionBeginArgs): ZrythmOperationReport;
-    /** Commit the transaction as one undo step. Kind: control. */
+    /**
+     * Commit the transaction as one undo step. Kind: control.
+     *
+     * Returns the UUID of the transaction, under `id`.
+     */
     commit (args: ZrythmTransactionCommitArgs): ZrythmOperationReport;
-    /** Abort the transaction: its edits are reverted and leave no undo entry. Kind: control. */
+    /**
+     * Abort the transaction: its edits are reverted and leave no undo entry.
+     * Kind: control.
+     *
+     * Returns the UUID of the transaction, under `id`.
+     */
     abort (args: ZrythmTransactionAbortArgs): ZrythmOperationReport;
   };
 
   transport: {
-    /** Start playback. Kind: control. */
+    /**
+     * Start playback. Kind: control.
+     *
+     * Returns nothing.
+     */
     play (): ZrythmOperationReport;
-    /** Pause playback. Kind: control. */
+    /**
+     * Pause playback. Kind: control.
+     *
+     * Returns nothing.
+     */
     pause (): ZrythmOperationReport;
-    /** Move the playhead to a position in ticks. Kind: control. */
+    /**
+     * Move the playhead to a position in ticks. Kind: control.
+     *
+     * Returns nothing.
+     */
     set_playhead_position (args: ZrythmTransportSetPlayheadPositionArgs): ZrythmOperationReport;
   };
 

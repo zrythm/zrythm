@@ -120,6 +120,13 @@ chord_pad_list_operation ()
        { "cursor",
           "Opaque pagination cursor from a previous response's next_cursor" } }
   },
+    "Returns one page of chord pads: `items` holds one object per pad "
+    "with `index`, `root_note`, `chord_type`, `chord_accent`, "
+    "`bass_note` (null when the pad has no bass note) and "
+    "`inversion`; `total_count` is the number of pads; `next_cursor` "
+    "is the cursor of the next page, or null on the last page; "
+    "`revision_changed` states whether the revision changed since the "
+    "cursor was made.",
     [] (OperationContext &ctx, LimitParam limit, CursorParam cursor)
       -> OperationReport {
       return detail::list_chord_pads (ctx, limit, cursor);
@@ -152,6 +159,8 @@ chord_pad_add_operation ()
        { "index",
           "Position of the new pad, counting from 0; absent appends it" } }
   },
+    "Returns the position of the new chord pad under `index`, "
+    "counting from 0.",
     [] (
       OperationContext &ctx, MusicalNoteParam root_note,
       EnumParam<dsp::ChordType>                  chord_type,
@@ -192,6 +201,7 @@ chord_pad_set_descriptor_operation ()
        { "inversion",
           "Inversion of the chord (-16 to 16), within the range of the chord" } }
   },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, IndexParam index, MusicalNoteParam root_note,
       EnumParam<dsp::ChordType>       chord_type,
@@ -218,6 +228,7 @@ chord_pad_remove_operation ()
     OperationKind::Edit, kChordPadRemoveId, "Remove one chord pad",
     std::array<ParamSpec, 1>{
       { { "index", "Position of the chord pad, counting from 0" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, IndexParam index) -> OperationReport {
       return detail::remove_chord_pad (ctx, index.value ());
     });
@@ -241,6 +252,7 @@ chord_pad_move_operation ()
       { { "from", "Current position of the chord pad, counting from 0" },
        { "to", "New position of the chord pad, counting from 0" } }
   },
+    "Returns nothing.",
     [] (OperationContext &ctx, IndexParam from, IndexParam to) -> OperationReport {
       return detail::move_chord_pad (ctx, from.value (), to.value ());
     });
@@ -265,6 +277,7 @@ chord_pad_transpose_operation ()
       { { "semitones",
           "Number of semitones to raise every chord by; "
           "a negative number lowers it (-127 to 127)" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, BoundedIntParam<-127, 127> semitones)
       -> OperationReport {
       return detail::transpose_chord_pads (ctx, semitones.value ());
@@ -291,6 +304,7 @@ chord_pad_apply_scale_operation ()
       { { "scale_type", "Type of the scale" },
        { "root_note", "Root note of the scale" } }
   },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, EnumParam<dsp::MusicalScale::ScaleType> scale_type,
       MusicalNoteParam root_note) -> OperationReport {
@@ -317,6 +331,7 @@ chord_pad_set_chords_operation ()
     OperationKind::Edit, kChordPadSetChordsId, "Replace every chord pad",
     std::array<ParamSpec, 1>{
       { { "chords", "The new chord pads (0 to 1000)" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, ChordPadSpecsParam chords) -> OperationReport {
       return detail::set_chord_pads (ctx, chords.value ());
     });

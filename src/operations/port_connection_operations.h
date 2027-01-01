@@ -56,6 +56,7 @@ port_connect_operation ()
     std::array<ParamSpec, 2>{
       { { "source", "UUID of the source (output) port" },
         { "destination", "UUID of the destination (input) port" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, PortParam source, PortParam destination)
       -> OperationReport {
       if (
@@ -107,6 +108,7 @@ port_disconnect_operation ()
     std::array<ParamSpec, 2>{
       { { "source", "UUID of the source port" },
         { "destination", "UUID of the destination port" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, PortParam source, PortParam destination)
       -> OperationReport {
       if (
@@ -160,6 +162,7 @@ port_set_connection_multiplier_operation ()
         { "multiplier",
           "New strength (-2.0 to 2.0; CV destinations "
           "accept -1.0 to 1.0)" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, PortParam source, PortParam destination,
       BoundedFloatParam<-2.0, 2.0> multiplier) -> OperationReport {
@@ -218,6 +221,7 @@ port_set_connection_enabled_operation ()
       { { "source", "UUID of the source port" },
         { "destination", "UUID of the destination port" },
         { "enabled", "Whether the connection processes signal" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, PortParam source, PortParam destination,
       BoolParam enabled) -> OperationReport {

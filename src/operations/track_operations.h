@@ -159,6 +159,7 @@ track_set_name_operation ()
     std::array<ParamSpec, 2>{
       { { "track", "UUID of the track to rename" },
         { "new_name", "New track name (1 to 128 bytes)" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, TrackParam track, StringParam<1, 128> new_name)
       -> OperationReport {
       if (
@@ -189,6 +190,7 @@ track_set_color_operation ()
     std::array<ParamSpec, 2>{
       { { "track", "UUID of the track" },
         { "color", "New color as a hex string, e.g. \"#ff5588\"" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, TrackParam track, HexColorParam color)
       -> OperationReport {
       const utils::Color current (track.value ()->color ());
@@ -219,6 +221,7 @@ track_unset_color_operation ()
     OperationKind::Edit, { "track", "unset_color" },
     "Reset a track's color to its type-derived default",
     std::array<ParamSpec, 1>{ { { "track", "UUID of the track" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, TrackParam track) -> OperationReport {
       if (!track.value ()->useColor ())
         {
@@ -256,6 +259,7 @@ track_set_comment_operation ()
       { { "track", "UUID of the track" },
         { "comment",
           "New comment (0 to 4096 bytes); an empty string clears it" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, TrackParam track,
       StringParam<0, kMaxTrackCommentBytes> comment) -> OperationReport {
@@ -293,6 +297,7 @@ track_set_timebase_operation ()
     std::array<ParamSpec, 2>{
       { { "track", "UUID of the track" },
         { "timebase", "New timebase override" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, TrackParam track,
       EnumParam<dsp::Timebase> timebase) -> OperationReport {
@@ -331,6 +336,7 @@ track_route_operation ()
     std::array<ParamSpec, 2>{
       { { "track", "UUID of the track to route" },
         { "target", "UUID of the routing target" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, TrackParam track, TrackParam target)
       -> OperationReport {
       auto      &routing = ctx.environment ().track_routing ();
@@ -371,6 +377,7 @@ track_unroute_operation ()
   static const auto operation = TypedOperation (
     OperationKind::Edit, { "track", "unroute" }, "Remove a track's route",
     std::array<ParamSpec, 1>{ { { "track", "UUID of the track to unroute" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, TrackParam track) -> OperationReport {
       auto &routing = ctx.environment ().track_routing ();
       if (!routing.get_output_track (track.value ()->get_uuid ()).has_value ())
@@ -422,6 +429,8 @@ track_move_operation ()
         { "target_folder",
           "UUID of the folder track the moved tracks become children of; "
           "absent keeps the enclosing folder of the target position" } } },
+    "Returns the UUIDs of the moved tracks, including descendants, "
+    "under `tracks` as an array of strings.",
     [] (
       OperationContext &ctx, TracksParam tracks, IndexParam target_position,
       OptionalParam<TrackParam> target_folder) -> OperationReport {
@@ -450,6 +459,8 @@ track_remove_operation ()
     OperationKind::Edit, { "track", "remove" }, "Remove tracks from the project",
     std::array<ParamSpec, 1>{
       { { "tracks", "UUIDs of the tracks to remove (1 to 1000)" } } },
+    "Returns the UUIDs of the removed tracks, including descendants, "
+    "under `tracks` as an array of strings.",
     [] (OperationContext &ctx, TracksParam tracks) -> OperationReport {
       return detail::remove_tracks (ctx, tracks.value ());
     });
@@ -472,6 +483,8 @@ track_remove_lane_operation ()
   static const auto operation = TypedOperation (
     OperationKind::Edit, { "track", "remove_lane" }, "Delete a track lane",
     std::array<ParamSpec, 1>{ { { "lane", "UUID of the track lane" } } },
+    "Returns the UUID of the deleted lane under `lane` and the UUID "
+    "of its track under `track`.",
     [] (OperationContext &ctx, TrackLaneParam lane) -> OperationReport {
       return detail::remove_track_lane (ctx, *lane.value ());
     });
@@ -489,7 +502,11 @@ track_unsolo_all_operation ()
 {
   static const auto operation = TypedOperation (
     OperationKind::Edit, { "track", "unsolo_all" }, "Unsolo all tracks",
-    std::array<ParamSpec, 0>{}, [] (OperationContext &ctx) -> OperationReport {
+    std::array<ParamSpec, 0>{},
+    "Returns the UUIDs of the parameters the call changed, under "
+    "`parameters` as an array of strings; the array is empty when no "
+    "track is soloed.",
+    [] (OperationContext &ctx) -> OperationReport {
       return detail::clear_fader_toggle (ctx, detail::FaderToggle::Solo);
     });
   return operation;
@@ -506,7 +523,11 @@ track_unmute_all_operation ()
 {
   static const auto operation = TypedOperation (
     OperationKind::Edit, { "track", "unmute_all" }, "Unmute all tracks",
-    std::array<ParamSpec, 0>{}, [] (OperationContext &ctx) -> OperationReport {
+    std::array<ParamSpec, 0>{},
+    "Returns the UUIDs of the parameters the call changed, under "
+    "`parameters` as an array of strings; the array is empty when no "
+    "track is muted.",
+    [] (OperationContext &ctx) -> OperationReport {
       return detail::clear_fader_toggle (ctx, detail::FaderToggle::Mute);
     });
   return operation;
@@ -524,7 +545,11 @@ track_unlisten_all_operation ()
 {
   static const auto operation = TypedOperation (
     OperationKind::Edit, { "track", "unlisten_all" }, "Unlisten all tracks",
-    std::array<ParamSpec, 0>{}, [] (OperationContext &ctx) -> OperationReport {
+    std::array<ParamSpec, 0>{},
+    "Returns the UUIDs of the parameters the call changed, under "
+    "`parameters` as an array of strings; the array is empty when no "
+    "track is listened to.",
+    [] (OperationContext &ctx) -> OperationReport {
       return detail::clear_fader_toggle (ctx, detail::FaderToggle::Listen);
     });
   return operation;
@@ -550,6 +575,8 @@ track_copy_operation ()
     OperationKind::Control, { "track", "copy" }, "Copy tracks to the clipboard",
     std::array<ParamSpec, 1>{
       { { "tracks", "UUIDs of the tracks to copy (1 to 1000)" } } },
+    "Returns the UUIDs of the copied tracks, including descendants, "
+    "under `tracks` as an array of strings, in collection order.",
     [] (OperationContext &ctx, TracksParam tracks) -> OperationReport {
       return detail::copy_tracks (ctx, tracks.value ());
     });
@@ -576,6 +603,8 @@ track_cut_operation ()
     "Cut tracks to the clipboard and remove them from the project",
     std::array<ParamSpec, 1>{
       { { "tracks", "UUIDs of the tracks to cut (1 to 1000)" } } },
+    "Returns the UUIDs of the cut tracks, including descendants, "
+    "under `tracks` as an array of strings.",
     [] (OperationContext &ctx, TracksParam tracks) -> OperationReport {
       return detail::cut_tracks (ctx, tracks.value ());
     });
@@ -622,6 +651,17 @@ track_paste_operation ()
       { { "target_position",
           "Position of the first pasted track in the current track list, "
           "counting from 0; absent appends the tracks to the end" } } },
+    "Returns the UUIDs of the pasted tracks under `tracks` as an "
+    "array of strings, the counts of discarded audio objects and "
+    "severed references under `dropped_audio_objects` and "
+    "`severed_references` as integers, and whether the clipboard came "
+    "from another project under `cross_project` as a boolean. The "
+    "call starts a job that waits for the pasted tracks' plugins to "
+    "instantiate; after the job succeeded, the report of the job "
+    "holds the same keys with the same values. When every plugin has "
+    "already instantiated inside the call, the tracks join the "
+    "collection during the call, the report carries no job, and the "
+    "result has the same shape.",
     [] (OperationContext &ctx, OptionalParam<IndexParam> target_position)
       -> OperationReport {
       return detail::paste_tracks (ctx, target_position.value ());
@@ -657,6 +697,17 @@ track_duplicate_operation ()
     OperationKind::Edit, { "track", "duplicate" }, "Duplicate tracks",
     std::array<ParamSpec, 1>{
       { { "tracks", "UUIDs of the tracks to duplicate (1 to 1000)" } } },
+    "Returns the UUIDs of the duplicated tracks under `tracks` as an "
+    "array of strings, the counts of discarded audio objects and "
+    "severed references under `dropped_audio_objects` and "
+    "`severed_references` as integers, and whether the source came "
+    "from another project under `cross_project` as a boolean. The "
+    "call starts a job that waits for the duplicated tracks' plugins "
+    "to instantiate; after the job succeeded, the report of the job "
+    "holds the same keys with the same values. When every plugin has "
+    "already instantiated inside the call, the tracks join the "
+    "collection during the call, the report carries no job, and the "
+    "result has the same shape.",
     [] (OperationContext &ctx, TracksParam tracks) -> OperationReport {
       return detail::duplicate_tracks (ctx, tracks.value ());
     });
@@ -711,6 +762,7 @@ track_add_send_operation ()
     std::array<ParamSpec, 2>{
       { { "track", "UUID of the track" },
         { "is_prefader", "Whether the send taps before the fader" } } },
+    "Returns the UUID of the new send under `send`.",
     [] (OperationContext &ctx, TrackParam track, BoolParam is_prefader)
       -> OperationReport {
       if (track.value ()->channel () == nullptr)
@@ -756,6 +808,7 @@ track_remove_send_operation ()
     std::array<ParamSpec, 2>{
       { { "track", "UUID of the track that owns the send" },
         { "send", "UUID of the send" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, TrackParam track, SendParam send)
       -> OperationReport {
       const auto group = send_group_owning (track, send);
@@ -792,6 +845,7 @@ track_set_send_prefader_operation ()
     std::array<ParamSpec, 2>{
       { { "send", "UUID of the send" },
         { "is_prefader", "Whether the send taps before the fader" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, SendParam send, BoolParam is_prefader)
       -> OperationReport {
       if (send.value ()->isPrefader () == is_prefader.value ())
@@ -831,6 +885,7 @@ track_set_send_target_track_operation ()
       { { "track", "UUID of the track that owns the send" },
         { "send", "UUID of the send" },
         { "target_track", "UUID of the destination track" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, TrackParam track, SendParam send,
       TrackParam target_track) -> OperationReport {
@@ -899,6 +954,7 @@ track_set_send_target_port_operation ()
       { { "track", "UUID of the track that owns the send" },
         { "send", "UUID of the send" },
         { "target_port", "UUID of the destination sidechain port" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, TrackParam track, SendParam send,
       AudioPortParam target_port) -> OperationReport {
@@ -959,6 +1015,7 @@ track_clear_send_target_operation ()
     std::array<ParamSpec, 2>{
       { { "track", "UUID of the track that owns the send" },
         { "send", "UUID of the send" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, TrackParam track, SendParam send)
       -> OperationReport {
       const auto group = send_group_owning (track, send);
@@ -995,6 +1052,8 @@ track_add_operation ()
   static const auto operation = TypedOperation (
     OperationKind::Edit, { "track", "add" }, "Add a new empty track",
     std::array<ParamSpec, 1>{ { { "type", "Type of track to add" } } },
+    "Returns the UUID of the new track under `track` and its name "
+    "under `name`.",
     [] (OperationContext &ctx, EnumParam<structure::tracks::Track::Type> type)
       -> OperationReport {
       const auto added = detail::add_empty_track (ctx, type.value ());
@@ -1039,6 +1098,12 @@ track_list_operation ()
       { { "limit", "Maximum number of tracks to return" },
         { "cursor",
           "Opaque pagination cursor from a previous response's next_cursor" } } },
+    "Returns one page of tracks: `items` is an array of objects with "
+    "`uuid`, `name` and `type` as strings, where `type` is the track "
+    "type's enumerator name; `total_count` is the total number of "
+    "tracks; `next_cursor` is the cursor of the next page or null on "
+    "the last page; `revision_changed` is true when a cursor was "
+    "supplied and the revision moved since it was made.",
     [] (OperationContext &ctx, LimitParam limit, CursorParam cursor)
       -> OperationReport {
       auto       &collection = ctx.environment ().track_collection ();
@@ -1106,6 +1171,18 @@ track_get_operation ()
     OperationKind::Query, OperationId{ "track", "get" },
     "Describe a track: its lanes, its clip slots, its automation tracks, its plugins, its fader parameters and the objects it owns",
     std::array<ParamSpec, 1>{ { { "track", "UUID of the track" } } },
+    "Returns an object describing the track. `track` holds `uuid`, "
+    "`name`, `type` and `folder_parent`; `lanes` is an array of "
+    "`uuid`, `name` and `clips`; a clip has `uuid`, `kind`, `name`, "
+    "`ticks` and `length_ticks`; `clip_slots` is an array of "
+    "`scene_name`, `uuid` and `clip` (a UUID or null); "
+    "`automation_tracks` is an array of `uuid` and `clips` and, only "
+    "when the automation track has a parameter, `label` and "
+    "`parameter`; `plugins` holds arrays of `uuid` and `name` under "
+    "`instrument`, `midi_fx`, `inserts` and `modulators`; "
+    "`fader_parameters` holds the UUIDs of `mute`, `solo` and "
+    "`listen` or is null when the track has no channel or fader; "
+    "`objects` holds the described markers, scales and chord clips.",
     [] (OperationContext &ctx, TrackParam track) -> OperationReport {
       return ctx.applied (
         detail::describe_track (

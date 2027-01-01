@@ -528,7 +528,7 @@ TEST_F (ScriptingTest, AStepThatCannotBeCommittedFailsTheRunAndIsReverted)
         operations::OperationKind::Control,
         operations::OperationId{ "test", "leave_macro_open" },
         "Begin an undo macro and leave it open",
-        std::array<operations::ParamSpec, 0>{},
+        std::array<operations::ParamSpec, 0>{}, "Returns nothing.",
         [] (operations::OperationContext &ctx) -> operations::OperationReport {
           ctx.environment ().undo_stack ().beginMacro (
             QStringLiteral ("Left open"));

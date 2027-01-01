@@ -126,6 +126,9 @@ concept ParamValue =
  * refused); the dispatcher fills in pushed commands, affected objects and
  * the job of the asynchronous work the handler started.
  *
+ * @p result_description states what an applied report holds in its
+ * result member.
+ *
  * @p revision_requirement states whether a dispatch must carry the
  * expected revision when the kind alone does not demand it.
  */
@@ -157,10 +160,12 @@ public:
     OperationId                      id,
     std::string_view                 summary,
     std::array<ParamSpec, NumParams> specs,
+    std::string_view                 result_description,
     Handler                          handler,
     RevisionRequirement revision_requirement = RevisionRequirement::KindDefault)
       : kind_ (kind), id_ (id), summary_ (std::string (summary)),
-        specs_ (specs), handler_ (std::move (handler)),
+        result_description_ (std::string (result_description)), specs_ (specs),
+        handler_ (std::move (handler)),
         revision_requirement_ (revision_requirement)
   {
   }
@@ -168,6 +173,9 @@ public:
   OperationKind      kind () const { return kind_; }
   const OperationId &id () const { return id_; }
   const std::string &summary () const { return summary_; }
+
+  /** What an applied report of the operation holds in its result. */
+  const std::string &result_description () const { return result_description_; }
 
   /** The parameter specs, in declaration order. */
   std::span<const ParamSpec> parameter_specs () const { return specs_; }
@@ -273,7 +281,7 @@ public:
       }
     nlohmann::json definition{
       { "name",        std::string (tool_name) },
-      { "description", summary_                },
+      { "description", summary_with_result ()  },
       { "inputSchema",
        {
           { "type", "object" },
@@ -294,6 +302,20 @@ public:
   }
 
 private:
+  /**
+   * The summary as a sentence, followed by the result description, for
+   * the description of a tool.
+   */
+  [[nodiscard]] std::string summary_with_result () const
+  {
+    std::string text = summary_;
+    if (!text.ends_with ('.'))
+      {
+        text += '.';
+      }
+    return text + ' ' + result_description_;
+  }
+
   /**
    * The refused report of an Edit that @p caller may not make while a
    * group of the undo history is open, or no value when the call may
@@ -474,6 +496,7 @@ private:
   OperationKind                    kind_;
   OperationId                      id_;
   std::string                      summary_;
+  std::string                      result_description_;
   std::array<ParamSpec, NumParams> specs_;
   Handler                          handler_;
   RevisionRequirement              revision_requirement_;
@@ -488,6 +511,7 @@ TypedOperation (
   OperationId,
   std::string_view,
   std::array<ParamSpec, NumParams>,
+  std::string_view,
   Handler) -> TypedOperation<Handler, NumParams>;
 
 template <typename Handler, std::size_t NumParams>
@@ -496,6 +520,7 @@ TypedOperation (
   OperationId,
   std::string_view,
   std::array<ParamSpec, NumParams>,
+  std::string_view,
   Handler,
   RevisionRequirement) -> TypedOperation<Handler, NumParams>;
 

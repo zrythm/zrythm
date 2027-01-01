@@ -325,6 +325,7 @@ arranger_remove_operation ()
       { { "objects",
           "UUIDs of the arranger objects to remove "
           "(1 to 100000)" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, ArrangerObjectsParam objects) -> OperationReport {
       return detail::remove_objects (ctx, objects.value ());
     });
@@ -366,6 +367,7 @@ arranger_move_operation ()
         { "ticks",
           "Number of ticks to move each object by, positive or negative; "
           "960 ticks per quarter note" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, ArrangerObjectsParam objects, TickDeltaParam ticks)
       -> OperationReport {
       return detail::move_objects (ctx, objects.value (), ticks.value ());
@@ -407,6 +409,7 @@ arranger_resize_operation ()
         { "ticks",
           "Number of ticks to make each object longer by; a negative "
           "number makes it shorter; 960 ticks per quarter note" } } },
+    "Returns nothing.",
     [] (
       OperationContext &ctx, ArrangerObjectsParam objects,
       EnumParam<ResizeEdge> edge, TickDeltaParam ticks) -> OperationReport {
@@ -453,6 +456,9 @@ arranger_split_operation ()
         { "ticks",
           "Timeline position to split at, in ticks; 960 ticks per quarter "
           "note" } } },
+    "Returns `splits` as an array of objects with `left` and `right`, "
+    "the UUID of the original object and the UUID of its new right "
+    "half, in input order.",
     [] (
       OperationContext &ctx, ArrangerObjectsParam objects,
       TimelineTicksParam ticks) -> OperationReport {
@@ -482,6 +488,9 @@ arranger_split_timeline_operation ()
       { { "ticks",
           "Timeline position to split at, in ticks; 960 ticks per quarter "
           "note" } } },
+    "Returns `splits` as an array of objects with `left` and `right`, "
+    "the UUID of each split original and the UUID of its new right "
+    "half; the array is empty when no clip can be split.",
     [] (OperationContext &ctx, TimelineTicksParam ticks) -> OperationReport {
       return detail::split_timeline (ctx, ticks.value ());
     });
@@ -528,6 +537,8 @@ arranger_duplicate_operation ()
           "note. When absent, shifts by the group's span (or one bar when "
           "zero span) and requires all objects to share one position space "
           "(the timeline, or the same clip)" } } },
+    "Returns `duplicates` as an array of the new objects' UUIDs in "
+    "input order.",
     [] (
       OperationContext &ctx, ArrangerObjectsParam objects,
       OptionalParam<TickDeltaParam> ticks) -> OperationReport {
@@ -561,6 +572,7 @@ arranger_copy_operation ()
     "Copy arranger objects to the clipboard",
     std::array<ParamSpec, 1>{
       { { "objects", "UUIDs of the arranger objects to copy (1 to 100000)" } } },
+    "Returns `copied`, the number of objects copied, as an integer.",
     [] (OperationContext &ctx, ArrangerObjectsParam objects) -> OperationReport {
       return detail::copy_objects (ctx, objects.value ());
     });
@@ -589,6 +601,7 @@ arranger_cut_operation ()
     "Cut arranger objects to the clipboard",
     std::array<ParamSpec, 1>{
       { { "objects", "UUIDs of the arranger objects to cut (1 to 100000)" } } },
+    "Returns `cut`, the number of objects cut, as an integer.",
     [] (OperationContext &ctx, ArrangerObjectsParam objects) -> OperationReport {
       return detail::cut_objects (ctx, objects.value ());
     });
@@ -636,6 +649,10 @@ arranger_paste_operation ()
         { "automation_track",
           "Optional UUID of the target automation track for automation "
           "clips" } } },
+    "Returns `objects` as an array of the pasted objects' UUIDs; when "
+    "audio content was skipped because its audio file is absent from "
+    "the project, the result also holds `warnings` as an array of "
+    "warning strings.",
     [] (
       OperationContext &ctx, TimelineTicksParam ticks,
       OptionalParam<TrackParam>           track,
@@ -669,6 +686,7 @@ arranger_mute_operation ()
     "Mute one or more arranger objects",
     std::array<ParamSpec, 1>{
       { { "objects", "UUIDs of the arranger objects to mute (1 to 100000)" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, ArrangerObjectsParam objects) -> OperationReport {
       return detail::set_objects_muted (ctx, objects.value (), true);
     });
@@ -696,6 +714,7 @@ arranger_unmute_operation ()
     "Unmute one or more arranger objects",
     std::array<ParamSpec, 1>{
       { { "objects", "UUIDs of the arranger objects to unmute (1 to 100000)" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, ArrangerObjectsParam objects) -> OperationReport {
       return detail::set_objects_muted (ctx, objects.value (), false);
     });

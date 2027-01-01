@@ -32,6 +32,9 @@ selection_get_operation ()
       { { "scope",
           "The view: timeline, midi_editor, automation_editor, chord_editor, "
           "audio_editor, track or plugin" } } },
+    "Returns the objects selected in the given view under `items`, "
+    "each an object with the object's UUID under `uuid` and its kind "
+    "under `kind`, in view order.",
     [] (OperationContext &ctx, SelectionScopeParam scope) -> OperationReport {
       auto items = ctx.environment ().selected_items (scope.value ());
       if (!items.has_value ())

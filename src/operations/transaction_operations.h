@@ -88,6 +88,7 @@ transaction_begin_operation ()
                 .description =
           "Name of the undo step of the transaction; \"Transaction\" when absent" }
   },
+    "Returns the UUID of the transaction, under `id`.",
     [] (
       OperationContext                                        &ctx,
       OptionalParam<StringParam<1, kMaxTransactionLabelBytes>> label)
@@ -117,6 +118,7 @@ transaction_commit_operation ()
       ParamSpec{
                 .name = "id", .description = "The id transaction.begin returned" }
   },
+    "Returns the UUID of the transaction, under `id`.",
     [] (OperationContext &ctx, UuidParam id) -> OperationReport {
       return transaction_detail::commit (ctx, id.uuid_string ());
     });
@@ -139,6 +141,7 @@ transaction_abort_operation ()
       ParamSpec{
                 .name = "id", .description = "The id transaction.begin returned" }
   },
+    "Returns the UUID of the transaction, under `id`.",
     [] (OperationContext &ctx, UuidParam id) -> OperationReport {
       return transaction_detail::abort (ctx, id.uuid_string ());
     });

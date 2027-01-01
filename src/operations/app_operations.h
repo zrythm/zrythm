@@ -47,6 +47,7 @@ app_log_operation ()
     OperationKind::Control, { "app", "log" },
     "Write a message to the application log",
     std::array<ParamSpec, 1>{ { { "message", "Message to write" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, StringParam<1, kMaxAppLogBytes> message)
       -> OperationReport {
       // one log call per line keeps the prefix on every line
@@ -72,6 +73,7 @@ app_notify_operation ()
     OperationKind::Control, { "app", "notify" },
     "Show a status message to the user",
     std::array<ParamSpec, 1>{ { { "message", "Message to show" } } },
+    "Returns nothing.",
     [] (OperationContext &ctx, StringParam<1, kMaxAppNotifyBytes> message)
       -> OperationReport {
       const auto &sink = ctx.environment ().status_message_sink ();
@@ -106,6 +108,9 @@ app_check_script_operation ()
     "Check the syntax of a JavaScript script without running it",
     std::array<ParamSpec, 1>{ ParamSpec{
       .name = "source", .description = "JavaScript source of the script" } },
+    "Returns an object with an `errors` array of at most one object "
+    "holding the first syntax error's `line` (integer) and `message` "
+    "(string); the array is empty when the script parses.",
     [] (OperationContext &ctx, StringParam<0, kMaxScriptSourceBytes> source)
       -> OperationReport {
       const auto &check = ctx.environment ().script_check_request ();
@@ -170,6 +175,10 @@ app_run_script_operation ()
           "Name of the script in error messages and the undo "
           "history; \"script\" when absent"           }
   },
+    "Returns nothing. The call starts a job that runs the script; "
+    "after the job succeeded, the report of the job holds the value "
+    "the script returned at its top level as JSON, under `value`, or "
+    "null there when the script returned nothing.",
     [] (
       OperationContext &ctx, StringParam<0, kMaxScriptSourceBytes> source,
       OptionalParam<StringParam<1, kMaxScriptNameBytes>> name) -> OperationReport {
@@ -232,7 +241,8 @@ app_quit_operation ()
 {
   static const auto operation = TypedOperation (
     OperationKind::Control, kAppQuitId, "Ask the application to quit",
-    std::array<ParamSpec, 0>{}, [] (OperationContext &ctx) -> OperationReport {
+    std::array<ParamSpec, 0>{}, "Returns nothing.",
+    [] (OperationContext &ctx) -> OperationReport {
       const auto &quit = ctx.environment ().quit_request ();
       if (!quit)
         {

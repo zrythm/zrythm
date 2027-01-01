@@ -39,14 +39,16 @@ described_operation (
   std::string    kind,
   bool           requires_expected_revision,
   std::string    summary,
-  nlohmann::json parameters)
+  nlohmann::json parameters,
+  std::string    result = "Returns nothing.")
 {
   return {
-    { "id",                         std::move (id)             },
-    { "kind",                       std::move (kind)           },
-    { "summary",                    std::move (summary)        },
-    { "requires_expected_revision", requires_expected_revision },
-    { "parameters",                 std::move (parameters)     },
+    { "id",                         std::move (id)                            },
+    { "kind",                       std::move (kind)                          },
+    { "summary",                    std::move (summary)                       },
+    { "result",                     { { "description", std::move (result) } } },
+    { "requires_expected_revision", requires_expected_revision                },
+    { "parameters",                 std::move (parameters)                    },
   };
 }
 
@@ -193,7 +195,11 @@ TEST (TypeScriptDefinitionsTest, DeclaresTheMethodOfAnEdit)
 {
   const auto text = make_typescript_definitions (track_set_name_dump ());
   expect_holds (text, R"ts(  track: {
-    /** Rename a track. Kind: edit. */
+    /**
+     * Rename a track. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_name (args: ZrythmTrackSetNameArgs, expectedRevision: number): ZrythmOperationReport;
   };
 )ts");
@@ -209,7 +215,11 @@ TEST (TypeScriptDefinitionsTest, DeclaresTheMethodOfAnOperationWithoutParameters
         "history.undo", "control", true, "Undo the last edit.",
         nlohmann::json::array ()) })));
   expect_holds (text, R"ts(  history: {
-    /** Undo the last edit. Kind: control. */
+    /**
+     * Undo the last edit. Kind: control.
+     *
+     * Returns nothing.
+     */
     undo (expectedRevision: number): ZrythmOperationReport;
   };
 )ts");
@@ -243,7 +253,11 @@ TEST (TypeScriptDefinitionsTest, DeclaresTheMethodOfAQueryWithOptionalArguments)
 }
 
 )ts");
-  expect_holds (text, R"ts(    /** List the project's tracks. Kind: query. */
+  expect_holds (text, R"ts(    /**
+     * List the project's tracks. Kind: query.
+     *
+     * Returns nothing.
+     */
     list (args?: ZrythmTrackListArgs): ZrythmOperationReport;
 )ts");
 }
@@ -264,8 +278,33 @@ TEST (TypeScriptDefinitionsTest, DeclaresAnEditWithOptionalArguments)
                 { "description", "New color as a hex string" } }) }
              ))
   })));
-  expect_holds (text, R"ts(    /** Set the color of a track. Kind: edit. */
+  expect_holds (text, R"ts(    /**
+     * Set the color of a track. Kind: edit.
+     *
+     * Returns nothing.
+     */
     set_color (args: ZrythmTrackSetColorArgs | undefined, expectedRevision: number): ZrythmOperationReport;
+)ts");
+}
+
+// The description of the result is the second paragraph of the doc
+// comment of the method, wrapped to the width of the file
+TEST (TypeScriptDefinitionsTest, DeclaresTheResultOfTheOperation)
+{
+  const auto text = make_typescript_definitions (dump_of (
+    nlohmann::json::array (
+      { described_operation (
+        "track.list", "query", false, "List the project's tracks",
+        nlohmann::json::array (),
+        "Returns one page of tracks: `items` holds one object per track "
+        "with `uuid` and `name`; `total_count` is the number of tracks.") })));
+  expect_holds (text, R"ts(    /**
+     * List the project's tracks. Kind: query.
+     *
+     * Returns one page of tracks: `items` holds one object per track with
+     * `uuid` and `name`; `total_count` is the number of tracks.
+     */
+    list (): ZrythmOperationReport;
 )ts");
 }
 
