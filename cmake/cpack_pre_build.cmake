@@ -8,6 +8,9 @@
 # in the install tree (e.g., share/zrythm directory) instead of bin/zrythm.
 # Release x86_64 AppImages also check for AVX2 in AppRun, because their
 # libraries are built for x86-64-v3 and crash with SIGILL on older CPUs.
+# AppRun also clears the Qt plugin and QML import paths of the
+# environment, so that a Qt of the host cannot leak into the bundled Qt,
+# which finds its own plugins and QML modules through bin/qt.conf.
 if(CPACK_GENERATOR STREQUAL "AppImage")
   file(REMOVE_RECURSE "${CPACK_TEMPORARY_DIRECTORY}/share/bash-completion")
   file(REMOVE_RECURSE "${CPACK_TEMPORARY_DIRECTORY}/share/fish")
@@ -26,6 +29,9 @@ fi
 ]])
   endif()
   string(APPEND apprun [[
+# keep the Qt plugins and QML modules of the host out of the bundled Qt
+unset QT_PLUGIN_PATH
+unset QML_IMPORT_PATH QML2_IMPORT_PATH
 exec "$this_dir/bin/zrythm" "$@"
 ]])
   file(WRITE "${CPACK_TEMPORARY_DIRECTORY}/AppRun" "${apprun}")

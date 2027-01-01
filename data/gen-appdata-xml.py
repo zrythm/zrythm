@@ -104,7 +104,7 @@ def main(output_file, app_id):
     <project_group>Zrythm</project_group>
     <translation type="gettext">zrythm</translation>
     <provides>
-        <binary>zrythm_launch</binary>
+        <binary>zrythm</binary>
     </provides>
     <branding>
         <color type="primary" scheme_preference="light">#FF8B73</color>

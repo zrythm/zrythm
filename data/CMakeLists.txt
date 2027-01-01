@@ -90,7 +90,7 @@ if(false)
   )
 endif()
 
-# Configure and install launcher scripts
+# Configure and install the debugger wrapper scripts
 if(OS_GNU)
   if(ZRYTHM_IS_FLATPAK)
     set(FLATPAK_BUILD_ONE_OR_ZERO 1)
@@ -107,12 +107,6 @@ if(OS_GNU)
   else()
     set(LD_LIBRARY_PATH_ENV "LD_LIBRARY_PATH")
   endif()
-  configure_file(zrythm_launch.in ${prog_name_lowercase}_launch @ONLY)
-  install(PROGRAMS ${CMAKE_CURRENT_BINARY_DIR}/${prog_name_lowercase}_launch
-    TYPE BIN
-    COMPONENT Runtime
-  )
-
   configure_file(zrythm_gdb.in ${prog_name_lowercase}_gdb @ONLY)
   configure_file(zrythm_valgrind.in ${prog_name_lowercase}_valgrind @ONLY)
   install(PROGRAMS
