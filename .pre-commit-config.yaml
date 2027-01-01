@@ -8,10 +8,11 @@ repos:
   rev: v3.2.0
   hooks:
   - id: trailing-whitespace
-    # patch context lines and generated cpp must keep their whitespace verbatim
-    exclude: ^(data/plugins/generated-cpp/.*\.cpp|cmake/patches/.*\.patch)$
+    # patch context lines, generated cpp and vendored trees must keep
+    # their whitespace verbatim
+    exclude: ^(data/plugins/generated-cpp/.*\.cpp|cmake/patches/.*\.patch|ext/.*)$
   - id: end-of-file-fixer
-    exclude: ^(data/plugins/generated-cpp/.*\.cpp|cmake/patches/.*\.patch)$
+    exclude: ^(data/plugins/generated-cpp/.*\.cpp|cmake/patches/.*\.patch|ext/.*)$
   - id: check-yaml
     args: [--unsafe]
   - id: check-added-large-files
