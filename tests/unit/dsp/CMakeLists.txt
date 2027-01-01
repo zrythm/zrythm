@@ -65,6 +65,7 @@ add_executable(zrythm_dsp_unit_tests
   recording_coordinator_test.cpp
   recording_session_test.cpp
   rendered_clip_reader_test.cpp
+  realtime_stretch_engine_test.cpp
   rubberband_timestretch_engine_test.cpp
   snap_grid_test.cpp
   speaker_arrangement_test.cpp

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2026-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
@@ -80,6 +80,36 @@ get_output_frame_at (const TimeWarpMap &warp, units::sample_t source_frame)
     units::samples,
     static_cast<units::precise_sample_t> (lower.output_frame)
       + output_span * fraction);
+}
+
+units::sample_t
+get_source_frame_at (const TimeWarpMap &warp, units::sample_t output_frame)
+{
+  const auto &anchors = warp.anchors;
+  if (anchors.empty ())
+    return output_frame;
+  if (output_frame <= anchors.front ().output_frame)
+    return anchors.front ().source_frame;
+  const auto upper = std::ranges::upper_bound (
+    anchors, output_frame, {}, &WarpAnchor::output_frame);
+  if (upper == anchors.end ())
+    return anchors.back ().source_frame;
+  const auto &lower = *std::ranges::prev (upper);
+  const auto  output_span = static_cast<units::precise_sample_t> (
+    upper->output_frame - lower.output_frame);
+  const auto source_span = static_cast<units::precise_sample_t> (
+    upper->source_frame - lower.source_frame);
+  // The fraction of the output span that lies before @p output_frame.
+  const auto fraction =
+    output_span > units::samples (0.0)
+      ? au::as_raw_number (
+          static_cast<units::precise_sample_t> (output_frame - lower.output_frame)
+          / output_span)
+      : 0.0;
+  return au::round_as<int64_t> (
+    units::samples,
+    static_cast<units::precise_sample_t> (lower.source_frame)
+      + source_span * fraction);
 }
 
 TimeWarpMap

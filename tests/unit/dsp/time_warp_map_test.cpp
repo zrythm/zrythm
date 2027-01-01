@@ -1,12 +1,14 @@
-// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2026-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <cstdint>
+#include <ranges>
 #include <vector>
 
 #include "dsp/time_warp_map.h"
 #include "utils/units.h"
 
+#include <au/math.hh>
 #include <gtest/gtest.h>
 
 namespace zrythm::dsp
@@ -158,6 +160,49 @@ TEST (TimeWarpMapTest, OutputFrameOfAWarpWithoutAnchorsIsTheSourceFrame)
   const TimeWarpMap map;
   EXPECT_EQ (
     get_output_frame_at (map, units::samples (1234)), units::samples (1234));
+}
+
+// The source frame of an output frame lies on the line between the anchors
+// around it.
+TEST (TimeWarpMapTest, SourceFrameLiesBetweenTheAnchorsAroundIt)
+{
+  const auto map = make_bent_map ();
+  EXPECT_EQ (
+    get_source_frame_at (map, units::samples (100)), units::samples (50));
+  EXPECT_EQ (
+    get_source_frame_at (map, units::samples (250)), units::samples (150));
+  EXPECT_EQ (
+    get_source_frame_at (map, units::samples (200)), units::samples (100));
+  // Outside the anchors, the source frame of the nearest anchor.
+  EXPECT_EQ (
+    get_source_frame_at (map, units::samples (-10)), units::samples (0));
+  EXPECT_EQ (
+    get_source_frame_at (map, units::samples (350)), units::samples (250));
+  EXPECT_EQ (
+    get_source_frame_at (map, units::samples (450)), units::samples (300));
+}
+
+// The two directions of a warp invert each other within one sample.
+TEST (TimeWarpMapTest, SourceFrameInvertsOutputFrame)
+{
+  const auto map = make_bent_map ();
+  for (const auto source : std::views::iota (int64_t{ 0 }, int64_t{ 301 }))
+    {
+      const auto output = get_output_frame_at (map, units::samples (source));
+      const auto back = get_source_frame_at (map, output);
+      EXPECT_LE (abs (back - units::samples (source)), units::samples (1))
+        << "source frame " << source << " maps to output frame "
+        << output.in (units::samples) << " and back to "
+        << back.in (units::samples);
+    }
+}
+
+// A warp without anchors maps every frame to itself.
+TEST (TimeWarpMapTest, SourceFrameOfAWarpWithoutAnchorsIsTheOutputFrame)
+{
+  const TimeWarpMap map;
+  EXPECT_EQ (
+    get_source_frame_at (map, units::samples (1234)), units::samples (1234));
 }
 
 // A slice counts both axes from its first frame and keeps the anchors

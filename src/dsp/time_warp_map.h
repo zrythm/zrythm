@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2026-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
@@ -77,6 +77,18 @@ struct TimeWarpMap
  */
 [[nodiscard]] units::sample_t
 get_output_frame_at (const TimeWarpMap &warp, units::sample_t source_frame);
+
+/**
+ * @brief Returns the source frame that @p output_frame maps from in @p warp,
+ * by linear interpolation between the anchors around it.
+ *
+ * The inverse of @ref get_output_frame_at: an output frame before the first
+ * anchor has the source frame of the first anchor, and one after the last
+ * anchor has the source frame of the last anchor. A warp without anchors
+ * maps every frame to itself.
+ */
+[[nodiscard]] units::sample_t
+get_source_frame_at (const TimeWarpMap &warp, units::sample_t output_frame);
 
 /**
  * @brief Returns the part of @p warp over the source frames from @p

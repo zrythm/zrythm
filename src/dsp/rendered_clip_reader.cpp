@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2026-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
@@ -57,12 +57,12 @@ get_part_end (
 }
 
 /**
- * @brief Adds @p count samples of @p clip to @p out, with the gains of
+ * @brief Adds @p count stereo samples to @p out, with the gains of
  * @p fades applied.
  *
- * The samples lie in @p clip from the buffer index @p source_index on. The
- * first of them is the timeline sample @p at and lands in @p out at the
- * buffer index @p dest_index.
+ * The samples are read from @p left_source and @p right_source. The first of
+ * them is the timeline sample @p at and lands in @p out at the buffer index
+ * @p dest_index.
  *
  * The samples are added in parts that end at the boundaries of the fades.
  * A part over which every fade has gain 1 is added with one vector
@@ -71,20 +71,16 @@ get_part_end (
  */
 void
 add_run (
-  const RenderedAudioClip   &clip,
-  units::sample_t            source_index,
+  const float *              left_source,
+  const float *              right_source,
   units::sample_t            count,
   units::sample_t            at,
   units::sample_t            dest_index,
   std::span<const AudioFade> fades,
   StereoOutput               out) noexcept
 {
-  const auto &samples = clip.samples;
-  const auto source_offset = static_cast<int> (source_index.in (units::samples));
-  const auto * left_source = samples.getReadPointer (0, source_offset);
-  const auto * right_source = samples.getReadPointer (1, source_offset);
-  auto *       left_dest = out.left.data () + dest_index.in (units::samples);
-  auto *       right_dest = out.right.data () + dest_index.in (units::samples);
+  auto * left_dest = out.left.data () + dest_index.in (units::samples);
+  auto * right_dest = out.right.data () + dest_index.in (units::samples);
 
   const auto run_end = at + count;
   auto       part_start = at;
@@ -292,6 +288,29 @@ get_note_offs_at (const RenderedMidiClip &clip, TimelineTick clip_offset)
 }
 
 void
+add_audio_run (
+  std::span<const float>     left,
+  std::span<const float>     right,
+  units::sample_t            at,
+  ReadBlock                  block,
+  std::span<const AudioFade> fades,
+  StereoOutput               out) noexcept
+{
+  assert (left.size () == right.size ());
+  assert (at >= block.start && at < block.end);
+  const auto dest_index = block.buffer_offset + (at - block.start);
+  const auto span_frames = min (
+    units::samples (static_cast<int64_t> (out.left.size ())),
+    units::samples (static_cast<int64_t> (out.right.size ())));
+  const auto room = max (units::samples (0), span_frames - dest_index);
+  const auto count =
+    min (units::samples (static_cast<int64_t> (left.size ())), room);
+  if (count <= units::samples (0))
+    return;
+  add_run (left.data (), right.data (), count, at, dest_index, fades, out);
+}
+
+void
 read_audio_range (
   const RenderedAudioClip   &clip,
   units::sample_t            start_sample,
@@ -308,9 +327,6 @@ read_audio_range (
 
   const auto frames =
     units::samples (static_cast<int64_t> (clip.samples.getNumSamples ()));
-  const auto span_frames = min (
-    units::samples (static_cast<int64_t> (out.left.size ())),
-    units::samples (static_cast<int64_t> (out.right.size ())));
 
   auto at = range.from;
   while (at < range_end)
@@ -323,12 +339,16 @@ read_audio_range (
       const auto source_index = pass->source_start + (clip_offset - pass->start);
       const auto available =
         min (piece_end - at, max (units::samples (0), frames - source_index));
-      const auto dest_index = block.buffer_offset + (at - block.start);
-      const auto room = max (units::samples (0), span_frames - dest_index);
-      const auto count = min (available, room);
-      if (count > units::samples (0))
+      if (available > units::samples (0))
         {
-          add_run (clip, source_index, count, at, dest_index, fades, out);
+          const auto offset =
+            static_cast<int> (source_index.in (units::samples));
+          const auto length =
+            static_cast<std::size_t> (available.in (units::samples));
+          add_audio_run (
+            { clip.samples.getReadPointer (0, offset), length },
+            { clip.samples.getReadPointer (1, offset), length }, at, block,
+            fades, out);
         }
       at = piece_end;
     }

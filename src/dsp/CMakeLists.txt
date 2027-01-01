@@ -68,14 +68,16 @@ target_sources(zrythm_dsp_lib
     position.cpp
     processable_reference.cpp
     processor_base.cpp
+    realtime_stretch_engine.cpp
     recording_coordinator.cpp
     recording_session.cpp
     rendered_clip_reader.cpp
+    rubberband_realtime_stretch_engine.cpp
+    rubberband_timestretch_engine.cpp
     snap_grid.cpp
     speaker_arrangement.cpp
     timestretch_engine.cpp
     timebase.cpp
-    rubberband_timestretch_engine.cpp
     tempo_map.cpp
     tempo_warp_map.cpp
     time_warp_map.cpp
@@ -158,6 +160,7 @@ target_sources(zrythm_dsp_lib
       position.h
       processable_reference.h
       processor_base.h
+      realtime_stretch_engine.h
       recording_audio_packet.h
       recording_coordinator.h
       recording_midi_packet.h
@@ -169,6 +172,7 @@ target_sources(zrythm_dsp_lib
       synth_voice.h
       timestretch_engine.h
       timebase.h
+      rubberband_realtime_stretch_engine.h
       rubberband_timestretch_engine.h
       tick_types.h
       tempo_map.h

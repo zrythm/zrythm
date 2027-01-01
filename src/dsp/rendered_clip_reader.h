@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2026-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
@@ -165,6 +165,27 @@ struct StereoOutput
   std::span<float> left;
   std::span<float> right;
 };
+
+/**
+ * @brief Adds a stereo run of samples to @p out, with the gains of @p fades
+ * applied.
+ *
+ * The first sample of the run is the timeline sample @p at. The samples land
+ * in @p out at the index of @p block that holds @p at. Samples that lie past
+ * the end of @p out are left out. The gains of the fades that cover a sample
+ * multiply.
+ *
+ * @pre @p left.size() == @p right.size()
+ * @pre @p at lies inside @p block
+ */
+void
+add_audio_run (
+  std::span<const float>     left,
+  std::span<const float>     right,
+  units::sample_t            at,
+  ReadBlock                  block,
+  std::span<const AudioFade> fades,
+  StereoOutput               out) noexcept [[clang::nonblocking]];
 
 /**
  * @brief Adds the audio of @p clip in @p range to @p out, with the gains of

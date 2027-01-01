@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2026-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <array>
@@ -972,6 +972,103 @@ TEST (RenderedClipReaderTest, ReadAudioRangeMultipliesOverlappingFades)
   EXPECT_NEAR (out.buffer.getSample (0, 5), 0.8f, 1e-6f);
   EXPECT_NEAR (out.buffer.getSample (0, 6), 0.6f, 1e-6f);
   EXPECT_NEAR (out.buffer.getSample (0, 9), 0.f, 1e-6f);
+}
+
+// ========== add_audio_run tests ==========
+
+// The run lands at the index that the block gives its first timeline sample,
+// gets the gains of the fades at each timeline sample, and is cut at the end
+// of the output buffers.
+TEST (RenderedClipReaderTest, AddAudioRunAppliesFadesAndStopsAtTheEnd)
+{
+  const std::array<float, 5> left{ 1.f, 2.f, 3.f, 4.f, 5.f };
+  const std::array<float, 5> right{ -1.f, -2.f, -3.f, -4.f, -5.f };
+  const AudioFade            fade{
+    .start = units::samples (10),
+    .end = units::samples (14),
+    .curve = CurveOptions{},
+    .start_higher = false,
+  };
+  juce::AudioSampleBuffer buffer (2, 6);
+  buffer.clear ();
+  // The block starts at timeline sample 10 at buffer index 1, so the run
+  // starts at timeline sample 11 and buffer index 2. The last sample of the
+  // run lies past the buffer and is left out.
+  add_audio_run (
+    left, right, units::samples (11),
+    ReadBlock{
+      .start = units::samples (10),
+      .end = units::samples (14),
+      .buffer_offset = units::samples (1u) },
+    std::span<const AudioFade>{ &fade, 1 },
+    StereoOutput{
+      .left = std::span (buffer.getWritePointer (0), std::size_t{ 6 }),
+      .right = std::span (buffer.getWritePointer (1), std::size_t{ 6 }) });
+
+  EXPECT_FLOAT_EQ (buffer.getSample (0, 0), 0.f);
+  EXPECT_FLOAT_EQ (buffer.getSample (0, 1), 0.f);
+  for (const auto i : std::views::iota (std::size_t{ 0 }, std::size_t{ 4 }))
+    {
+      const auto gain =
+        get_fade_gain (fade, units::samples (11 + static_cast<int64_t> (i)));
+      EXPECT_NEAR (
+        buffer.getSample (0, static_cast<int> (2 + i)), left[i] * gain, 1e-6f);
+      EXPECT_NEAR (
+        buffer.getSample (1, static_cast<int> (2 + i)), right[i] * gain, 1e-6f);
+    }
+}
+
+// Adding a clip's samples as one run gives the same output as reading the
+// clip through its passes.
+TEST (RenderedClipReaderTest, AddAudioRunMatchesReadAudioRange)
+{
+  const auto clip = RenderedAudioClip{
+    .samples = make_stereo_buffer (std::array{ 1.f, 2.f, 3.f, 4.f, 10.f, 20.f }),
+    .intro_length = units::samples (4),
+    .loop_length = units::samples (2),
+  };
+  const std::array<AudioFade, 2> fades{
+    AudioFade{
+              .start = units::samples (0),
+              .end = units::samples (3),
+              .curve = CurveOptions{},
+              .start_higher = false,
+              },
+    AudioFade{
+              .start = units::samples (4),
+              .end = units::samples (6),
+              .curve = CurveOptions{},
+              .start_higher = true,
+              },
+  };
+  const ReadBlock block{
+    .start = units::samples (0),
+    .end = units::samples (6),
+    .buffer_offset = units::samples (1u),
+  };
+  const auto out = read_audio (
+    clip, units::samples (0),
+    ReadRange{
+      .from = units::samples (0), .to = units::samples (6), .end = std::nullopt },
+    block, fades);
+
+  juce::AudioSampleBuffer direct (2, 7);
+  direct.clear ();
+  add_audio_run (
+    std::span<const float> (clip.samples.getReadPointer (0), 6),
+    std::span<const float> (clip.samples.getReadPointer (1), 6),
+    units::samples (0), block, fades,
+    StereoOutput{
+      .left = std::span (direct.getWritePointer (0), std::size_t{ 7 }),
+      .right = std::span (direct.getWritePointer (1), std::size_t{ 7 }) });
+
+  for (const auto i : std::views::iota (0, 7))
+    {
+      EXPECT_FLOAT_EQ (direct.getSample (0, i), out.buffer.getSample (0, i))
+        << "sample " << i;
+      EXPECT_FLOAT_EQ (direct.getSample (1, i), out.buffer.getSample (1, i))
+        << "sample " << i;
+    }
 }
 
 // ========== ReadBlock tests ==========

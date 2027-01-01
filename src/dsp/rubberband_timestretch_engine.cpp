@@ -6,8 +6,8 @@
 #include <stdexcept>
 #include <vector>
 
+#include "dsp/rubberband_options.h"
 #include "dsp/rubberband_timestretch_engine.h"
-#include "utils/logger.h"
 
 #include <rubberband/RubberBandStretcher.h>
 
@@ -17,52 +17,6 @@ namespace zrythm::dsp
 namespace
 {
 using RBS = RubberBand::RubberBandStretcher;
-
-/// Build the RubberBand option flags for an offline stretch.
-/// Polyphonic/Repitch use the R3 (Finer) engine; Beats/Monophonic use the
-/// R2 (Standard) engine with material-appropriate detector and transient
-/// options.
-RBS::Options
-make_options (const StretchOptions &opts)
-{
-  RBS::Options o = RBS::OptionProcessOffline;
-
-  switch (opts.algorithm)
-    {
-    case StretchOptions::Algorithm::Beats:
-      // R2 engine with percussive detection and crisp transients.
-      o = static_cast<RBS::Options> (
-        o | RBS::OptionEngineFaster | RBS::OptionDetectorPercussive
-        | RBS::OptionTransientsCrisp);
-      break;
-    case StretchOptions::Algorithm::Monophonic:
-      // R2 engine with soft detection and smooth transients.
-      o = static_cast<RBS::Options> (
-        o | RBS::OptionEngineFaster | RBS::OptionDetectorSoft
-        | RBS::OptionTransientsSmooth);
-      break;
-    case StretchOptions::Algorithm::Polyphonic:
-      // R3 (Finer) engine — highest quality; ignores transient/detector flags.
-      o = static_cast<RBS::Options> (o | RBS::OptionEngineFiner);
-      break;
-    case StretchOptions::Algorithm::Repitch:
-      // Unreachable: supports() returns false for Repitch, so the NVI layer
-      // rejects it before stretch_impl() is entered. Kept defensively in case
-      // stretch_impl() is ever called directly; falls back to Polyphonic (R3).
-      z_warning (
-        "Repitch algorithm reached stretch_impl() despite being unsupported "
-        "by RubberBand; falling back to Polyphonic (R3)");
-      o = static_cast<RBS::Options> (o | RBS::OptionEngineFiner);
-      break;
-    }
-
-  if (
-    opts.preserve_formants
-    && opts.algorithm != StretchOptions::Algorithm::Repitch)
-    o = static_cast<RBS::Options> (o | RBS::OptionFormantPreserved);
-
-  return o;
-}
 } // namespace
 
 RubberBandTimeStretchEngine::RubberBandTimeStretchEngine (
@@ -108,7 +62,10 @@ RubberBandTimeStretchEngine::stretch_impl (
 
   RBS stretcher (
     static_cast<size_t> (sample_rate_.in (units::sample_rate)),
-    static_cast<size_t> (channels), make_options (options), time_ratio, 1.0);
+    static_cast<size_t> (channels),
+    detail::make_rubberband_options (
+      options, RBS::OptionProcessOffline, detail::RubberBandEngine::ByAlgorithm),
+    time_ratio, 1.0);
 
   // Tell the offline stretcher the exact input length so the output length is
   // exact as well.
