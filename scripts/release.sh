@@ -3,15 +3,18 @@
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 #
 # Release script for Zrythm.
-# Usage: scripts/release.sh [--dry-run] [--trailer "<trailer>"]... <version>
+# Usage: scripts/release.sh [--dry-run] [--build-dir <dir>] [--trailer "<trailer>"]... <version>
 # Example: scripts/release.sh 2.0.0-alpha.1
 #          scripts/release.sh --dry-run 2.0.0-alpha.1
+#          scripts/release.sh --build-dir conanbuild/Release 2.0.0-alpha.1
 #          scripts/release.sh --trailer "Assisted-by: GLM-5.2" 2.0.0-alpha.1
 #
 # Prerequisites:
 #   - CHANGELOG.md must have a ## [v?<version>] section
 #   - Working tree must be clean
 #   - Submodules checked out: git submodule update --init --recursive
+#   - Build directory with the capture tool (--build-dir, conanbuild/Debug by
+#     default), and xvfb-run for the figures of the manual
 #   - Python 3, as python3 on PATH
 #   - Git 2.40 or newer
 #   - GPG key available for tag signing
@@ -19,11 +22,12 @@
 # This script:
 #   1. Validates the version format, changelog entry and submodule
 #      availability for the source tarball
-#   2. Updates VERSION.txt
-#   3. Commits the version bump, with any extra trailers given
-#   4. Creates a GPG-signed annotated tag with changelog excerpt
-#   5. Generates source tarball (with submodule contents), GPG signature
-#      and SHA-256 checksum
+#   2. Captures the figures of the manual for the source tarball
+#   3. Updates VERSION.txt
+#   4. Commits the version bump, with any extra trailers given
+#   5. Creates a GPG-signed annotated tag with changelog excerpt
+#   6. Generates source tarball (with submodule contents and the figures of
+#      the manual), GPG signature and SHA-256 checksum
 #
 # The commit, tag, and tarballs are created locally. Push manually when ready.
 # CI handles binary builds and installer deployment on tag push.
@@ -40,12 +44,18 @@ warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
 error() { echo -e "${RED}[ERROR]${NC} $*" >&2; exit 1; }
 
 DRY_RUN=0
+BUILD_DIR="conanbuild/Debug"
 TRAILERS=()
 while [ $# -gt 0 ]; do
     case "${1}" in
         --dry-run)
             DRY_RUN=1
             shift
+            ;;
+        --build-dir)
+            [ $# -ge 2 ] || error "--build-dir requires a value"
+            BUILD_DIR="${2}"
+            shift 2
             ;;
         --trailer)
             [ $# -ge 2 ] || error "--trailer requires a value"
@@ -60,7 +70,7 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
-VERSION="${1:?Usage: $0 [--dry-run] [--trailer <trailer>]... <version> (e.g., 2.0.0-alpha.1)}"
+VERSION="${1:?Usage: $0 [--dry-run] [--build-dir <dir>] [--trailer <trailer>]... <version> (e.g., 2.0.0-alpha.1)}"
 shift
 if [ $# -gt 0 ]; then
     error "Unexpected argument: ${1}"
@@ -122,6 +132,29 @@ RELEASE_TREE="$(git write-tree)"
 info "Checking that the source tarball can be generated"
 if ! python3 "${ARCHIVE_SCRIPT}" --prefix="check/" "${RELEASE_TREE}" > /dev/null; then
     error "Cannot generate the source tarball. Nothing was changed."
+fi
+
+# ── Capture the figures of the manual ─────────────────────────────────────────
+# The figures are images of the real application and are not stored in git.
+# The tarball carries the images of this capture below doc/user/_static/img,
+# so that the manual can be built from the tarball without capturing them
+# again, with -DZRYTHM_MANUAL_FIGURES=OFF.
+
+if [ "${DRY_RUN}" -eq 1 ]; then
+    info "[dry-run] Would capture the figures of the manual with the capture tool of ${BUILD_DIR}"
+else
+    FIGURES_DIR="$(mktemp -d)"
+    trap 'rm -rf "${FIGURES_DIR}"' EXIT
+    info "Capturing the figures of the manual"
+    cmake --build "${BUILD_DIR}" --target zrythm-capture
+    "${PROJECT_DIR}/tests/capture/capture_manual_figures.sh" "${BUILD_DIR}" "${FIGURES_DIR}"
+    # Check that the archive script accepts the added directory before the
+    # version commit and the tag
+    info "Checking that the figures can be added to the source tarball"
+    if ! python3 "${ARCHIVE_SCRIPT}" --prefix="check/" \
+        --add-dir "${FIGURES_DIR}=doc/user/_static/img" HEAD > /dev/null; then
+        error "Cannot add the figures of the manual to the source tarball. Nothing was changed."
+    fi
 fi
 
 # ── Update VERSION.txt ───────────────────────────────────────────────────────
@@ -187,7 +220,8 @@ if [ "${DRY_RUN}" -eq 1 ]; then
     info "[dry-run] Would generate ${TARBALL}, ${TARBALL_ASC}, ${TARBALL_SHA256SUM}"
 else
     info "Generating source tarball ${TARBALL}"
-    python3 "${ARCHIVE_SCRIPT}" --prefix="${TARBALL_NAME}/" "${TAG}" | xz -9 > "${TARBALL}"
+    python3 "${ARCHIVE_SCRIPT}" --prefix="${TARBALL_NAME}/" \
+        --add-dir "${FIGURES_DIR}=doc/user/_static/img" "${TAG}" | xz -9 > "${TARBALL}"
 
     info "Creating GPG detached signature ${TARBALL_ASC}"
     gpg --armor --detach-sign --output "${TARBALL_ASC}" "${TARBALL}"

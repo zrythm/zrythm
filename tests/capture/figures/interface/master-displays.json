@@ -1,0 +1,9 @@
+{
+  "title": "The master displays and the DSP load bar",
+  "manual": "interface-master-displays.png",
+  "settings": { "firstRun": false },
+  "properties": { "dspLoadIndicator": { "fixedLoad": 12 } },
+  "settle": 500,
+  "grab": { "x": 1000, "y": 24, "width": 158, "height": 38 },
+  "zoom": 2
+}

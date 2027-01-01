@@ -1,0 +1,13 @@
+{
+  "title": "The default layout",
+  "manual": "interface-default-layout.png",
+  "settings": { "firstRun": false },
+  "properties": { "dspLoadIndicator": { "fixedLoad": 12 } },
+  "callouts": [
+    { "number": 1, "at": [103, 79] },
+    { "number": 2, "at": [560, 426] },
+    { "number": 3, "at": [560, 674] },
+    { "number": 4, "at": [1212, 79] }
+  ],
+  "settle": 500
+}

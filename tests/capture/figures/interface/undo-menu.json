@@ -1,0 +1,10 @@
+{
+  "title": "The Undo menu",
+  "manual": "interface-undo-menu.png",
+  "settings": { "firstRun": false },
+  "properties": { "dspLoadIndicator": { "fixedLoad": 12 } },
+  "script": "undo-menu.js",
+  "steps": [ { "click": [38, 45] } ],
+  "settle": 500,
+  "grab": { "x": 0, "y": 24, "width": 208, "height": 124 }
+}

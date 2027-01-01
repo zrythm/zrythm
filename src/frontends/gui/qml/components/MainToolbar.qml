@@ -75,6 +75,7 @@ ZrythmToolBar {
     },
     DspLoadIndicator {
       id: dspLoadIndicator
+      objectName: "dspLoadIndicator"
     },
     ToolSeparator {
     },

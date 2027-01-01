@@ -8,7 +8,7 @@
 Notifications
 =============
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-toasts.png
    :align: center
 
    Two toasts at the top right corner of the project window: an
@@ -24,7 +24,7 @@ line, and a message that repeats is counted in its toast, as in ``×3``,
 instead of piling up. Errors of the kind critical open a dialog instead
 of a toast, which closes when it is confirmed.
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-toast-and-badge.png
    :align: center
 
    A toast with its close button, and the bell button of the toolbar with
@@ -37,7 +37,7 @@ button at the right end of the toolbar is for: it counts the unread
 warnings and errors, in the error color if an error is among them and in
 the warning color otherwise.
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-notification-history.png
    :align: center
 
    The notification history, opened from the bell button

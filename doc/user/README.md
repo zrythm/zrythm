@@ -16,7 +16,18 @@ Zrythm User Manual
 - [sphinx-notfound-page](https://pypi.org/project/sphinx-notfound-page/)
 
 # Building
-This is built using `cmake --build conanbuild/Debug --target manual_bundle`. The build directory must be configured with `-DZRYTHM_USER_MANUAL=ON`.
+This is built using `cmake --build conanbuild/Debug --target manual_bundle`. The build directory must be configured with `-DZRYTHM_USER_MANUAL=ON`. The figures of the interface chapter are captured first, see [Figures](#figures).
+
+# Figures
+The figures of the interface chapter are images of the real application, and they are not stored in git. The capture tool makes them from the definitions in `tests/capture/figures`, and it compares each one with a golden image that is stored in git. `doc/dev/visual_testing.md` describes the definitions and the rules of a figure.
+
+The targets of the manual capture the figures when the build directory is configured with the manual and with the capture tool. The default preset sets the capture tool with the tests, and `-DZRYTHM_USER_MANUAL=ON` enables the manual. The capture runs under Xvfb on GNU/Linux, so it needs `xvfb-run`. It writes the images to `doc/user/_static/img` in the build directory and reuses the ones that are already there and unchanged. It runs again when the capture tool, a figure definition, a figure script, the font configuration of the tool or a golden image changes, or when an image is missing. When a figure gets another image name, or when its definition is removed, the image with the old name stays in that directory. Configure with `-DZRYTHM_MANUAL_FIGURES=OFF` to build the manual from the images that are already in that directory.
+
+`cmake --build conanbuild/Debug --target manual_figures` captures the figures without building the manual. The target exists on GNU/Linux when the capture tool is enabled and at least one figure names an image for the manual.
+
+In CI, the `update-manual:next` job sets `ZRYTHM_MANUAL_FIGURES=ON`, so its build of the manual captures the figures first.
+
+The source tarball of a release carries the images in `doc/user/_static/img`, so the manual can be built from the tarball with `-DZRYTHM_MANUAL_FIGURES=OFF`, without capturing the figures again.
 
 # Published site
 The manual is published at `https://manual.zrythm.org/{language}/{slot}/{page}`, for example `https://manual.zrythm.org/en/next/editing/timeline.html`.

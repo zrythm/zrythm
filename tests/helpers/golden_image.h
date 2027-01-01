@@ -56,6 +56,17 @@ inline constexpr std::array<std::uint8_t, 8> kPngSignature{
 inline constexpr std::size_t kGoldenBytesPerPixel{ 3 };
 
 /**
+ * @brief The largest size of a golden image.
+ */
+struct GoldenImageLimits
+{
+  /** @brief Largest number of pixels of the image. */
+  qint64 max_pixels{ kGoldenMaxPixels };
+  /** @brief Largest size in bytes of the file of the image. */
+  qsizetype max_bytes{ kGoldenMaxBytes };
+};
+
+/**
  * @brief A zlib compression stream that keeps its output in memory.
  */
 class ZlibDeflater
@@ -428,23 +439,24 @@ make_png_image_header (const int width, const int height)
  * because a filter can use the row above. The other rows keep their bytes.
  *
  * @param image The image, in any format.
+ * @param max_pixels The largest number of pixels of the image.
  * @return The bytes of the file, or the reason when the image is null or has
- * more pixels than kGoldenMaxPixels.
+ * more pixels than @p max_pixels.
  */
 inline std::expected<QByteArray, QString>
-encode_golden_image (const QImage &image)
+encode_golden_image (const QImage &image, qint64 max_pixels = kGoldenMaxPixels)
 {
   if (image.isNull ())
     return std::unexpected (u"The image is null."_s);
   const auto pixel_count =
     static_cast<qint64> (image.width ()) * image.height ();
-  if (pixel_count > kGoldenMaxPixels)
+  if (pixel_count > max_pixels)
     {
       return std::unexpected (
         u"The image is %1x%2 and has %3 pixels. A golden image may have at most %4 pixels."_s
           .arg (
             QString::number (image.width ()), QString::number (image.height ()),
-            QString::number (pixel_count), QString::number (kGoldenMaxPixels)));
+            QString::number (pixel_count), QString::number (max_pixels)));
     }
   const QImage      rgb = image.convertToFormat (QImage::Format_RGB888);
   const std::size_t row_size =

@@ -1,0 +1,9 @@
+{
+  "title": "The File menu",
+  "manual": "interface-menu-file.png",
+  "settings": { "firstRun": false },
+  "properties": { "dspLoadIndicator": { "fixedLoad": 12 } },
+  "steps": [ { "click": [21, 12] } ],
+  "settle": 300,
+  "grab": { "x": 0, "y": 0, "width": 207, "height": 164 }
+}

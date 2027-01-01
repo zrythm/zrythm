@@ -8,7 +8,7 @@
 Status Bar
 ==========
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-status-bar-rec.png
    :align: center
 
    The status bar, with the REC label shown while a recording runs

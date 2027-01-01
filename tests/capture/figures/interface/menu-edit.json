@@ -1,0 +1,10 @@
+{
+  "title": "The Edit menu",
+  "manual": "interface-menu-edit.png",
+  "settings": { "firstRun": false },
+  "properties": { "dspLoadIndicator": { "fixedLoad": 12 } },
+  "script": "menu-edit.js",
+  "steps": [ { "click": [70, 12] } ],
+  "settle": 300,
+  "grab": { "x": 44, "y": 0, "width": 210, "height": 258 }
+}

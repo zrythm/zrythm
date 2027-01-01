@@ -1,0 +1,10 @@
+{
+  "title": "The tempo readout and the Edit Base Tempo dialog",
+  "manual": "interface-tempo-readout.png",
+  "settings": { "firstRun": false },
+  "properties": { "dspLoadIndicator": { "fixedLoad": 12 } },
+  "script": "tempo-readout.js",
+  "steps": [ { "click": [712, 45] } ],
+  "settle": 500,
+  "grab": { "x": 550, "y": 24, "width": 222, "height": 422 }
+}

@@ -1,0 +1,9 @@
+{
+  "title": "The record options menu",
+  "manual": "interface-record-menu.png",
+  "settings": { "firstRun": false },
+  "properties": { "dspLoadIndicator": { "fixedLoad": 12 } },
+  "steps": [ { "click": [626, 45] } ],
+  "settle": 300,
+  "grab": { "x": 554, "y": 24, "width": 240, "height": 132 }
+}

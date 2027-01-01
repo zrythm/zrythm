@@ -1,0 +1,23 @@
+{
+  "title": "The notification history",
+  "manual": "interface-notification-history.png",
+  "settings": { "firstRun": false },
+  "properties": { "dspLoadIndicator": { "fixedLoad": 12 } },
+  "steps": [
+    { "notify": { "severity": "info", "title": "Project saved", "detail": "The project was saved to disk." } },
+    { "notify": { "severity": "warning", "title": "Disk almost full", "detail": "3 GB are left on the disk.", "tag": "disk", "count": 2 } },
+    { "notify": { "severity": "error", "title": "Audio device lost", "detail": "The connection to the audio device was lost.", "tag": "device" } },
+    { "wait": 300 },
+    { "click": [1150, 125] },
+    { "wait": 600 },
+    { "click": [1150, 125] },
+    { "wait": 600 },
+    { "click": [1150, 125] },
+    { "wait": 600 },
+    { "click": [1265, 45] },
+    { "wait": 300 },
+    { "move": [900, 600] }
+  ],
+  "settle": 300,
+  "grab": { "x": 888, "y": 24, "width": 392, "height": 300 }
+}

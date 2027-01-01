@@ -608,6 +608,8 @@ ApplicationWindow {
           text: qsTr("%1 tracks").arg(root.project.tracklist.collection.trackCount)
         },
         RecordingIndicator {
+          objectName: "recordingIndicator"
+
           recording: root.project.transport.recordingActive
         }
       ]

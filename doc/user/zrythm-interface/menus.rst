@@ -24,7 +24,7 @@ File
 The File menu takes care of the project as a whole: saving it, opening
 another one, and getting material in and out.
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-menu-file.png
    :align: center
 
    The File menu, open
@@ -63,7 +63,7 @@ clipboard entries act on whatever has the focus in the window, such as
 the timeline, an editor or the tracklist, and they are disabled when
 there is nothing to cut, copy, paste or delete.
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-menu-edit.png
    :align: center
 
    The Edit menu, open, with the name of the next change next to Undo
@@ -108,7 +108,7 @@ The View menu decides what the window shows: the three panel areas, each
 single panel, the full screen mode, and the layout as a whole.
 :ref:`panels` explains the entries for the panels and the layout.
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-menu-view.png
    :align: center
 
    The View menu, open
@@ -133,7 +133,7 @@ and the MIDI inputs are chosen, which
 :doc:`/configuration/device-setup` describes. The entry is disabled when
 Zrythm runs with the ``--dummy`` option (:ref:`command-line`).
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-menu-devices.png
    :align: center
 
    The Devices menu, open
@@ -147,7 +147,7 @@ that ran last. Both entries are disabled while a script is running, and
 :guilabel:`Run Last Script` also until a script has run. :ref:`scripting`
 covers the scripting.
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-menu-tools.png
    :align: center
 
    The Tools menu, open
@@ -159,7 +159,7 @@ The Help menu has :guilabel:`About Zrythm`, which shows the version of
 Zrythm, information about the system, and the licenses of Zrythm and of
 the third-party components it comes with.
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-menu-help.png
    :align: center
 
    The Help menu, open

@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tarfile
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -96,10 +97,24 @@ def commit(
     return commit_id
 
 
-def archive_bytes(repo: Path, tree_ish: str, prefix: str = "") -> bytes:
+def make_files(directory: Path, files: dict[str, bytes]) -> Path:
+    """Creates directory with files, each at its path below the directory."""
+    for name, content in files.items():
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    return directory
+
+
+def archive_bytes(
+    repo: Path,
+    tree_ish: str,
+    prefix: str = "",
+    added_dirs: Sequence[tuple[Path, str]] = (),
+) -> bytes:
     """Returns the archive write_archive writes for tree_ish."""
     output = io.BytesIO()
-    write_archive(repo, tree_ish, prefix, output)
+    write_archive(repo, tree_ish, prefix, output, added_dirs)
     return output.getvalue()
 
 
@@ -129,9 +144,14 @@ def members_of(archive: tarfile.TarFile) -> list[Member]:
     return members
 
 
-def read_archive(repo: Path, tree_ish: str, prefix: str = "") -> list[Member]:
+def read_archive(
+    repo: Path,
+    tree_ish: str,
+    prefix: str = "",
+    added_dirs: Sequence[tuple[Path, str]] = (),
+) -> list[Member]:
     """Returns the members of the archive of tree_ish, in archive order."""
-    output = io.BytesIO(archive_bytes(repo, tree_ish, prefix))
+    output = io.BytesIO(archive_bytes(repo, tree_ish, prefix, added_dirs))
     with tarfile.open(fileobj=output) as archive:
         return members_of(archive)
 
@@ -313,6 +333,236 @@ def test_fails_on_unknown_tree(tmp_path):
         read_archive(top, "no-such-rev")
 
 
+def test_adds_directories_after_the_tree_and_its_submodules(tmp_path):
+    sub = make_repo(tmp_path / "super/ext/sub")
+    sub_commit = commit(sub, {"sub.txt": (FILE, b"sub\n")})
+    top = make_repo(tmp_path / "super")
+    top_commit = commit(
+        top, {"main.txt": (FILE, b"main\n")}, gitlinks={"ext/sub": sub_commit}
+    )
+    figures = make_files(
+        tmp_path / "figures",
+        {
+            "b.png": b"b",
+            "a/first.png": b"first",
+            "a/second.png": b"second",
+            "a/b/inner.png": b"inner",
+        },
+    )
+    icons = make_files(tmp_path / "icons", {"icon.svg": b"<svg/>"})
+
+    members = read_archive(
+        top,
+        top_commit,
+        "zrythm-test/",
+        [(figures, "doc/user/_static/img"), (icons, "doc/user/_static/icons")],
+    )
+
+    assert [name for name, _, _ in members] == [
+        "zrythm-test",
+        "zrythm-test/ext",
+        "zrythm-test/ext/sub",
+        "zrythm-test/main.txt",
+        "zrythm-test/ext/sub/sub.txt",
+        "zrythm-test/doc/user/_static/img",
+        "zrythm-test/doc/user/_static/img/a",
+        "zrythm-test/doc/user/_static/img/a/b",
+        "zrythm-test/doc/user/_static/img/a/b/inner.png",
+        "zrythm-test/doc/user/_static/img/a/first.png",
+        "zrythm-test/doc/user/_static/img/a/second.png",
+        "zrythm-test/doc/user/_static/img/b.png",
+        "zrythm-test/doc/user/_static/icons",
+        "zrythm-test/doc/user/_static/icons/icon.svg",
+    ]
+    assert {name: data for name, _, data in members if data is not None} == {
+        "zrythm-test/main.txt": b"main\n",
+        "zrythm-test/ext/sub/sub.txt": b"sub\n",
+        "zrythm-test/doc/user/_static/img/a/b/inner.png": b"inner",
+        "zrythm-test/doc/user/_static/img/a/first.png": b"first",
+        "zrythm-test/doc/user/_static/img/a/second.png": b"second",
+        "zrythm-test/doc/user/_static/img/b.png": b"b",
+        "zrythm-test/doc/user/_static/icons/icon.svg": b"<svg/>",
+    }
+    commit_time = int(git(top, "log", "-1", "--format=%ct", top_commit))
+    for name, member, _ in members:
+        if "/_static/" in name:
+            assert member.mtime == commit_time
+            assert (member.uid, member.gid, member.uname, member.gname) == (
+                0,
+                0,
+                "",
+                "",
+            )
+            assert member.mode == (0o755 if member.isdir() else 0o644)
+
+
+def test_adds_an_empty_directory_and_a_directory_without_a_prefix(tmp_path):
+    top = make_repo(tmp_path)
+    top_commit = commit(top, {"main.txt": (FILE, b"main\n")})
+    figures = make_files(tmp_path / "figures", {"a.png": b"a"})
+    (figures / "empty").mkdir()
+
+    members = read_archive(top, top_commit, added_dirs=[(figures, "img")])
+
+    assert [name for name, _, _ in members] == [
+        "main.txt",
+        "img",
+        "img/a.png",
+        "img/empty",
+    ]
+
+
+def test_adds_a_directory_next_to_the_files_of_a_directory_of_the_tree(tmp_path):
+    top = make_repo(tmp_path)
+    top_commit = commit(top, {"img/other.png": (FILE, b"other\n")})
+    figures = make_files(tmp_path / "figures", {"a.png": b"a"})
+
+    members = read_archive(top, top_commit, added_dirs=[(figures, "img")])
+
+    assert names(members) == ["img", "img/a.png", "img/other.png"]
+    assert {name: data for name, _, data in members if data is not None} == {
+        "img/other.png": b"other\n",
+        "img/a.png": b"a",
+    }
+
+
+def test_fails_when_added_directory_replaces_a_file_of_the_tree(tmp_path):
+    top = make_repo(tmp_path)
+    top_commit = commit(top, {"img/a.png": (FILE, b"tree\n")})
+    figures = make_files(tmp_path / "figures", {"a.png": b"added"})
+
+    with pytest.raises(ArchiveError) as excinfo:
+        read_archive(top, top_commit, added_dirs=[(figures, "img")])
+
+    assert "img/a.png" in str(excinfo.value)
+
+
+def test_adds_a_directory_below_a_submodule(tmp_path):
+    sub = make_repo(tmp_path / "super/ext/sub")
+    sub_commit = commit(sub, {"sub.txt": (FILE, b"sub\n")})
+    top = make_repo(tmp_path / "super")
+    top_commit = commit(
+        top, {"main.txt": (FILE, b"main\n")}, gitlinks={"ext/sub": sub_commit}
+    )
+    figures = make_files(tmp_path / "figures", {"a.png": b"added"})
+
+    members = read_archive(top, top_commit, added_dirs=[(figures, "ext/sub/img")])
+
+    assert names(members) == [
+        "ext",
+        "ext/sub",
+        "ext/sub/img",
+        "ext/sub/img/a.png",
+        "ext/sub/sub.txt",
+        "main.txt",
+    ]
+
+
+def test_fails_when_added_directory_replaces_a_file_of_a_submodule(tmp_path):
+    sub = make_repo(tmp_path / "super/ext/sub")
+    sub_commit = commit(sub, {"img/a.png": (FILE, b"sub\n")})
+    top = make_repo(tmp_path / "super")
+    top_commit = commit(
+        top, {"main.txt": (FILE, b"main\n")}, gitlinks={"ext/sub": sub_commit}
+    )
+    figures = make_files(tmp_path / "figures", {"a.png": b"added"})
+
+    with pytest.raises(ArchiveError) as excinfo:
+        read_archive(top, top_commit, added_dirs=[(figures, "ext/sub/img")])
+
+    assert "ext/sub/img/a.png" in str(excinfo.value)
+
+
+def test_fails_when_destination_names_a_file_of_the_tree(tmp_path):
+    top = make_repo(tmp_path)
+    top_commit = commit(top, {"main.txt": (FILE, b"main\n")})
+    figures = make_files(tmp_path / "figures", {"a.png": b"added"})
+
+    with pytest.raises(ArchiveError) as excinfo:
+        read_archive(top, top_commit, added_dirs=[(figures, "main.txt")])
+
+    assert "main.txt" in str(excinfo.value)
+
+
+def test_fails_when_destination_is_below_a_file_of_the_tree(tmp_path):
+    top = make_repo(tmp_path)
+    top_commit = commit(top, {"img": (FILE, b"file\n")})
+    figures = make_files(tmp_path / "figures", {"a.png": b"added"})
+
+    with pytest.raises(ArchiveError) as excinfo:
+        read_archive(top, top_commit, added_dirs=[(figures, "img/sub")])
+
+    assert "img/sub" in str(excinfo.value)
+
+
+def test_fails_when_added_directory_is_below_a_file_of_the_tree(tmp_path):
+    top = make_repo(tmp_path)
+    top_commit = commit(top, {"img/sub": (FILE, b"file\n")})
+    figures = make_files(tmp_path / "figures", {"sub/a.png": b"added"})
+
+    with pytest.raises(ArchiveError) as excinfo:
+        read_archive(top, top_commit, added_dirs=[(figures, "img")])
+
+    assert "img/sub" in str(excinfo.value)
+
+
+def test_fails_when_added_file_replaces_a_directory_of_the_tree(tmp_path):
+    top = make_repo(tmp_path)
+    top_commit = commit(top, {"img/a/other.png": (FILE, b"other\n")})
+    figures = make_files(tmp_path / "figures", {"a": b"added"})
+
+    with pytest.raises(ArchiveError) as excinfo:
+        read_archive(top, top_commit, added_dirs=[(figures, "img")])
+
+    assert "img/a" in str(excinfo.value)
+
+
+def test_fails_when_added_directories_overlap(tmp_path):
+    top = make_repo(tmp_path)
+    top_commit = commit(top, {"main.txt": (FILE, b"main\n")})
+    figures = make_files(tmp_path / "figures", {"a.png": b"first"})
+    icons = make_files(tmp_path / "icons", {"a.png": b"second"})
+
+    with pytest.raises(ArchiveError) as excinfo:
+        read_archive(top, top_commit, added_dirs=[(figures, "img"), (icons, "img")])
+
+    assert "img/a.png" in str(excinfo.value)
+
+
+def test_fails_when_added_directory_is_missing(tmp_path):
+    top = make_repo(tmp_path)
+    top_commit = commit(top, {"main.txt": (FILE, b"main\n")})
+
+    with pytest.raises(ArchiveError) as excinfo:
+        read_archive(top, top_commit, added_dirs=[(tmp_path / "absent", "img")])
+
+    assert "absent" in str(excinfo.value)
+
+
+def test_fails_when_added_directory_holds_a_symbolic_link(tmp_path):
+    top = make_repo(tmp_path)
+    top_commit = commit(top, {"main.txt": (FILE, b"main\n")})
+    figures = make_files(tmp_path / "figures", {"a.png": b"a"})
+    (figures / "link.png").symlink_to(figures / "a.png")
+
+    with pytest.raises(ArchiveError) as excinfo:
+        read_archive(top, top_commit, added_dirs=[(figures, "img")])
+
+    assert "link.png" in str(excinfo.value)
+
+
+def test_fails_when_tree_is_not_a_commit_and_directories_are_added(tmp_path):
+    top = make_repo(tmp_path)
+    commit(top, {"main.txt": (FILE, b"main\n")})
+    tree = git(top, "rev-parse", "HEAD^{tree}")
+    figures = make_files(tmp_path / "figures", {"a.png": b"a"})
+
+    with pytest.raises(ArchiveError) as excinfo:
+        read_archive(top, tree, added_dirs=[(figures, "img")])
+
+    assert "names no commit" in str(excinfo.value)
+
+
 def test_cli_writes_the_tar_to_stdout(tmp_path):
     top = make_repo(tmp_path / "super")
     top_commit = commit(top, {"main.txt": (FILE, b"main\n")})
@@ -343,6 +593,56 @@ def test_cli_reports_errors_on_stderr_with_exit_code_1(tmp_path):
 
     assert result.returncode == 1
     assert "error: git archive failed for no-such-rev" in result.stderr.decode()
+
+
+def test_cli_adds_directories(tmp_path):
+    top = make_repo(tmp_path / "super")
+    top_commit = commit(top, {"main.txt": (FILE, b"main\n")})
+    figures = make_files(tmp_path / "figures", {"a.png": b"a"})
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "--prefix=p/",
+            f"--add-dir={figures}=doc/img",
+            top_commit,
+        ],
+        cwd=top,
+        capture_output=True,
+        check=True,
+    )
+
+    with tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
+        assert [(name, data) for name, _, data in members_of(archive)] == [
+            ("p", None),
+            ("p/main.txt", b"main\n"),
+            ("p/doc/img", None),
+            ("p/doc/img/a.png", b"a"),
+        ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "figures",
+        "figures=",
+        "=img",
+        "figures=/img",
+        "figures=../img",
+        "figures=a/../../img",
+    ],
+)
+def test_cli_rejects_added_directory_outside_the_archive(tmp_path, value):
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), f"--add-dir={value}", "HEAD"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 2
+    assert b"--add-dir must be SOURCE_DIR=DEST_PATH" in result.stderr
 
 
 def test_cli_rejects_prefix_without_trailing_slash(tmp_path):

@@ -1,0 +1,8 @@
+{
+  "title": "The three readouts of the transport controls",
+  "manual": "interface-readouts.png",
+  "settings": { "firstRun": false },
+  "settle": 500,
+  "grab": { "x": 686, "y": 24, "width": 276, "height": 38 },
+  "zoom": 2
+}

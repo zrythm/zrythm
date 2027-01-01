@@ -1,0 +1,15 @@
+{
+  "title": "A panel in a window of its own",
+  "manual": "interface-floating-window.png",
+  "settings": { "firstRun": false },
+  "properties": { "dspLoadIndicator": { "fixedLoad": 12 } },
+  "steps": [
+    { "rightClick": [50, 79] },
+    { "wait": 300 },
+    { "click": [150, 93] },
+    { "move": [900, 600] },
+    { "wait": 500 }
+  ],
+  "settle": 300,
+  "grab": { "x": 0, "y": 0, "width": 556, "height": 440 }
+}

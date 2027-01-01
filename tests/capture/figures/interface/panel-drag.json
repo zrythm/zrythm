@@ -1,0 +1,15 @@
+{
+  "title": "A panel dragged over the Mixer panel",
+  "manual": "interface-panel-drag.png",
+  "settings": { "firstRun": false },
+  "properties": { "dspLoadIndicator": { "fixedLoad": 12 } },
+  "steps": [
+    { "click": [645, 674] },
+    { "move": [640, 560] },
+    { "wait": 400 },
+    { "holdDrag": [[150, 79], [640, 560]] }
+  ],
+  "pointer": [640, 560],
+  "settle": 300,
+  "grab": { "x": 0, "y": 62, "width": 1280, "height": 636 }
+}

@@ -13,7 +13,7 @@ The transport controls sit in the middle of the :ref:`toolbar
 They move the playhead, start and stop playback and recording, and show
 the position in the project.
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-transport-controls.png
    :align: center
 
    The transport controls: (1) seek backward and seek forward, (2) skip
@@ -23,7 +23,7 @@ the position in the project.
 Getting Around
 --------------
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-transport-playing.png
    :align: center
 
    The seek buttons and the play button, while the transport is playing
@@ -38,7 +38,7 @@ them has no function yet.
 Readouts
 --------
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-readouts.png
    :align: center
 
    The three readouts of the transport controls: tempo, position and
@@ -51,7 +51,7 @@ at that position. Each one can be changed in place: by dragging it up or
 down, by scrolling the mouse wheel over it, or by holding :kbd:`Shift`
 while dragging for finer steps.
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-position-readout.png
    :align: center
 
    The position readout, zoomed
@@ -62,7 +62,7 @@ part moves the playhead by whole bars, beats or sixteenths, and the tick
 part moves it by single ticks. While a recording runs, the readout is
 disabled.
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-tempo-readout.png
    :align: center
 
    The tempo readout with the dot that marks a tempo change at the
@@ -75,7 +75,7 @@ opens the :guilabel:`Edit Base Tempo` dialog. A dot next to the value
 marks that the tempo at the playhead differs from the base tempo, which
 is the case after a tempo change in the tempo map.
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-time-signature-readout.png
    :align: center
 
    The time signature readout and the Edit Time Signature dialog
@@ -90,7 +90,7 @@ changes elsewhere in the project are part of the tempo map, which
 Loop, Recording and Metronome
 -----------------------------
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-record-menu.png
    :align: center
 
    The loop, record and metronome buttons, with the record options menu

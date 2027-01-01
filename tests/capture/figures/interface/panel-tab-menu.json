@@ -1,0 +1,14 @@
+{
+  "title": "The context menu of a panel tab",
+  "manual": "interface-panel-tab-menu.png",
+  "settings": { "firstRun": false },
+  "properties": { "dspLoadIndicator": { "fixedLoad": 12 } },
+  "steps": [
+    { "rightClick": [50, 79] },
+    { "move": [600, 300] },
+    { "wait": 300 }
+  ],
+  "settle": 300,
+  "pointer": [50, 79],
+  "grab": { "x": 0, "y": 62, "width": 300, "height": 88 }
+}

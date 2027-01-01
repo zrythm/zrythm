@@ -563,3 +563,13 @@ path = "tests/unit/frontends/gui/qml/goldens/**.png"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Alexandros Theodotou <alex@zrythm.org>"
 SPDX-License-Identifier = "LicenseRef-ZrythmLicense"
+
+[[annotations]]
+path = [
+  "tests/capture/figures/**/*.json",
+  "tests/capture/goldens/**.png",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Alexandros Theodotou <alex@zrythm.org>"
+SPDX-License-Identifier = "LicenseRef-ZrythmLicense"
+SPDX-FileComment = "\n  The capture tool: the figure definitions and the golden images of\n  the figures."

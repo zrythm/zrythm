@@ -1,0 +1,8 @@
+{
+  "title": "The position readout, zoomed",
+  "manual": "interface-position-readout.png",
+  "settings": { "firstRun": false },
+  "settle": 500,
+  "grab": { "x": 762, "y": 26, "width": 130, "height": 34 },
+  "zoom": 4
+}

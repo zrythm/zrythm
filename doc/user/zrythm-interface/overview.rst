@@ -11,7 +11,7 @@ and everything that concerns the project happens there. The window is
 arranged the same way in every project, so its parts are the same
 whichever project is open.
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-project-window.png
    :align: center
 
    The project window: (1) menu bar, (2) toolbar with the transport

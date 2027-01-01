@@ -1,0 +1,11 @@
+{
+  "title": "Two toasts",
+  "manual": "interface-toasts.png",
+  "settings": { "firstRun": false },
+  "steps": [
+    { "notify": { "severity": "info", "title": "Project saved", "detail": "The project was saved to disk." } },
+    { "notify": { "severity": "warning", "title": "Disk almost full", "detail": "3 GB are left on the disk.", "tag": "disk", "count": 3 } }
+  ],
+  "settle": 500,
+  "grab": { "x": 890, "y": 66, "width": 390, "height": 158 }
+}

@@ -1,0 +1,9 @@
+{
+  "title": "The Devices menu",
+  "manual": "interface-menu-devices.png",
+  "settings": { "firstRun": false },
+  "properties": { "dspLoadIndicator": { "fixedLoad": 12 } },
+  "steps": [ { "click": [187, 12] } ],
+  "settle": 300,
+  "grab": { "x": 150, "y": 0, "width": 210, "height": 64 }
+}

@@ -1,0 +1,9 @@
+{
+  "title": "The Help menu",
+  "manual": "interface-menu-help.png",
+  "settings": { "firstRun": false },
+  "properties": { "dspLoadIndicator": { "fixedLoad": 12 } },
+  "steps": [ { "click": [308, 12] } ],
+  "settle": 300,
+  "grab": { "x": 280, "y": 0, "width": 212, "height": 64 }
+}

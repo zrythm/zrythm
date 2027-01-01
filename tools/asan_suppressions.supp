@@ -1,2 +1,7 @@
 # SPDX-FileCopyrightText: © 2025 Alexandros Theodotou <alex@zrythm.org>
 # SPDX-License-Identifier: FSFAP
+
+# libxkbcommon: reads past the end of the key alias names in the reply
+# of the X server when it builds the X11 key map (atom_intern, called
+# by get_aliases in x11/keymap.c)
+interceptor_via_fun:atom_intern

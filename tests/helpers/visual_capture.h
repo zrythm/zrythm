@@ -48,6 +48,19 @@ inline constexpr char kGoldenUpdateEnvironmentVariable[] =
 inline constexpr int kWindowActivationTimeoutMs = 5000;
 
 /**
+ * @brief The difference between a captured image and its golden image that
+ * still counts as equal.
+ */
+struct GoldenTolerance
+{
+  /** @brief Largest difference of one color channel of a pixel that counts as
+   * equal. */
+  int channel{ kGoldenChannelTolerance };
+  /** @brief Largest share of pixels that may differ. */
+  double max_differing_share{ kGoldenMaxDifferingShare };
+};
+
+/**
  * @brief The result of the comparison of a captured image with its golden
  * image.
  */
@@ -225,22 +238,26 @@ save_image (const QImage &image, const std::filesystem::path &path)
  *
  * @param image The image.
  * @param path The path of the file of the golden image.
+ * @param limits The largest size of the golden image.
  * @return The number of bytes of the file, or the reason when the image is
  * null, is too large for a golden image, or could not be written.
  */
 inline std::expected<qsizetype, QString>
-save_golden_image (const QImage &image, const std::filesystem::path &path)
+save_golden_image (
+  const QImage                &image,
+  const std::filesystem::path &path,
+  const GoldenImageLimits     &limits = {})
 {
-  const auto encoded = encode_golden_image (image);
+  const auto encoded = encode_golden_image (image, limits.max_pixels);
   if (!encoded)
     return std::unexpected (encoded.error ());
-  if (encoded->size () > kGoldenMaxBytes)
+  if (encoded->size () > limits.max_bytes)
     {
       return std::unexpected (
         u"The golden image %1 takes %2 bytes, and a golden image may take at most %3 bytes."_s
           .arg (
             convert_path_to_text (path), QString::number (encoded->size ()),
-            QString::number (kGoldenMaxBytes)));
+            QString::number (limits.max_bytes)));
     }
   if (const auto made = make_parent_directory (path); !made)
     return std::unexpected (made.error ());
@@ -337,50 +354,71 @@ make_difference_directory ()
 }
 
 /**
- * @brief Compares a captured image with its golden image.
+ * @brief Reads the image file at @p path.
  *
- * When the images differ, the message names the path of the saved captured
- * image. The image is saved in the difference directory under the path that
- * the golden image has in the golden image directory. When the image cannot
- * be saved, the message names the reason.
- *
- * @param captured The captured image.
- * @param golden_path The path of the golden image.
- * @param golden_root The golden image directory.
- * @return The comparison, or the reason when the golden image is missing or
- * cannot be read.
+ * @param path The path of the image file.
+ * @param what The kind of the image for the message, for example "golden
+ * image".
+ * @return The image, or the reason when there is no file at @p path, the file
+ * cannot be looked up, or it holds no image.
  */
-inline std::expected<GoldenComparison, QString>
-compare_with_golden (
-  const QImage                &captured,
-  const std::filesystem::path &golden_path,
-  const std::filesystem::path &golden_root)
+inline std::expected<QImage, QString>
+read_reference_image (const std::filesystem::path &path, const QString &what)
 {
-  const QString   golden_text = convert_path_to_text (golden_path);
+  const QString   path_text = convert_path_to_text (path);
   std::error_code lookup_error;
-  const bool      exists = std::filesystem::exists (golden_path, lookup_error);
+  const bool      exists = std::filesystem::exists (path, lookup_error);
   if (lookup_error)
     {
       const auto reason =
         zrythm::utils::Utf8String::from_utf8_encoded_string (
           lookup_error.message ())
           .to_qstring ();
-      return std::unexpected (u"Cannot look up the golden image at %1: %2"_s.arg (
-        golden_text, reason));
+      return std::unexpected (
+        u"Cannot look up the %1 at %2: %3"_s.arg (what, path_text, reason));
     }
   if (!exists)
     {
-      return std::unexpected (
-        u"There is no golden image at %1. Set %2=1 and run the tests to write it."_s
-          .arg (
-            golden_text, QString::fromUtf8 (kGoldenUpdateEnvironmentVariable)));
+      return std::unexpected (u"There is no %1 at %2."_s.arg (what, path_text));
     }
-  QImageReader reader (golden_text);
-  const QImage golden = reader.read ();
-  if (golden.isNull ())
+  QImageReader reader (path_text);
+  const QImage image = reader.read ();
+  if (image.isNull ())
     {
-      return std::unexpected (u"Cannot read the golden image at %1: %2"_s.arg (
-        golden_text, reader.errorString ()));
+      return std::unexpected (u"Cannot read the %1 at %2: %3"_s.arg (
+        what, path_text, reader.errorString ()));
+    }
+  return image;
+}
+
+/**
+ * @brief Compares a captured image with its golden image, with a given
+ * tolerance.
+ *
+ * When the images differ, the message names the path of the saved captured
+ * image. The image is saved in the difference directory under the path that
+ * the golden image has in @p golden_root. When the image cannot be saved,
+ * the message names the reason.
+ *
+ * @param captured The captured image.
+ * @param golden_path The path of the golden image.
+ * @param golden_root The golden image directory.
+ * @param tolerance The difference that still counts as equal.
+ * @return The comparison, or the reason when the golden image is missing or
+ * cannot be read.
+ */
+inline std::expected<GoldenComparison, QString>
+compare_with_reference (
+  const QImage                &captured,
+  const std::filesystem::path &golden_path,
+  const std::filesystem::path &golden_root,
+  const GoldenTolerance       &tolerance = {})
+{
+  const QString golden_text = convert_path_to_text (golden_path);
+  const auto    golden = read_reference_image (golden_path, u"golden image"_s);
+  if (!golden)
+    {
+      return std::unexpected (golden.error ());
     }
 
   GoldenComparison comparison{
@@ -389,7 +427,7 @@ compare_with_golden (
     .max_channel_difference = 0,
     .differing_share = 0.0,
   };
-  if (captured.size () != golden.size ())
+  if (captured.size () != golden->size ())
     {
       comparison.matches = false;
       comparison.differing_share = 1.0;
@@ -397,20 +435,21 @@ compare_with_golden (
         u"The captured image is %1x%2 and the golden image is %3x%4."_s.arg (
           QString::number (captured.width ()),
           QString::number (captured.height ()),
-          QString::number (golden.width ()), QString::number (golden.height ()));
+          QString::number (golden->width ()),
+          QString::number (golden->height ()));
     }
   else
     {
       const auto difference =
-        measure_image_difference (captured, golden, kGoldenChannelTolerance);
+        measure_image_difference (captured, *golden, tolerance.channel);
       comparison.max_channel_difference = difference.max_channel_difference;
       comparison.differing_share = difference.share;
-      comparison.matches = difference.share <= kGoldenMaxDifferingShare;
+      comparison.matches = difference.share <= tolerance.max_differing_share;
       comparison.message =
         u"%1% of the pixels differ from the golden image by more than %2 per color channel. The largest color channel difference is %3."_s
           .arg (
             QString::number (difference.share * 100.0, 'f', 2),
-            QString::number (kGoldenChannelTolerance),
+            QString::number (tolerance.channel),
             QString::number (difference.max_channel_difference));
     }
   if (comparison.matches)
@@ -433,6 +472,41 @@ compare_with_golden (
         {
           comparison.message += u" %1"_s.arg (saved.error ());
         }
+    }
+  return comparison;
+}
+
+/**
+ * @brief Compares a captured image with its golden image with the tolerance
+ * of the golden images of the QML tests.
+ *
+ * The result is that of compare_with_reference() with the default
+ * tolerance. The reason of a missing golden image says how the golden image
+ * is written.
+ *
+ * @param captured The captured image.
+ * @param golden_path The path of the golden image.
+ * @param golden_root The golden image directory.
+ * @return The comparison, or the reason when the golden image is missing or
+ * cannot be read.
+ */
+inline std::expected<GoldenComparison, QString>
+compare_with_golden (
+  const QImage                &captured,
+  const std::filesystem::path &golden_path,
+  const std::filesystem::path &golden_root)
+{
+  auto comparison = compare_with_reference (captured, golden_path, golden_root);
+  std::error_code lookup_error;
+  if (
+    !comparison && !std::filesystem::exists (golden_path, lookup_error)
+    && !lookup_error)
+    {
+      comparison = std::unexpected (
+        u"There is no golden image at %1. Set %2=1 and run the tests to write it."_s
+          .arg (
+            convert_path_to_text (golden_path),
+            QString::fromUtf8 (kGoldenUpdateEnvironmentVariable)));
     }
   return comparison;
 }

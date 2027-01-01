@@ -14,7 +14,7 @@ editing tools and the snap grid setting, in its middle the :ref:`transport
 controls <transport-bar>`, and at its right end a few displays, the panel
 toggles and the notification bell.
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-toolbar.png
    :align: center
 
    The toolbar: (1) Undo and Redo, (2) tools, (3) snap grid button, (4)
@@ -24,7 +24,7 @@ toggles and the notification bell.
 Undo and Redo
 -------------
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-undo-menu.png
    :align: center
 
    The Undo button with its menu open, listing the last changes
@@ -39,7 +39,7 @@ Undo ten times.
 Tools
 -----
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-tools.png
    :align: center
 
    The six tools, with the Pencil tool selected
@@ -54,7 +54,7 @@ them, and holding :kbd:`Alt` cuts while another tool is active. The
 Snap Grid
 ---------
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-snap-grid.png
    :align: center
 
    The snap grid button, with the Snap/Grid Settings dialog open next to
@@ -69,7 +69,7 @@ objects. The :ref:`editing` chapter explains each option.
 Master Displays and DSP Load
 ----------------------------
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-master-displays.png
    :align: center
 
    The master output spectrum, the master output visualizer and the DSP
@@ -87,7 +87,7 @@ process in time.
 Panel Toggles and Notifications
 -------------------------------
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-panel-toggles.png
    :align: center
 
    The three panel toggles and the notification bell, with a badge that

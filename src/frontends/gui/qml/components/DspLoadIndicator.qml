@@ -9,10 +9,13 @@ Control {
   id: root
 
   readonly property color criticalLoadColor: "#E53935"
+  // A negative value shows loadValue
+  property double fixedLoad: -1.0
   readonly property color highLoadColor: "#F44336"
   property double loadValue: 0.0
   readonly property color lowLoadColor: palette.text //"#4CAF50"
   readonly property color mediumLoadColor: "#FF9800"
+  readonly property double shownLoad: root.fixedLoad < 0 ? root.loadValue : root.fixedLoad
   property int xRuns: 0
 
   function getLoadColor(load) {
@@ -23,7 +26,7 @@ Control {
   implicitWidth: 8
 
   ToolTip {
-    text: qsTr("DSP Load: %1%\nXRun Count: %2").arg(Math.round(root.loadValue)).arg(root.xRuns)
+    text: qsTr("DSP Load: %1%\nXRun Count: %2").arg(Math.round(root.shownLoad)).arg(root.xRuns)
   }
 
   // Vertical progress bar
@@ -38,8 +41,8 @@ Control {
 
     Rectangle {
       anchors.bottom: parent.bottom
-      color: root.getLoadColor(root.loadValue)
-      height: parent.height * (root.loadValue / 100.0)
+      color: root.getLoadColor(root.shownLoad)
+      height: parent.height * (root.shownLoad / 100.0)
       radius: parent.radius
       width: parent.width
 

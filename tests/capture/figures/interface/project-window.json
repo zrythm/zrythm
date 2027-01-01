@@ -1,0 +1,16 @@
+{
+  "title": "The project window",
+  "manual": "interface-project-window.png",
+  "settings": { "firstRun": false },
+  "properties": { "dspLoadIndicator": { "fixedLoad": 12 } },
+  "callouts": [
+    { "number": 1, "at": [360, 12] },
+    { "number": 2, "at": [412, 43] },
+    { "number": 3, "at": [100, 270] },
+    { "number": 4, "at": [740, 250] },
+    { "number": 5, "at": [400, 560] },
+    { "number": 6, "at": [1232, 592] },
+    { "number": 7, "at": [640, 710] }
+  ],
+  "settle": 500
+}

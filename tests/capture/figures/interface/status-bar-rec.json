@@ -1,0 +1,15 @@
+{
+  "title": "The status bar while a recording runs",
+  "manual": "interface-status-bar-rec.png",
+  "settings": { "firstRun": false },
+  "steps": [
+    { "click": [604, 45] },
+    { "click": [540, 45] },
+    { "waitFor": { "item": "recordingIndicator", "property": "visible", "atLeast": 1 } },
+    { "wait": 600 },
+    { "waitFor": { "item": "recordingIndicator", "property": "opacity", "atLeast": 0.999 } }
+  ],
+  "settle": 0,
+  "grab": { "x": 0, "y": 696, "width": 330, "height": 24 },
+  "zoom": 2
+}

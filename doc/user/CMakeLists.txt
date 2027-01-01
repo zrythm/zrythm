@@ -236,6 +236,13 @@ foreach(LANG ${locales_list})
     )
     add_dependencies(${NAME} operations_reference)
 
+    # The target reads the images of the figures from the image directory of
+    # the manual in the build tree, where the target manual_figures of the
+    # capture tool writes them.
+    if(ZRYTHM_MANUAL_FIGURES AND TARGET manual_figures)
+      add_dependencies(${NAME} manual_figures)
+    endif()
+
     if(FORMAT STREQUAL "html")
       list(APPEND HTML_MANUALS ${NAME})
     elseif(FORMAT STREQUAL "singlehtml")
@@ -314,6 +321,11 @@ add_custom_target(manual_bundle
 add_custom_target(manual_gettext
   DEPENDS manual_gettext_post
 )
+
+# The gettext run reads the images of the manual, like the format targets
+if(ZRYTHM_MANUAL_FIGURES AND TARGET manual_figures)
+  add_dependencies(manual_gettext_gen_pot manual_figures)
+endif()
 
 add_custom_target(manual_help
   COMMAND ${SPHINX_BUILD_EXECUTABLE} -M help

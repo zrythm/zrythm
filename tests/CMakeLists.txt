@@ -236,3 +236,7 @@ add_subdirectory(integration)
 if(ZRYTHM_E2E_TESTS)
   add_subdirectory(e2e)
 endif()
+
+if(ZRYTHM_CAPTURE_TOOL)
+  add_subdirectory(capture)
+endif()

@@ -1,0 +1,13 @@
+{
+  "title": "The panel toggles and the notification bell",
+  "manual": "interface-panel-toggles.png",
+  "settings": { "firstRun": false },
+  "properties": { "dspLoadIndicator": { "fixedLoad": 12 } },
+  "steps": [
+    { "notify": { "severity": "warning", "title": "Disk almost full", "detail": "3 GB are left on the disk.", "tag": "disk" } },
+    { "notify": { "severity": "warning", "title": "Audio underrun", "detail": "The audio engine did not process 2 buffers in time.", "tag": "xrun" } }
+  ],
+  "settle": 500,
+  "grab": { "x": 1160, "y": 24, "width": 120, "height": 38 },
+  "zoom": 2
+}

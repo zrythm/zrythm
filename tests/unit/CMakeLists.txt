@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 add_subdirectory(utils)
+if(ZRYTHM_CAPTURE_TOOL)
+  add_subdirectory(capture)
+endif()
 add_subdirectory(dsp)
 add_subdirectory(plugins)
 add_subdirectory(structure)

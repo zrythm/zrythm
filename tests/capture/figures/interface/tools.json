@@ -1,0 +1,9 @@
+{
+  "title": "The six tools",
+  "manual": "interface-tools.png",
+  "settings": { "firstRun": false },
+  "steps": [ { "click": [164, 45] } ],
+  "settle": 500,
+  "grab": { "x": 116, "y": 24, "width": 180, "height": 38 },
+  "zoom": 2
+}

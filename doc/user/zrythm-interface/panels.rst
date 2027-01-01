@@ -13,7 +13,7 @@ status bar is a panel, and every panel has a tab. The panels are grouped
 in areas of the window, and since they can be moved freely, the layout
 that comes up at the start is only the default.
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-default-layout.png
    :align: center
 
    The default layout: (1) the tabs of the left panel, which show icons
@@ -71,7 +71,7 @@ only; their tooltips give the names.
 Showing and Hiding
 ------------------
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-view-menu-panels.png
    :align: center
 
    The View menu with its Panels submenu open
@@ -84,7 +84,7 @@ toolbar; Zrythm remembers these choices. :menuselection:`View --> Panels`
 lists every panel with a check mark, so that each one can be shown or
 hidden on its own.
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-panel-tab-menu.png
    :align: center
 
    The context menu of a panel tab
@@ -98,7 +98,7 @@ been hidden.
 Moving Panels
 -------------
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-panel-drag.png
    :align: center
 
    A panel dragged over the Mixer panel: the highlighted outline shows
@@ -114,7 +114,7 @@ button is released.
 Floating Windows
 ----------------
 
-.. figure:: /_static/img/screenshot-pending.svg
+.. figure:: /_static/img/interface-floating-window.png
    :align: center
 
    A panel in a window of its own, with Return to Dock in the toolbar of

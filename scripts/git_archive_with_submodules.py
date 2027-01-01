@@ -8,12 +8,20 @@ git archive leaves submodule directories empty. This script appends the
 archive of each submodule, below the submodule's path, at the commit the
 given tree records. Nested submodules are handled the same way. Paths with
 the export-ignore attribute are left out, as in every git archive. The
-uncompressed tar goes to stdout.
+uncompressed tar goes to stdout. A directory given with --add-dir is
+appended after the tree and its submodules, below DEST_PATH. It holds
+files that the tree lacks, such as generated files. A file of the directory
+must not have the name of a file that the archive already holds, and no
+file or directory that it adds goes below a file that the archive already
+holds.
 
-Usage: git_archive_with_submodules.py [--prefix PREFIX/] <tree-ish>
+Usage: git_archive_with_submodules.py [--prefix PREFIX/]
+                                      [--add-dir SOURCE_DIR=DEST_PATH]... <tree-ish>
 
 Every submodule that goes into the archive must be checked out and have its
-recorded commit available. Git 2.40 or newer is required.
+recorded commit available. With --add-dir, tree-ish must name a commit,
+because the added files take the time of that commit. Git 2.40 or newer is
+required.
 """
 
 from __future__ import annotations
@@ -22,7 +30,9 @@ import argparse
 import os
 import subprocess
 import sys
-from pathlib import Path
+import tarfile
+from collections.abc import Sequence
+from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
 BLOCK_SIZE = 512
@@ -40,28 +50,55 @@ SUBMODULE_MODE = b"160000"
 
 
 class ArchiveError(Exception):
-    """A tree or one of its submodules cannot be archived."""
+    """A tree, one of its submodules or a directory to add cannot be archived."""
 
 
-def write_archive(repo: Path, tree_ish: str, prefix: str, output: BinaryIO) -> None:
+def write_archive(
+    repo: Path,
+    tree_ish: str,
+    prefix: str,
+    output: BinaryIO,
+    added_dirs: Sequence[tuple[Path, str]] = (),
+) -> None:
     """Writes the uncompressed tar of tree_ish, with its submodules, to output.
 
     The output is the git archive of tree_ish with the archive of each
-    submodule placed after it, below the submodule's path. Submodules under
-    a path with the export-ignore attribute are left out as well.
+    submodule placed after it, below the submodule's path, and with the
+    files of each directory of added_dirs placed after that, below the
+    destination path of the directory. No file or directory of the tree, of
+    a submodule or of an earlier added directory is replaced. Submodules
+    under a path with the export-ignore attribute are left out as well.
 
     Args:
         repo: Root of the git checkout holding tree_ish.
-        tree_ish: Commit, tag or tree to archive.
+        tree_ish: Commit, tag or tree to archive. A name of a commit when
+            added_dirs is not empty, because the added files take the time
+            of that commit.
         prefix: Directory path ending with a slash, put in front of every
             archive member. Empty for none.
         output: Stream the tar is written to.
+        added_dirs: Directories to add, each as its path and its
+            destination path below prefix.
 
     Raises:
         ArchiveError: A submodule is not checked out or lacks its recorded
-            commit, or git archive fails.
+            commit, git archive fails, tree_ish names no commit while
+            directories are added, or a directory to add is missing or
+            holds something other than files and directories, or would
+            replace a file that the archive already holds.
     """
+    time = _commit_time(repo, tree_ish) if added_dirs else 0
+    for source, _ in added_dirs:
+        if not source.is_dir():
+            raise ArchiveError(f"directory to add does not exist: {source}")
+    files, directories = (
+        _archive_names(repo, tree_ish, prefix) if added_dirs else (set(), set())
+    )
     written = _append_tree(repo, tree_ish, prefix, output, skip_root=False)
+    for source, destination in added_dirs:
+        written += _append_directory(
+            source, f"{prefix}{destination}", time, output, files, directories
+        )
     end = END_OF_ARCHIVE * 2
     output.write(end + b"\0" * (-(written + len(end)) % RECORD_SIZE))
     output.flush()
@@ -76,16 +113,222 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="directory path put in front of every member, ending with '/'",
     )
+    parser.add_argument(
+        "--add-dir",
+        action="append",
+        default=[],
+        metavar="SOURCE_DIR=DEST_PATH",
+        help="directory whose files are added below DEST_PATH in the archive",
+    )
     parser.add_argument("tree_ish", help="commit, tag or tree to archive")
     args = parser.parse_args(argv)
     if args.prefix and not args.prefix.endswith("/"):
         parser.error("--prefix must end with '/'")
     try:
-        write_archive(Path.cwd(), args.tree_ish, args.prefix, sys.stdout.buffer)
+        added_dirs = [_parse_added_dir(value) for value in args.add_dir]
+    except ValueError as e:
+        parser.error(str(e))
+    try:
+        write_archive(
+            Path.cwd(), args.tree_ish, args.prefix, sys.stdout.buffer, added_dirs
+        )
     except ArchiveError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     return 0
+
+
+def _parse_added_dir(value: str) -> tuple[Path, str]:
+    """Returns the source directory and the destination path of an --add-dir value.
+
+    The destination path lies below the prefix of the archive, so it is
+    relative and holds no parent directory.
+
+    Raises:
+        ValueError: The value is not SOURCE_DIR=DEST_PATH with a relative
+            destination path.
+    """
+    source, separator, destination = value.partition("=")
+    path = PurePosixPath(destination)
+    if (
+        not separator
+        or not source
+        or not path.parts
+        or path.is_absolute()
+        or ".." in path.parts
+    ):
+        raise ValueError(
+            "--add-dir must be SOURCE_DIR=DEST_PATH with a relative "
+            f"DEST_PATH, got {value!r}"
+        )
+    return Path(source), "/".join(path.parts)
+
+
+def _commit_time(repo: Path, tree_ish: str) -> int:
+    """Returns the time of the commit that tree_ish names, in seconds.
+
+    Raises:
+        ArchiveError: tree_ish names no commit.
+    """
+    resolved = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{tree_ish}^{{commit}}"],
+        cwd=repo,
+        capture_output=True,
+        check=False,
+    )
+    if resolved.returncode != 0:
+        raise ArchiveError(f"{tree_ish} names no commit")
+    commit = resolved.stdout.decode("ascii").strip()
+    return int(_git(repo, "log", "-1", "--format=%ct", commit).strip())
+
+
+def _archive_names(
+    repo: Path, tree_ish: str, prefix: str
+) -> tuple[set[str], set[str]]:
+    """Returns the names of the files and of the directories of tree_ish.
+
+    The names are the ones the members have in the archive. The submodules
+    are followed at the commits that tree_ish records, and each of them
+    counts as a directory.
+
+    Raises:
+        ArchiveError: A submodule is not checked out or lacks its recorded
+            commit, or git cannot list tree_ish.
+    """
+    files = {f"{prefix}{path}" for path in _tree_paths(repo, tree_ish)}
+    directories = _directories_above(files)
+    for path, commit in _submodules(repo, tree_ish):
+        submodule = repo / path
+        _check_commit(submodule, path, commit)
+        sub_files, sub_directories = _archive_names(
+            submodule, commit, f"{prefix}{path}/"
+        )
+        files |= sub_files
+        directories |= sub_directories | {f"{prefix}{path}"}
+    return files, directories
+
+
+def _directories_above(names: set[str]) -> set[str]:
+    """Returns the name of every directory above the given names."""
+    directories = set()
+    for name in names:
+        directories.update(_directories_of(name))
+    return directories
+
+
+def _directories_of(name: str) -> list[str]:
+    """Returns the names of the directories above name, the top one first."""
+    parts = name.split("/")
+    return ["/".join(parts[:end]) for end in range(1, len(parts))]
+
+
+def _tree_paths(repo: Path, tree_ish: str) -> list[str]:
+    """Returns the path of every file of tree_ish, without its submodules."""
+    paths = []
+    for record in _git(repo, "ls-tree", "-r", "-z", tree_ish).split(b"\0"):
+        if not record:
+            continue
+        metadata, _, path = record.partition(b"\t")
+        mode = metadata.split(b" ", 1)[0]
+        if mode != SUBMODULE_MODE:
+            paths.append(os.fsdecode(path))
+    return paths
+
+
+def _append_directory(
+    source: Path,
+    name: str,
+    time: int,
+    output: BinaryIO,
+    files: set[str],
+    directories: set[str],
+) -> int:
+    """Appends the files and directories below source to output, below name.
+
+    The entries come in path order, so a directory comes before its
+    contents. A file is a regular file with mode 0644 and a directory has
+    mode 0755. The members belong to no user or group. A directory that the
+    archive already holds gets no second entry. The names of the members are
+    added to files and directories.
+
+    Returns:
+        The number of bytes written.
+
+    Raises:
+        ArchiveError: An entry is neither a file nor a directory, or the
+            directory or one of its members has the name of a file that the
+            archive already holds, or the directory or one of its members
+            goes below a file that the archive already holds, or a file of
+            the directory goes where the archive already holds a directory.
+    """
+    entries = []
+    for path in sorted(
+        source.rglob("*"), key=lambda path: path.relative_to(source).as_posix()
+    ):
+        member_name = f"{name}/{path.relative_to(source).as_posix()}"
+        if path.is_symlink():
+            raise ArchiveError(f"{path} is a symbolic link")
+        if not (path.is_dir() or path.is_file()):
+            raise ArchiveError(f"{path} is neither a file nor a directory")
+        entries.append((member_name, path))
+    for member_name, path in [(name, source), *entries]:
+        if path.is_file() and member_name in directories:
+            raise ArchiveError(
+                f"the archive already holds the directory {member_name}"
+            )
+        if member_name in files:
+            raise ArchiveError(f"the archive already holds the file {member_name}")
+        for directory in _directories_of(member_name):
+            if directory in files:
+                raise ArchiveError(
+                    f"the archive already holds the file {directory}, "
+                    f"and {member_name} goes below it"
+                )
+    written = 0
+    if name not in directories:
+        written += _write_directory(name, time, output)
+        directories.add(name)
+    for member_name, path in entries:
+        if path.is_dir():
+            if member_name not in directories:
+                written += _write_directory(member_name, time, output)
+                directories.add(member_name)
+        else:
+            written += _write_file(member_name, path, time, output)
+            files.add(member_name)
+    return written
+
+
+def _write_directory(name: str, time: int, output: BinaryIO) -> int:
+    """Writes the header of a directory to output.
+
+    Returns:
+        The number of bytes written.
+    """
+    member = tarfile.TarInfo(name)
+    member.type = tarfile.DIRTYPE
+    member.mode = 0o755
+    member.mtime = time
+    header = member.tobuf(tarfile.PAX_FORMAT)
+    output.write(header)
+    return len(header)
+
+
+def _write_file(name: str, path: Path, time: int, output: BinaryIO) -> int:
+    """Writes the content of the file at path to output as the member name.
+
+    Returns:
+        The number of bytes written.
+    """
+    content = path.read_bytes()
+    member = tarfile.TarInfo(name)
+    member.mode = 0o644
+    member.size = len(content)
+    member.mtime = time
+    header = member.tobuf(tarfile.PAX_FORMAT)
+    padding = b"\0" * (-len(content) % BLOCK_SIZE)
+    output.write(header + content + padding)
+    return len(header) + len(content) + len(padding)
 
 
 def _append_tree(

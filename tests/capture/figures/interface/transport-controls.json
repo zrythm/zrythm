@@ -1,0 +1,20 @@
+{
+  "title": "The transport controls",
+  "manual": "interface-transport-controls.png",
+  "settings": { "firstRun": false },
+  "properties": { "dspLoadIndicator": { "fixedLoad": 12 } },
+  "settle": 500,
+  "grab": { "x": 436, "y": 24, "width": 529, "height": 42 },
+  "band": 24,
+  "callouts": [
+    { "number": 1, "at": [468, 78] },
+    { "number": 2, "at": [511, 78] },
+    { "number": 3, "at": [540, 78] },
+    { "number": 4, "at": [572, 78] },
+    { "number": 5, "at": [604, 78] },
+    { "number": 6, "at": [653, 78] },
+    { "number": 7, "at": [725, 78] },
+    { "number": 8, "at": [828, 78] },
+    { "number": 9, "at": [925, 78] }
+  ]
+}

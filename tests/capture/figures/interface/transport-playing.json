@@ -1,0 +1,13 @@
+{
+  "title": "The seek buttons and the play button while the transport plays",
+  "manual": "interface-transport-playing.png",
+  "settings": { "firstRun": false },
+  "steps": [
+    { "click": [540, 45] },
+    { "wait": 800 },
+    { "move": [640, 300] }
+  ],
+  "settle": 0,
+  "grab": { "x": 432, "y": 24, "width": 156, "height": 38 },
+  "zoom": 2
+}
