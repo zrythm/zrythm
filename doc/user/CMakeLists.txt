@@ -120,7 +120,9 @@ set(src_rst_files
   mixing/monitor-section.rst
   mixing/routing.rst
   mixing/signal-flow.rst
-  modulators/intro.rst
+  modular-panel/connections.rst
+  modular-panel/intro.rst
+  modular-panel/racks-and-modulators.rst
   playback-and-recording/bpm-and-time-signatures.rst
   playback-and-recording/intro.rst
   playback-and-recording/loop-points-and-markers.rst

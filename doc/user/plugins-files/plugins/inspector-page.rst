@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: © 2019-2020, 2022, 2024, 2026 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2019-2020, 2022, 2024, 2026, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
@@ -44,4 +44,4 @@ the panel are not repeated. The list scrolls when it is longer than
 its height.
 
 The ports of a plugin and the connections between them are shown in
-the Modular panel.
+the :ref:`Modular panel <modular-panel>`.

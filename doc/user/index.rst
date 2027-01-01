@@ -43,7 +43,7 @@ Welcome to the Zrythm manual.
    playback-and-recording/intro
    clip-launcher/intro
    chords-and-scales/intro
-   modulators/intro
+   modular-panel/intro
    exporting/intro
    scripting/intro
    invoking-from-command-line/intro

@@ -29,10 +29,11 @@ can be copied to another disk or to another computer as a whole.
 
 The file :file:`project.zpj` holds the project: the tracks with their
 clips and automation, the tempo map, the scenes and clip slots of the
-:ref:`clip launcher <clip-launcher>`, and the plugins with their
-settings. Zrythm writes it as a whole at each save and replaces the old
-file in one step, so a save that is interrupted leaves the previous
-file intact.
+:ref:`clip launcher <clip-launcher>`, the modulators and port
+connections of the :ref:`Modular panel <modular-panel>`, and the plugins
+with their settings. Zrythm writes it as a whole at each save and
+replaces the old file in one step, so a save that is interrupted leaves
+the previous file intact.
 
 The folder :file:`pool` holds the audio of the project, in the folder
 :file:`blocks`. Audio that is imported is copied there, and recorded

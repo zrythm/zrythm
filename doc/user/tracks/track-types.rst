@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: © 2019, 2022, 2024, 2026 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2019, 2022, 2024, 2026, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
@@ -85,6 +85,9 @@ in, what it puts out, whether it records, and what it holds.
      - markers
      - no
      - no
+
+Every track type except the folder track and the marker track has a
+modulator rack (:ref:`modular-panel`).
 
 .. _instrument-track:
 

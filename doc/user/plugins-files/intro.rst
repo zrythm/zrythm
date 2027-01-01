@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: © 2019, 2026 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2019, 2026, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
@@ -10,7 +10,8 @@ Plugins and Files
 
 Plugins process the signal of a track: instruments turn MIDI into
 audio, effects shape the audio, MIDI effects change the notes and
-modulators move the parameters of other plugins. Audio and MIDI files
+modulators drive the parameters and CV inputs of other plugins
+(:ref:`Modular panel <modular-panel>`). Audio and MIDI files
 bring recorded or written material into the project, where each file
 becomes clips on tracks. This chapter shows how Zrythm finds the
 plugins on the system, how a plugin is added to a track and edited,

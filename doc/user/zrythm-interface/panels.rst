@@ -67,7 +67,7 @@ only; their tooltips give the names.
        :doc:`/editing/timeline`
    * - Modular
      - The modulators and the routing graph
-     - Not yet in this manual
+     - :doc:`/modular-panel/intro`
 
 Showing and Hiding
 ------------------

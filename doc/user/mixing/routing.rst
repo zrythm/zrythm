@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: © 2020, 2022, 2026 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2020, 2022, 2026, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
@@ -111,6 +111,7 @@ point at it, in the same undo step as the deletion. Undo restores them.
 Direct Connections
 ------------------
 
-Zrythm makes direct connections between ports in the Modular panel
-(:ref:`panels`), which draws the processing graph as nodes and cables.
-This chapter covers the routing of tracks.
+Zrythm makes direct connections between ports in the :ref:`Modular
+panel <modular-panel>`, which draws the processing graph as nodes and
+cables. That chapter describes the connections; this chapter covers the
+routing of tracks.

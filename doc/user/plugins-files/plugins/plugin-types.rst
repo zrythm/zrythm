@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: © 2020, 2022, 2026 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2020, 2022, 2026, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
@@ -62,9 +62,10 @@ MIDI effect
   track.
 
 Modulator
-  It outputs a control signal for the parameters of other plugins. It
-  goes into the modulator rack of a track or the rack of the project,
-  which the Modular panel shows. Adding it creates no track.
+  It outputs a control signal for the parameters and CV inputs of other
+  plugins. It goes into the modulator rack of a track or into the global
+  rack, which the :ref:`Modular panel <modular-panel>` shows. Adding it
+  creates no track.
 
 A plugin has parameters and audio, MIDI and CV ports. The Plugin
 Inspector shows the parameters of the selected plugin

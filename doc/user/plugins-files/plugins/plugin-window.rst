@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: © 2019-2020, 2022, 2024, 2026 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2019-2020, 2022, 2024, 2026, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
@@ -22,7 +22,8 @@ of a plugin. A plugin that was just added opens its window by itself
 when the switch :guilabel:`Open Plugin Editors On Instantiation` on
 the page :guilabel:`Plugins` of the :ref:`preferences
 <configuration/preferences:Preferences>` is on, which is the default;
-the built-in modulators are excepted. Closing the window hides the
+the built-in modulators are excepted; their controls are in the
+:ref:`Modular panel <modular-panel>`. Closing the window hides the
 interface and keeps the plugin in the track.
 
 Custom UIs

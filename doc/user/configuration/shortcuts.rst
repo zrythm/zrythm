@@ -26,8 +26,9 @@ every shortcut instead.
 The table lists the shortcuts by the place where they work. The menu
 bar and its entries are described on the page :ref:`menus`, the tools
 on the page :ref:`edit-tools`, the modifier keys of the timeline and of
-the clip editors on the page :ref:`editing-modifiers`, and the toasts
-on the page :ref:`notifications`.
+the clip editors on the page :ref:`editing-modifiers`, the Modular
+panel on the page :ref:`modular-panel`, and the toasts on the page
+:ref:`notifications`.
 
 .. list-table::
    :header-rows: 1

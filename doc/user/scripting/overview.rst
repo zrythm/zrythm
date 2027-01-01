@@ -212,15 +212,15 @@ Pages
 -----
 
 Most queries that list objects return one page at a time.
-``modulator.list`` returns all modulators in one array, and
-``selection.get`` returns its ``items`` without the keys of a page. A
-page has the member ``items`` with the entries of the page,
-``total_count`` with the number of all entries, ``next_cursor`` with
-the cursor of the next page or ``null`` on the last page, and
-``revision_changed`` with whether the listed data moved since the
-cursor was made. The optional arguments ``limit`` and ``cursor`` select
-the page: ``cursor`` is empty for the first page and takes the
-``next_cursor`` of the previous page for the next one, and ``limit``
-sets the size of the page within the limits the reference states for
-each query. A cursor is an opaque string. A value that does not decode
-as a cursor, or is longer than 256 bytes, is refused.
+``modulator.list`` returns all modulators of the global rack in one
+array (:ref:`modular-panel`), and ``selection.get`` returns its
+``items`` without the keys of a page. A page has the member ``items``
+with the entries of the page, ``total_count`` with the number of all
+entries, ``next_cursor`` with the cursor of the next page or ``null``
+on the last page, and ``revision_changed`` with whether the listed data
+moved since the cursor was made. The optional arguments ``limit`` and
+``cursor`` select the page: ``cursor`` is empty for the first page and
+takes the ``next_cursor`` of the previous page for the next one, and
+``limit`` sets the size of the page within the limits the reference
+states for each query. A cursor is an opaque string. A value that does
+not decode as a cursor, or is longer than 256 bytes, is refused.

@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: © 2019, 2022, 2026 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2019, 2022, 2026, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
@@ -62,9 +62,9 @@ The import action of a row and a double click on the row add the
 plugin to the project. An instrument gets a new :ref:`instrument
 track <instrument-track>`, an effect a new :ref:`audio FX track
 <audio-fx-track>`, a MIDI effect a new :ref:`MIDI FX track
-<midi-fx-track>`, and a modulator goes into the modulators of the
-project without a track of its own (:ref:`plugin-types`). The new
-track is placed at the end of the tracklist.
+<midi-fx-track>`, and a :ref:`modulator <plugin-types>` goes into the
+global rack without a track of its own. The new track is placed at the
+end of the tracklist.
 
 A plugin can also be dragged into the project:
 
@@ -79,6 +79,10 @@ A plugin can also be dragged into the project:
 
 A track that cannot hold the plugin refuses the drop
 (:ref:`creating-tracks`).
+
+A modulator dropped on a track goes into the modulator rack of that
+track, and one dropped below the last track or onto the area under the
+tracklist goes into the global rack (:ref:`modular-panel`).
 
 .. not-available::
 
