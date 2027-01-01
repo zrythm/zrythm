@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2026, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
@@ -62,8 +62,9 @@ only; their tooltips give the names.
      - Pads that play chords
      - :doc:`/chords-and-scales/chord-pad`
    * - Arrangement
-     - The tracklist and the timeline
-     - :doc:`/tracks/tracklist` and :doc:`/editing/timeline`
+     - The tracklist, the clip launcher and the timeline
+     - :doc:`/tracks/tracklist`, :doc:`/clip-launcher/intro` and
+       :doc:`/editing/timeline`
    * - Modular
      - The modulators and the routing graph
      - Not yet in this manual

@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: © 2019-2020, 2024, 2026 Alexandros Theodotou <alex@zrythm.org>
+# SPDX-FileCopyrightText: © 2019-2020, 2024, 2026, 2027 Alexandros Theodotou <alex@zrythm.org>
 # SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 if(NOT ZRYTHM_USER_MANUAL)
@@ -82,6 +82,9 @@ set(src_rst_files
   chords-and-scales/chord-pad.rst
   chords-and-scales/chord-track.rst
   chords-and-scales/intro.rst
+  clip-launcher/intro.rst
+  clip-launcher/playback.rst
+  clip-launcher/scenes-and-slots.rst
   configuration/device-setup.rst
   configuration/intro.rst
   configuration/preferences.rst

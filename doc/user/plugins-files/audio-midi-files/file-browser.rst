@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: © 2019-2021, 2024, 2026 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2019-2021, 2024, 2026, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
@@ -95,8 +95,8 @@ A file can also be dropped into the project:
 * onto the area under the tracklist, which reads :guilabel:`Drop
   files and plugins here`, where it creates its tracks with the clips
   at the start of the project
-* onto a clip slot of the clip launcher, which imports the first
-  dropped file into that slot
+* onto a :ref:`clip slot <clip-slots>` of the clip launcher, which
+  imports the first dropped file into that slot
 
 A double click on a file in the File Browser does not import it yet.
 

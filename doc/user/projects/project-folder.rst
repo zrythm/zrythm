@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2026, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
@@ -28,10 +28,11 @@ can be copied to another disk or to another computer as a whole.
         └── blocks     the audio of the project
 
 The file :file:`project.zpj` holds the project: the tracks with their
-clips and automation, the tempo map, and the plugins with their
-settings. Zrythm writes it as a whole at each save and replaces the
-old file in one step, so a save that is interrupted leaves the
-previous file intact.
+clips and automation, the tempo map, the scenes and clip slots of the
+:ref:`clip launcher <clip-launcher>`, and the plugins with their
+settings. Zrythm writes it as a whole at each save and replaces the old
+file in one step, so a save that is interrupted leaves the previous
+file intact.
 
 The folder :file:`pool` holds the audio of the project, in the folder
 :file:`blocks`. Audio that is imported is copied there, and recorded

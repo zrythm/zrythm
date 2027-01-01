@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: © 2019, 2024, 2026 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2019, 2024, 2026, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
@@ -22,9 +22,12 @@ track` button at the left opens the menu that :ref:`creating-tracks`
 describes. Next to it, the toggles :guilabel:`Clip Launcher` and
 :guilabel:`Timeline` show or hide the two views to the right of the
 tracklist. The timeline is shown by default and the clip launcher is
-hidden, and both can be shown at once. The :guilabel:`BPM & Time
-Signature` toggle at the right of the header shows the tempo map as a
-lane under the ruler, together with a legend under the header.
+hidden, and both can be shown at once. The :ref:`clip launcher
+<clip-launcher>` has its own chapter.
+
+The :guilabel:`BPM & Time Signature` toggle at the right of the header
+shows the tempo map as a lane under the ruler, together with a legend
+under the header.
 
 .. figure:: /_static/img/screenshot-pending.svg
    :align: center

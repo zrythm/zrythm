@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2026, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
@@ -36,12 +36,13 @@ What a Save Stores
 ------------------
 
 A save writes the whole project into the file :file:`project.zpj`:
-the tracks with their clips and automation, the tempo map, and the
-plugins with their settings. The audio of the project is stored in the
-project folder (:ref:`The Project Folder <project-folder>`). After
-each successful save, Zrythm deletes the audio that nothing in the
-project refers to any more. Audio of a removed clip stays as long as
-its undo step is in the history. The undo history is not saved, so
+the tracks with their clips and automation, the tempo map, the scenes
+and clip slots of the :ref:`clip launcher <clip-launcher>`, and the
+plugins with their settings. The audio of the project is stored
+in the project folder (:ref:`The Project Folder <project-folder>`).
+After each successful save, Zrythm deletes the audio that nothing in
+the project refers to any more. Audio of a removed clip stays as long
+as its undo step is in the history. The undo history is not saved, so
 nothing can be undone in a project that was just opened.
 
 .. _project-save-as:
