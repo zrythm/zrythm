@@ -11,6 +11,7 @@ Zrythm User Manual
 - [furo](https://pypi.org/project/furo/) theme for HTML output
 - sphinx-intl
 - [sphinx-copybutton](https://pypi.org/project/sphinx-copybutton/)
+- [sphinx-design](https://pypi.org/project/sphinx-design/) for tabs
 - [sphinxcontrib-svg2pdfconverter](https://pypi.org/project/sphinxcontrib-svg2pdfconverter/)
 - [sphinx-notfound-page](https://pypi.org/project/sphinx-notfound-page/)
 

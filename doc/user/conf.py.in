@@ -50,6 +50,7 @@ extensions = [
     'sphinx.ext.graphviz',
     'sphinx.ext.todo',
     'sphinx_copybutton',
+    'sphinx_design',
     'sphinxcontrib.rsvgconverter',
     'sphinx-prompt',
     'notfound.extension',

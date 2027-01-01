@@ -140,6 +140,8 @@ set(src_rst_files
   projects/saving-projects.rst
   scripting/intro.rst
   scripting/overview.rst
+  scripting/scripts.rst
+  scripting/mcp-server.rst
   theming/intro.rst
   theming/overview.rst
   tracks/automation.rst
@@ -171,6 +173,29 @@ foreach(src_rst_file ${src_rst_files})
   )
   list(APPEND built_rst_files ${CMAKE_CURRENT_BINARY_DIR}/${src_rst_file})
 endforeach()
+
+# The pages of the operations reference are generated from the registry
+# dump of the operations (data/scripting/operations.json, written by
+# zrythm-operation-dump) into scripting/ of the build directory
+set(operations_reference_dir ${CMAKE_CURRENT_BINARY_DIR}/scripting)
+set(operations_reference_stamp ${operations_reference_dir}/api.stamp)
+add_custom_command(
+  OUTPUT ${operations_reference_stamp}
+  COMMAND ${CMAKE_COMMAND} -E rm -rf ${operations_reference_dir}/api
+  COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/gen_operations_reference.py
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../data/scripting/operations.json
+    ${operations_reference_dir}
+  COMMAND ${CMAKE_COMMAND} -E touch ${operations_reference_stamp}
+  DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/gen_operations_reference.py
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../data/scripting/operations.json
+  COMMENT "Generating the pages of the operations reference"
+  VERBATIM
+)
+add_custom_target(operations_reference
+  DEPENDS ${operations_reference_stamp}
+)
 
 set(built_html_templates)
 foreach(html_template ${html_templates})
@@ -209,6 +234,7 @@ foreach(LANG ${locales_list})
       DEPENDS custom_css_target copy_locales_targets
       SOURCES ${built_rst_files} ${built_html_templates} ${CMAKE_CURRENT_BINARY_DIR}/conf.py
     )
+    add_dependencies(${NAME} operations_reference)
 
     if(FORMAT STREQUAL "html")
       list(APPEND HTML_MANUALS ${NAME})
@@ -244,6 +270,7 @@ add_custom_target(manual_gettext_gen_pot
     -M gettext "${CMAKE_CURRENT_BINARY_DIR}" "${SPHINX_BUILDDIR}"
   DEPENDS ${built_rst_files}
 )
+add_dependencies(manual_gettext_gen_pot operations_reference)
 
 # Update PO files
 foreach(LANG ${locales_list})
