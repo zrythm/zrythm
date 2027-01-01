@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2026-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
@@ -114,24 +114,15 @@ RubberBandTimeStretchEngine::stretch_impl (
   // exact as well.
   stretcher.setExpectedInputDuration (source_frames);
 
-  // Seed the variable stretch profile from the warp anchors (source frame →
-  // output frame). Must be called before the first process() and after the
-  // time ratio is set.
+  // Pass every anchor of the plan as a key frame (source frame → output
+  // frame). Must be called after the expected input duration and the time
+  // ratio are set, and before study().
   std::map<size_t, size_t> keyframes;
   for (const auto &anchor : warp.anchors)
     {
-      const auto sf =
-        static_cast<size_t> (anchor.source_frame.in (units::samples));
-      const auto of =
-        static_cast<size_t> (anchor.output_frame.in (units::samples));
-      // RubberBand's updateRatioFromMap() computes the initial time ratio as
-      // output/source of the first keyframe.  Identity anchors (sf == of)
-      // yield ratio 1.0, which silently disables stretching for the entire
-      // output.  Skip them so the first keyframe carries the real stretch
-      // ratio.
-      if (sf == 0 || sf == of)
-        continue;
-      keyframes.emplace (sf, of);
+      keyframes.emplace (
+        static_cast<size_t> (anchor.source_frame.in (units::samples)),
+        static_cast<size_t> (anchor.output_frame.in (units::samples)));
     }
   stretcher.setKeyFrameMap (keyframes);
 

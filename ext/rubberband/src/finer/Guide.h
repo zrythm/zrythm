@@ -206,6 +206,7 @@ public:
                         const BinSegmenter::Segmentation &nextSegmentation,
                         process_t meanMagnitude,
                         int unityCount,
+                        bool unityOnNormalPath,
                         bool realtime,
                         bool tighterChannelLock,
                         bool resetOnSilence,
@@ -288,7 +289,12 @@ public:
             return;
         }
 
-        if (unityCount > 0) {
+        // With unityOnNormalPath, a frame at unity takes the normal path:
+        // it gets the bands computed from its magnitudes, no kick or
+        // pre-kick guidance, and a full phase reset at the end.
+
+        const bool unity = unityCount > 0;
+        if (unity && !unityOnNormalPath) {
             updateForUnity(guidance,
                            hadPhaseReset,
                            segmentation,
@@ -305,7 +311,7 @@ public:
             guidance.channelLock.f1 = 600.0;
         }
 
-        if (!m_parameters.singleWindowMode) {
+        if (!m_parameters.singleWindowMode && !unity) {
             
             bool kick =
                 (segmentation.percussiveBelow > 40.0) &&
@@ -439,6 +445,12 @@ public:
             }
             guidance.highUnlocked.f1 = nyquist;
             guidance.highUnlocked.present = true;
+        }
+
+        if (unity) {
+            guidance.phaseReset.present = true;
+            guidance.phaseReset.f0 = 0.0;
+            guidance.phaseReset.f1 = nyquist;
         }
 
 /*

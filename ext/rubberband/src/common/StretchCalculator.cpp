@@ -51,6 +51,7 @@ StretchCalculator::StretchCalculator(size_t sampleRate,
     m_useHardPeaks(useHardPeaks),
     m_inFrameCounter(0),
     m_frameCheckpoint(0, 0),
+    m_checkpointFixed(false),
     m_outFrameCounter(0),
     m_log(log)
 {
@@ -369,7 +370,10 @@ StretchCalculator::calculateSingle(double timeRatio,
     bool ratioChanged = (!m_justReset) && (ratio != m_prevRatio);
     m_justReset = false;
     
-    if (ratioChanged) {
+    // A checkpoint set with setFrameCheckpoint() is kept for this call,
+    // whether or not the ratio changes in it.
+    const bool checkpointed = m_checkpointFixed;
+    if (ratioChanged && !checkpointed) {
         // Reset our frame counters from the ratio change.
 
         // m_outFrameCounter tracks the frames counted at output from
@@ -384,6 +388,8 @@ StretchCalculator::calculateSingle(double timeRatio,
             std::pair<int64_t, int64_t>(m_inFrameCounter, toCheckpoint);
     }
     
+    m_checkpointFixed = false;
+
     m_prevRatio = ratio;
     m_prevTimeRatio = timeRatio;
 
@@ -467,7 +473,10 @@ StretchCalculator::calculateSingle(double timeRatio,
     } else {
 
         double recovery = 0.0;
-        if (divergence > 1000 || divergence < -1000) {
+        if (checkpointed) {
+            // The whole divergence is corrected at a checkpoint.
+            recovery = double(divergence) / effectivePitchRatio;
+        } else if (divergence > 1000 || divergence < -1000) {
             recovery = divergence / ((m_sampleRate / 10.0) / increment);
         } else if (divergence > 100 || divergence < -100) {
             recovery = divergence / ((m_sampleRate / 20.0) / increment);
@@ -521,6 +530,7 @@ StretchCalculator::reset()
     m_prevTimeRatio = 1.0;
     m_inFrameCounter = 0;
     m_frameCheckpoint = std::pair<int64_t, int64_t>(0, 0);
+    m_checkpointFixed = false;
     m_outFrameCounter = 0.0;
     m_transientAmnesty = 0;
     m_keyFrameMap.clear();

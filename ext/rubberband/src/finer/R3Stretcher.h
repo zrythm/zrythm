@@ -157,6 +157,8 @@ protected:
         FixedVector<process_t> prevMag;
         FixedVector<process_t> pendingKick;
         FixedVector<process_t> accumulator;
+        /** Sum of the scaled window products of the frames added to the accumulator. */
+        FixedVector<process_t> windowSum;
         int accumulatorFill;
 
         ChannelScaleData(int _fftSize, int _longestFftSize) :
@@ -171,6 +173,7 @@ protected:
             prevMag(bufSize, 0.f),
             pendingKick(bufSize, 0.f),
             accumulator(_longestFftSize, 0.f),
+            windowSum(_longestFftSize, 0.f),
             accumulatorFill(0)
         { }
 
@@ -178,6 +181,7 @@ protected:
             v_zero(prevMag.data(), prevMag.size());
             v_zero(pendingKick.data(), pendingKick.size());
             v_zero(accumulator.data(), accumulator.size());
+            v_zero(windowSum.data(), windowSum.size());
             accumulatorFill = 0;
         }
 
@@ -293,6 +297,10 @@ protected:
         FFT fft;
         Window<process_t> analysisWindow;
         Window<process_t> synthesisWindow;
+        /** Analysis window multiplied with the synthesis window, over the synthesis window. */
+        FixedVector<process_t> windowProduct;
+        /** Half the width of the range where windowProduct is not zero. */
+        int productHalfWidth;
         process_t windowScaleFactor;
         GuidedPhaseAdvance guided;
 
@@ -305,15 +313,21 @@ protected:
                            analysisWindowLength()),
             synthesisWindow(synthesisWindowShape(),
                             synthesisWindowLength()),
+            windowProduct(synthesisWindowLength(), 0.f),
+            productHalfWidth(0),
             windowScaleFactor(0.0),
             guided(guidedParameters, log)
         {
             int asz = analysisWindow.getSize(), ssz = synthesisWindow.getSize();
             int off = (asz - ssz) / 2;
             for (int i = 0; i < ssz; ++i) {
-                windowScaleFactor += analysisWindow.getValue(i + off) *
+                windowProduct[i] = analysisWindow.getValue(i + off) *
                     synthesisWindow.getValue(i);
+                windowScaleFactor += windowProduct[i];
             }
+            int zeros = 0;
+            while (zeros < ssz/2 && windowProduct[zeros] == 0.f) ++zeros;
+            productHalfWidth = ssz/2 - zeros;
         }
 
         WindowType analysisWindowShape();
@@ -351,6 +365,14 @@ protected:
     size_t m_lastKeyFrameSurpassed;
     size_t m_totalOutputDuration;
     std::map<size_t, size_t> m_keyFrameMap;
+    /** Whether the ratio of the first segment of the key frame map is set. */
+    bool m_keyFrameRatioSet;
+    /** Whether every key frame of the map has the same source and output frame. */
+    bool m_keyFrameMapUnity;
+    /** Key frames at which the effective ratio returns to 1.0, by output frame, with their source frame. */
+    std::map<int64_t, int64_t> m_unityReturns;
+    /** Weights of the frame being synthesised, by accumulator index. */
+    FixedVector<process_t> m_spliceWeights;
     
     enum class ProcessMode {
         JustCreated,
@@ -368,6 +390,17 @@ protected:
     void ensureOutbuf(int, bool warn = true);
     void calculateHop();
     void updateRatioFromMap();
+    double getSegmentRatio(std::map<size_t, size_t>::const_iterator) const;
+    double getFirstSegmentRatio() const;
+    int alignHopToKeyFrame(int inhop) const;
+    /**
+     * Fills m_spliceWeights for the frame about to be synthesised, whose
+     * accumulator starts at the returned output frame @p position.
+     * @p framesPerSample is the number of returned output frames per
+     * accumulator frame, below one when the output is resampled after the
+     * stretch. Returns whether a crossfade overlaps the frame.
+     */
+    bool calculateSpliceWeights(int64_t position, double framesPerSample);
     void analyseChannel(int channel, int inhop, int prevInhop, int prevOuthop);
     void analyseFormant(int channel);
     void adjustFormant(int channel);
@@ -502,6 +535,19 @@ protected:
         } else {
             return sz;
         }
+    }
+
+    /**
+     * Source frame at the centre of the frame about to be analysed. The
+     * frame reads the window source size from the consumed input
+     * position, and its longest FFT is centred half the longest FFT size
+     * into that. In offline mode the input starts with half a window of
+     * padding, which this subtracts.
+     */
+    int64_t getCentreSourceFrame() const {
+        return int64_t(m_consumedInputDuration) -
+            int64_t(getWindowSourceSize()) / 2 +
+            m_guideConfiguration.longestFftSize / 2;
     }
 };
 

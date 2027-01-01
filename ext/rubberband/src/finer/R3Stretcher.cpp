@@ -26,9 +26,14 @@
 #include "../common/VectorOpsComplex.h"
 #include "../common/Profiler.h"
 
+#include <algorithm>
 #include <array>
+#include <iterator>
 
 namespace RubberBand {
+
+// Half the length of the crossfade where the ratio returns to 1.0.
+static constexpr int spliceHalfWidth = 128;
 
 R3Stretcher::R3Stretcher(Parameters parameters,
                          double initialTimeRatio,
@@ -58,6 +63,9 @@ R3Stretcher::R3Stretcher(Parameters parameters,
     m_consumedInputDuration(0),
     m_lastKeyFrameSurpassed(0),
     m_totalOutputDuration(0),
+    m_keyFrameRatioSet(false),
+    m_keyFrameMapUnity(false),
+    m_spliceWeights(m_guideConfiguration.longestFftSize, 1.f),
     m_mode(ProcessMode::JustCreated)
 {
     Profiler profiler("R3Stretcher::R3Stretcher");
@@ -275,6 +283,30 @@ R3Stretcher::setKeyFrameMap(const std::map<size_t, size_t> &mapping)
         return;
     }
 
+    // A map whose output frames do not increase is rejected.
+    for (auto i = mapping.begin(); i != mapping.end(); ++i) {
+        auto n = std::next(i);
+        if (n != mapping.end() && n->second <= i->second) {
+            m_log.log(0, "R3Stretcher::setKeyFrameMap: Key frame output frames must increase");
+            return;
+        }
+    }
+
+    // A key frame at source frame 0 must map to output frame 0.
+    if (!mapping.empty() && mapping.begin()->first == 0 &&
+        mapping.begin()->second != 0) {
+        m_log.log(0, "R3Stretcher::setKeyFrameMap: A key frame at source frame 0 must map to output frame 0");
+        return;
+    }
+
+    m_keyFrameMapUnity = true;
+    for (auto i = mapping.begin(); i != mapping.end(); ++i) {
+        if (i->first != i->second) {
+            m_keyFrameMapUnity = false;
+            break;
+        }
+    }
+
     m_keyFrameMap = mapping;
 }
 
@@ -403,10 +435,44 @@ R3Stretcher::calculateHop()
         m_useReadahead = false;
     }
 
-    if (m_mode == ProcessMode::JustCreated) {
+    // Before the first frame, the hops are also the previous hops.
+    if (m_mode == ProcessMode::JustCreated ||
+        (!m_keyFrameMap.empty() && m_consumedInputDuration == 0)) {
         m_prevInhop = m_inhop;
         m_prevOuthop = int(round(m_inhop * getEffectiveRatio()));
     }
+}
+
+double
+R3Stretcher::getSegmentRatio(std::map<size_t, size_t>::const_iterator i) const
+{
+    auto n = std::next(i);
+    size_t endInput = 0, endOutput = 0;
+
+    if (n != m_keyFrameMap.end()) {
+        endInput = n->first;
+        endOutput = n->second;
+    } else {
+        // The segment after the last key frame ends at the end of the
+        // input, when that is known.
+        const size_t totalInput = (m_studyInputDuration > 0 ?
+                                   m_studyInputDuration : m_suppliedInputDuration);
+        if (i->first >= totalInput || m_totalTargetDuration <= i->second) {
+            return 0.0;
+        }
+        endInput = totalInput;
+        endOutput = m_totalTargetDuration;
+    }
+
+    return double(endOutput - i->second) / double(endInput - i->first);
+}
+
+double
+R3Stretcher::getFirstSegmentRatio() const
+{
+    auto i = m_keyFrameMap.begin();
+    if (i->first == 0) return getSegmentRatio(i);
+    return double(i->second) / double(i->first);
 }
 
 void
@@ -414,80 +480,167 @@ R3Stretcher::updateRatioFromMap()
 {
     if (m_keyFrameMap.empty()) return;
 
-    if (m_consumedInputDuration == 0) {
-        m_timeRatio = double(m_keyFrameMap.begin()->second) /
-            double(m_keyFrameMap.begin()->first);
+    const int longest = m_guideConfiguration.longestFftSize;
 
-        m_log.log(1, "initial key-frame map entry ",
-                   double(m_keyFrameMap.begin()->first),
-                   double(m_keyFrameMap.begin()->second));
-        m_log.log(1, "giving initial ratio ", m_timeRatio);
-        
-        calculateHop();
-        m_lastKeyFrameSurpassed = 0;
-        return;
-    }
-    
-    auto i0 = m_keyFrameMap.upper_bound(m_lastKeyFrameSurpassed);
+    // The calculator counts input frames from the start of the padded
+    // input and output frames from the start of the output written by
+    // the engine, while key frames count from the start of the source
+    // and of the returned output. A key frame is at calculator frame
+    // numbers (source + inputOffset, output + outputOffset).
 
-    if (i0 == m_keyFrameMap.end()) {
-        return;
-    }
+    const int64_t inputOffset =
+        int64_t(getWindowSourceSize()) / 2 - longest / 2;
 
-    if (m_consumedInputDuration >= i0->first) {
+    if (!m_keyFrameRatioSet) {
 
-        m_log.log(1, "input duration surpasses pending key frame",
-                   double(m_consumedInputDuration), double(i0->first));
-        
-        auto i1 = m_keyFrameMap.upper_bound(m_consumedInputDuration);
+        // The first segment starts at the first key frame, or at the
+        // start of the source when the map has no key frame there.
 
-        size_t keyFrameAtInput, keyFrameAtOutput;
-    
-        if (i1 != m_keyFrameMap.end()) {
-            keyFrameAtInput = i1->first;
-            keyFrameAtOutput = i1->second;
-        } else {
-            keyFrameAtInput = m_studyInputDuration;
-            keyFrameAtOutput = m_totalTargetDuration;
+        m_keyFrameRatioSet = true;
+
+        const double ratio = getFirstSegmentRatio();
+
+        if (ratio > 0.0) {
+            m_timeRatio = ratio;
+            calculateHop();
         }
 
-        m_log.log(1, "current input and output",
-                   double(m_consumedInputDuration), double(m_totalOutputDuration));
-        m_log.log(1, "next key frame input and output",
-                   double(keyFrameAtInput), double(keyFrameAtOutput));
-        
-        double ratio;
+        // The centre of the first frame lies inputOffset source frames
+        // before the start of the source, so the skip ends at the output
+        // of the first source frame: half the longest FFT size divided by
+        // the pitch scale, plus the output of the input that lies before
+        // the start.
 
-        if (keyFrameAtInput > i0->first) {
-        
-            size_t toKeyFrameAtInput, toKeyFrameAtOutput;
-            
-            toKeyFrameAtInput = keyFrameAtInput - i0->first;
-            
-            if (keyFrameAtOutput > i0->second) {
-                toKeyFrameAtOutput = keyFrameAtOutput - i0->second;
-            } else {
-                m_log.log(1, "previous target key frame overruns next key frame (or total output duration)", i0->second, keyFrameAtOutput);
-                toKeyFrameAtOutput = 1;
+        m_startSkip =
+            int(round(double(longest / 2) / double(m_pitchScale) +
+                      double(inputOffset) * ratio));
+
+        const int64_t output = (m_keyFrameMap.begin()->first == 0) ?
+            int64_t(m_keyFrameMap.begin()->second) : 0;
+
+        m_calculator->setFrameCheckpoint
+            (inputOffset, output + lrint(double(inputOffset) * ratio));
+
+        // The key frames at which the ratio returns to unity are collected
+        // before any frame is synthesised, because the frames before such
+        // a key frame reach into it.
+
+        double previousRatio = ratio * m_pitchScale;
+        for (auto k = m_keyFrameMap.begin(); k != m_keyFrameMap.end(); ++k) {
+            const double slope = getSegmentRatio(k) * m_pitchScale;
+            if (slope <= 0.0) continue;
+            if (fabs(slope - 1.0) < 1.0e-7 &&
+                fabs(previousRatio - 1.0) >= 1.0e-7) {
+                m_unityReturns[int64_t(k->second)] = int64_t(k->first);
             }
-
-            m_log.log(1, "diff to next key frame input and output",
-                      double(toKeyFrameAtInput), double(toKeyFrameAtOutput));
-
-            ratio = double(toKeyFrameAtOutput) / double(toKeyFrameAtInput);
-
-        } else {
-            m_log.log(1, "source key frame overruns following key frame or total input duration", i0->first, keyFrameAtInput);
-            ratio = 1.0;
+            previousRatio = slope;
         }
-        
-        m_log.log(1, "new ratio", ratio);
-    
-        m_timeRatio = ratio;
-        calculateHop();
 
-        m_lastKeyFrameSurpassed = i0->first;
+        m_log.log(1, "initial key-frame map ratio ", ratio);
+        return;
     }
+
+    // The last key frame that the centre of the frame about to be
+    // analysed has reached.
+
+    const int64_t centre = getCentreSourceFrame();
+    if (centre < 0) return;
+
+    auto i = m_keyFrameMap.upper_bound(size_t(centre));
+    if (i == m_keyFrameMap.begin()) return;
+    --i;
+
+    if (i->first <= m_lastKeyFrameSurpassed) return;
+    m_lastKeyFrameSurpassed = i->first;
+
+    // The ratio changes when the segment that starts at this key frame
+    // has another slope; the output frames then continue from the key
+    // frame itself.
+
+    const double ratio = getSegmentRatio(i);
+    if (ratio <= 0.0 || ratio == m_timeRatio) return;
+
+    m_timeRatio = ratio;
+    calculateHop();
+
+    const int64_t outputOffset =
+        lrint(double(inputOffset) * getFirstSegmentRatio());
+
+    m_calculator->setFrameCheckpoint(int64_t(i->first) + inputOffset,
+                                     int64_t(i->second) + outputOffset);
+
+    m_log.log(1, "key frame passed: input and output",
+              double(i->first), double(i->second));
+    m_log.log(1, "key frame passed: new ratio", ratio);
+}
+
+int
+R3Stretcher::alignHopToKeyFrame(int inhop) const
+{
+    if (m_keyFrameMap.empty() || m_consumedInputDuration == 0) return inhop;
+
+    // The next key frame at which the time ratio changes.
+
+    const int64_t centre = getCentreSourceFrame();
+    auto i = (centre < 0) ? m_keyFrameMap.begin() :
+        m_keyFrameMap.upper_bound(size_t(centre));
+
+    for (; i != m_keyFrameMap.end(); ++i) {
+        const double ratio = getSegmentRatio(i);
+        if (ratio <= 0.0 || ratio == m_timeRatio) continue;
+
+        // Land the centre of a frame on the key frame, with one hop
+        // when that is no longer than the usual hop and otherwise with
+        // two, the second of half the usual length.
+
+        const int64_t gap = int64_t(i->first) - centre;
+        if (gap > inhop + inhop/2) break;
+        if (gap > inhop) return int(gap - inhop/2);
+        return int(gap);
+    }
+
+    return inhop;
+}
+
+bool
+R3Stretcher::calculateSpliceWeights(int64_t position, double framesPerSample)
+{
+    const int longest = m_guideConfiguration.longestFftSize;
+
+    process_t *weights = m_spliceWeights.data();
+    for (int k = 0; k < longest; ++k) {
+        weights[k] = 1.f;
+    }
+
+    if (m_unityReturns.empty()) return false;
+
+    // The frames before a return to unity fade out across 256 samples
+    // around the key frame, and the frames after it fade in over the same
+    // range. The key frames are in returned output frames; each
+    // accumulator index is converted to the returned output frame it
+    // lands on.
+
+    const int64_t centreSource = getCentreSourceFrame();
+
+    bool any = false;
+
+    auto i = m_unityReturns.lower_bound(position - spliceHalfWidth);
+    const int64_t frameEnd = position + int64_t(longest * framesPerSample);
+    for (; i != m_unityReturns.end() &&
+             i->first < frameEnd + spliceHalfWidth; ++i) {
+        const bool before = centreSource < i->second;
+        any = true;
+        for (int k = 0; k < longest; ++k) {
+            const double d =
+                std::clamp(position + k * framesPerSample - double(i->first),
+                           -double(spliceHalfWidth), double(spliceHalfWidth));
+            const process_t ramp =
+                process_t(d + spliceHalfWidth) / process_t(2 * spliceHalfWidth);
+            weights[k] *= before ? 1.f - ramp : ramp;
+        }
+    }
+
+    return any;
 }
 
 double
@@ -563,6 +716,9 @@ R3Stretcher::reset()
     m_lastKeyFrameSurpassed = 0;
     m_totalOutputDuration = 0;
     m_keyFrameMap.clear();
+    m_keyFrameRatioSet = false;
+    m_keyFrameMapUnity = false;
+    m_unityReturns.clear();
 
     m_mode = ProcessMode::JustCreated;
 
@@ -738,14 +894,8 @@ R3Stretcher::process(const float *const *input, size_t samples, bool final)
             }
         }
 
-        // Update this on every process round, checking whether we've
-        // surpassed the next key frame yet. This must follow the
-        // overall target calculation above, which uses the "global"
-        // time ratio, but precede any other use of the time ratio.
-        
-        if (!m_keyFrameMap.empty()) {
-            updateRatioFromMap();
-        }
+        // A key frame map is applied frame by frame in consume(), which
+        // needs the target duration calculated above.
 
         if (m_mode == ProcessMode::JustCreated ||
             m_mode == ProcessMode::Studying) {
@@ -956,6 +1106,7 @@ R3Stretcher::consume(bool final)
     int longest = m_guideConfiguration.longestFftSize;
     int channels = m_parameters.channels;
     int inhop = m_inhop;
+    int outhop = 0;
 
     bool resamplingAfter = false;
     areWeResampling(nullptr, &resamplingAfter);
@@ -965,8 +1116,15 @@ R3Stretcher::consume(bool final)
         effectivePitchRatio =
             m_resampler->getEffectiveRatio(effectivePitchRatio);
     }
-    
-    int outhop = m_calculator->calculateSingle(m_timeRatio,
+    auto &cd0 = m_channelData.at(0);
+
+    // With a key frame map the ratio and the hops are set in the loop
+    // below, once per frame and before the frame is analysed. Without a
+    // map they are set here, once per call.
+
+    if (m_keyFrameMap.empty()) {
+
+        outhop = m_calculator->calculateSingle(m_timeRatio,
                                                effectivePitchRatio,
                                                1.f,
                                                inhop,
@@ -974,35 +1132,34 @@ R3Stretcher::consume(bool final)
                                                longest,
                                                true);
 
-    if (outhop < 1) {
-        m_log.log(0, "R3Stretcher::consume: WARNING: outhop calculated as", outhop);
-        outhop = 1;
-    }
-    
-    // Now inhop is the distance by which the input stream will be
-    // advanced after our current frame has been read, and outhop is
-    // the distance by which the output will be advanced after it has
-    // been emitted; m_prevInhop and m_prevOuthop are the
-    // corresponding values the last time a frame was processed (*not*
-    // just the last time this function was called, since we can
-    // return without doing anything if the output buffer is full).
-    //
-    // Our phase adjustments need to be based on the distances we have
-    // advanced the input and output since the previous frame, not the
-    // distances we are about to advance them, so they use the m_prev
-    // values.
+        if (outhop < 1) {
+            m_log.log(0, "R3Stretcher::consume: WARNING: outhop calculated as", outhop);
+            outhop = 1;
+        }
 
-    if (inhop != m_prevInhop) {
-        m_log.log(2, "change in inhop", double(m_prevInhop), double(inhop));
-    }
-    if (outhop != m_prevOuthop) {
-        m_log.log(2, "change in outhop", double(m_prevOuthop), double(outhop));
+        // Now inhop is the distance by which the input stream will be
+        // advanced after our current frame has been read, and outhop is
+        // the distance by which the output will be advanced after it has
+        // been emitted; m_prevInhop and m_prevOuthop are the
+        // corresponding values the last time a frame was processed (*not*
+        // just the last time this function was called, since we can
+        // return without doing anything if the output buffer is full).
+        //
+        // Our phase adjustments need to be based on the distances we have
+        // advanced the input and output since the previous frame, not the
+        // distances we are about to advance them, so they use the m_prev
+        // values.
+
+        if (inhop != m_prevInhop) {
+            m_log.log(2, "change in inhop", double(m_prevInhop), double(inhop));
+        }
+        if (outhop != m_prevOuthop) {
+            m_log.log(2, "change in outhop", double(m_prevOuthop), double(outhop));
+        }
+
+        m_log.log(2, "consume: write space and outhop", cd0->outbuf->getWriteSpace(), outhop);
     }
 
-    auto &cd0 = m_channelData.at(0);
-
-    m_log.log(2, "consume: write space and outhop", cd0->outbuf->getWriteSpace(), outhop);
-        
     // NB our ChannelData, ScaleData, and ChannelScaleData maps
     // contain shared_ptrs; whenever we retain one of them in a
     // variable, we do so by reference to avoid copying the shared_ptr
@@ -1029,6 +1186,41 @@ R3Stretcher::consume(bool final)
                 // await more input
                 break;
             }
+        }
+
+        // With a key frame map the ratio and the hops are set here, once
+        // per frame and before the frame is analysed. The ratio changes
+        // at the key frames, and the hop is shortened so that the centre
+        // of a frame lands on the next key frame at which it changes.
+
+        if (!m_keyFrameMap.empty()) {
+            updateRatioFromMap();
+            inhop = m_inhop;
+            if (readSpace >= getWindowSourceSize()) {
+                inhop = alignHopToKeyFrame(m_inhop);
+            }
+
+            outhop = m_calculator->calculateSingle(m_timeRatio,
+                                                   effectivePitchRatio,
+                                                   1.f,
+                                                   inhop,
+                                                   longest,
+                                                   longest,
+                                                   true);
+
+            if (outhop < 1) {
+                m_log.log(0, "R3Stretcher::consume: WARNING: outhop calculated as", outhop);
+                outhop = 1;
+            }
+
+            if (inhop != m_prevInhop) {
+                m_log.log(2, "change in inhop", double(m_prevInhop), double(inhop));
+            }
+            if (outhop != m_prevOuthop) {
+                m_log.log(2, "change in outhop", double(m_prevOuthop), double(outhop));
+            }
+
+            m_log.log(2, "consume: write space and outhop", cd0->outbuf->getWriteSpace(), outhop);
         }
 
         ensureOutbuf(outhop);
@@ -1391,6 +1583,12 @@ R3Stretcher::analyseChannel(int c, int inhop, int prevInhop, int prevOuthop)
         m_unityCount = 0;
     }
 
+    // A frame at unity takes the normal path of the guide when a key frame
+    // map changes the ratio, so that a part at the original tempo after a
+    // change reproduces the original audio.
+    const bool unityOnNormalPath =
+        !m_keyFrameMap.empty() && !m_keyFrameMapUnity;
+
     bool tighterChannelLock =
         m_parameters.options & RubberBandStretcher::OptionChannelsTogether;
 
@@ -1416,6 +1614,7 @@ R3Stretcher::analyseChannel(int c, int inhop, int prevInhop, int prevOuthop)
                                cd->nextSegmentation,
                                magMean,
                                m_unityCount,
+                               unityOnNormalPath,
                                isRealTime(),
                                tighterChannelLock,
                                resetOnSilence,
@@ -1431,6 +1630,7 @@ R3Stretcher::analyseChannel(int c, int inhop, int prevInhop, int prevOuthop)
                                cd->nextSegmentation,
                                magMean,
                                m_unityCount,
+                               unityOnNormalPath,
                                isRealTime(),
                                tighterChannelLock,
                                resetOnSilence,
@@ -1567,6 +1767,33 @@ R3Stretcher::synthesiseChannel(int c, int outhop, bool draining)
 
     auto &cd = m_channelData.at(c);
 
+    // The position of the accumulator start in the returned output. It is
+    // negative while the start skip runs.
+    const int64_t position =
+        int64_t(m_totalOutputDuration) - int64_t(m_startSkip);
+    const int64_t target = int64_t(m_totalTargetDuration);
+
+    // The overlap-add is divided by its window sum only with a key frame
+    // map.
+    const bool normalise = !m_keyFrameMap.empty();
+
+    // Returned output frames per accumulator frame. The output is
+    // resampled after the stretch when the pitch scale differs from 1.0.
+    // The key frame positions and the output duration count returned
+    // frames; the accumulator counts frames before the resampler.
+    double framesPerSample = 1.0;
+    if (normalise) {
+        bool resamplingAfter = false;
+        areWeResampling(nullptr, &resamplingAfter);
+        if (resamplingAfter) {
+            framesPerSample =
+                m_resampler->getEffectiveRatio(1.0 / m_pitchScale);
+        }
+    }
+
+    const bool spliced =
+        normalise && calculateSpliceWeights(position, framesPerSample);
+
     for (int b = 0; b < cd->guidance.fftBandCount; ++b) {
 
         const auto &band = cd->guidance.fftBands[b];
@@ -1631,13 +1858,31 @@ R3Stretcher::synthesiseChannel(int c, int outhop, bool draining)
         int fromOffset = (fftSize - synthesisWindowSize) / 2;
         int toOffset = (longest - synthesisWindowSize) / 2;
 
-        scaleData->synthesisWindow.cutAndAdd
-            (scale->timeDomain.data() + fromOffset,
-             scale->accumulator.data() + toOffset);
+        if (spliced) {
+            process_t *acc = scale->accumulator.data() + toOffset;
+            process_t *ws = scale->windowSum.data() + toOffset;
+            const process_t *src = scale->timeDomain.data() + fromOffset;
+            const process_t *product = scaleData->windowProduct.data();
+            const process_t *weight = m_spliceWeights.data() + toOffset;
+            for (int i = 0; i < synthesisWindowSize; ++i) {
+                acc[i] += src[i] * scaleData->synthesisWindow.getValue(i) * weight[i];
+                ws[i] += winscale * product[i] * weight[i];
+            }
+        } else {
+            scaleData->synthesisWindow.cutAndAdd
+                (scale->timeDomain.data() + fromOffset,
+                 scale->accumulator.data() + toOffset);
+            if (normalise) {
+                v_add_with_gain(scale->windowSum.data() + toOffset,
+                                scaleData->windowProduct.data(),
+                                winscale,
+                                synthesisWindowSize);
+            }
+        }
     }
 
     // Mix this channel and move the accumulator along
-            
+
     float *mixptr = cd->mixdown.data();
     v_zero(mixptr, outhop);
 
@@ -1645,8 +1890,34 @@ R3Stretcher::synthesiseChannel(int c, int outhop, bool draining)
         auto &scale = it.second;
 
         process_t *accptr = scale->accumulator.data();
-        for (int i = 0; i < outhop; ++i) {
-            mixptr[i] += float(accptr[i]);
+
+        if (normalise) {
+            // Each sample is divided by the sum of the scaled window
+            // products of the frames added to it, so that the level stays
+            // even when hops change length at a key frame. Samples in the
+            // first half window of the output and in the last half
+            // window before the target duration receive fewer frames
+            // and are left as they are.
+
+            process_t *wsptr = scale->windowSum.data();
+            const double half =
+                m_scaleData.at(it.first)->productHalfWidth * framesPerSample;
+
+            for (int i = 0; i < outhop; ++i) {
+                const double pos = position + i * framesPerSample;
+                const bool complete =
+                    pos >= half && (target == 0 || pos + half <= target);
+                mixptr[i] += float(complete && wsptr[i] > process_t(0) ?
+                                   accptr[i] / wsptr[i] : accptr[i]);
+            }
+
+            int n = scale->accumulator.size() - outhop;
+            v_move(wsptr, wsptr + outhop, n);
+            v_zero(wsptr + n, outhop);
+        } else {
+            for (int i = 0; i < outhop; ++i) {
+                mixptr[i] += float(accptr[i]);
+            }
         }
 
         int n = scale->accumulator.size() - outhop;

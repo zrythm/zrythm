@@ -81,6 +81,21 @@ public:
 
     void setUseHardPeaks(bool use) { m_useHardPeaks = use; }
 
+    /**
+     * Set a point that the expected output frame numbers lie on in the
+     * next call to calculateSingle(). The line through the point has
+     * the slope of the time ratio passed to that call. The increment
+     * returned by that call places the next frame on the line, unless
+     * the block is a transient or the correction would take the
+     * increment out of the range from 0.3 to 2 times its usual value.
+     * Without this, the line is restarted from the current frame
+     * numbers whenever the ratio changes.
+     */
+    void setFrameCheckpoint(int64_t inFrame, int64_t outFrame) {
+        m_frameCheckpoint = std::pair<int64_t, int64_t>(inFrame, outFrame);
+        m_checkpointFixed = true;
+    }
+
     void reset();
   
     void setDebugLevel(int level) { m_debugLevel = level; }
@@ -110,6 +125,7 @@ protected:
     bool m_useHardPeaks;
     int64_t m_inFrameCounter;
     std::pair<int64_t, int64_t> m_frameCheckpoint;
+    bool m_checkpointFixed;
     int64_t expectedOutFrame(int64_t inFrame, double timeRatio);
     double m_outFrameCounter;
     Log m_log;
