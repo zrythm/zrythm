@@ -1,18 +1,22 @@
-.. SPDX-FileCopyrightText: © 2019-2020, 2023 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2019-2020, 2023, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
-   This is part of the Zrythm Manual.
+.. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
 
-.. sectionauthor:: Alexandros Theodotou <alex@zrythm.org>
+.. _getting-started:
 
 Getting Started
 ===============
 
-.. toctree::
-   :maxdepth: 4
+This chapter covers what Zrythm needs, how it is installed and started,
+and where plugins, instruments and samples come from. The last page
+answers frequently asked questions.
 
-   faq
+.. toctree::
+   :maxdepth: 1
+
    system-requirements
    installation
    running-zrythm
    getting-plugins
+   faq

@@ -1,56 +1,64 @@
-.. SPDX-FileCopyrightText: © 2019-2022 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2019-2022, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
 
-.. sectionauthor:: Alexandros Theodotou <alex@zrythm.org>
+.. _installation:
 
 Installation
 ============
+
+Zrythm is installed from an installer or built from the source code.
+The project publishes installers for GNU/Linux, macOS and Windows, and
+source tarballs with a signature and a checksum.
 
 .. _installers:
 
 Installers
 ----------
-You can install the latest version of
-Zrythm for your distro or operating system using an
-installer from the
-`Download <https://www.zrythm.org/en/download.html>`_
-page on our website.
 
-This is the easiest and recommended way to install
-the latest version for most users, and we provide
-support for it.
+Zrythm 2 is in alpha. Its builds are on the `v2 alpha download page
+<https://www.zrythm.org/en/download-v2-alpha.html>`_. The `Download
+<https://www.zrythm.org/en/download.html>`_ page offers the stable v1
+releases: a free Basic plan and paid plans.
 
-.. tip:: The installers also include bundled plugins.
+The v2 alpha page offers these files:
 
-Windows
-+++++++
+* GNU/Linux: an AppImage for x86_64 and one for aarch64
+* macOS: a universal disk image for Apple Silicon and Intel
+* Windows: signed installers for x64 and ARM64EC (experimental)
 
-.. important::
-  On Windows, Zrythm will only work when installed in the default
-  path. Installing Zrythm to external hard drives or setting the
-  Zrythm user path to external hard drives is not supported.
+On GNU/Linux the AppImage is made executable and started from a
+terminal:
 
-Flatpak
--------
-Zrythm is available on `Flathub`_ under the ID
-`org.zrythm.Zrythm`_.
+.. code-block:: bash
 
-Distribution Repositories
--------------------------
-If Zrythm is available in your distro's repositories,
-you can also install it from there.
+   chmod +x Zrythm-*.AppImage
+   ./Zrythm-*.AppImage
+
+The Windows installer and the macOS disk image are opened with a double
+click. The Windows installer copies Zrythm into the folder that is
+chosen during the installation. The disk image holds the Zrythm
+application and a link to the Applications folder; the application is
+copied into that folder.
+
+The built-in plugins are part of the application and are installed with
+it.
 
 Building from Source
 --------------------
-You can build Zrythm from source, either using
-a `source distribution tarball <https://www.zrythm.org/releases/>`_
-or `git <https://gitlab.zrythm.org/zrythm/zrythm/>`_.
 
-See ``INSTALL.rst`` in
-the source distribution for installation
-instructions.
+The source code is available in two forms:
 
-.. _Flathub: https://flathub.org
-.. _org.zrythm.Zrythm: https://flathub.org/apps/details/org.zrythm.Zrythm
+* source tarballs from the `releases page
+  <https://www.zrythm.org/releases/>`_, named
+  :file:`zrythm-<version>.tar.xz`, where the version is written without
+  the leading ``v``, with a detached GPG signature (:file:`.asc`) and a
+  SHA-256 checksum (:file:`.sha256sum`)
+* a clone of the `Git repository
+  <https://gitlab.zrythm.org/zrythm/zrythm/>`_
+
+The build steps and the profiles for GNU/Linux, macOS and Windows are in
+:file:`README.md`, in the section Building From Source. Zrythm is built
+with CMake, and Conan fetches most of the dependencies, including
+Qt 6.12.

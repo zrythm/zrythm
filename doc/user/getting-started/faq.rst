@@ -1,15 +1,9 @@
-.. SPDX-FileCopyrightText: © 2023-2024 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2023-2024, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
-
-   This file incorporates work by the Audacity Team covered by
-   the Creative Commons Attribution 3.0 license (specifically,
-   the ASIO section).
-   SPDX-License-Identifier: CC-BY-3.0
-
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
 
-.. sectionauthor:: Alexandros Theodotou <alex@zrythm.org>
+.. _faq:
 
 Frequently Asked Questions
 ==========================
@@ -21,66 +15,41 @@ What is Zrythm?
 ---------------
 
 Zrythm is software for composing, recording, editing, arranging,
-mixing and mastering audio and MIDI data. Such software is
-commonly referred to as a digital audio workstation (DAW).
-Zrythm provides all the tools needed to create entire tracks.
+mixing and mastering audio and MIDI data. Software of this kind is
+called a digital audio workstation (DAW). Zrythm is free software,
+written in C++ with Qt/QML and JUCE. Zrythm 2 is in alpha, and it does
+not have every feature of Zrythm 1 yet.
 
 How do I pronounce it?
 ----------------------
 
 Zee-rhythm.
 
-..
-  How does Zrythm compare to other DAWs?
-  --------------------------------------
-
-  Freedom
-  ~~~~~~~
-
-  Most DAWs are proprietary. This means that they place restrictions
-  on running, copying, distributing, studying, changing and
-  improving them, and you are at the mercy of their developers.
-
-  In contrast, Zrythm is *free/libre software* (*"free" as in "freedom"*).
-  This means that Zrythm provides users with the following freedoms:
-
-  * The freedom to run the program as you wish, for any purpose
-  * The freedom to study how the program works and change it (access to the source code is a precondition for this)
-  * The freedom to redistribute exact copies, even commercially
-  * The freedom to distribute copies of your modified versions to others, even commercially
-
-  .. important:: That the word Zrythm and the Zrythm logo are
-     trademarks, so you have to abide by our trademark policy or
-     remove them if you plan to distribute modified versions.
-
-  Comparison with other libre DAWs
-  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-  Ardour
-    Ardour is the most advanced libre DAW available and is
-    great for recording and editing audio, but not as finetuned as
-    Zrythm is for composing electronic music
-  QTractor/Rosegarden
-    Great basic feature set but in our view the
-    user interface is not as intuitive as Zrythm
-  LMMS
-    Basic feature set and an easy-to-use interface, making it
-    suitable for beginners, but lacks many features needed for
-    professional music production
-
 Is it free?
 -----------
 
-Zrythm is free as in *freedom* (:term:`Free software`).
-If you purchase a binary from us, there is a cost involved but
-you can also get Zrythm for free as in *free beer* if you build
-it yourself or get it from a distribution.
+Zrythm is :term:`free software` under the GNU Affero General Public
+License, version 3 or later, with additional trademark terms. The
+source code is on `GitLab <https://gitlab.zrythm.org/zrythm/zrythm/>`_
+and the source tarballs are on the `releases page
+<https://www.zrythm.org/releases/>`_.
 
-When will v1 be released?
+The v2 alpha builds on the `v2 alpha download page
+<https://www.zrythm.org/en/download-v2-alpha.html>`_ are free test
+builds. The `Download <https://www.zrythm.org/en/download.html>`_ page
+offers the stable v1 releases: a free Basic installer limited to 25
+tracks and paid plans. The project is funded by these purchases and by
+`donations <https://www.zrythm.org/en/community.html#donate>`_.
+
+When will v2 be released?
 -------------------------
 
-When all bugfixes and feature implementations under the
-`Version 1 milestone <https://gitlab.zrythm.org/zrythm/zrythm/-/issues?milestone_title=v1>`_ are completed.
+Zrythm 1.0.0 is the stable release. Zrythm 2 is in alpha; the current
+test build is v2.0.0-alpha.10, and the alpha builds are for testing
+only. No release date has been announced. The work on Zrythm 2 is
+tracked in the milestones `v2.alpha
+<https://gitlab.zrythm.org/zrythm/zrythm/-/milestones/3>`_ and `v2
+<https://gitlab.zrythm.org/zrythm/zrythm/-/milestones/5>`_.
 
 Usage
 +++++
@@ -88,38 +57,29 @@ Usage
 How do I add external plugins?
 ------------------------------
 
-See :ref:`plugins-files/plugins/scanning:Scanning for Plugins` and
-:ref:`plugins-files/plugins/plugin-browser:Instantiating Plugins`.
+Zrythm loads plugins in the CLAP, VST3 and LV2 formats, LADSPA plugins
+on GNU/Linux and Audio Unit plugins on macOS, and it includes built-in
+plugins. A plugin in a default folder is found with the next start, and
+other folders are added on the page Plugins of the :ref:`preferences`.
+:ref:`scanning-plugins` describes the formats, the folders and the scan;
+:ref:`plugin-browser` describes how a plugin is added to a track, and
+:ref:`getting-plugins` lists places where plugins are found.
 
 How do I import an audio/MIDI file?
 -----------------------------------
 
-See :ref:`plugins-files/audio-midi-files/file-browser:Importing Files`.
+Use :guilabel:`Import File…` in the File menu or in the Add track menu,
+or drop the file into the project.
+:ref:`plugins-files/audio-midi-files/file-browser:Importing Files`
+describes both ways, and :doc:`/plugins-files/audio-midi-files/overview`
+lists the supported audio and MIDI formats.
 
 Can I use ASIO?
 ---------------
 
-*Short answer: Yes, but you have to do it yourself and you may
-not distribute the build to anyone else.*
-
-The ASIO technology was developed by German company Steinberg
-and is protected by a licensing agreement which prevents
-redistribution of its source code.
-
-Zrythm contains code under AGPL/GPL which requires all source
-code (including source code of used libraries) to be
-disclosed, and therefore it is illegal to provide
-builds with ASIO support.
-
-However, Zrythm supports the JACK and RtAudio backends, which
-optionally support ASIO. As we cannot distribute these libraries
-with ASIO support along with Zrythm, you must obtain them
-yourself (for example by building them from source with ASIO
-support) and make Zrythm use those.
-
-.. warning:: Zrythm with ASIO support is NON-DISTRIBUTABLE.
-   You may NOT copy or distribute builds including ASIO support
-   to anyone else. The build is strictly for your own personal
-   (private or commercial) use. For the same reasons, the
-   Zrythm team cannot distribute builds of Zrythm including
-   ASIO support.
+On Windows, Zrythm offers ASIO in its audio device types. The audio
+part of Zrythm uses JUCE, and the Windows installers that the project
+publishes are built with ASIO support. GNU/Linux uses ALSA and macOS
+uses CoreAudio; Zrythm 2 has no JACK or RtAudio backend.
+:doc:`/configuration/device-setup` describes the audio device types and
+how a device is chosen.
