@@ -464,7 +464,7 @@
     <message>
         <location filename="../src/frontends/gui/qml/components/ChordPadPanel.qml" line="78"/>
         <source>Presets</source>
-        <translation type="unfinished"></translation>
+        <translation>Preimpostazioni</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/ChordPadPanel.qml" line="79"/>
@@ -5233,7 +5233,7 @@ Support this project at {}
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="167"/>
         <source>Plugin</source>
-        <translation type="unfinished"></translation>
+        <translation>Plugin</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="169"/>

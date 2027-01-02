@@ -1572,7 +1572,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="575"/>
         <source>Template</source>
-        <translation type="unfinished"></translation>
+        <translation>plantilla</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="598"/>
@@ -2090,7 +2090,7 @@ Create or open a project to see it here.</source>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="416"/>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="502"/>
         <source>Tracks</source>
-        <translation type="unfinished"></translation>
+        <translation>Pistes</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="423"/>
@@ -2110,7 +2110,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="445"/>
         <source>Zoom out</source>
-        <translation type="unfinished"></translation>
+        <translation>Reduir</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="452"/>
@@ -3219,7 +3219,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesEditingPage.qml" line="24"/>
         <source>Undo Stack Length</source>
-        <translation type="unfinished"></translation>
+        <translation>Desfer la longitud de la pila</translation>
     </message>
 </context>
 <context>
@@ -4441,7 +4441,7 @@ Utilitzar la còpia de seguretat més recent?</translation>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="118"/>
         <source>Normalize Peak</source>
-        <translation type="unfinished"></translation>
+        <translation>Normalitzar el pic</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="138"/>
@@ -4510,7 +4510,7 @@ Utilitzar la còpia de seguretat més recent?</translation>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="135"/>
         <source>Master track</source>
-        <translation type="unfinished"></translation>
+        <translation>Pista mestra</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="137"/>

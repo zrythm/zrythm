@@ -409,7 +409,7 @@
         <location filename="../src/frontends/gui/qml/components/ChannelSendControls.qml" line="63"/>
         <location filename="../src/frontends/gui/qml/components/ChannelSendControls.qml" line="147"/>
         <source>None</source>
-        <translation type="unfinished"></translation>
+        <translation>Жодного</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/ChannelSendControls.qml" line="104"/>
@@ -2225,7 +2225,7 @@ Create or open a project to see it here.</source>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="416"/>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="502"/>
         <source>Tracks</source>
-        <translation type="unfinished"></translation>
+        <translation>Доріжки</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="423"/>
@@ -2245,7 +2245,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="445"/>
         <source>Zoom out</source>
-        <translation type="unfinished"></translation>
+        <translation>Зменшити масштаб</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="452"/>
@@ -3341,7 +3341,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/views/PreferencesDialog.qml" line="38"/>
         <source>Preferences</source>
-        <translation type="unfinished"></translation>
+        <translation>Уподобання</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/views/PreferencesDialog.qml" line="52"/>
@@ -3374,7 +3374,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesEditingPage.qml" line="24"/>
         <source>Undo Stack Length</source>
-        <translation type="unfinished"></translation>
+        <translation>Скасувати довжину стека</translation>
     </message>
 </context>
 <context>
@@ -3483,7 +3483,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="19"/>
         <source>Behavior</source>
-        <translation type="unfinished"></translation>
+        <translation>Поведінка</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="20"/>
@@ -3658,7 +3658,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="115"/>
         <source>Track Inspector</source>
-        <translation type="unfinished"></translation>
+        <translation>Інспектор колії</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="133"/>
@@ -3668,17 +3668,17 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="151"/>
         <source>Plugin Browser</source>
-        <translation type="unfinished"></translation>
+        <translation>Оглядач розширень/Plugin Browser</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="166"/>
         <source>File Browser</source>
-        <translation type="unfinished"></translation>
+        <translation>Файловий оглядач</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="178"/>
         <source>Monitor Section</source>
-        <translation type="unfinished"></translation>
+        <translation>Секція монітору</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="196"/>
@@ -4936,7 +4936,7 @@ Use the newer backup?</source>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="118"/>
         <source>Normalize Peak</source>
-        <translation type="unfinished"></translation>
+        <translation>Нормалізація піку</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="138"/>
@@ -5009,7 +5009,7 @@ Use the newer backup?</source>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="135"/>
         <source>Master track</source>
-        <translation type="unfinished"></translation>
+        <translation>Майстер-трек</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="137"/>
@@ -5065,7 +5065,7 @@ Use the newer backup?</source>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="167"/>
         <source>Plugin</source>
-        <translation type="unfinished"></translation>
+        <translation>Плагін</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="169"/>
@@ -7404,7 +7404,7 @@ Support this project at {}
         <location filename="../src/frontends/gui/qml/components/TrackView.qml" line="695"/>
         <location filename="../src/frontends/gui/qml/components/TrackView.qml" line="709"/>
         <source>Record</source>
-        <translation type="unfinished"></translation>
+        <translation>запис</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/TrackView.qml" line="728"/>

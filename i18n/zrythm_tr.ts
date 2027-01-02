@@ -2168,7 +2168,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="445"/>
         <source>Zoom out</source>
-        <translation type="unfinished"></translation>
+        <translation>Uzaklaştır</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="452"/>
@@ -3540,12 +3540,12 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="166"/>
         <source>File Browser</source>
-        <translation type="unfinished"></translation>
+        <translation>Dosya Tarayıcı</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="178"/>
         <source>Monitor Section</source>
-        <translation type="unfinished"></translation>
+        <translation>İzleme Bölümü</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="196"/>

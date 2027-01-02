@@ -409,7 +409,7 @@
         <location filename="../src/frontends/gui/qml/components/ChannelSendControls.qml" line="63"/>
         <location filename="../src/frontends/gui/qml/components/ChannelSendControls.qml" line="147"/>
         <source>None</source>
-        <translation type="unfinished"></translation>
+        <translation>Нет (None)</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/ChannelSendControls.qml" line="104"/>
@@ -2197,7 +2197,7 @@ Create or open a project to see it here.</source>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="416"/>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="502"/>
         <source>Tracks</source>
-        <translation type="unfinished"></translation>
+        <translation>Треки</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="423"/>
@@ -3550,7 +3550,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="115"/>
         <source>Track Inspector</source>
-        <translation type="unfinished"></translation>
+        <translation>Инспектор треков</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="133"/>
@@ -3560,32 +3560,32 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="151"/>
         <source>Plugin Browser</source>
-        <translation type="unfinished"></translation>
+        <translation>Браузер плагинов (Plugin Browser)</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="166"/>
         <source>File Browser</source>
-        <translation type="unfinished"></translation>
+        <translation>Поисковик файлов</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="178"/>
         <source>Monitor Section</source>
-        <translation type="unfinished"></translation>
+        <translation>Мониторинг секции</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="196"/>
         <source>Editor</source>
-        <translation type="unfinished"></translation>
+        <translation>Редактор</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="208"/>
         <source>Mixer</source>
-        <translation type="unfinished"></translation>
+        <translation>Микшер (Mixer)</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="230"/>
         <source>Chord Pad</source>
-        <translation type="unfinished"></translation>
+        <translation>Панель Аккордов (Chord Pad)</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="243"/>
@@ -6977,7 +6977,7 @@ Support this project at {}
         <location filename="../src/frontends/gui/qml/components/TrackView.qml" line="658"/>
         <location filename="../src/frontends/gui/qml/components/TrackView.qml" line="673"/>
         <source>Mute</source>
-        <translation type="unfinished"></translation>
+        <translation>Заглушить (Mute)</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/TrackView.qml" line="678"/>

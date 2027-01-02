@@ -2163,7 +2163,7 @@ Create or open a project to see it here.</source>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="416"/>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="502"/>
         <source>Tracks</source>
-        <translation type="unfinished"></translation>
+        <translation>Pistes</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="423"/>
@@ -3292,7 +3292,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesEditingPage.qml" line="24"/>
         <source>Undo Stack Length</source>
-        <translation type="unfinished"></translation>
+        <translation>Longueur de la pile d&apos;annulation</translation>
     </message>
 </context>
 <context>
@@ -3586,12 +3586,12 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="151"/>
         <source>Plugin Browser</source>
-        <translation type="unfinished"></translation>
+        <translation>Navigateur de greffon</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="166"/>
         <source>File Browser</source>
-        <translation type="unfinished"></translation>
+        <translation>Navigateur de fichiers</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="178"/>
@@ -4594,7 +4594,7 @@ Utiliser la sauvegarde la plus récente  ?</translation>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="118"/>
         <source>Normalize Peak</source>
-        <translation type="unfinished"></translation>
+        <translation>Normalisation de crête</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="138"/>
