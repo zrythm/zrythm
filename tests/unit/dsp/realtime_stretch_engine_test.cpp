@@ -30,8 +30,8 @@ using testing::ElementsAre;
 namespace
 {
 
-constexpr double      kSampleRateHz = 44100.0;
-constexpr auto        kSampleRate = units::sample_rate (44100);
+constexpr double      kStretchSampleRateHz = 44100.0;
+constexpr auto        kStretchSampleRate = units::sample_rate (44100);
 constexpr std::size_t kChannels = 2;
 constexpr std::size_t kMaxBlock = 512;
 
@@ -162,7 +162,7 @@ find_peak (const std::vector<float> &output, std::int64_t from, std::int64_t to)
  * 4000 frames.
  */
 std::vector<float>
-make_clicks (std::int64_t frames)
+make_click_train (std::int64_t frames)
 {
   constexpr std::int64_t kClickPeriod = 4000;
   constexpr std::int64_t kClickLength = 88;
@@ -183,7 +183,7 @@ make_clicks (std::int64_t frames)
             window
             * std::sin (
               2.0 * std::numbers::pi * 2000.0 * static_cast<double> (i)
-              / kSampleRateHz));
+              / kStretchSampleRateHz));
         }
     }
   return clicks;
@@ -201,10 +201,12 @@ TEST (RealtimeStretchEngineFactoryTest, RejectsNonPositiveShape)
       options, units::sample_rate (0), kChannels, kMaxBlock),
     std::invalid_argument);
   EXPECT_THROW (
-    (void) create_realtime_stretch_engine (options, kSampleRate, 0, kMaxBlock),
+    (void) create_realtime_stretch_engine (
+      options, kStretchSampleRate, 0, kMaxBlock),
     std::invalid_argument);
   EXPECT_THROW (
-    (void) create_realtime_stretch_engine (options, kSampleRate, kChannels, 0),
+    (void) create_realtime_stretch_engine (
+      options, kStretchSampleRate, kChannels, 0),
     std::invalid_argument);
 }
 
@@ -215,14 +217,14 @@ TEST (RealtimeStretchEngineFactoryTest, RejectsTheRepitchAlgorithm)
   };
   EXPECT_THROW (
     (void) create_realtime_stretch_engine (
-      repitch, kSampleRate, kChannels, kMaxBlock),
+      repitch, kStretchSampleRate, kChannels, kMaxBlock),
     std::runtime_error);
 }
 
 TEST (RealtimeStretchEngineFactoryTest, CreatesAnEngineWithTheRequestedShape)
 {
   auto engine = create_realtime_stretch_engine (
-    StretchOptions{}, kSampleRate, kChannels, kMaxBlock);
+    StretchOptions{}, kStretchSampleRate, kChannels, kMaxBlock);
   ASSERT_NE (engine, nullptr);
   EXPECT_EQ (engine->channels (), kChannels);
   EXPECT_EQ (engine->max_frames_per_process (), kMaxBlock);
@@ -238,10 +240,10 @@ TEST (RubberBandRealtimeStretchEngineTest, RejectsNonPositiveShape)
       options, units::sample_rate (0), kChannels, kMaxBlock),
     std::invalid_argument);
   EXPECT_THROW (
-    RubberBandRealtimeStretchEngine (options, kSampleRate, 0, kMaxBlock),
+    RubberBandRealtimeStretchEngine (options, kStretchSampleRate, 0, kMaxBlock),
     std::invalid_argument);
   EXPECT_THROW (
-    RubberBandRealtimeStretchEngine (options, kSampleRate, kChannels, 0),
+    RubberBandRealtimeStretchEngine (options, kStretchSampleRate, kChannels, 0),
     std::invalid_argument);
 }
 
@@ -252,7 +254,7 @@ TEST (
   const StretchOptions options;
   EXPECT_THROW (
     RubberBandRealtimeStretchEngine (
-      options, kSampleRate, kChannels,
+      options, kStretchSampleRate, kChannels,
       (std::numeric_limits<std::size_t>::max) ()),
     std::invalid_argument);
 }
@@ -263,7 +265,8 @@ TEST (RubberBandRealtimeStretchEngineTest, RejectsTheRepitchAlgorithm)
     .algorithm = StretchOptions::Algorithm::Repitch
   };
   EXPECT_THROW (
-    RubberBandRealtimeStretchEngine (repitch, kSampleRate, kChannels, kMaxBlock),
+    RubberBandRealtimeStretchEngine (
+      repitch, kStretchSampleRate, kChannels, kMaxBlock),
     std::invalid_argument);
 }
 
@@ -273,11 +276,11 @@ TEST (RubberBandRealtimeStretchEngineTest, RejectsTheRepitchAlgorithm)
 // options does not change its output.
 TEST (RubberBandRealtimeStretchEngineTest, WindowOptionDoesNotChangeTheOutput)
 {
-  const auto clicks = make_clicks (44100);
+  const auto clicks = make_click_train (44100);
   const auto run = [&clicks] (StretchOptions::Window window) {
     const StretchOptions options{ .window = window };
     auto                 engine = create_realtime_stretch_engine (
-      options, kSampleRate, kChannels, kMaxBlock);
+      options, kStretchSampleRate, kChannels, kMaxBlock);
     engine->set_time_ratio (1.2);
     engine->reset ();
     return run_stream (
@@ -307,7 +310,7 @@ TEST (RealTimeStretchEngineTest, OutputFollowsTheInputAtRatio)
     {
       SCOPED_TRACE (ratio);
       auto engine = create_realtime_stretch_engine (
-        StretchOptions{}, kSampleRate, kChannels, kMaxBlock);
+        StretchOptions{}, kStretchSampleRate, kChannels, kMaxBlock);
       engine->set_time_ratio (ratio);
       engine->reset ();
       const auto output = run_stream (
@@ -338,7 +341,7 @@ TEST (RealTimeStretchEngineTest, ConstantRatioOutputCountDoesNotDrift)
     {
       SCOPED_TRACE (ratio);
       auto engine = create_realtime_stretch_engine (
-        StretchOptions{}, kSampleRate, kChannels, kMaxBlock);
+        StretchOptions{}, kStretchSampleRate, kChannels, kMaxBlock);
       engine->set_time_ratio (ratio);
       engine->reset ();
       const auto first_half = static_cast<std::int64_t> (
@@ -367,12 +370,12 @@ TEST (RealTimeStretchEngineTest, ChangedRatioOutputCountDoesNotDrift)
   constexpr double      kLowRatio = 0.857;
   constexpr double      kHighRatio = 1.2;
   constexpr double      kPeriodBlocks =
-    8.0 * kSampleRateHz / static_cast<double> (kMaxBlock);
+    8.0 * kStretchSampleRateHz / static_cast<double> (kMaxBlock);
   constexpr double kLagTolerance = 4096.0;
   constexpr double kHalfTolerance = 1024.0;
 
   auto engine = create_realtime_stretch_engine (
-    StretchOptions{}, kSampleRate, kChannels, kMaxBlock);
+    StretchOptions{}, kStretchSampleRate, kChannels, kMaxBlock);
   std::vector<float>                         zeros (kMaxBlock, 0.f);
   const std::array<const float *, kChannels> input{
     zeros.data (), zeros.data ()
@@ -431,7 +434,7 @@ TEST (RealTimeStretchEngineTest, ResetRealignsTheOutputAndKeepsTheRatio)
   constexpr std::int64_t kAlignmentTolerance = 128;
 
   auto engine = create_realtime_stretch_engine (
-    StretchOptions{}, kSampleRate, kChannels, kMaxBlock);
+    StretchOptions{}, kStretchSampleRate, kChannels, kMaxBlock);
   engine->set_time_ratio (kRatio);
   engine->reset ();
   const auto before_reset = run_stream (
@@ -474,7 +477,7 @@ TEST (RealTimeStretchEngineTest, StartAlignmentSurvivesALowRatioForEveryAlgorith
     {
       SCOPED_TRACE (static_cast<int> (algorithm));
       auto engine = create_realtime_stretch_engine (
-        StretchOptions{ .algorithm = algorithm }, kSampleRate, kChannels,
+        StretchOptions{ .algorithm = algorithm }, kStretchSampleRate, kChannels,
         kMaxBlock);
       engine->reset ();
       engine->set_time_ratio (kRatio);
@@ -505,9 +508,9 @@ TEST (RealTimeStretchEngineTest, ClicksLandOnPlanAtConstantRatio)
   constexpr std::int64_t kClickLength = 88;
   constexpr std::int64_t kTolerance = 128;
 
-  const auto clicks = make_clicks (kFrames);
+  const auto clicks = make_click_train (kFrames);
   auto       engine = create_realtime_stretch_engine (
-    StretchOptions{}, kSampleRate, kChannels, kMaxBlock);
+    StretchOptions{}, kStretchSampleRate, kChannels, kMaxBlock);
   engine->set_time_ratio (kRatio);
   engine->reset ();
   const auto output =
@@ -548,7 +551,7 @@ TEST (RealTimeStretchEngineTest, ClicksLandOnPlanWhileTheRatioChanges)
   constexpr double       kLowRatio = 0.857;
   constexpr double       kHighRatio = 1.2;
   constexpr double       kPeriodBlocks =
-    8.0 * kSampleRateHz / static_cast<double> (kMaxBlock);
+    8.0 * kStretchSampleRateHz / static_cast<double> (kMaxBlock);
   constexpr double kMeanTolerance = 64.0;
 
   const double mid = 0.5 * (kLowRatio + kHighRatio);
@@ -573,9 +576,9 @@ TEST (RealTimeStretchEngineTest, ClicksLandOnPlanWhileTheRatioChanges)
           plan[static_cast<std::size_t> (start) + i] + ratio;
     }
 
-  const auto clicks = make_clicks (kFrames);
+  const auto clicks = make_click_train (kFrames);
   auto       engine = create_realtime_stretch_engine (
-    StretchOptions{}, kSampleRate, kChannels, kMaxBlock);
+    StretchOptions{}, kStretchSampleRate, kChannels, kMaxBlock);
   std::vector<float>                         input_left (kMaxBlock);
   std::vector<float>                         input_right (kMaxBlock);
   const std::array<const float *, kChannels> input{
