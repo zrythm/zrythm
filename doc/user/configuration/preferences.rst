@@ -218,26 +218,22 @@ of the panels and the folder for new projects stay as they are.
 Zrythm User Path
 ----------------
 
-Zrythm stores its data in a user folder, which the Preferences dialog
-has no control for. By default it is the place where the operating
-system keeps the data of an application, in a subfolder for Zrythm:
-under :file:`~/.local/share` on GNU/Linux, under
+The Zrythm user path is the folder where Zrythm stores its data. The
+Preferences dialog has no control for it. By default it is the place
+where the operating system keeps the data of an application, in a
+subfolder for Zrythm: under :file:`~/.local/share` on GNU/Linux, under
 :file:`C:\\Users\\<user>\\AppData\\Roaming` on Windows and under
-:file:`~/Library/Application Support` on macOS. The data folder holds
-the file :file:`device_setup.xml` with the audio and MIDI devices, the
-folder :file:`templates` with the project templates of the user, the
-folder :file:`chord-presets`, the file
-:file:`plugin-collections.json` and the folder :file:`themes/icons`
-with icon themes of the user. A second folder, the cache folder, lies
-under :file:`~/.cache` on GNU/Linux, under
+:file:`~/Library/Application Support` on macOS. It holds the file
+:file:`device_setup.xml` with the audio and MIDI devices, the folder
+:file:`templates` with the project templates of the user and the
+folder :file:`themes/icons` with icon themes of the user. The cache
+folder lies under :file:`~/.cache` on GNU/Linux, under
 :file:`C:\\Users\\<user>\\AppData\\Local` on Windows and under
 :file:`~/Library/Caches` on macOS. It holds the plugin catalog
 :file:`known_plugins.json` and the log files.
 
-The option ``--user-data-dir`` on the command line puts all of it into
-one folder of its own (:ref:`command-line`). Zrythm then creates the
-folders :file:`data` and :file:`cache` in that folder and stores the
-settings of the Preferences dialog in the file :file:`settings.ini`
-there. Without the option, they are stored in the settings of the
-operating system, in the file
-:file:`~/.config/Zrythm.org/Zrythm.conf` on GNU/Linux.
+The option ``--user-data-dir`` on the command line puts the settings,
+the data and the cache into one folder of its own
+(:ref:`command-line`). The page :ref:`Files and Directories
+<files-and-directories>` lists all the places with the files and
+folders that they hold, and the files that Zrythm installs.

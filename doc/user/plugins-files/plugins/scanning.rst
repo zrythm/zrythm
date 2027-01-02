@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: © 2020, 2022, 2026 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2020, 2022, 2026, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
@@ -70,8 +70,8 @@ The Plugin Catalog
 ------------------
 
 Zrythm remembers the plugins it found in the file
-:file:`known_plugins.json` in its cache directory
-(:ref:`appendix/files-and-directories:Cached Plugin Descriptors`). The
+:file:`known_plugins.json` in its cache folder
+(:ref:`Files and Directories <files-and-directories>`). The
 file is written when a scan finishes and read at startup, so the
 plugins of the last scan are listed as soon as Zrythm starts. A
 plugin whose file no longer exists is dropped when the file is read,

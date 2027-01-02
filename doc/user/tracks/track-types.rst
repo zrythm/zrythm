@@ -297,7 +297,7 @@ Marker Track
    named Chorus
 
 The marker track holds the markers of the project, which name positions
-such as a verse or a chorus and can be jumped to. Every project has one
+such as a verse or a chorus. Every project has one
 marker track, named Markers and pinned, with a marker named Start at the
 beginning and a marker named End at bar 129. It cannot be deleted.
 :ref:`loop-points-and-markers` describes the markers.

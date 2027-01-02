@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: © 2023 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2023, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
@@ -91,7 +91,7 @@ Log
 ~~~
 
 The log file can be found in
-:ref:`the location specified here <appendix/files-and-directories:Log File>`.
+:ref:`the location specified here <files-and-directories>`.
 Please provide at least the last 100 lines. You may be asked
 to provide the full log file (please compress it first).
 

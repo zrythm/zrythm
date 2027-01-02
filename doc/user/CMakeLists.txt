@@ -75,7 +75,6 @@ add_subdirectory(locale)
 
 set(src_rst_files
   index.rst
-  appendix/environment.rst
   appendix/files-and-directories.rst
   appendix/gnu-free-documentation-license.rst
   appendix/intro.rst
