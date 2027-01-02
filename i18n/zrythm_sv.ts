@@ -104,22 +104,22 @@
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/AdsrModulatorEditor.qml" line="85"/>
         <source>A</source>
-        <translation type="unfinished"></translation>
+        <translation>A</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/AdsrModulatorEditor.qml" line="90"/>
         <source>D</source>
-        <translation type="unfinished"></translation>
+        <translation>D</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/AdsrModulatorEditor.qml" line="95"/>
         <source>S</source>
-        <translation type="unfinished"></translation>
+        <translation>S</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/AdsrModulatorEditor.qml" line="100"/>
         <source>R</source>
-        <translation type="unfinished">H</translation>
+        <translation>R</translation>
     </message>
 </context>
 <context>
@@ -147,12 +147,12 @@
     <message>
         <location filename="../src/frontends/gui/qml/components/arranger/Arranger.qml" line="753"/>
         <source>Toggle &amp;Mute</source>
-        <translation>Växla &amp;tystnad</translation>
+        <translation>Växla &amp;tystning</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/arranger/Arranger.qml" line="759"/>
         <source>Color…</source>
-        <translation type="unfinished"></translation>
+        <translation>Färg…</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/arranger/Arranger.qml" line="775"/>
@@ -215,62 +215,62 @@
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="49"/>
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="100"/>
         <source>Transform Stack</source>
-        <translation type="unfinished"></translation>
+        <translation>Transformationskedja</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="64"/>
         <source>%1 transform entries</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 transformationssteg</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="83"/>
         <source>No transform entries. Add one from the Functions menu.</source>
-        <translation type="unfinished"></translation>
+        <translation>Inga transformationssteg. Lägg till ett från menyn Funktioner.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="135"/>
         <source>Bypassed</source>
-        <translation type="unfinished"></translation>
+        <translation>Förbikopplad</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="185"/>
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="193"/>
         <source>Bypass Entry</source>
-        <translation type="unfinished"></translation>
+        <translation>Koppla förbi steget</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="185"/>
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="193"/>
         <source>Enable Entry</source>
-        <translation type="unfinished"></translation>
+        <translation>Aktivera steget</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="203"/>
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="208"/>
         <source>Remove Entry</source>
-        <translation type="unfinished"></translation>
+        <translation>Ta bort steget</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="239"/>
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="248"/>
         <source>Move Entry Up</source>
-        <translation type="unfinished"></translation>
+        <translation>Flytta steget uppåt</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="264"/>
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="272"/>
         <source>Move Entry Down</source>
-        <translation type="unfinished"></translation>
+        <translation>Flytta steget nedåt</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="292"/>
         <source>Bake</source>
-        <translation type="unfinished"></translation>
+        <translation>Baka in</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/editors/AudioTransformStackPanel.qml" line="295"/>
         <source>Bake Transform Entries</source>
-        <translation type="unfinished"></translation>
+        <translation>Baka in transformationssteg</translation>
     </message>
 </context>
 <context>
@@ -337,17 +337,17 @@
     <message>
         <location filename="../src/frontends/gui/qml/components/BalanceControl.qml" line="25"/>
         <source>C</source>
-        <translation type="unfinished"></translation>
+        <translation>M</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/BalanceControl.qml" line="26"/>
         <source>L%1</source>
-        <translation type="unfinished"></translation>
+        <translation>V%1</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/BalanceControl.qml" line="26"/>
         <source>R%1</source>
-        <translation type="unfinished"></translation>
+        <translation>H%1</translation>
     </message>
 </context>
 <context>
@@ -408,7 +408,7 @@
         <location filename="../src/frontends/gui/qml/components/ChannelSendControls.qml" line="104"/>
         <location filename="../src/frontends/gui/qml/components/ChannelSendControls.qml" line="134"/>
         <source>Send enabled</source>
-        <translation type="unfinished"></translation>
+        <translation>Sändning aktiverad</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/ChannelSendControls.qml" line="161"/>
@@ -418,23 +418,23 @@
     <message>
         <location filename="../src/frontends/gui/qml/components/ChannelSendControls.qml" line="196"/>
         <source>Send amount and destination</source>
-        <translation type="unfinished"></translation>
+        <translation>Sändningsnivå och mål</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/ChannelSendControls.qml" line="201"/>
         <source>Fader tap point</source>
-        <translation type="unfinished"></translation>
+        <translation>Position i förhållande till volymreglaget</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/ChannelSendControls.qml" line="211"/>
         <source>Fader tap point (lit = post-fader)</source>
-        <translation type="unfinished"></translation>
+        <translation>Position i förhållande till volymreglaget (lyser = efter reglaget)</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/ChannelSendControls.qml" line="216"/>
         <location filename="../src/frontends/gui/qml/components/ChannelSendControls.qml" line="226"/>
         <source>Remove this send</source>
-        <translation type="unfinished"></translation>
+        <translation>Ta bort den här sändningen</translation>
     </message>
 </context>
 <context>
@@ -447,12 +447,12 @@
     <message>
         <location filename="../src/frontends/gui/qml/components/ChannelSendsPanel.qml" line="34"/>
         <source>Add send</source>
-        <translation type="unfinished"></translation>
+        <translation>Lägg till sändning</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/ChannelSendsPanel.qml" line="52"/>
         <source>Add a send</source>
-        <translation type="unfinished"></translation>
+        <translation>Lägg till en sändning</translation>
     </message>
 </context>
 <context>
@@ -465,7 +465,7 @@
     <message>
         <location filename="../src/frontends/gui/qml/components/ChannelView.qml" line="254"/>
         <source>Inserts</source>
-        <translation type="unfinished"></translation>
+        <translation>Insatseffekter</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/ChannelView.qml" line="292"/>
@@ -475,12 +475,12 @@
     <message>
         <location filename="../src/frontends/gui/qml/components/ChannelView.qml" line="297"/>
         <source>Add send</source>
-        <translation type="unfinished"></translation>
+        <translation>Lägg till sändning</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/ChannelView.qml" line="305"/>
         <source>Add a post-fader send to this channel</source>
-        <translation type="unfinished"></translation>
+        <translation>Lägg till en sändning efter volymreglaget till den här kanalen</translation>
     </message>
 </context>
 <context>
@@ -678,12 +678,12 @@
     <message>
         <location filename="../src/frontends/gui/qml/components/editors/ClipEditorGrid.qml" line="215"/>
         <source>Functions</source>
-        <translation type="unfinished">Regionens innehåll</translation>
+        <translation>Funktioner</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/editors/ClipEditorGrid.qml" line="216"/>
         <source>Apply a function to the selection</source>
-        <translation type="unfinished"></translation>
+        <translation>Tillämpa en funktion på markeringen</translation>
     </message>
 </context>
 <context>
@@ -760,22 +760,22 @@
     <message>
         <location filename="../src/frontends/gui/qml/components/ColorPickerPopover.qml" line="140"/>
         <source>Default color</source>
-        <translation type="unfinished"></translation>
+        <translation>Standardfärg</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/ColorPickerPopover.qml" line="172"/>
         <source>Color swatch %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Färgruta %1</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/ColorPickerPopover.qml" line="191"/>
         <source>Custom color</source>
-        <translation type="unfinished"></translation>
+        <translation>Anpassad färg</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/ColorPickerPopover.qml" line="235"/>
         <source>Choose Color</source>
-        <translation type="unfinished"></translation>
+        <translation>Välj färg</translation>
     </message>
 </context>
 <context>
@@ -927,12 +927,12 @@
     <message>
         <location filename="../src/frontends/gui/qml/ZrythmDocking/DockFrame.qml" line="190"/>
         <source>Move to New Window</source>
-        <translation type="unfinished"></translation>
+        <translation>Flytta till nytt fönster</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/ZrythmDocking/DockFrame.qml" line="197"/>
         <source>Close Panel</source>
-        <translation type="unfinished"></translation>
+        <translation>Stäng panel</translation>
     </message>
 </context>
 <context>
@@ -940,12 +940,12 @@
     <message>
         <location filename="../src/frontends/gui/qml/ZrythmDocking/DockWindow.qml" line="47"/>
         <source>Panels</source>
-        <translation type="unfinished"></translation>
+        <translation>Paneler</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/ZrythmDocking/DockWindow.qml" line="100"/>
         <source>Return to Dock</source>
-        <translation type="unfinished"></translation>
+        <translation>Återgå till dockan</translation>
     </message>
 </context>
 <context>
@@ -953,7 +953,7 @@
     <message>
         <location filename="../src/frontends/gui/qml/ZrythmDocking/DockWorkspace.qml" line="223"/>
         <source>Drop to Detach</source>
-        <translation type="unfinished"></translation>
+        <translation>Släpp för att lossa</translation>
     </message>
 </context>
 <context>
@@ -961,7 +961,7 @@
     <message>
         <location filename="../src/frontends/gui/qml/components/basic/DropAreaBase.qml" line="38"/>
         <source>Drop files and plugins here</source>
-        <translation>Släpp filer och insticksmoduler här</translation>
+        <translation>Släpp filer och insticksprogram här</translation>
     </message>
 </context>
 <context>
@@ -970,7 +970,7 @@
         <location filename="../src/frontends/gui/qml/components/DspLoadIndicator.qml" line="26"/>
         <source>DSP Load: %1%
 XRun Count: %2</source>
-        <translation>DSP-belastning: %1 %
+        <translation>DSP-belastning: %1%
 Antal XRun: %2</translation>
     </message>
 </context>
@@ -979,7 +979,7 @@ Antal XRun: %2</translation>
     <message>
         <location filename="../src/frontends/gui/qml/components/EditableSlider.qml" line="70"/>
         <source>Edit Value</source>
-        <translation type="unfinished"></translation>
+        <translation>Redigera värde</translation>
     </message>
 </context>
 <context>
@@ -987,7 +987,7 @@ Antal XRun: %2</translation>
     <message>
         <location filename="../src/frontends/gui/qml/ZrythmDocking/EmptyDockArea.qml" line="46"/>
         <source>Drop Panels Here</source>
-        <translation type="unfinished"></translation>
+        <translation>Släpp paneler här</translation>
     </message>
 </context>
 <context>
@@ -995,12 +995,12 @@ Antal XRun: %2</translation>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/EnvelopeFollowerModulatorEditor.qml" line="94"/>
         <source>Attack</source>
-        <translation type="unfinished"></translation>
+        <translation>Attack</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/EnvelopeFollowerModulatorEditor.qml" line="100"/>
         <source>Release</source>
-        <translation type="unfinished"></translation>
+        <translation>Release</translation>
     </message>
 </context>
 <context>
@@ -1142,25 +1142,25 @@ Antal XRun: %2</translation>
         <location filename="../src/frontends/gui/qml/views/ExportDialog.qml" line="214"/>
         <location filename="../src/frontends/gui/qml/views/ExportDialog.qml" line="437"/>
         <source>Whether to export the selected tracks as a single mixdown file or each track in its own file.</source>
-        <translation>Om de valda spåren ska exporteras som en enda mixningsfil eller om varje spår ska få en egen fil.</translation>
+        <translation>Om de valda spåren ska mixas ned till en enda fil eller exporteras till varsin fil.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/views/ExportDialog.qml" line="215"/>
         <location filename="../src/frontends/gui/qml/views/ExportDialog.qml" line="438"/>
         <source>Mixdown or Stems</source>
-        <translation>Mixning eller stämmor</translation>
+        <translation>Nedmixning eller delmixar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/views/ExportDialog.qml" line="219"/>
         <location filename="../src/frontends/gui/qml/views/ExportDialog.qml" line="442"/>
         <source>Mixdown</source>
-        <translation>Mixning</translation>
+        <translation>Nedmixning</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/views/ExportDialog.qml" line="219"/>
         <location filename="../src/frontends/gui/qml/views/ExportDialog.qml" line="442"/>
         <source>Stems</source>
-        <translation>Stämmor</translation>
+        <translation>Delmixar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/views/ExportDialog.qml" line="230"/>
@@ -1300,7 +1300,7 @@ Antal XRun: %2</translation>
     <message>
         <location filename="../src/frontends/gui/qml/components/FaderButtons.qml" line="156"/>
         <source>Monitor</source>
-        <translation type="unfinished"></translation>
+        <translation>Monitor</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/FaderButtons.qml" line="183"/>
@@ -1327,7 +1327,7 @@ Antal XRun: %2</translation>
     <message>
         <location filename="../src/frontends/gui/qml/components/FaderReadouts.qml" line="71"/>
         <source>Click to reset the peak reading</source>
-        <translation type="unfinished"></translation>
+        <translation>Klicka för att återställa toppvärdet</translation>
     </message>
 </context>
 <context>
@@ -1335,7 +1335,7 @@ Antal XRun: %2</translation>
     <message>
         <location filename="../src/frontends/gui/qml/components/dialogs/FunctionDialog.qml" line="34"/>
         <source>Apply %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Tillämpa %1</translation>
     </message>
 </context>
 <context>
@@ -1388,7 +1388,7 @@ Antal XRun: %2</translation>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="206"/>
         <source>If this is your first time using Zrythm, we suggest going through the &apos;Getting Started&apos; section in the %1user manual%2.</source>
-        <translation>Om det är första gången du använder Zrythm föreslår vi att du går igenom avsnittet %1under Kom igång i användarhandboken%2.</translation>
+        <translation>Om det är första gången du använder Zrythm föreslår vi att du går igenom avsnittet %1Kom igång%2 i användarhandboken.</translation>
     </message>
     <message>
         <source>Configuration</source>
@@ -1440,37 +1440,37 @@ Antal XRun: %2</translation>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="54"/>
         <source>No Audio Device</source>
-        <translation type="unfinished"></translation>
+        <translation>Ingen ljudenhet</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="54"/>
         <source>Zrythm could not open an audio device. Playback and recording will be silent until one is selected.</source>
-        <translation type="unfinished"></translation>
+        <translation>Zrythm kunde inte öppna en ljudenhet. Uppspelning och inspelning blir ljudlösa tills du väljer en.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="54"/>
         <source>Open Device Selector</source>
-        <translation type="unfinished"></translation>
+        <translation>Öppna enhetsväljaren</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="146"/>
         <source>Get Started</source>
-        <translation type="unfinished"></translation>
+        <translation>Kom igång</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="219"/>
         <source>Previous Page</source>
-        <translation type="unfinished"></translation>
+        <translation>Föregående sida</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="234"/>
         <source>Next Page</source>
-        <translation type="unfinished"></translation>
+        <translation>Nästa sida</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="288"/>
         <source>Clear Recent Projects</source>
-        <translation type="unfinished"></translation>
+        <translation>Rensa senaste projekt</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="304"/>
@@ -1485,40 +1485,40 @@ Antal XRun: %2</translation>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="344"/>
         <source>Recent Projects</source>
-        <translation type="unfinished"></translation>
+        <translation>Senaste projekt</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="358"/>
         <source>Just now</source>
-        <translation type="unfinished"></translation>
+        <translation>Nyss</translation>
     </message>
     <message numerus="yes">
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="360"/>
         <source>%n minute(s) ago</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>för %n minut sedan</numerusform>
+            <numerusform>för %n minuter sedan</numerusform>
         </translation>
     </message>
     <message numerus="yes">
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="363"/>
         <source>%n hour(s) ago</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>för %n timme sedan</numerusform>
+            <numerusform>för %n timmar sedan</numerusform>
         </translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="366"/>
         <source>Yesterday</source>
-        <translation type="unfinished"></translation>
+        <translation>I går</translation>
     </message>
     <message numerus="yes">
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="368"/>
         <source>%n day(s) ago</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>för %n dag sedan</numerusform>
+            <numerusform>för %n dagar sedan</numerusform>
         </translation>
     </message>
     <message>
@@ -1535,22 +1535,23 @@ Antal XRun: %2</translation>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="433"/>
         <source>No recent projects yet.
 Create or open a project to see it here.</source>
-        <translation type="unfinished"></translation>
+        <translation>Inga tidigare projekt ännu.
+Skapa eller öppna ett projekt för att visa det här.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="453"/>
         <source>Scanning Plugins...</source>
-        <translation type="unfinished"></translation>
+        <translation>Söker igenom insticksprogram…</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="469"/>
         <source>All projects will be removed from the list. Files on disk are not deleted.</source>
-        <translation type="unfinished"></translation>
+        <translation>Alla projekt tas bort från listan. Filerna på disken raderas inte.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="474"/>
         <source>Clear Recent Projects?</source>
-        <translation type="unfinished"></translation>
+        <translation>Rensa senaste projekt?</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="481"/>
@@ -1565,12 +1566,12 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="545"/>
         <source>Project Details</source>
-        <translation type="unfinished"></translation>
+        <translation>Projektinformation</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="548"/>
         <source>Also used as the folder name</source>
-        <translation type="unfinished"></translation>
+        <translation>Används också som katalognamn</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="549"/>
@@ -1595,7 +1596,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="561"/>
         <source>Where the project folder will be created</source>
-        <translation type="unfinished"></translation>
+        <translation>Där projektkatalogen skapas</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="562"/>
@@ -1605,12 +1606,12 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="574"/>
         <source>Starting contents for the new project</source>
-        <translation type="unfinished"></translation>
+        <translation>Startinnehåll för det nya projektet</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="575"/>
         <source>Template</source>
-        <translation type="unfinished"></translation>
+        <translation>Mall</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/Greeter.qml" line="598"/>
@@ -1656,7 +1657,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/LfoModulatorEditor.qml" line="86"/>
         <source>Sync</source>
-        <translation type="unfinished"></translation>
+        <translation>Synkronisering</translation>
     </message>
 </context>
 <context>
@@ -1669,12 +1670,12 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/LoadController.qml" line="22"/>
         <source>Zrythm projects (*.zpj)</source>
-        <translation type="unfinished"></translation>
+        <translation>Zrythm-projekt (*.zpj)</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/LoadController.qml" line="22"/>
         <source>All files (*)</source>
-        <translation type="unfinished"></translation>
+        <translation>Alla filer (*)</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/LoadController.qml" line="23"/>
@@ -1692,7 +1693,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/MacroModulatorEditor.qml" line="40"/>
         <source>Macro</source>
-        <translation type="unfinished"></translation>
+        <translation>Makro</translation>
     </message>
 </context>
 <context>
@@ -1705,7 +1706,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/MainMenuBar.qml" line="48"/>
         <source>Import File…</source>
-        <translation type="unfinished"></translation>
+        <translation>Importera fil…</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MainMenuBar.qml" line="54"/>
@@ -1732,7 +1733,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/MainMenuBar.qml" line="113"/>
         <source>Preferences…</source>
-        <translation type="unfinished"></translation>
+        <translation>Inställningar…</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MainMenuBar.qml" line="120"/>
@@ -1757,17 +1758,17 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/MainMenuBar.qml" line="161"/>
         <source>Panels</source>
-        <translation type="unfinished"></translation>
+        <translation>Paneler</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MainMenuBar.qml" line="189"/>
         <source>Save Layout</source>
-        <translation type="unfinished"></translation>
+        <translation>Spara layout</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MainMenuBar.qml" line="195"/>
         <source>Reset Layout</source>
-        <translation type="unfinished"></translation>
+        <translation>Återställ layout</translation>
     </message>
     <message>
         <source>Language</source>
@@ -1911,7 +1912,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/MathModulatorEditor.qml" line="46"/>
         <source>A op B</source>
-        <translation type="unfinished"></translation>
+        <translation>A op B</translation>
     </message>
 </context>
 <context>
@@ -1960,71 +1961,71 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="135"/>
         <source>Select a user connection to remove it.</source>
-        <translation type="unfinished"></translation>
+        <translation>Välj en användaranslutning för att ta bort den.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="143"/>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="425"/>
         <source>This connection is locked and cannot be removed.</source>
-        <translation type="unfinished"></translation>
+        <translation>Den här anslutningen är låst och kan inte tas bort.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="143"/>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="425"/>
         <source>Automatic serial routing is read-only.</source>
-        <translation type="unfinished"></translation>
+        <translation>Automatisk seriell dirigering är skrivskyddad.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="267"/>
         <source>Drag to a compatible %1, or press Escape to cancel.</source>
-        <translation type="unfinished"></translation>
+        <translation>Dra till en kompatibel %1 eller tryck på Esc för att avbryta.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="267"/>
         <source>input</source>
-        <translation type="unfinished"></translation>
+        <translation>ingång</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="267"/>
         <source>output</source>
-        <translation type="unfinished"></translation>
+        <translation>utgång</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="286"/>
         <source>Choose a parameter to modulate.</source>
-        <translation type="unfinished"></translation>
+        <translation>Välj en parameter att modulera.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="296"/>
         <source>Choose a port on another node.</source>
-        <translation type="unfinished"></translation>
+        <translation>Välj en port på en annan nod.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="298"/>
         <source>Choose a port in the opposite direction.</source>
-        <translation type="unfinished"></translation>
+        <translation>Välj en port i motsatt riktning.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="300"/>
         <source>Signal types must match.</source>
-        <translation type="unfinished"></translation>
+        <translation>Signaltyperna måste stämma överens.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="354"/>
         <source>Drag a CV output here to modulate a parameter.</source>
-        <translation type="unfinished"></translation>
+        <translation>Dra en CV-utgång hit för att modulera en parameter.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="362"/>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="399"/>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="515"/>
         <source>Connection cancelled.</source>
-        <translation type="unfinished"></translation>
+        <translation>Anslutningen avbröts.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="425"/>
         <source>Connection selected. Right-click or press Delete to disconnect.</source>
-        <translation type="unfinished"></translation>
+        <translation>Anslutningen är markerad. Högerklicka eller tryck på Delete för att koppla bort den.</translation>
     </message>
 </context>
 <context>
@@ -2032,17 +2033,17 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularConnection.qml" line="36"/>
         <source>Automatic serial routing — read-only</source>
-        <translation type="unfinished"></translation>
+        <translation>Automatisk seriell dirigering – skrivskyddad</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularConnection.qml" line="36"/>
         <source>Project connection — read-only preview</source>
-        <translation type="unfinished"></translation>
+        <translation>Projektanslutning – skrivskyddad förhandsvisning</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularConnection.qml" line="37"/>
         <source>Right-click or press Delete to disconnect</source>
-        <translation type="unfinished"></translation>
+        <translation>Högerklicka eller tryck på Delete för att koppla bort</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularConnection.qml" line="129"/>
@@ -2053,7 +2054,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularConnection.qml" line="138"/>
         <source>Disconnect connection</source>
-        <translation type="unfinished"></translation>
+        <translation>Koppla bort anslutning</translation>
     </message>
 </context>
 <context>
@@ -2061,7 +2062,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularMinimap.qml" line="102"/>
         <source>Graph minimap. Drag to navigate.</source>
-        <translation type="unfinished"></translation>
+        <translation>Grafens minikarta. Dra för att navigera.</translation>
     </message>
 </context>
 <context>
@@ -2069,62 +2070,62 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularNode.qml" line="79"/>
         <source>Parameter…</source>
-        <translation type="unfinished"></translation>
+        <translation>Parameter…</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularNode.qml" line="155"/>
         <source>Drop to choose a parameter</source>
-        <translation type="unfinished"></translation>
+        <translation>Släpp för att välja en parameter</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularNode.qml" line="157"/>
         <source>Drop to modulate this parameter</source>
-        <translation type="unfinished"></translation>
+        <translation>Släpp för att modulera den här parametern</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularNode.qml" line="159"/>
         <source>This parameter is not compatible</source>
-        <translation type="unfinished"></translation>
+        <translation>Den här parametern är inte kompatibel</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularNode.qml" line="160"/>
         <source>Parameter modulation</source>
-        <translation type="unfinished"></translation>
+        <translation>Parametermodulering</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularNode.qml" line="163"/>
         <source>Connection start</source>
-        <translation type="unfinished"></translation>
+        <translation>Anslutningens början</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularNode.qml" line="165"/>
         <source>Drop to connect</source>
-        <translation type="unfinished"></translation>
+        <translation>Släpp för att ansluta</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularNode.qml" line="167"/>
         <source>Start a connection from this port instead</source>
-        <translation type="unfinished"></translation>
+        <translation>Starta i stället en anslutning från den här porten</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularNode.qml" line="169"/>
         <source>This port is not compatible</source>
-        <translation type="unfinished"></translation>
+        <translation>Den här porten är inte kompatibel</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularNode.qml" line="170"/>
         <source>Drag to create a connection</source>
-        <translation type="unfinished"></translation>
+        <translation>Dra för att skapa en anslutning</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularNode.qml" line="345"/>
         <source>%1, %2</source>
-        <translation type="unfinished"></translation>
+        <translation>%1, %2</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularNode.qml" line="462"/>
         <source>Scales modulation from %1 · %2</source>
-        <translation type="unfinished"></translation>
+        <translation>Skalar moduleringen från %1 · %2</translation>
     </message>
 </context>
 <context>
@@ -2132,114 +2133,114 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="39"/>
         <source>%1 · %2 nodes · %3 connections</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 · %2 noder · %3 anslutningar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="58"/>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="182"/>
         <source>Connection created.</source>
-        <translation type="unfinished"></translation>
+        <translation>Anslutningen skapades.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="64"/>
         <source>This node has no modulatable parameters.</source>
-        <translation type="unfinished"></translation>
+        <translation>Den här noden har inga modulerbara parametrar.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="102"/>
         <source>No modulator rack is available in this scope.</source>
-        <translation type="unfinished"></translation>
+        <translation>Inget modulatorrack är tillgängligt i det här omfånget.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="111"/>
         <source>This node is not a rack member.</source>
-        <translation type="unfinished"></translation>
+        <translation>Den här noden ingår inte i racket.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="186"/>
         <source>Connection removed.</source>
-        <translation type="unfinished"></translation>
+        <translation>Anslutningen togs bort.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="337"/>
         <source>Remove From Rack</source>
-        <translation type="unfinished"></translation>
+        <translation>Ta bort från racket</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="345"/>
         <source>Duplicate in Rack</source>
-        <translation type="unfinished"></translation>
+        <translation>Duplicera i racket</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="355"/>
         <source>Hide Plugin Window</source>
-        <translation type="unfinished"></translation>
+        <translation>Dölj insticksprogrammets fönster</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="355"/>
         <source>Show Plugin Window</source>
-        <translation type="unfinished"></translation>
+        <translation>Visa insticksprogrammets fönster</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="416"/>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="502"/>
         <source>Tracks</source>
-        <translation type="unfinished"></translation>
+        <translation>Spår</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="423"/>
         <source>Global</source>
-        <translation type="unfinished"></translation>
+        <translation>Global</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="429"/>
         <source>Add Modulator</source>
-        <translation type="unfinished"></translation>
+        <translation>Lägg till modulator</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="433"/>
         <source>Add modulator</source>
-        <translation type="unfinished"></translation>
+        <translation>Lägg till modulator</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="445"/>
         <source>Zoom out</source>
-        <translation type="unfinished"></translation>
+        <translation>Zooma ut</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="452"/>
         <source>%1%</source>
-        <translation type="unfinished"></translation>
+        <translation>%1%</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="460"/>
         <source>Zoom in</source>
-        <translation type="unfinished"></translation>
+        <translation>Zooma in</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="464"/>
         <source>Fit</source>
-        <translation type="unfinished"></translation>
+        <translation>Anpassa till ytan</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="471"/>
         <source>Auto-arrange</source>
-        <translation type="unfinished"></translation>
+        <translation>Ordna automatiskt</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="589"/>
         <source>Automatic (locked)</source>
-        <translation type="unfinished"></translation>
+        <translation>Automatisk (låst)</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="603"/>
         <source>User connection</source>
-        <translation type="unfinished"></translation>
+        <translation>Användaranslutning</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="610"/>
         <source>Automatic routing locked</source>
-        <translation type="unfinished"></translation>
+        <translation>Automatisk dirigering låst</translation>
     </message>
 </context>
 <context>
@@ -2289,17 +2290,17 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="157"/>
         <source>Track states</source>
-        <translation type="unfinished"></translation>
+        <translation>Spårstatus</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="161"/>
         <source>1 track soloed</source>
-        <translation type="unfinished"></translation>
+        <translation>1 spår i solo</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="161"/>
         <source>%1 tracks soloed</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 spår i solo</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="162"/>
@@ -2316,22 +2317,22 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="174"/>
         <source>1 track muted</source>
-        <translation type="unfinished"></translation>
+        <translation>1 spår tystat</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="174"/>
         <source>%1 tracks muted</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 spår tystade</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="187"/>
         <source>1 track listened</source>
-        <translation type="unfinished"></translation>
+        <translation>1 spår avlyssnat</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="187"/>
         <source>%1 tracks listened</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 spår avlyssnade</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="188"/>
@@ -2348,23 +2349,23 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="29"/>
         <source>-∞ dB</source>
-        <translation type="unfinished"></translation>
+        <translation>-∞ dB</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="31"/>
         <source> dB</source>
-        <translation type="unfinished"></translation>
+        <translation> dB</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="51"/>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="64"/>
         <source>Main monitor volume</source>
-        <translation type="unfinished"></translation>
+        <translation>Huvudmonitorvolym</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="52"/>
         <source>Output level</source>
-        <translation type="unfinished"></translation>
+        <translation>Utnivå</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="56"/>
@@ -2374,12 +2375,12 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="85"/>
         <source>Reset monitor level</source>
-        <translation type="unfinished"></translation>
+        <translation>Återställ monitornivå</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="86"/>
         <source>Reset to unity</source>
-        <translation type="unfinished"></translation>
+        <translation>Återställ till enhetsförstärkning</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="100"/>
@@ -2394,7 +2395,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="119"/>
         <source>Sum the left and right channels</source>
-        <translation type="unfinished"></translation>
+        <translation>Summera vänster och höger kanal</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="124"/>
@@ -2404,42 +2405,42 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="131"/>
         <source>Attenuate the output by the dim level</source>
-        <translation type="unfinished"></translation>
+        <translation>Dämpa utgången med dämpningsnivån</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="143"/>
         <source>Mute the output at the muted-track level</source>
-        <translation type="unfinished"></translation>
+        <translation>Tysta utgången med nivån för tystade spår</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="202"/>
         <source>Advanced levels</source>
-        <translation type="unfinished"></translation>
+        <translation>Avancerade nivåer</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="210"/>
         <source>Applied while mute is active</source>
-        <translation type="unfinished"></translation>
+        <translation>Tillämpas när tystning är aktiv</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="211"/>
         <source>Muted track</source>
-        <translation type="unfinished"></translation>
+        <translation>Tystat spår</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="217"/>
         <source>Applied to listened tracks</source>
-        <translation type="unfinished"></translation>
+        <translation>Tillämpas på avlyssnade spår</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="224"/>
         <source>Applied while dim is active</source>
-        <translation type="unfinished"></translation>
+        <translation>Tillämpas när dämpning är aktiv</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/MonitorSection.qml" line="231"/>
         <source>Open audio device settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Öppna ljudenhetsinställningar</translation>
     </message>
     <message>
         <source>Sum to mono</source>
@@ -2782,7 +2783,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginBrowserPage.qml" line="187"/>
         <source>Plugin Spec Filters</source>
-        <translation>Filter för insticksmodulspecifikation</translation>
+        <translation>Filter för insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginBrowserPage.qml" line="190"/>
@@ -2793,7 +2794,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginBrowserPage.qml" line="191"/>
         <source>Filter the plugin list</source>
-        <translation type="unfinished"></translation>
+        <translation>Filtrera listan över insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginBrowserPage.qml" line="229"/>
@@ -2814,12 +2815,12 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginBrowserPage.qml" line="398"/>
         <source>No Plugins Match</source>
-        <translation>Inga insticksmoduler matchar</translation>
+        <translation>Inga insticksprogram matchar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginBrowserPage.qml" line="399"/>
         <source>Scanning Plugins…</source>
-        <translation>Söker igenom insticksmoduler…</translation>
+        <translation>Söker igenom insticksprogram…</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginBrowserPage.qml" line="399"/>
@@ -2834,7 +2835,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginBrowserPage.qml" line="416"/>
         <source>Scan your system for audio plugins to get started.</source>
-        <translation>Sök igenom systemet efter ljudinsticksmoduler för att komma igång.</translation>
+        <translation>Sök igenom systemet efter ljudinsticksprogram för att komma igång.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginBrowserPage.qml" line="426"/>
@@ -2860,7 +2861,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginBrowserPage.qml" line="554"/>
         <source>Plugin Info</source>
-        <translation>Information om insticksmodulen</translation>
+        <translation>Information om insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginBrowserPage.qml" line="571"/>
@@ -2949,17 +2950,17 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginSlotList.qml" line="117"/>
         <source>Drop or Paste Plugins Here</source>
-        <translation>Släpp eller klistra in insticksmoduler här</translation>
+        <translation>Släpp eller klistra in insticksprogram här</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginSlotList.qml" line="128"/>
         <source>Paste Plugins</source>
-        <translation>Klistra in insticksmoduler</translation>
+        <translation>Klistra in insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginSlotList.qml" line="138"/>
         <source>Paste the plugins from the clipboard</source>
-        <translation>Klistra in insticksmodulerna från urklipp</translation>
+        <translation>Klistra in insticksprogrammen från urklipp</translation>
     </message>
 </context>
 <context>
@@ -2978,35 +2979,35 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginSlotView.qml" line="90"/>
         <source>Cut %1 Plugins</source>
-        <translation>Klipp ut %1 insticksmoduler</translation>
+        <translation>Klipp ut %1 insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginSlotView.qml" line="90"/>
         <location filename="../src/frontends/gui/qml/components/PluginSlotView.qml" line="107"/>
         <source>Cut Plugin</source>
-        <translation>Klipp ut insticksmodul</translation>
+        <translation>Klipp ut insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginSlotView.qml" line="92"/>
         <source>Copy %1 Plugins</source>
-        <translation>Kopiera %1 insticksmoduler</translation>
+        <translation>Kopiera %1 insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginSlotView.qml" line="92"/>
         <location filename="../src/frontends/gui/qml/components/PluginSlotView.qml" line="120"/>
         <source>Copy Plugin</source>
-        <translation>Kopiera insticksmodul</translation>
+        <translation>Kopiera insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginSlotView.qml" line="94"/>
         <source>Duplicate %1 Plugins</source>
-        <translation>Duplicera %1 insticksmoduler</translation>
+        <translation>Duplicera %1 insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginSlotView.qml" line="94"/>
         <location filename="../src/frontends/gui/qml/components/PluginSlotView.qml" line="144"/>
         <source>Duplicate Plugin</source>
-        <translation>Duplicera insticksmodul</translation>
+        <translation>Duplicera insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginSlotView.qml" line="131"/>
@@ -3029,27 +3030,27 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginWindowHeaderBar.qml" line="165"/>
         <source>Bypass</source>
-        <translation>Förbikoppla</translation>
+        <translation>Koppla förbi</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginWindowHeaderBar.qml" line="221"/>
         <source>Compare two plugin states</source>
-        <translation>Jämför två tillstånd för insticksmodulen</translation>
+        <translation>Jämför två tillstånd för insticksprogrammet</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginWindowHeaderBar.qml" line="238"/>
         <source>Toggle plugin diagnostics</source>
-        <translation>Växla diagnostik för insticksmodulen</translation>
+        <translation>Visa/dölj diagnostik för insticksprogrammet</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginWindowHeaderBar.qml" line="276"/>
         <source>Load: %1% · Latency: %2 samples (%3 ms)</source>
-        <translation>Belastning: %1 % · Latens: %2 samplingar (%3 ms)</translation>
+        <translation>Belastning: %1% · Latens: %2 sampel (%3 ms)</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/PluginWindowHeaderBar.qml" line="278"/>
         <source>Load: %1% · Latency: %2 samples</source>
-        <translation>Belastning: %1 % · Latens: %2 samplingar</translation>
+        <translation>Belastning: %1% · Latens: %2 sampel</translation>
     </message>
 </context>
 <context>
@@ -3057,22 +3058,22 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAdvancedPage.qml" line="18"/>
         <source>Advanced</source>
-        <translation type="unfinished"></translation>
+        <translation>Avancerat</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAdvancedPage.qml" line="21"/>
         <source>Diagnostics</source>
-        <translation type="unfinished"></translation>
+        <translation>Diagnostik</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAdvancedPage.qml" line="22"/>
         <source>Instrumentation for debugging the application</source>
-        <translation type="unfinished"></translation>
+        <translation>Mätverktyg för felsökning av programmet</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAdvancedPage.qml" line="26"/>
         <source>Show playback cache status while the engine is running</source>
-        <translation type="unfinished"></translation>
+        <translation>Visa uppspelningscachens status när ljudmotorn körs</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAdvancedPage.qml" line="27"/>
@@ -3082,38 +3083,38 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAdvancedPage.qml" line="39"/>
         <source>Maintenance</source>
-        <translation type="unfinished"></translation>
+        <translation>Underhåll</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAdvancedPage.qml" line="40"/>
         <source>Restoring default application state</source>
-        <translation type="unfinished"></translation>
+        <translation>Återställer programmets standardtillstånd</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAdvancedPage.qml" line="44"/>
         <source>Restore every preference to its default value</source>
-        <translation type="unfinished"></translation>
+        <translation>Återställ alla inställningar till standardvärdena</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAdvancedPage.qml" line="45"/>
         <source>Reset To Factory Settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Återställ till fabriksinställningar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAdvancedPage.qml" line="49"/>
         <source>Reset All Preferences…</source>
-        <translation type="unfinished"></translation>
+        <translation>Återställ alla inställningar…</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAdvancedPage.qml" line="64"/>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAdvancedPage.qml" line="89"/>
         <source>Reset Preferences?</source>
-        <translation type="unfinished"></translation>
+        <translation>Återställa inställningarna?</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAdvancedPage.qml" line="97"/>
         <source>This resets the preferences shown in this dialog. Projects and recent project entries are not changed.</source>
-        <translation type="unfinished"></translation>
+        <translation>Detta återställer inställningarna som visas i dialogrutan. Projekt och poster bland de senaste projekten ändras inte.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAdvancedPage.qml" line="106"/>
@@ -3146,7 +3147,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAppearancePage.qml" line="22"/>
         <source>Jonquil Yellow</source>
-        <translation type="unfinished"></translation>
+        <translation>Jonquilgul</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAppearancePage.qml" line="23"/>
@@ -3176,57 +3177,57 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAppearancePage.qml" line="60"/>
         <source>Theme</source>
-        <translation type="unfinished"></translation>
+        <translation>Tema</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAppearancePage.qml" line="61"/>
         <source>Base appearance and accent color</source>
-        <translation type="unfinished"></translation>
+        <translation>Grundutseende och accentfärg</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAppearancePage.qml" line="65"/>
         <source>Color scheme used across the interface</source>
-        <translation type="unfinished"></translation>
+        <translation>Färgschema för hela gränssnittet</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAppearancePage.qml" line="66"/>
         <source>Interface Theme</source>
-        <translation type="unfinished"></translation>
+        <translation>Gränssnittstema</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAppearancePage.qml" line="73"/>
         <source>Dark</source>
-        <translation type="unfinished"></translation>
+        <translation>Mörkt</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAppearancePage.qml" line="85"/>
         <source>Light</source>
-        <translation type="unfinished"></translation>
+        <translation>Ljust</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAppearancePage.qml" line="97"/>
         <source>Color used for selection, focus and active controls</source>
-        <translation type="unfinished"></translation>
+        <translation>Färg för markeringar, fokus och aktiva kontroller</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAppearancePage.qml" line="98"/>
         <source>Accent Color</source>
-        <translation type="unfinished"></translation>
+        <translation>Accentfärg</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAppearancePage.qml" line="115"/>
         <source>Language &amp; Text</source>
-        <translation type="unfinished"></translation>
+        <translation>Språk och text</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAppearancePage.qml" line="116"/>
         <source>Language used by the interface</source>
-        <translation type="unfinished"></translation>
+        <translation>Gränssnittets språk</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAppearancePage.qml" line="120"/>
         <source>Language used for menus, labels and messages</source>
-        <translation type="unfinished"></translation>
+        <translation>Språk för menyer, etiketter och meddelanden</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesAppearancePage.qml" line="121"/>
@@ -3244,7 +3245,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/views/PreferencesDialog.qml" line="21"/>
         <source>Playback &amp; Mixing</source>
-        <translation type="unfinished"></translation>
+        <translation>Uppspelning och mixning</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/views/PreferencesDialog.qml" line="22"/>
@@ -3254,22 +3255,22 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/views/PreferencesDialog.qml" line="23"/>
         <source>Plugins</source>
-        <translation type="unfinished">Plugin</translation>
+        <translation>Insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/views/PreferencesDialog.qml" line="24"/>
         <source>Advanced</source>
-        <translation type="unfinished"></translation>
+        <translation>Avancerat</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/views/PreferencesDialog.qml" line="38"/>
         <source>Preferences</source>
-        <translation type="unfinished">Preferenser</translation>
+        <translation>Inställningar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/views/PreferencesDialog.qml" line="52"/>
         <source>Search preferences</source>
-        <translation type="unfinished"></translation>
+        <translation>Sök bland inställningar</translation>
     </message>
 </context>
 <context>
@@ -3287,17 +3288,17 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesEditingPage.qml" line="19"/>
         <source>Editing behavior shared by editors and the arranger</source>
-        <translation type="unfinished"></translation>
+        <translation>Redigeringsbeteende som delas av redigerarna och arrangören</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesEditingPage.qml" line="23"/>
         <source>Maximum number of undoable actions kept per project</source>
-        <translation type="unfinished"></translation>
+        <translation>Maximalt antal åtgärder som kan ångras och sparas per projekt</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesEditingPage.qml" line="24"/>
         <source>Undo Stack Length</source>
-        <translation type="unfinished"></translation>
+        <translation>Ångringshistorikens längd</translation>
     </message>
 </context>
 <context>
@@ -3305,17 +3306,17 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPathListEditorDialog.qml" line="42"/>
         <source>Edit Paths</source>
-        <translation type="unfinished"></translation>
+        <translation>Redigera sökvägar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPathListEditorDialog.qml" line="54"/>
         <source>Leave the list empty to use the default locations.</source>
-        <translation type="unfinished"></translation>
+        <translation>Lämna listan tom för att använda standardsökvägarna.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPathListEditorDialog.qml" line="59"/>
         <source>Add Folder…</source>
-        <translation type="unfinished"></translation>
+        <translation>Lägg till katalog…</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPathListEditorDialog.qml" line="89"/>
@@ -3325,7 +3326,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPathListEditorDialog.qml" line="103"/>
         <source>That folder is already in the list.</source>
-        <translation type="unfinished"></translation>
+        <translation>Katalogen finns redan i listan.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPathListEditorDialog.qml" line="113"/>
@@ -3343,37 +3344,37 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPlaybackMixingPage.qml" line="15"/>
         <source>Playback &amp; Mixing</source>
-        <translation type="unfinished"></translation>
+        <translation>Uppspelning och mixning</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPlaybackMixingPage.qml" line="18"/>
         <source>Transport</source>
-        <translation type="unfinished"></translation>
+        <translation>Transport</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPlaybackMixingPage.qml" line="19"/>
         <source>How playback starts and stops</source>
-        <translation type="unfinished"></translation>
+        <translation>Hur uppspelning startas och stoppas</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPlaybackMixingPage.qml" line="23"/>
         <source>Return the playhead to its cue point when playback stops</source>
-        <translation type="unfinished"></translation>
+        <translation>Flytta uppspelningshuvudet till startmarkören när uppspelningen stoppas</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPlaybackMixingPage.qml" line="24"/>
         <source>Return To Cue</source>
-        <translation type="unfinished"></translation>
+        <translation>Återgå till startmarkören</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPlaybackMixingPage.qml" line="36"/>
         <source>Start playback when a MIDI note is received</source>
-        <translation type="unfinished"></translation>
+        <translation>Starta uppspelning när en MIDI-ton tas emot</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPlaybackMixingPage.qml" line="37"/>
         <source>Start Playback On MIDI Input</source>
-        <translation type="unfinished"></translation>
+        <translation>Starta uppspelning vid MIDI-inmatning</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPlaybackMixingPage.qml" line="49"/>
@@ -3383,17 +3384,17 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPlaybackMixingPage.qml" line="50"/>
         <source>How knobs and faders respond to drags</source>
-        <translation type="unfinished"></translation>
+        <translation>Hur rattar och volymreglage reagerar när du drar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPlaybackMixingPage.qml" line="54"/>
         <source>Hide the cursor during knob and fader drags so the drag is not limited by the screen edges. Requires compositor support for cursor warping.</source>
-        <translation type="unfinished"></translation>
+        <translation>Dölj pekaren när du drar rattar och volymreglage så att skärmkanterna inte begränsar rörelsen. Kräver stöd för att flytta pekaren från kompositorn.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPlaybackMixingPage.qml" line="55"/>
         <source>Pin The Cursor While Dragging</source>
-        <translation type="unfinished"></translation>
+        <translation>Lås pekaren vid dragning</translation>
     </message>
 </context>
 <context>
@@ -3401,7 +3402,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="16"/>
         <source>Plugins</source>
-        <translation type="unfinished">Plugin</translation>
+        <translation>Insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="19"/>
@@ -3411,37 +3412,37 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="20"/>
         <source>What happens when plugins are added</source>
-        <translation type="unfinished"></translation>
+        <translation>Vad som händer när insticksprogram läggs till</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="24"/>
         <source>Open each plugin&apos;s editor as soon as it is added</source>
-        <translation type="unfinished"></translation>
+        <translation>Öppna redigeraren för varje insticksprogram så snart det läggs till</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="25"/>
         <source>Open Plugin Editors On Instantiation</source>
-        <translation type="unfinished"></translation>
+        <translation>Öppna insticksprogrammens redigerare när de skapas</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="37"/>
         <source>Search Paths</source>
-        <translation type="unfinished"></translation>
+        <translation>Sökvägar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="38"/>
         <source>Additional folders scanned the next time plugins are scanned</source>
-        <translation type="unfinished"></translation>
+        <translation>Ytterligare kataloger att söka igenom nästa gång insticksprogram genomsöks</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="42"/>
         <source>Folders scanned for LV2 plugins</source>
-        <translation type="unfinished"></translation>
+        <translation>Kataloger som genomsöks efter LV2-insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="43"/>
         <source>LV2 Paths</source>
-        <translation type="unfinished"></translation>
+        <translation>LV2-sökvägar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="46"/>
@@ -3454,52 +3455,52 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="50"/>
         <source>Edit LV2 Paths</source>
-        <translation type="unfinished"></translation>
+        <translation>Redigera LV2-sökvägar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="58"/>
         <source>Folders scanned for VST3 plugins</source>
-        <translation type="unfinished"></translation>
+        <translation>Kataloger som genomsöks efter VST3-insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="59"/>
         <source>VST3 Paths</source>
-        <translation type="unfinished"></translation>
+        <translation>VST3-sökvägar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="66"/>
         <source>Edit VST3 Paths</source>
-        <translation type="unfinished"></translation>
+        <translation>Redigera VST3-sökvägar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="74"/>
         <source>Folders scanned for CLAP plugins</source>
-        <translation type="unfinished"></translation>
+        <translation>Kataloger som genomsöks efter CLAP-insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="75"/>
         <source>CLAP Paths</source>
-        <translation type="unfinished"></translation>
+        <translation>CLAP-sökvägar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="82"/>
         <source>Edit CLAP Paths</source>
-        <translation type="unfinished"></translation>
+        <translation>Redigera CLAP-sökvägar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="90"/>
         <source>Folders scanned for Audio Unit plugins</source>
-        <translation type="unfinished"></translation>
+        <translation>Kataloger som genomsöks efter Audio Unit-insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="91"/>
         <source>Audio Unit Paths</source>
-        <translation type="unfinished"></translation>
+        <translation>Audio Unit-sökvägar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesPluginsPage.qml" line="99"/>
         <source>Edit Audio Unit Paths</source>
-        <translation type="unfinished"></translation>
+        <translation>Redigera Audio Unit-sökvägar</translation>
     </message>
 </context>
 <context>
@@ -3507,17 +3508,17 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesSearchResultsPage.qml" line="39"/>
         <source>%1 → %2</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 → %2</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesSearchResultsPage.qml" line="54"/>
         <source>%1 matching settings</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 matchande inställningar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesSearchResultsPage.qml" line="54"/>
         <source>No matching settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Inga matchande inställningar</translation>
     </message>
 </context>
 <context>
@@ -3586,22 +3587,22 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="133"/>
         <source>Plugin Inspector</source>
-        <translation type="unfinished"></translation>
+        <translation>Insticksinspektör</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="151"/>
         <source>Plugin Browser</source>
-        <translation type="unfinished"></translation>
+        <translation>Bläddrare för insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="166"/>
         <source>File Browser</source>
-        <translation type="unfinished"></translation>
+        <translation>Filbläddrare</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="178"/>
         <source>Monitor Section</source>
-        <translation type="unfinished"></translation>
+        <translation>Monitorsektion</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="196"/>
@@ -3616,7 +3617,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="230"/>
         <source>Chord Pad</source>
-        <translation type="unfinished"></translation>
+        <translation>Ackordplatta</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="243"/>
@@ -3626,7 +3627,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="258"/>
         <source>Modular</source>
-        <translation type="unfinished"></translation>
+        <translation>Modulär</translation>
     </message>
 </context>
 <context>
@@ -3672,7 +3673,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/views/ProjectWindow.qml" line="179"/>
         <source>Cannot Import File</source>
-        <translation type="unfinished"></translation>
+        <translation>Det går inte att importera filen</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/views/ProjectWindow.qml" line="198"/>
@@ -3704,32 +3705,32 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/views/ProjectWindow.qml" line="305"/>
         <source>Importable files (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>Importerbara filer (%1)</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/views/ProjectWindow.qml" line="307"/>
         <source>MIDI files (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>MIDI-filer (%1)</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/views/ProjectWindow.qml" line="308"/>
         <source>Audio files (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>Ljudfiler (%1)</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/views/ProjectWindow.qml" line="309"/>
         <source>All files (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>Alla filer (%1)</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/views/ProjectWindow.qml" line="311"/>
         <source>Import Files</source>
-        <translation type="unfinished"></translation>
+        <translation>Importera filer</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/views/ProjectWindow.qml" line="502"/>
         <source>%1 Hz · %2 samples</source>
-        <translation>%1 Hz · %2 samplingar</translation>
+        <translation>%1 Hz · %2 sampel</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/views/ProjectWindow.qml" line="505"/>
@@ -3806,7 +3807,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/backend/project_manager.cpp" line="244"/>
         <source>No audio device is open. Select an audio device in the device settings and try again.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ingen ljudenhet är öppen. Välj en ljudenhet i enhetsinställningarna och försök igen.</translation>
     </message>
     <message>
         <location filename="../src/controllers/project_saver.cpp" line="154"/>
@@ -4437,27 +4438,27 @@ Vill du använda den istället?</translation>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="60"/>
         <source>Gain: %1%2 dB</source>
-        <translation type="unfinished"></translation>
+        <translation>Förstärkning: %1%2 dB</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="69"/>
         <source>Curve: %1, Curviness %2</source>
-        <translation type="unfinished"></translation>
+        <translation>Kurva: %1, kurvighet %2</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="79"/>
         <source>Invert Polarity</source>
-        <translation type="unfinished"></translation>
+        <translation>Invertera polaritet</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="98"/>
         <source>Reverse</source>
-        <translation type="unfinished"></translation>
+        <translation>Vänd om</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="118"/>
         <source>Normalize Peak</source>
-        <translation type="unfinished"></translation>
+        <translation>Normalisera toppvärde</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="138"/>
@@ -4467,7 +4468,7 @@ Vill du använda den istället?</translation>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="157"/>
         <source>Fade In</source>
-        <translation type="unfinished"></translation>
+        <translation>Tona in</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="166"/>
@@ -4475,7 +4476,7 @@ Vill du använda den istället?</translation>
         <location filename="../src/structure/arrangement/midi_function.cpp" line="174"/>
         <location filename="../src/structure/arrangement/midi_function.cpp" line="516"/>
         <source>Curve</source>
-        <translation type="unfinished"></translation>
+        <translation>Kurva</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="176"/>
@@ -4488,7 +4489,7 @@ Vill du använda den istället?</translation>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="197"/>
         <source>Fade Out</source>
-        <translation type="unfinished"></translation>
+        <translation>Tona ut</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/audio_function.cpp" line="704"/>
@@ -4516,58 +4517,58 @@ Vill du använda den istället?</translation>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="131"/>
         <source>Instrument track</source>
-        <translation type="unfinished"></translation>
+        <translation>Ljudinstrumentspår</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="133"/>
         <source>Audio track</source>
-        <translation type="unfinished"></translation>
+        <translation>Ljudspår</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="135"/>
         <source>Master track</source>
-        <translation type="unfinished"></translation>
+        <translation>Huvudspår</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="137"/>
         <source>Chord track</source>
-        <translation type="unfinished"></translation>
+        <translation>Ackordspår</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="139"/>
         <source>Marker track</source>
-        <translation type="unfinished"></translation>
+        <translation>Markörspår</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="141"/>
         <location filename="../tests/unit/frontends/gui/backend/modular_project_model_test.cpp" line="546"/>
         <source>Audio bus</source>
-        <translation type="unfinished"></translation>
+        <translation>Ljudbuss</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="143"/>
         <source>Audio group</source>
-        <translation type="unfinished"></translation>
+        <translation>Ljudgrupp</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="145"/>
         <source>MIDI track</source>
-        <translation type="unfinished"></translation>
+        <translation>MIDI-spår</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="147"/>
         <source>MIDI bus</source>
-        <translation type="unfinished"></translation>
+        <translation>MIDI-buss</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="149"/>
         <source>MIDI group</source>
-        <translation type="unfinished"></translation>
+        <translation>MIDI-grupp</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="151"/>
         <source>Folder track</source>
-        <translation type="unfinished"></translation>
+        <translation>Mappspår</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="153"/>
@@ -4582,12 +4583,12 @@ Vill du använda den istället?</translation>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="167"/>
         <source>Plugin</source>
-        <translation type="unfinished">Plugin</translation>
+        <translation>Insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="169"/>
         <source>Processor</source>
-        <translation type="unfinished"></translation>
+        <translation>Signalbehandlare</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="726"/>
@@ -4595,13 +4596,13 @@ Vill du använda den istället?</translation>
         <location filename="../tests/unit/frontends/gui/backend/modular_project_model_test.cpp" line="293"/>
         <location filename="../tests/unit/frontends/gui/backend/modular_project_model_test.cpp" line="336"/>
         <source>Global</source>
-        <translation type="unfinished"></translation>
+        <translation>Global</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="728"/>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="736"/>
         <source>No track</source>
-        <translation type="unfinished"></translation>
+        <translation>Inget spår</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="1282"/>
@@ -4611,19 +4612,19 @@ Vill du använda den istället?</translation>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="1315"/>
         <source>Audio input</source>
-        <translation type="unfinished"></translation>
+        <translation>Ljudingång</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="1316"/>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="1335"/>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="1352"/>
         <source>Hardware</source>
-        <translation type="unfinished"></translation>
+        <translation>Maskinvara</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="1351"/>
         <source>Monitor output</source>
-        <translation type="unfinished"></translation>
+        <translation>Monitorutgång</translation>
     </message>
     <message>
         <source>Failed to move or copy plugins</source>
@@ -4792,22 +4793,22 @@ Vill du använda den istället?</translation>
     <message>
         <location filename="../src/dsp/fader.cpp" line="48"/>
         <source>Fader Gain</source>
-        <translation>Regelförstärkning</translation>
+        <translation>Förstärkning för volymreglaget</translation>
     </message>
     <message>
         <location filename="../src/dsp/fader.cpp" line="131"/>
         <source>Fader Swap Phase</source>
-        <translation>Växla fas för regeln</translation>
+        <translation>Vänd fas för volymregeln</translation>
     </message>
     <message>
         <location filename="../src/dsp/fader.cpp" line="143"/>
         <source>Fader input</source>
-        <translation>Regelingång</translation>
+        <translation>Volymreglagets ingång</translation>
     </message>
     <message>
         <location filename="../src/dsp/fader.cpp" line="157"/>
         <source>Fader output</source>
-        <translation>Regelutgång</translation>
+        <translation>Volymreglagets utgång</translation>
     </message>
     <message>
         <source>Prefader Volume</source>
@@ -4824,7 +4825,7 @@ Vill du använda den istället?</translation>
     <message>
         <location filename="../src/dsp/fader.cpp" line="60"/>
         <source>Fader Balance</source>
-        <translation>Regelbalans</translation>
+        <translation>Volymregelns balans</translation>
     </message>
     <message>
         <source>Prefader Mute</source>
@@ -4833,7 +4834,7 @@ Vill du använda den istället?</translation>
     <message>
         <location filename="../src/dsp/fader.cpp" line="73"/>
         <source>Fader Mute</source>
-        <translation>Tysta regeln</translation>
+        <translation>Tysta volymregeln</translation>
     </message>
     <message>
         <source>Prefader Solo</source>
@@ -4842,7 +4843,7 @@ Vill du använda den istället?</translation>
     <message>
         <location filename="../src/dsp/fader.cpp" line="86"/>
         <source>Fader Solo</source>
-        <translation>Solo för regeln</translation>
+        <translation>Sola volymregeln</translation>
     </message>
     <message>
         <source>Prefader Listen</source>
@@ -4851,7 +4852,7 @@ Vill du använda den istället?</translation>
     <message>
         <location filename="../src/dsp/fader.cpp" line="99"/>
         <source>Fader Listen</source>
-        <translation>Avlyssna regeln</translation>
+        <translation>Avlyssna volymregeln</translation>
     </message>
     <message>
         <source>Prefader Mono Compat</source>
@@ -4860,7 +4861,7 @@ Vill du använda den istället?</translation>
     <message>
         <location filename="../src/dsp/fader.cpp" line="117"/>
         <source>Fader Mono Compat</source>
-        <translation>Regel: monokompatibilitet</translation>
+        <translation>Volymregel: monokompatibilitet</translation>
     </message>
     <message>
         <source>Ch Pre-Fader in</source>
@@ -4901,7 +4902,7 @@ Vill du använda den istället?</translation>
     <message>
         <location filename="../src/dsp/fader.cpp" line="177"/>
         <source>Ch MIDI Fader in</source>
-        <translation>MIDI-kanal för ingångsregel</translation>
+        <translation>MIDI-volymregel in</translation>
     </message>
     <message>
         <source>Ch MIDI Pre-Fader out</source>
@@ -4910,7 +4911,7 @@ Vill du använda den istället?</translation>
     <message>
         <location filename="../src/dsp/fader.cpp" line="191"/>
         <source>Ch MIDI Fader out</source>
-        <translation>MIDI-kanal för utgångsregel</translation>
+        <translation>MIDI-volymregel ut</translation>
     </message>
     <message>
         <source>Failed to change volume</source>
@@ -5173,7 +5174,7 @@ Bitdjup: {} bitar</translation>
     <message>
         <location filename="../src/plugins/plugin.cpp" line="275"/>
         <source>Bypass</source>
-        <translation>Förbikoppla</translation>
+        <translation>Koppla förbi</translation>
     </message>
     <message>
         <location filename="../src/plugins/plugin.cpp" line="278"/>
@@ -5382,97 +5383,97 @@ Stöd projektet på {}
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="501"/>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="606"/>
         <source>Unknown function %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Okänd funktion %1</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="384"/>
         <source>No MIDI notes selected</source>
-        <translation type="unfinished"></translation>
+        <translation>Inga MIDI-noter har valts</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="445"/>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="563"/>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="671"/>
         <source>Apply %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Tillämpa %1</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="468"/>
         <source>Cannot add the notes the function requires</source>
-        <translation type="unfinished"></translation>
+        <translation>Det går inte att lägga till noterna som funktionen kräver</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="519"/>
         <source>No automation points selected</source>
-        <translation type="unfinished"></translation>
+        <translation>Inga automationspunkter har valts</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="588"/>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="690"/>
         <source>The clip is not an audio clip</source>
-        <translation type="unfinished"></translation>
+        <translation>Klippet är inte ett ljudklipp</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="598"/>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="820"/>
         <source>The clip has no audio</source>
-        <translation type="unfinished"></translation>
+        <translation>Klippet innehåller inget ljud</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="619"/>
         <source>%1 needs a selected range</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 kräver ett markerat intervall</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="726"/>
         <source>Invalid transform entry index %1 → %2</source>
-        <translation type="unfinished"></translation>
+        <translation>Ogiltigt index för transformationssteg %1 → %2</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="739"/>
         <source>Reorder Transform Entries</source>
-        <translation type="unfinished"></translation>
+        <translation>Ordna om transformationssteg</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="759"/>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="788"/>
         <source>Invalid transform entry index %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Ogiltigt index för transformationssteg %1</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="763"/>
         <source>Remove %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Ta bort %1</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="795"/>
         <source>Enable %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Aktivera %1</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="795"/>
         <source>Bypass %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Koppla förbi %1</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="825"/>
         <source>The clip has no transform entries</source>
-        <translation type="unfinished"></translation>
+        <translation>Klippet har inga transformationssteg</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="834"/>
         <source>The clip has no enabled transform entries</source>
-        <translation type="unfinished"></translation>
+        <translation>Klippet har inga aktiverade transformationssteg</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="841"/>
         <source>Baking failed</source>
-        <translation type="unfinished"></translation>
+        <translation>Det gick inte att baka in transformationerna</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="849"/>
         <source>Bake Transform Entries</source>
-        <translation type="unfinished"></translation>
+        <translation>Baka in transformationssteg</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="877"/>
@@ -5580,8 +5581,8 @@ Stöd projektet på {}
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="2224"/>
         <source>%n routing(s) were severed</source>
         <translation>
-            <numerusform>%n dirigering bröts</numerusform>
-            <numerusform>%n dirigeringar bröts</numerusform>
+            <numerusform>%n signalväg bröts</numerusform>
+            <numerusform>%n signalvägar bröts</numerusform>
         </translation>
     </message>
     <message>
@@ -5618,12 +5619,12 @@ Stöd projektet på {}
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="2586"/>
         <source>Set Color of %1 Objects</source>
-        <translation type="unfinished"></translation>
+        <translation>Ange färg för %1 objekt</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="2622"/>
         <source>Reset Color of %1 Objects</source>
-        <translation type="unfinished"></translation>
+        <translation>Återställ färgen för %1 objekt</translation>
     </message>
     <message>
         <location filename="../src/actions/arranger_object_selection_operator.cpp" line="2685"/>
@@ -5694,57 +5695,57 @@ Stöd projektet på {}
         <location filename="../src/actions/plugin_operator.cpp" line="94"/>
         <location filename="../src/actions/plugin_operator.cpp" line="106"/>
         <source>The plugins could not be copied to the clipboard</source>
-        <translation>Insticksmodulerna kunde inte kopieras till urklipp</translation>
+        <translation>Det gick inte att kopiera insticksprogrammen till urklipp</translation>
     </message>
     <message>
         <location filename="../src/actions/plugin_operator.cpp" line="129"/>
         <source>Cut %1 Plugins</source>
-        <translation>Klipp ut %1 insticksmoduler</translation>
+        <translation>Klipp ut %1 insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/actions/plugin_operator.cpp" line="148"/>
         <source>Paste %1 Plugins</source>
-        <translation>Klistra in %1 insticksmoduler</translation>
+        <translation>Klistra in %1 insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/actions/plugin_operator.cpp" line="188"/>
         <source>The clipboard plugins do not fit this slot category</source>
-        <translation>Insticksmodulerna i urklipp passar inte i den här platskategorin</translation>
+        <translation>Insticksprogrammen i urklipp passar inte i den här platstypen</translation>
     </message>
     <message>
         <location filename="../src/actions/plugin_operator.cpp" line="214"/>
         <source>The clipboard plugins could not be pasted here</source>
-        <translation>Insticksmodulerna i urklipp kunde inte klistras in här</translation>
+        <translation>Insticksprogrammen i urklipp kunde inte klistras in här</translation>
     </message>
     <message>
         <location filename="../src/actions/plugin_operator.cpp" line="237"/>
         <source>A clipboard plugin failed to instantiate</source>
-        <translation>Det gick inte att instansiera en insticksmodul från urklipp</translation>
+        <translation>Det gick inte att instansiera ett insticksprogram från urklipp</translation>
     </message>
     <message>
         <location filename="../src/actions/plugin_operator.cpp" line="296"/>
         <source>The plugins could not be duplicated</source>
-        <translation>Det gick inte att duplicera insticksmodulerna</translation>
+        <translation>Det gick inte att duplicera insticksprogrammen</translation>
     </message>
     <message>
         <location filename="../src/actions/plugin_operator.cpp" line="304"/>
         <source>Duplicate %1 Plugins</source>
-        <translation>Duplicera %1 insticksmoduler</translation>
+        <translation>Duplicera %1 insticksprogram</translation>
     </message>
     <message>
         <location filename="../src/actions/track_collection_operator.cpp" line="151"/>
         <source>Unsolo All Tracks</source>
-        <translation type="unfinished"></translation>
+        <translation>Avsluta solo för alla spår</translation>
     </message>
     <message>
         <location filename="../src/actions/track_collection_operator.cpp" line="162"/>
         <source>Unmute All Tracks</source>
-        <translation type="unfinished"></translation>
+        <translation>Aktivera ljudet för alla spår</translation>
     </message>
     <message>
         <location filename="../src/actions/track_collection_operator.cpp" line="173"/>
         <source>Unlisten All Tracks</source>
-        <translation type="unfinished"></translation>
+        <translation>Avlyssna inte något spår</translation>
     </message>
     <message>
         <location filename="../src/actions/track_collection_operator.cpp" line="220"/>
@@ -5812,7 +5813,7 @@ Stöd projektet på {}
     <message>
         <location filename="../src/actions/track_collection_operator.cpp" line="676"/>
         <source>A plugin on the clipboard tracks failed to instantiate</source>
-        <translation>Det gick inte att instansiera en insticksmodul på spåren i urklipp</translation>
+        <translation>Det gick inte att instansiera ett insticksprogram på spåren i urklipp</translation>
     </message>
     <message>
         <location filename="../src/actions/track_collection_operator.cpp" line="755"/>
@@ -5822,29 +5823,29 @@ Stöd projektet på {}
     <message>
         <location filename="../src/plugins/modulators/modulator.cpp" line="148"/>
         <source>%1 is not a registered native modulator</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 är inte en registrerad inbyggd modulator</translation>
     </message>
     <message>
         <location filename="../src/plugins/modulators/modulator.cpp" line="222"/>
         <source>The saved %1 modulator layout does not match its descriptor</source>
-        <translation type="unfinished"></translation>
+        <translation>Den sparade layouten för modulatorn %1 stämmer inte med dess beskrivning</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/automation_function.cpp" line="47"/>
         <location filename="../src/structure/arrangement/midi_function.cpp" line="321"/>
         <source>Flip Horizontal</source>
-        <translation type="unfinished"></translation>
+        <translation>Spegla horisontellt</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/automation_function.cpp" line="88"/>
         <location filename="../src/structure/arrangement/midi_function.cpp" line="370"/>
         <source>Flip Vertical</source>
-        <translation type="unfinished"></translation>
+        <translation>Spegla vertikalt</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/automation_function.cpp" line="122"/>
         <source>Flatten</source>
-        <translation type="unfinished">Filnamnsmönster</translation>
+        <translation>Platta ut</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/midi_function.cpp" line="151"/>
@@ -5854,12 +5855,12 @@ Stöd projektet på {}
     <message>
         <location filename="../src/structure/arrangement/midi_function.cpp" line="160"/>
         <source>Start Velocity</source>
-        <translation type="unfinished">Standardbank</translation>
+        <translation>Startanslag</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/midi_function.cpp" line="167"/>
         <source>End Velocity</source>
-        <translation type="unfinished">Hastighet</translation>
+        <translation>Slutanslag</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/midi_function.cpp" line="245"/>
@@ -5869,12 +5870,12 @@ Stöd projektet på {}
     <message>
         <location filename="../src/structure/arrangement/midi_function.cpp" line="254"/>
         <source>Time (ms)</source>
-        <translation type="unfinished"></translation>
+        <translation>Tid (ms)</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/midi_function.cpp" line="264"/>
         <source>Velocity</source>
-        <translation type="unfinished"></translation>
+        <translation>Anslagshastighet</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/midi_function.cpp" line="409"/>
@@ -5899,37 +5900,37 @@ Stöd projektet på {}
     <message>
         <location filename="../src/structure/arrangement/midi_function.cpp" line="512"/>
         <source>Ascending</source>
-        <translation type="unfinished">Skickar</translation>
+        <translation>Stigande</translation>
     </message>
     <message>
         <location filename="../src/structure/arrangement/midi_function.cpp" line="534"/>
         <source>Total Time (ms)</source>
-        <translation type="unfinished"></translation>
+        <translation>Total tid (ms)</translation>
     </message>
     <message>
         <location filename="../src/structure/tracks/channel_send_routing.cpp" line="55"/>
         <source>%1 (sidechain) — %2</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 (sidokedja) – %2</translation>
     </message>
     <message>
         <location filename="../src/commands/port_connection_commands.cpp" line="15"/>
         <source>Connect Ports</source>
-        <translation type="unfinished"></translation>
+        <translation>Anslut portar</translation>
     </message>
     <message>
         <location filename="../src/commands/port_connection_commands.cpp" line="45"/>
         <source>Disconnect Ports</source>
-        <translation type="unfinished"></translation>
+        <translation>Koppla bort portar</translation>
     </message>
     <message>
         <location filename="../src/commands/port_connection_commands.cpp" line="91"/>
         <source>Update Port Connection</source>
-        <translation type="unfinished"></translation>
+        <translation>Uppdatera portanslutning</translation>
     </message>
     <message>
         <location filename="../tests/unit/commands/transform_arranger_objects_command_test.cpp" line="144"/>
         <source>Apply Crescendo</source>
-        <translation type="unfinished"></translation>
+        <translation>Tillämpa crescendo</translation>
     </message>
 </context>
 <context>
@@ -5964,7 +5965,7 @@ Stöd projektet på {}
     <message>
         <location filename="../src/frontends/gui/qml/components/RecordSplitButton.qml" line="84"/>
         <source>Punch in/out</source>
-        <translation>Stansa in/ut</translation>
+        <translation>In-/utstämpling</translation>
     </message>
 </context>
 <context>
@@ -5972,7 +5973,7 @@ Stöd projektet på {}
     <message>
         <location filename="../src/frontends/gui/qml/components/RecordingIndicator.qml" line="29"/>
         <source>REC</source>
-        <translation type="unfinished"></translation>
+        <translation>REC</translation>
     </message>
 </context>
 <context>
@@ -6003,32 +6004,32 @@ Stöd projektet på {}
     <message>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="50"/>
         <source>Choose a location for the project.</source>
-        <translation type="unfinished"></translation>
+        <translation>Välj en plats för projektet.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="55"/>
         <source>Enter a name for the project.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ange ett namn på projektet.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="60"/>
         <source>This name cannot be used for a project folder.</source>
-        <translation type="unfinished"></translation>
+        <translation>Det här namnet kan inte användas för en projektkatalog.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="68"/>
         <source>A folder with this name already exists and holds other files. Choose another name or location.</source>
-        <translation type="unfinished"></translation>
+        <translation>En katalog med det här namnet finns redan och innehåller andra filer. Välj ett annat namn eller en annan plats.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="71"/>
         <source>Zrythm could not check this location. Choose another location.</source>
-        <translation type="unfinished"></translation>
+        <translation>Zrythm kunde inte kontrollera den här platsen. Välj en annan plats.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="74"/>
         <source>A project already exists here. Replacing it overwrites the project file; its other files stay on disk.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ett projekt finns redan här. Om du ersätter det skrivs projektfilen över. Övriga filer ligger kvar på disken.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="84"/>
@@ -6038,12 +6039,12 @@ Stöd projektet på {}
     <message>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="107"/>
         <source>Destination</source>
-        <translation type="unfinished">Destination</translation>
+        <translation>Mål</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="110"/>
         <source>Also used as the folder name</source>
-        <translation type="unfinished"></translation>
+        <translation>Används också som katalognamn</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="111"/>
@@ -6053,7 +6054,7 @@ Stöd projektet på {}
     <message>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="124"/>
         <source>Where the project folder will be created</source>
-        <translation type="unfinished"></translation>
+        <translation>Där projektkatalogen skapas</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="125"/>
@@ -6064,12 +6065,12 @@ Stöd projektet på {}
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="172"/>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="197"/>
         <source>Replace Project?</source>
-        <translation type="unfinished"></translation>
+        <translation>Ersätta projektet?</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="205"/>
         <source>The project file at %1 will be overwritten. The other files in this folder stay on disk.</source>
-        <translation type="unfinished"></translation>
+        <translation>Projektfilen vid %1 skrivs över. Övriga filer i katalogen ligger kvar på disken.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="214"/>
@@ -6081,7 +6082,7 @@ Stöd projektet på {}
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="221"/>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="243"/>
         <source>Replace</source>
-        <translation type="unfinished"></translation>
+        <translation>Ersätt</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/dialogs/SaveAsDialog.qml" line="244"/>
@@ -6429,7 +6430,7 @@ Stöd projektet på {}
     <message>
         <location filename="../src/frontends/gui/qml/components/arranger/Timeline.qml" line="48"/>
         <source>Create Clip</source>
-        <translation type="unfinished"></translation>
+        <translation>Skapa klipp</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/arranger/Timeline.qml" line="103"/>
@@ -6656,12 +6657,12 @@ Stöd projektet på {}
     <message>
         <location filename="../src/frontends/gui/qml/components/TrackView.qml" line="586"/>
         <source>Collapse</source>
-        <translation type="unfinished"></translation>
+        <translation>Fäll ihop</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/TrackView.qml" line="586"/>
         <source>Expand</source>
-        <translation type="unfinished"></translation>
+        <translation>Expandera</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/TrackView.qml" line="658"/>
@@ -6731,7 +6732,7 @@ Stöd projektet på {}
     <message>
         <location filename="../src/frontends/gui/qml/components/TracklistHeader.qml" line="51"/>
         <source>Import File…</source>
-        <translation type="unfinished"></translation>
+        <translation>Importera fil…</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/TracklistHeader.qml" line="60"/>
@@ -6794,7 +6795,7 @@ Stöd projektet på {}
     <message>
         <location filename="../src/frontends/gui/qml/components/TransportControls.qml" line="215"/>
         <source>Base BPM (at tick 0):</source>
-        <translation>Grund-BPM (vid tick 0):</translation>
+        <translation>Grundtempo (vid tick 0):</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/TransportControls.qml" line="455"/>
@@ -6853,13 +6854,13 @@ Stöd projektet på {}
     <message>
         <location filename="../src/frontends/gui/qml/components/basic/ZrythmFilePicker.qml" line="34"/>
         <source>(no path selected)</source>
-        <translation type="unfinished"></translation>
+        <translation>(ingen sökväg vald)</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/basic/ZrythmFilePicker.qml" line="59"/>
         <location filename="../src/frontends/gui/qml/components/basic/ZrythmFilePicker.qml" line="66"/>
         <source>Reset to Default Location</source>
-        <translation type="unfinished"></translation>
+        <translation>Återställ till standardsökvägen</translation>
     </message>
 </context>
 <context>
@@ -18908,13 +18909,13 @@ Stöd projektet på https://liberapay.com/Zrythm
     <message>
         <location filename="../src/actions/file_importer.cpp" line="68"/>
         <source>The track lane could not be found for importing</source>
-        <translation type="unfinished"></translation>
+        <translation>Det gick inte att hitta spårbanan för importen</translation>
     </message>
     <message>
         <location filename="../src/actions/file_importer.cpp" line="99"/>
         <location filename="../src/actions/file_importer.cpp" line="215"/>
         <source>Unsupported file type</source>
-        <translation type="unfinished"></translation>
+        <translation>Filtypen stöds inte</translation>
     </message>
     <message>
         <location filename="../src/actions/file_importer.cpp" line="114"/>
@@ -18922,58 +18923,58 @@ Stöd projektet på https://liberapay.com/Zrythm
         <location filename="../src/actions/file_importer.cpp" line="222"/>
         <location filename="../src/actions/file_importer.cpp" line="228"/>
         <source>Failed to import file (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>Det gick inte att importera filen (%1)</translation>
     </message>
     <message>
         <location filename="../src/actions/file_importer.cpp" line="138"/>
         <source>No clip slot found for the track</source>
-        <translation type="unfinished"></translation>
+        <translation>Ingen klippplats hittades för spåret</translation>
     </message>
     <message>
         <location filename="../src/actions/file_importer.cpp" line="154"/>
         <location filename="../src/actions/file_importer.cpp" line="307"/>
         <source>MIDI files can only be imported into MIDI or instrument tracks</source>
-        <translation type="unfinished"></translation>
+        <translation>MIDI-filer kan bara importeras till MIDI- eller instrumentspår</translation>
     </message>
     <message>
         <location filename="../src/actions/file_importer.cpp" line="164"/>
         <location filename="../src/actions/file_importer.cpp" line="316"/>
         <source>Failed to read MIDI file (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>Det gick inte att läsa MIDI-filen (%1)</translation>
     </message>
     <message>
         <location filename="../src/actions/file_importer.cpp" line="170"/>
         <location filename="../src/actions/file_importer.cpp" line="323"/>
         <source>MIDI file contains no notes</source>
-        <translation type="unfinished"></translation>
+        <translation>MIDI-filen innehåller inga noter</translation>
     </message>
     <message>
         <location filename="../src/actions/file_importer.cpp" line="181"/>
         <source>Failed to import MIDI file (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>Det gick inte att importera MIDI-filen (%1)</translation>
     </message>
     <message>
         <location filename="../src/actions/file_importer.cpp" line="191"/>
         <location filename="../src/actions/file_importer.cpp" line="247"/>
         <source>Audio files can only be imported into audio tracks</source>
-        <translation type="unfinished"></translation>
+        <translation>Ljudfiler kan bara importeras till ljudspår</translation>
     </message>
     <message>
         <location filename="../src/actions/file_importer.cpp" line="202"/>
         <location filename="../src/actions/file_importer.cpp" line="287"/>
         <source>Failed to import audio file</source>
-        <translation type="unfinished"></translation>
+        <translation>Det gick inte att importera ljudfilen</translation>
     </message>
     <message>
         <location filename="../src/actions/file_importer.cpp" line="209"/>
         <location filename="../src/actions/file_importer.cpp" line="282"/>
         <source>Failed to import audio file (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>Det gick inte att importera ljudfilen (%1)</translation>
     </message>
     <message>
         <location filename="../src/actions/file_importer.cpp" line="350"/>
         <source>Failed to import MIDI track %1 (%2)</source>
-        <translation type="unfinished"></translation>
+        <translation>Det gick inte att importera MIDI-spår %1 (%2)</translation>
     </message>
 </context>
 <context>
@@ -19255,22 +19256,22 @@ Stöd projektet på https://liberapay.com/Zrythm
     <message>
         <location filename="../src/frontends/gui/backend/project_manager.cpp" line="331"/>
         <source>&apos;%1&apos; cannot be used as a project name. Use a name that works as a folder name on all systems.</source>
-        <translation type="unfinished"></translation>
+        <translation>”%1” kan inte användas som projektnamn. Välj ett namn som fungerar som katalognamn på alla system.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/project_manager.cpp" line="339"/>
         <source>A project with the name &apos;%1&apos; already exists in this location. Choose another name or location.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ett projekt med namnet ”%1” finns redan på den här platsen. Välj ett annat namn eller en annan plats.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/project_manager.cpp" line="349"/>
         <source>The folder for &apos;%1&apos; already exists and holds other files. Choose another name or location.</source>
-        <translation type="unfinished"></translation>
+        <translation>Katalogen för ”%1” finns redan och innehåller andra filer. Välj ett annat namn eller en annan plats.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/project_manager.cpp" line="358"/>
         <source>Zrythm could not check the folder for &apos;%1&apos;.</source>
-        <translation type="unfinished"></translation>
+        <translation>Zrythm kunde inte kontrollera katalogen för ”%1”.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/project_manager.cpp" line="471"/>
@@ -19332,8 +19333,8 @@ Stöd projektet på https://liberapay.com/Zrythm
         <location filename="../src/frontends/gui/backend/project_manager.cpp" line="687"/>
         <source>%n plugin(s) failed to load</source>
         <translation>
-            <numerusform>%n insticksmodul kunde inte läsas in</numerusform>
-            <numerusform>%n insticksmoduler kunde inte läsas in</numerusform>
+            <numerusform>%n insticksprogram kunde inte läsas in</numerusform>
+            <numerusform>%n insticksprogram kunde inte läsas in</numerusform>
         </translation>
     </message>
 </context>
@@ -19360,17 +19361,17 @@ Stöd projektet på https://liberapay.com/Zrythm
     <message>
         <location filename="../src/frontends/gui/backend/zrythm_application.cpp" line="156"/>
         <source>Fatal Error</source>
-        <translation type="unfinished">Fatalt Fel</translation>
+        <translation>Allvarligt fel</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/zrythm_application.cpp" line="503"/>
         <source>No Audio Inputs</source>
-        <translation type="unfinished"></translation>
+        <translation>Inga ljudingångar</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/zrythm_application.cpp" line="504"/>
         <source>No audio input devices were found. Playback will work, but audio recording will be disabled.</source>
-        <translation type="unfinished"></translation>
+        <translation>Inga ljudinmatningsenheter hittades. Uppspelning fungerar, men ljudinspelning är avaktiverad.</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/zrythm_application.cpp" line="514"/>
@@ -19421,7 +19422,7 @@ Stöd projektet på https://liberapay.com/Zrythm
     <message>
         <location filename="../src/plugins/lv2_plugin.cpp" line="1288"/>
         <source>Failed to load LV2 plugin from %1</source>
-        <translation>Det gick inte att läsa in LV2-insticksmodulen från %1</translation>
+        <translation>Det gick inte att läsa in LV2-insticksprogrammet från %1</translation>
     </message>
     <message>
         <location filename="../src/plugins/lv2_plugin.cpp" line="1317"/>
@@ -19432,7 +19433,7 @@ Stöd projektet på https://liberapay.com/Zrythm
     <message>
         <location filename="../src/plugins/lv2_plugin.cpp" line="1345"/>
         <source>Cannot re-configure LV2 plugin during processing</source>
-        <translation>Det går inte att konfigurera om LV2-insticksmodulen under bearbetning</translation>
+        <translation>Det går inte att konfigurera om LV2-insticksprogrammet under bearbetning</translation>
     </message>
 </context>
 <context>
@@ -19448,7 +19449,7 @@ Stöd projektet på https://liberapay.com/Zrythm
     <message>
         <location filename="../src/plugins/vst3_plugin.cpp" line="970"/>
         <source>Failed to load VST3 plugin from %1</source>
-        <translation>Det gick inte att läsa in VST3-insticksmodulen från %1</translation>
+        <translation>Det gick inte att läsa in VST3-insticksprogrammet från %1</translation>
     </message>
     <message>
         <location filename="../src/plugins/vst3_plugin.cpp" line="2474"/>

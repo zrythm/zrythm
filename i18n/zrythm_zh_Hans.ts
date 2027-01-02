@@ -1961,12 +1961,12 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="267"/>
         <source>input</source>
-        <translation type="unfinished"></translation>
+        <translation>输入</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="267"/>
         <source>output</source>
-        <translation type="unfinished"></translation>
+        <translation>输出</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularCanvas.qml" line="286"/>
@@ -2163,7 +2163,7 @@ Create or open a project to see it here.</source>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="416"/>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="502"/>
         <source>Tracks</source>
-        <translation type="unfinished"></translation>
+        <translation>音轨</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="423"/>
@@ -2183,7 +2183,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="445"/>
         <source>Zoom out</source>
-        <translation type="unfinished"></translation>
+        <translation>缩小</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="452"/>
@@ -3232,7 +3232,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/preferences/PreferencesEditingPage.qml" line="24"/>
         <source>Undo Stack Length</source>
-        <translation type="unfinished"></translation>
+        <translation>撤销 Stack 长度</translation>
     </message>
 </context>
 <context>
@@ -3516,7 +3516,7 @@ Create or open a project to see it here.</source>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="115"/>
         <source>Track Inspector</source>
-        <translation type="unfinished"></translation>
+        <translation>音轨检查器</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/docking/ProjectDockWorkspace.qml" line="133"/>

@@ -2091,7 +2091,7 @@ Create or open a project to see it here.</source>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="416"/>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="502"/>
         <source>Tracks</source>
-        <translation type="unfinished"></translation>
+        <translation>トラック</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/ModularView.qml" line="423"/>
@@ -4477,7 +4477,7 @@ Use the newer backup?</source>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="131"/>
         <source>Instrument track</source>
-        <translation type="unfinished"></translation>
+        <translation>インストゥルメントトラック</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/backend/modular_project_model.cpp" line="133"/>
