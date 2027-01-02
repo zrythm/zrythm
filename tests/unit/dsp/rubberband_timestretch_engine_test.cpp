@@ -18,6 +18,7 @@
 #include "dsp/timestretch_engine.h"
 #include "utils/audio.h"
 #include "utils/units.h"
+#include "utils/views.h"
 
 #include <gtest/gtest.h>
 #include <rubberband/RubberBandStretcher.h>
@@ -1135,7 +1136,7 @@ TEST (
       for (
         const auto begin :
         std::views::iota (int64_t{ 1500 }, total - 1500)
-          | std::views::stride (kStep))
+          | utils::views::stride (kStep))
         {
           EXPECT_LE (loudness_error (plan, out, begin), kTolerance)
             << "at the window starting at output frame " << begin;
@@ -1175,7 +1176,7 @@ TEST (
             std::min (plan.anchors[a + 1].second - 1024, anchor + 4000);
           for (
             const auto begin :
-            std::views::iota (anchor, end) | std::views::stride (kWindow))
+            std::views::iota (anchor, end) | utils::views::stride (kWindow))
             {
               double sum_original = 0.0;
               double sum_error = 0.0;
