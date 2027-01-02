@@ -14,6 +14,7 @@
 #include "utils/utf8_string.h"
 
 #include <QByteArray>
+#include <QColor>
 #include <QImage>
 #include <QImageReader>
 #include <QImageWriter>
