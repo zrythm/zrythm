@@ -41,6 +41,7 @@
 
 #include "helpers/visual_capture.h"
 
+#include "capture/capture_messages.h"
 #include "capture/figure_definition.h"
 
 namespace zrythm::capture
@@ -81,21 +82,6 @@ constexpr std::array kPointerActions{
   PointerAction{ "move",        Step::Kind::Move        },
   PointerAction{ "release",     Step::Kind::Release     },
 };
-
-/** @brief Returns the path as text. */
-QString
-describe_path (const std::filesystem::path &path)
-{
-  return utils::Utf8String::from_path (path).to_qstring ();
-}
-
-/** @brief Returns the text of an error of the file system. */
-QString
-describe_error (const std::error_code &error)
-{
-  return utils::Utf8String::from_utf8_encoded_string (error.message ())
-    .to_qstring ();
-}
 
 /** @brief Returns the rectangle of a window of @p size at the origin. */
 QRect

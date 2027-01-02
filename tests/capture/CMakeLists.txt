@@ -10,6 +10,7 @@ add_library(zrythm_capture_lib STATIC)
 target_sources(zrythm_capture_lib
   PRIVATE
     capture/capture_environment.cpp
+    capture/capture_messages.h
     capture/figure_check.cpp
     capture/figure_definition.cpp
     capture/figure_image.cpp

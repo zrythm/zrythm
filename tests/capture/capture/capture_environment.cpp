@@ -14,6 +14,7 @@
 #include <QtGlobal>
 
 #include "capture/capture_environment.h"
+#include "capture/capture_messages.h"
 
 namespace zrythm::capture
 {
@@ -22,21 +23,6 @@ namespace
 {
 
 using namespace Qt::StringLiterals;
-
-/** @brief Returns @p path as text, for a message. */
-QString
-describe_path (const std::filesystem::path &path)
-{
-  return utils::Utf8String::from_path (path).to_qstring ();
-}
-
-/** @brief Returns the text of an error of the file system. */
-QString
-describe_error (const std::error_code &error)
-{
-  return utils::Utf8String::from_utf8_encoded_string (error.message ())
-    .to_qstring ();
-}
 
 /**
  * @brief Creates @p directory and the directories on the way to it.
