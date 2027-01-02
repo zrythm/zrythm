@@ -8,19 +8,19 @@ import QtQuick.Controls
 ApplicationWindow {
   id: root
 
-  // Color of the window background. No color of the themes equals it, so a
-  // pixel with this color was not painted by the control.
-  readonly property color hostColor: "#FF00FF"
   // Item without a visual. A test moves it to the rectangle that it
   // measures, in window coordinates.
   property alias probe: probe
 
-  Item {
-    id: probe
-  }
-
-  color: root.hostColor
+  // The capture takes the frame of the window. A transparent color gives
+  // the window an alpha channel, so the pixels that no item paints stay
+  // transparent in a capture.
+  color: "transparent"
   height: 600
   visible: true
   width: 800
+
+  Item {
+    id: probe
+  }
 }

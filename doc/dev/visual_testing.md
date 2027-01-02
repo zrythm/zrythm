@@ -23,8 +23,8 @@ A visual test makes two kinds of checks on a captured image.
 
 - A **paint contract** computes a value from the capture and compares it
   with what the control must draw. One example is the share of the pixels
-  that differ from the background of the window. A paint contract stores
-  no file.
+  that the control painted. A pixel is painted when its alpha channel is
+  above 0. A paint contract stores no file.
 - A **golden image** is the captured image of a control at rest. It is
   committed in the repository, and the test compares a new capture with
   it pixel by pixel.
@@ -36,7 +36,7 @@ flowchart LR
     TEST["tst_&lt;Name&gt;Visual.qml"]
     BASE["VisualTestCase<br/>verifyPainted, verifyGolden, writeGolden"]
     UTILS["TestUtils<br/>paintedShare, compareWithGolden, writeGolden"]
-    CAP["capture_item<br/>waits for the active window, renders it and keeps the pixels under the item"]
+    CAP["capture_item<br/>waits for the active window, takes the frame of the window and keeps the pixels under the item"]
     GOLDEN["goldens/&lt;name&gt;.png"]
 
     TEST -->|"calls"| BASE
@@ -49,7 +49,7 @@ flowchart LR
 
 - `VisualTestCase` is the root of a visual test.
   `verifyPainted(item, minShare)` fails when less than `minShare` of the
-  pixels of an item differ from the background of the window.
+  pixels of an item are painted, that is, have an alpha channel above 0.
   `verifyGolden(item, name)` fails when the pixels of an item differ from
   the golden image `name`. `writeGolden(item, name)` writes the golden
   image, and it fails when `TestUtils.goldenUpdatesEnabled` is false. Each
@@ -64,22 +64,26 @@ flowchart LR
   saves images to files, `visual_comparison.h` measures pixels, and
   `golden_image.h` encodes an image in the golden image format and extracts
   the compressed image data of a golden image file.
-- `VisualTestWindow` hosts one control. It is 800x600 and its background
-  is `#FF00FF`. No color of the themes equals that color, so a pixel with
-  the background color was not painted by the control. Its `probe` is an
-  item without a visual. A test moves the probe to the rectangle that it
-  measures, in window coordinates, for example to the rectangle of an open
-  popup.
+- `VisualTestWindow` hosts one control. It is 800x600 and its color is
+  transparent. Its `probe` is an item without a visual. A test moves the
+  probe to the rectangle that it measures, in window coordinates, for
+  example to the rectangle of an open popup.
 
-A capture renders the whole window and keeps the pixels under the item, at
-the place of the item in the window. A part of the item must lie inside the
-window. The window of the item must be shown, and the capture waits until it
-is the active window: with the offscreen platform plugin, a shown window
-that is not a tooltip becomes the active window through an event that the
-event loop processes. The capture has the device pixel ratio of the frame of
-the window; with the offscreen platform plugin the ratio is 1 unless the
-environment sets `QT_SCALE_FACTOR`. The Qt Quick software renderer renders a
-capture in the call, so a test does not wait for a frame.
+A capture takes the frame of the window with `QQuickWindow::grabWindow()`
+and keeps the pixels under the item, at the place of the item in the
+window. The Qt Quick software renderer renders the frame in the call, so a
+test does not wait for a frame. The window has the color `transparent`,
+which gives it an alpha channel, so a pixel that no item paints has an
+alpha channel of 0. The capture fails when the color of the window is not
+fully transparent or its frame has no alpha channel. The popups of the tests
+are items of the window (the default `popupType`), so a capture includes an
+open popup. A part of the item must lie inside the window. The window of the
+item must be shown, and the capture waits until it is the active window:
+with the offscreen platform plugin, a shown window that is not a tooltip
+becomes the active window through an event that the event loop processes.
+The capture has the device pixel ratio of the frame of the window; with
+the offscreen platform plugin the ratio is 1 unless the environment sets
+`QT_SCALE_FACTOR`.
 
 ## Rules
 
@@ -138,7 +142,7 @@ and writes them in `test_write_golden_images`.
 The file format keeps a small change in the image a small change in the
 file:
 
-- The image is 8-bit RGB.
+- The image is 8-bit RGBA. Pixels that no item paints are transparent.
 - The zlib stream restarts at every row of the image.
 - Each row uses the PNG filter that gives the fewest compressed bytes, and
   zlib runs at level 9.
@@ -156,13 +160,14 @@ A test captures a control or a panel. [`golden_image.h`](../../tests/helpers/gol
 has the limits and the encoder.
 
 `compareWithGolden` reports a mismatch when the capture differs in more
-pixels than the maximum share, where a pixel differs when one color channel
-differs by more than the channel tolerance. Both values are 0, and they are
-the constants `kGoldenMaxDifferingShare` and `kGoldenChannelTolerance` in
-`visual_comparison.h`. `verifyGolden` fails on a mismatch. When the capture
-differs, the helper saves it in the difference directory under the path of
-the golden image. The difference directory is `zrythm-visual-tests` in the
-temporary directory of the user, and the message names the path.
+pixels than the maximum share, where a pixel differs when one channel (red,
+green, blue or alpha) differs by more than the channel tolerance. Both
+values are 0, and they are the constants `kGoldenMaxDifferingShare` and
+`kGoldenChannelTolerance` in `visual_comparison.h`. `verifyGolden` fails on
+a mismatch. When the capture differs, the helper saves it in the difference
+directory under the path of the golden image. The difference directory is
+`zrythm-visual-tests` in the temporary directory of the user, and the
+message names the path.
 
 To write or to regenerate golden images, run the tests with
 `ZRYTHM_UPDATE_GOLDENS=1`. `TestUtils.writeGolden` writes nothing while
@@ -280,9 +285,10 @@ below `figures/`, for example `interface/toolbar`. The definition holds:
   `{ "number": 1, "at": [640, 30] }`. Every number is used once, and every
   position lies inside the image.
 - `tolerance`: the difference from the golden image that still counts as
-  equal: `channel` is the largest difference of one color channel, and
-  `share` is the largest share of pixels that may differ by more than
-  that. The defaults are 4 and 0.0001.
+  equal: `channel` is the largest difference of one channel (red, green,
+  blue or alpha), and `share` is the largest share of pixels that may
+  differ by more than that. The defaults are 4 and 0.0001. The images of
+  the figures are opaque, so their alpha channel is always 255.
 
 The image also holds the windows that lie over the project window, for
 example an open menu or a dialog, at their place on the screen.
@@ -389,7 +395,8 @@ renderer.
   the golden image is the mean of a square of 2x2 pixels of the capture.
   A square at the right or bottom edge takes the mean of its pixels
   inside the image. The golden image has about a quarter of the pixels of
-  the capture, so the 29 figures of the interface chapter take about
+  the capture. The golden images have 8-bit RGBA pixels with an alpha
+  channel of 255, so the 29 figures of the interface chapter take about
   0.3 MB in git.
 - The golden images of the QML tests are at full size. They check
   details of one pixel of a control.

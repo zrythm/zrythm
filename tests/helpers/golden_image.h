@@ -51,9 +51,10 @@ inline constexpr std::array<std::uint8_t, 8> kPngSignature{
 };
 
 /**
- * @brief Number of bytes of one pixel of a golden image: red, green and blue.
+ * @brief Number of bytes of one pixel of a golden image: red, green, blue and
+ * alpha.
  */
-inline constexpr std::size_t kGoldenBytesPerPixel{ 3 };
+inline constexpr std::size_t kGoldenBytesPerPixel{ 4 };
 
 /**
  * @brief The largest size of a golden image.
@@ -296,7 +297,7 @@ predict_png_byte (
  * @brief Applies a PNG filter to a row.
  *
  * @param filter The filter.
- * @param row The bytes of the row: red, green and blue for each pixel.
+ * @param row The bytes of the row: red, green, blue and alpha for each pixel.
  * @param above The bytes of the row above. It is empty for the first row of
  * the image, and it has the size of the row otherwise.
  * @return The filter byte followed by the filtered bytes. A filtered byte is
@@ -329,7 +330,7 @@ filter_png_row (
  * @brief Filters a row with the PNG filter that gives the fewest compressed
  * bytes.
  *
- * @param row The bytes of the row: red, green and blue for each pixel.
+ * @param row The bytes of the row: red, green, blue and alpha for each pixel.
  * @param above The bytes of the row above. It is empty for the first row of
  * the image, and it has the size of the row otherwise.
  * @return The filter byte followed by the filtered bytes, or the reason when
@@ -410,7 +411,7 @@ append_png_chunk (
 
 /**
  * @brief Returns the data of the IHDR chunk of a golden image: 8 bits each of
- * red, green and blue, and no interlacing.
+ * red, green, blue and alpha, and no interlacing.
  *
  * @param width The width of the image in pixels.
  * @param height The height of the image in pixels.
@@ -422,10 +423,11 @@ make_png_image_header (const int width, const int height)
   append_big_endian (data, static_cast<std::uint32_t> (width));
   append_big_endian (data, static_cast<std::uint32_t> (height));
   constexpr std::uint8_t bit_depth{ 8 };
-  constexpr std::uint8_t color_type_rgb{ 2 };
+  constexpr std::uint8_t color_type_rgba{ 6 };
   constexpr std::uint8_t no_method{ 0 };
   data.insert (
-    data.end (), { bit_depth, color_type_rgb, no_method, no_method, no_method });
+    data.end (),
+    { bit_depth, color_type_rgba, no_method, no_method, no_method });
   return data;
 }
 
@@ -438,7 +440,8 @@ make_png_image_header (const int width, const int height)
  * the bytes of that row, and it can change the bytes of the row below it,
  * because a filter can use the row above. The other rows keep their bytes.
  *
- * @param image The image, in any format.
+ * @param image The image, in any format. The golden image holds 8-bit red,
+ * green, blue and alpha.
  * @param max_pixels The largest number of pixels of the image.
  * @return The bytes of the file, or the reason when the image is null or has
  * more pixels than @p max_pixels.
@@ -458,15 +461,15 @@ encode_golden_image (const QImage &image, qint64 max_pixels = kGoldenMaxPixels)
             QString::number (image.width ()), QString::number (image.height ()),
             QString::number (pixel_count), QString::number (max_pixels)));
     }
-  const QImage      rgb = image.convertToFormat (QImage::Format_RGB888);
+  const QImage      rgba = image.convertToFormat (QImage::Format_RGBA8888);
   const std::size_t row_size =
-    static_cast<std::size_t> (rgb.width ()) * kGoldenBytesPerPixel;
+    static_cast<std::size_t> (rgba.width ()) * kGoldenBytesPerPixel;
   ZlibDeflater                  stream{ kGoldenZlibLevel };
   std::span<const std::uint8_t> above;
-  for (const auto y : std::views::iota (0, rgb.height ()))
+  for (const auto y : std::views::iota (0, rgba.height ()))
     {
       const std::span row{
-        reinterpret_cast<const std::uint8_t *> (rgb.constScanLine (y)), row_size
+        reinterpret_cast<const std::uint8_t *> (rgba.constScanLine (y)), row_size
       };
       auto filtered_row = minimize_png_row (row, above);
       if (!filtered_row)
@@ -480,7 +483,7 @@ encode_golden_image (const QImage &image, qint64 max_pixels = kGoldenMaxPixels)
 
   std::vector<std::uint8_t> file;
   file.insert (file.end (), kPngSignature.begin (), kPngSignature.end ());
-  const auto header = make_png_image_header (rgb.width (), rgb.height ());
+  const auto header = make_png_image_header (rgba.width (), rgba.height ());
   append_png_chunk (file, "IHDR", header);
   append_png_chunk (file, "IDAT", stream.output ());
   append_png_chunk (file, "IEND", {});

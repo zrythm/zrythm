@@ -11,7 +11,6 @@
 #include <span>
 #include <utility>
 
-#include <QColor>
 #include <QImage>
 #include <QRgb>
 #include <QtGlobal>
@@ -20,13 +19,8 @@ namespace zrythm::test_helpers
 {
 
 /**
- * @brief The bits of a pixel that hold red, green and blue.
- */
-inline constexpr QRgb kRgbMask{ 0x00FF'FF'FF };
-
-/**
- * @brief Largest difference of one color channel that still counts as equal
- * between a captured image and its golden image.
+ * @brief Largest difference of one channel (red, green, blue or alpha) that
+ * still counts as equal between a captured image and its golden image.
  */
 inline constexpr int kGoldenChannelTolerance{ 0 };
 
@@ -41,16 +35,17 @@ inline constexpr double kGoldenMaxDifferingShare{ 0.0 };
  */
 struct ImageDifference
 {
-  /** @brief Largest difference of one color channel over all pixels. */
+  /** @brief Largest difference of one channel (red, green, blue or alpha)
+   * over all pixels. */
   int max_channel_difference;
-  /** @brief Share of pixels where one color channel differs by more than the
-   * channel tolerance. */
+  /** @brief Share of pixels where one channel differs by more than the channel
+   * tolerance. */
   double share;
 };
 
 /**
- * @brief Returns the largest difference of red, green or blue between two
- * pixels.
+ * @brief Returns the largest difference of red, green, blue or alpha between
+ * two pixels.
  *
  * @param a The first pixel.
  * @param b The second pixel.
@@ -62,6 +57,7 @@ measure_channel_difference (const QRgb a, const QRgb b)
     qAbs (qRed (a) - qRed (b)),
     qAbs (qGreen (a) - qGreen (b)),
     qAbs (qBlue (a) - qBlue (b)),
+    qAbs (qAlpha (a) - qAlpha (b)),
   });
 }
 
@@ -79,17 +75,15 @@ convert_to_argb (const QImage &image)
 /**
  * @brief Measures how much of an image is painted.
  *
- * A pixel is painted when its red, green or blue differs from @p background.
+ * A pixel is painted when its alpha channel is above 0.
  *
  * @param image The image, in any format.
- * @param background The color of the surface under the image.
  * @return 0 when no pixel is painted, 1 when every pixel is painted.
  */
 inline double
-measure_painted_share (const QImage &image, const QColor &background)
+measure_painted_share (const QImage &image)
 {
   const QImage   argb = convert_to_argb (image);
-  const QRgb     background_rgb = background.rgb () & kRgbMask;
   std::ptrdiff_t painted = 0;
   for (const auto y : std::views::iota (0, argb.height ()))
     {
@@ -97,9 +91,7 @@ measure_painted_share (const QImage &image, const QColor &background)
         reinterpret_cast<const QRgb *> (argb.constScanLine (y));
       painted += std::ranges::count_if (
         std::span (line, static_cast<std::size_t> (argb.width ())),
-        [background_rgb] (const QRgb pixel) {
-          return (pixel & kRgbMask) != background_rgb;
-        });
+        [] (const QRgb pixel) { return qAlpha (pixel) > 0; });
     }
   const auto pixel_count =
     static_cast<std::ptrdiff_t> (argb.width ())
@@ -115,8 +107,8 @@ measure_painted_share (const QImage &image, const QColor &background)
  * @param actual The captured image, in any format.
  * @param expected The image to compare against, in any format. It must have
  * the same size as @p actual.
- * @param channel_tolerance The largest difference of one color channel of a
- * pixel that counts as equal.
+ * @param channel_tolerance The largest difference of one channel (red, green,
+ * blue or alpha) of a pixel that counts as equal.
  * @return The largest channel difference and the share of differing pixels.
  */
 inline ImageDifference

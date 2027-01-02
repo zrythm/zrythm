@@ -53,8 +53,8 @@ inline constexpr int kWindowActivationTimeoutMs = 5000;
  */
 struct GoldenTolerance
 {
-  /** @brief Largest difference of one color channel of a pixel that counts as
-   * equal. */
+  /** @brief Largest difference of one channel (red, green, blue or alpha) of
+   * a pixel that counts as equal. */
   int channel{ kGoldenChannelTolerance };
   /** @brief Largest share of pixels that may differ. */
   double max_differing_share{ kGoldenMaxDifferingShare };
@@ -71,8 +71,8 @@ struct GoldenComparison
   bool matches;
   /** @brief The outcome as text for a test report. */
   QString message;
-  /** @brief Largest difference of one color channel over all pixels. It is 0
-   * when the images have different sizes. */
+  /** @brief Largest difference of one channel (red, green, blue or alpha)
+   * over all pixels. It is 0 when the images have different sizes. */
   int max_channel_difference;
   /** @brief Share of the pixels that differ by more than the channel
    * tolerance. It is 1 when the images have different sizes. */
@@ -91,21 +91,25 @@ convert_path_to_text (const std::filesystem::path &path)
 }
 
 /**
- * @brief Renders the window of an item and returns the pixels under the item.
+ * @brief Renders the items of the window on a transparent background and
+ * returns the pixels under an item.
  *
  * The function waits until the window is the active window. With the
  * offscreen platform plugin, a shown window that is not a tooltip becomes
  * the active window through an event that the event loop processes. The
- * window then renders synchronously, so the image shows the current state of
- * the item tree.
+ * function then takes the frame of the window with
+ * QQuickWindow::grabWindow(), which renders synchronously, so the image
+ * shows the current state of the item tree. The color of the window is
+ * transparent, so a pixel that no item paints has an alpha channel of 0.
  *
  * @param item The item. It must be in a shown window, and a part of it must
  * lie inside the window.
  * @return The image, or the reason when the item cannot be captured: the
  * item is null or in no window, its window is not shown or does not become
  * the active window within kWindowActivationTimeoutMs milliseconds, the
- * item leaves its window during the wait, the window renders no image, or
- * no pixel of the item lies inside the window.
+ * color of the window is not transparent, the item leaves its window during
+ * the wait, the window renders no image or an image without an alpha
+ * channel, or no pixel of the item lies inside the window.
  */
 inline std::expected<QImage, QString>
 capture_item (const QQuickItem * item)
@@ -120,6 +124,11 @@ capture_item (const QQuickItem * item)
     return std::unexpected (u"The item is not in a window."_s);
   if (!window->isVisible ())
     return std::unexpected (u"The window of the item is not shown."_s);
+  if (window->color ().alpha () != 0)
+    {
+      return std::unexpected (
+        u"The color of the window of the item is not transparent, so the pixels that no item paints are not transparent."_s);
+    }
   const bool active = QTest::qWaitFor (
     [&window] { return window && window->isActive (); },
     kWindowActivationTimeoutMs);
@@ -140,6 +149,11 @@ capture_item (const QQuickItem * item)
   if (frame.isNull ())
     return std::unexpected (
       u"The window of the item did not render an image."_s);
+  if (!frame.hasAlphaChannel ())
+    {
+      return std::unexpected (
+        u"The window of the item rendered an image without an alpha channel."_s);
+    }
   // A text input reports the rectangle of its text as its bounding
   // rectangle, so the capture takes the rectangle of the item from its
   // size.
@@ -446,7 +460,7 @@ compare_with_reference (
       comparison.differing_share = difference.share;
       comparison.matches = difference.share <= tolerance.max_differing_share;
       comparison.message =
-        u"%1% of the pixels differ from the golden image by more than %2 per color channel. The largest color channel difference is %3."_s
+        u"%1% of the pixels differ from the golden image by more than %2 per channel. The largest channel difference is %3."_s
           .arg (
             QString::number (difference.share * 100.0, 'f', 2),
             QString::number (tolerance.channel),

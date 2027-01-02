@@ -38,9 +38,9 @@ inline constexpr QSize kDefaultWindowSize{ 1280, 720 };
 inline constexpr qint64 kMaxWindowPixels{ qint64{ 3840 } * 2160 };
 
 /**
- * @brief Largest difference of one color channel that a figure accepts
- * without a tolerance of its own. Two captures of one figure under the
- * software renderer differ at the edges of text by up to 3 of 255.
+ * @brief Largest difference of one channel (red, green, blue or alpha) that a
+ * figure accepts without a tolerance of its own. Two captures of one figure
+ * under the software renderer differ at the edges of text by up to 3 of 255.
  */
 inline constexpr int kDefaultChannelTolerance{ 4 };
 

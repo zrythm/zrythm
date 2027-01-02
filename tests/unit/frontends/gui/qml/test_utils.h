@@ -115,8 +115,8 @@ public:
   /**
    * @brief Measures how much of an item is painted.
    *
-   * Renders the window of the item and counts the pixels under the item that
-   * differ in red, green or blue from the background color of the window.
+   * Renders the items of the window on a transparent background and counts
+   * the pixels under the item whose alpha channel is above 0.
    *
    * @param item The item. It must be in a window, and a part of it must lie
    * inside the window.
@@ -133,7 +133,7 @@ public:
    * @param name The name of the golden image under goldenRoot(), without its
    * file extension.
    * @return ok and message. When ok is true, the result also has matches, the
-   * largest color channel difference and the share of the differing pixels.
+   * largest channel difference and the share of the differing pixels.
    * A difference puts the path of the captured image into message.
    */
   Q_INVOKABLE QVariantMap

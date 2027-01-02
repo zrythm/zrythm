@@ -173,9 +173,7 @@ TestUtils::paintedShare (const QQuickItem * item)
     return make_result (false, captured.error ());
   QVariantMap result = make_result (true, {});
   result.insert (
-    u"share"_s,
-    zrythm::test_helpers::measure_painted_share (
-      captured.value (), item->window ()->color ()));
+    u"share"_s, zrythm::test_helpers::measure_painted_share (captured.value ()));
   result.insert (u"width"_s, captured->width ());
   result.insert (u"height"_s, captured->height ());
   return result;

@@ -20,8 +20,8 @@ TestCase {
   }
 
   /**
-   * Fails unless at least minShare of the pixels of the item differ from the
-   * background color of its window.
+   * Fails unless at least minShare of the pixels of the item are painted,
+   * that is, have an alpha channel above 0.
    */
   function verifyPainted(item: Item, minShare: real): void {
     const result = TestUtils.paintedShare(item);

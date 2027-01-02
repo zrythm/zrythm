@@ -40,6 +40,14 @@ TestCase {
   }
 
   Component {
+    id: opaqueWindowComponent
+
+    VisualTestWindow {
+      color: "white"
+    }
+  }
+
+  Component {
     id: greenComponent
 
     Rectangle {
@@ -173,12 +181,6 @@ TestCase {
     return createTemporaryObject(greenComponent, window, { x: 200, y: 150 });
   }
 
-  function test_window_paints_its_background_with_the_host_color(): void {
-    const window = createTemporaryObject(windowComponent, null);
-    verify(window);
-    compare(grabImage(window.contentItem).pixel(2, 2), window.hostColor);
-  }
-
   // With the offscreen platform plugin, a shown window that is not a
   // tooltip becomes the active window through an event that the event loop
   // processes.
@@ -201,6 +203,16 @@ TestCase {
     const result = TestUtils.paintedShare(rect);
     verify(!result.ok);
     verify(result.message.includes("not shown"), result.message);
+  }
+
+  // A capture tells the pixels that no item paints by their alpha channel.
+  // The window must have a transparent color for that.
+  function test_capture_fails_for_an_item_in_a_window_that_is_not_transparent(): void {
+    const window = createTemporaryObject(opaqueWindowComponent, null);
+    const rect = createTemporaryObject(greenComponent, window);
+    const result = TestUtils.paintedShare(rect);
+    verify(!result.ok);
+    verify(result.message.includes("transparent"), result.message);
   }
 
   function test_painted_share_is_zero_for_an_item_that_paints_nothing(): void {
@@ -318,6 +330,39 @@ TestCase {
     verify(!result.matches, result.message);
     compare(result.maxChannelDifference, 255);
     compare(result.differingShare, 1);
+  }
+
+  // A pixel with the same red, green and blue but another alpha differs.
+  function test_golden_fails_when_the_alpha_of_a_pixel_changed(): void {
+    const rect = greenRectangle();
+    rect.color = "#FF00FF00";
+    const written = TestUtils.writeGolden(rect, "alpha");
+    verify(written.ok, written.message);
+    rect.color = "#8000FF00";
+    const result = TestUtils.compareWithGolden(rect, "alpha");
+    verify(result.ok, result.message);
+    verify(!result.matches, result.message);
+    compare(result.maxChannelDifference, 127);
+    compare(result.differingShare, 1);
+  }
+
+  // The item paints an opaque left half and a transparent right half.
+  function test_golden_preserves_transparent_pixels(): void {
+    const window = createTemporaryObject(halfFilledComponent, null);
+    const written = TestUtils.writeGolden(window.half, "half");
+    verify(written.ok, written.message);
+    const result = TestUtils.compareWithGolden(window.half, "half");
+    verify(result.ok, result.message);
+    verify(result.matches, result.message);
+  }
+
+  function test_painted_share_counts_a_translucent_rectangle(): void {
+    const window = createTemporaryObject(windowComponent, null);
+    const rect = createTemporaryObject(greenComponent, window);
+    rect.color = "#8000FF00";
+    const result = TestUtils.paintedShare(rect);
+    verify(result.ok, result.message);
+    compare(result.share, 1);
   }
 
   function test_golden_fails_when_the_size_of_the_item_changed(): void {
