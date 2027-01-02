@@ -146,8 +146,6 @@ set(src_rst_files
   scripting/overview.rst
   scripting/scripts.rst
   scripting/mcp-server.rst
-  theming/intro.rst
-  theming/overview.rst
   tracks/automation.rst
   tracks/channel-sends.rst
   tracks/inspector-page.rst

@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: © 2019-2020, 2022 Alexandros Theodotou <alex@zrythm.org>
+.. SPDX-FileCopyrightText: © 2019-2020, 2022, 2027 Alexandros Theodotou <alex@zrythm.org>
    SPDX-License-Identifier: GFDL-1.3-invariants-or-later
 .. This is part of the Zrythm Manual.
    See the file index.rst for copying conditions.
@@ -26,8 +26,7 @@ Zrythm is CSS themable and also makes use of
 many icons, some customized and some borrowed from
 other themes. If you would like to contribute
 artwork such as icons you can start by creating your own
-themes and icons as discussed in
-:ref:`theming/overview:Icon Themes` and :ref:`theming/overview:CSS`.
+themes and icons.
 
 Testing
 -------

@@ -47,7 +47,6 @@ Welcome to the Zrythm manual.
    exporting/intro
    scripting/intro
    invoking-from-command-line/intro
-   theming/intro
    contributing/intro
    glossary/intro
    credits/intro
