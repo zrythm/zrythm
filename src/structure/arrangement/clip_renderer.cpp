@@ -444,7 +444,7 @@ ClipRenderer::render_midi (const ChordClip &clip, ClipRenderMode mode)
 namespace
 {
 
-/// Result of evaluating the automation curve at a virtual tick position.
+/** Result of evaluating the automation curve at a virtual tick position. */
 struct EvalResult
 {
   float                   value;
@@ -452,9 +452,11 @@ struct EvalResult
   const AutomationPoint * next_ap;    // nullptr if at/after last AP
 };
 
-/// Evaluates the automation value at a virtual (content) tick position and
-/// returns the value, the AutomationPoint whose curve drives the segment, and
-/// the next AP that defines the end of the curve domain.
+/**
+ * Evaluates the automation value at a virtual (content) tick position and
+ * returns the value, the AutomationPoint whose curve drives the segment, and
+ * the next AP that defines the end of the curve domain.
+ */
 EvalResult
 eval_at_virt_tick (const auto &sorted_points, dsp::ContentTick virt_tick)
 {

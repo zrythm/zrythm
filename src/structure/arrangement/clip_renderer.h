@@ -473,9 +473,12 @@ public:
     dsp::CurveOptions::Algorithm curve_algo;
     float                        curve_curviness;
 
-    /// The AP pair that drives the curve starting at this point.
-    /// For actual APs: origin_start == position, value_a == value.
-    /// For boundary interpolations: spans the full original AP-to-AP range.
+    /**
+     * @brief The AP pair that drives the curve starting at this point.
+     *
+     * For actual APs: origin_start == position, value_a == value. For boundary
+     * interpolations: spans the full original AP-to-AP range.
+     */
     dsp::TimelineTick curve_origin_start;
     dsp::TimelineTick curve_origin_end;
     float             curve_origin_value_a;
@@ -537,16 +540,20 @@ private:
    */
   struct AudioRenderPlan
   {
-    /// Length of the rendered playback at the speed of the audio source.
+    /** Length of the rendered playback at the speed of the audio source. */
     units::sample_t native_length;
-    /// Length of the rendered playback on the timeline.
+    /** Length of the rendered playback on the timeline. */
     units::sample_t timeline_length;
-    /// Whether the native audio must be stretched to reach the timeline
-    /// length.
+    /**
+     * Whether the native audio must be stretched to reach the timeline length.
+     */
     bool needs_stretch{};
-    /// Map from native to timeline samples. Its source length equals @ref
-    /// native_length and its output length equals @ref timeline_length. The
-    /// map is empty when the clip has no source BPM.
+    /**
+     * @brief Map from native to timeline samples.
+     *
+     * Its source length equals @ref native_length and its output length equals
+     * @ref timeline_length. The map is empty when the clip has no source BPM.
+     */
     dsp::TimeWarpMap warp;
   };
 
@@ -573,8 +580,10 @@ private:
   struct NativeLoopRead
   {
     utils::audio::AudioBuffer buffer;
-    /// The position of the first sample of @ref buffer on the stream, in
-    /// native samples from the clip start marker of the clip.
+    /**
+     * The position of the first sample of @ref buffer on the stream, in native
+     * samples from the clip start marker of the clip.
+     */
     units::sample_t stream_start{};
   };
 
@@ -592,13 +601,13 @@ private:
     LoopParameters () = default;
     LoopParameters (const Clip &clip);
 
-    /// Length of the first pass, in playback ticks.
+    /** Length of the first pass, in playback ticks. */
     [[nodiscard]] dsp::ContentTick first_pass_length () const
     {
       return loop_end - clip_start;
     }
 
-    /// Length of the first pass and one loop pass, in playback ticks.
+    /** Length of the first pass and one loop pass, in playback ticks. */
     [[nodiscard]] dsp::ContentTick passes_length () const
     {
       return first_pass_length () + loop_length;

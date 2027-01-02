@@ -31,7 +31,7 @@ namespace
 {
 constexpr double kSampleRateHz = 44100.0;
 
-/// A mono→stereo sine buffer at a fixed frequency.
+/** A mono→stereo sine buffer at a fixed frequency. */
 utils::audio::AudioBuffer
 make_sine (int channels, int64_t frames, double freq)
 {
@@ -57,7 +57,7 @@ make_constant_warp (int64_t source, int64_t output)
   return m;
 }
 
-/// A non-linear (quadratic-ish) warp emulating a tempo ramp.
+/** A non-linear (quadratic-ish) warp emulating a tempo ramp. */
 TimeWarpMap
 make_ramp_warp (int64_t source)
 {
@@ -285,10 +285,12 @@ struct Plan
 {
   const char * name;
   int64_t      source;
-  /// Source and output frames of each anchor; the first one is (0, 0).
+  /** Source and output frames of each anchor; the first one is (0, 0). */
   std::vector<std::pair<int64_t, int64_t>> anchors;
-  /// Largest allowed distance of a click from its planned position in each
-  /// segment, in source frames.
+  /**
+   * Largest allowed distance of a click from its planned position in each
+   * segment, in source frames.
+   */
   std::vector<int64_t> click_tolerance;
 };
 
@@ -298,7 +300,7 @@ const std::vector<Plan> kConstantPlans{
   { "2",   44100, { { 0, 0 }, { 44100, 88200 } }, { 80 } },
 };
 
-/// Plans with one or two tempo changes; every inner anchor is a change.
+/** Plans with one or two tempo changes; every inner anchor is a change. */
 const std::vector<Plan> kChangePlans{
   { "1 then 2",
    44100, { { 0, 0 }, { 22050, 22050 }, { 44100, 66150 } },
@@ -343,10 +345,14 @@ const std::vector<
 
 constexpr int64_t kRampStep = 2205; // 50 ms
 
-/// A plan whose ratio changes linearly inside each part: part @c i runs for
-/// @c lengths[i] source frames with the ratio going from @c ratios[i] to
-/// @c ratios[i + 1]. It has an anchor every kRampStep source frames inside
-/// a part and one at its end.
+/**
+ * @brief A plan whose ratio changes linearly inside each part: part @c i runs
+ * for @c lengths[i] source frames with the ratio going from @c ratios[i] to
+ * @c ratios[i + 1].
+ *
+ * It has an anchor every kRampStep source frames inside a part and one at its
+ * end.
+ */
 Plan
 make_ramp_plan (
   const char *                name,
@@ -394,9 +400,12 @@ make_ramp_plan (
   return plan;
 }
 
-/// Plans shaped like one or two linear tempo ramps, each followed by a part
-/// with a constant ratio. The ratios rise, fall, and cross the original
-/// tempo.
+/**
+ * @brief Plans shaped like one or two linear tempo ramps, each followed by a
+ * part with a constant ratio.
+ *
+ * The ratios rise, fall, and cross the original tempo.
+ */
 const std::vector<Plan> kRampPlans{
   make_ramp_plan ("ramp 1 to 2", { 44100, 11025 }, { 1.0, 2.0, 2.0 }),
   make_ramp_plan (
@@ -410,7 +419,7 @@ const std::vector<Plan> kRampPlans{
     { 5.0 / 6.0, 5.0 / 4.0, 5.0 / 4.0 }),
 };
 
-/// Stretches @p input along @p plan with the default engine.
+/** Stretches @p input along @p plan with the default engine. */
 utils::audio::AudioBuffer
 stretch (const utils::audio::AudioBuffer &input, const Plan &plan)
 {
@@ -427,9 +436,12 @@ stretch (const utils::audio::AudioBuffer &input, const Plan &plan)
   return engine->stretch (input, warp, StretchOptions{});
 }
 
-/// Stretches @p input along @p plan with @p options and, when @p with_map
-/// is set, a key frame map made from the anchors of @p plan, at
-/// @p pitch_scale. The engine returns the planned number of frames.
+/**
+ * @brief Stretches @p input along @p plan with @p options and, when @p with_map
+ * is set, a key frame map made from the anchors of @p plan, at @p pitch_scale.
+ *
+ * The engine returns the planned number of frames.
+ */
 utils::audio::AudioBuffer
 stretch_with_options (
   const utils::audio::AudioBuffer         &input,
@@ -498,7 +510,7 @@ stretch_with_options (
   return out;
 }
 
-/// Index of the segment of @p plan that holds @p source_frame.
+/** Index of the segment of @p plan that holds @p source_frame. */
 size_t
 segment_of_source (const Plan &plan, int64_t source_frame)
 {
@@ -510,7 +522,7 @@ segment_of_source (const Plan &plan, int64_t source_frame)
   return segment;
 }
 
-/// Ratio (output frames per source frame) of segment @p segment.
+/** Ratio (output frames per source frame) of segment @p segment. */
 double
 segment_ratio (const Plan &plan, size_t segment)
 {
@@ -519,11 +531,14 @@ segment_ratio (const Plan &plan, size_t segment)
   return static_cast<double> (out1 - out0) / static_cast<double> (in1 - in0);
 }
 
-/// Copies @p plans with the click tolerance of each segment set for the
-/// effective ratio at @p pitch_scale, which is the time ratio of the
-/// segment times the pitch scale. The spread of a click grows with the
-/// effective ratio: measured 25 source frames at 1.25, 47 at 1.5, 68 at
-/// 1.875 and 85 at 3.
+/**
+ * @brief Copies @p plans with the click tolerance of each segment set for the
+ * effective ratio at @p pitch_scale, which is the time ratio of the segment
+ * times the pitch scale.
+ *
+ * The spread of a click grows with the effective ratio: measured 25 source
+ * frames at 1.25, 47 at 1.5, 68 at 1.875 and 85 at 3.
+ */
 std::vector<Plan>
 at_pitch_scale (const std::vector<Plan> &plans, double pitch_scale)
 {
@@ -542,7 +557,7 @@ at_pitch_scale (const std::vector<Plan> &plans, double pitch_scale)
   return shifted;
 }
 
-/// Whether segment @p segment of @p plan plays at the original tempo.
+/** Whether segment @p segment of @p plan plays at the original tempo. */
 bool
 plays_original_tempo (const Plan &plan, size_t segment)
 {
@@ -551,7 +566,7 @@ plays_original_tempo (const Plan &plan, size_t segment)
   return in1 - in0 == out1 - out0;
 }
 
-/// Output frame that the plan gives to @p source_frame.
+/** Output frame that the plan gives to @p source_frame. */
 int64_t
 plan_output_at (const Plan &plan, int64_t source_frame)
 {
@@ -563,7 +578,7 @@ plan_output_at (const Plan &plan, int64_t source_frame)
            * segment_ratio (plan, segment)));
 }
 
-/// Source frame that the plan puts at @p output_frame.
+/** Source frame that the plan puts at @p output_frame. */
 int64_t
 plan_source_at (const Plan &plan, int64_t output_frame)
 {
@@ -579,8 +594,10 @@ plan_source_at (const Plan &plan, int64_t output_frame)
            / segment_ratio (plan, segment)));
 }
 
-/// Largest absolute value of channel 0 of @p buf over the frames from
-/// @p begin to @p end, cut to the buffer.
+/**
+ * Largest absolute value of channel 0 of @p buf over the frames from @p begin
+ * to @p end, cut to the buffer.
+ */
 float
 peak_of (const utils::audio::AudioBuffer &buf, int64_t begin, int64_t end)
 {
@@ -612,7 +629,7 @@ make_ramped_sine (int64_t frames)
   return buf;
 }
 
-/// Five tones with fixed phases.
+/** Five tones with fixed phases. */
 utils::audio::AudioBuffer
 make_chord (int64_t frames)
 {
@@ -639,8 +656,10 @@ make_chord (int64_t frames)
   return buf;
 }
 
-/// Distance between the peak of a stretched ramped sine over the 500 samples
-/// from @p begin and the plan at the end of that window.
+/**
+ * Distance between the peak of a stretched ramped sine over the 500 samples
+ * from @p begin and the plan at the end of that window.
+ */
 double
 loudness_error (
   const Plan                      &plan,
@@ -657,8 +676,10 @@ loudness_error (
   return std::abs (heard - expected);
 }
 
-/// A sine whose frequency rises linearly from 1000 Hz to 4000 Hz over the
-/// source.
+/**
+ * A sine whose frequency rises linearly from 1000 Hz to 4000 Hz over the
+ * source.
+ */
 utils::audio::AudioBuffer
 make_sweep (int64_t frames)
 {
@@ -677,8 +698,10 @@ make_sweep (int64_t frames)
   return buf;
 }
 
-/// Source frame heard at @p output_frame of a stretched sweep, from the
-/// rising zero crossings over the 3000 samples around the position.
+/**
+ * Source frame heard at @p output_frame of a stretched sweep, from the rising
+ * zero crossings over the 3000 samples around the position.
+ */
 int64_t
 swept_source_at (
   const utils::audio::AudioBuffer &out,
@@ -715,8 +738,10 @@ swept_source_at (
 constexpr int64_t kClickPeriod = 1024;
 constexpr int64_t kClickLength = 88; // 2 ms
 
-/// A click train: a Hann-windowed burst of a 2 kHz sine every
-/// kClickPeriod source frames.
+/**
+ * A click train: a Hann-windowed burst of a 2 kHz sine every kClickPeriod
+ * source frames.
+ */
 utils::audio::AudioBuffer
 make_clicks (int64_t frames)
 {
@@ -748,16 +773,18 @@ make_clicks (int64_t frames)
 
 struct Click
 {
-  /// Centre of the click in the source.
+  /** Centre of the click in the source. */
   int64_t source;
-  /// Output position of the click minus its planned one, in source frames.
+  /** Output position of the click minus its planned one, in source frames. */
   int64_t error;
-  /// Peak of the click in the output over its peak in the input.
+  /** Peak of the click in the output over its peak in the input. */
   float peak_ratio;
 };
 
-/// Reads each click of the train that lies at least 3000 source frames from
-/// both ends of the clip.
+/**
+ * Reads each click of the train that lies at least 3000 source frames from both
+ * ends of the clip.
+ */
 std::vector<Click>
 read_clicks (
   const utils::audio::AudioBuffer &input,
@@ -802,10 +829,14 @@ read_clicks (
   return clicks;
 }
 
-/// Checks the level of @p clicks: a click keeps its level within 5 percent
-/// at the original tempo, and keeps between 25 and 100 percent of it when
-/// stretched. With a pitch shift the engine stretches also the parts at
-/// the original tempo, so every click gets the bounds of a stretched one.
+/**
+ * @brief Checks the level of @p clicks: a click keeps its level within 5
+ * percent at the original tempo, and keeps between 25 and 100 percent of it
+ * when stretched.
+ *
+ * With a pitch shift the engine stretches also the parts at the original tempo,
+ * so every click gets the bounds of a stretched one.
+ */
 void
 expect_clicks_audible (
   const Plan               &plan,
@@ -830,9 +861,13 @@ expect_clicks_audible (
     }
 }
 
-/// Checks every click of the train stretched along @p plan into @p out: it
-/// lands within the tolerance of its segment and keeps its level (see
-/// expect_clicks_audible()). Returns the clicks.
+/**
+ * @brief Checks every click of the train stretched along @p plan into @p out:
+ * it lands within the tolerance of its segment and keeps its level (see
+ * expect_clicks_audible()).
+ *
+ * Returns the clicks.
+ */
 std::vector<Click>
 expect_clicks_within_tolerance (
   const Plan                      &plan,
@@ -853,7 +888,7 @@ expect_clicks_within_tolerance (
   return clicks;
 }
 
-/// Mean error of @p clicks in source frames.
+/** Mean error of @p clicks in source frames. */
 double
 mean_click_error (const std::vector<Click> &clicks)
 {
@@ -865,10 +900,12 @@ mean_click_error (const std::vector<Click> &clicks)
          / static_cast<double> (clicks.size ());
 }
 
-/// Checks the clicks of a plan with isolated tempo changes: every click is
-/// within the tolerance of its segment, the mean error of all clicks stays
-/// within 12 source frames, and after each tempo change the mean error of
-/// the first four clicks stays within 24 source frames.
+/**
+ * Checks the clicks of a plan with isolated tempo changes: every click is
+ * within the tolerance of its segment, the mean error of all clicks stays
+ * within 12 source frames, and after each tempo change the mean error of the
+ * first four clicks stays within 24 source frames.
+ */
 void
 expect_clicks_on_plan (const Plan &plan)
 {

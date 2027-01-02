@@ -171,12 +171,15 @@ protected:
       registry, *tempo_map_wrapper, registry, source_ref);
   }
 
-  /// Creates a musical-mode AudioClip with a sine source at the given BPM,
-  /// positioned at @p position_ticks on the timeline. The source holds @p
-  /// frames frames of the sine from its frame @p first_frame on. When @p
-  /// amplitude_ramp is true, the source carries a linear amplitude envelope
-  /// (0→1) so that stretched vs. truncated output can be distinguished by
-  /// checking the amplitude at known positions.
+  /**
+   * @brief Creates a musical-mode AudioClip with a sine source at the given
+   * BPM, positioned at @p position_ticks on the timeline.
+   *
+   * The source holds @p frames frames of the sine from its frame @p first_frame
+   * on. When @p amplitude_ramp is true, the source carries a linear amplitude
+   * envelope (0→1) so that stretched vs. truncated output can be distinguished
+   * by checking the amplitude at known positions.
+   */
   std::unique_ptr<AudioClip> create_musical_test_clip (
     units::bpm_t source_bpm = units::bpm (100.0),
     int64_t      frames = 44100,
@@ -214,8 +217,10 @@ protected:
     return clip;
   }
 
-  /// Adds a source of @p frames that holds @p level in both channels in
-  /// every frame to @p clip, at @p position_ticks of content.
+  /**
+   * Adds a source of @p frames that holds @p level in both channels in every
+   * frame to @p clip, at @p position_ticks of content.
+   */
   void add_constant_source (
     AudioClip   &clip,
     float        level,
@@ -313,7 +318,7 @@ unroll_midi_events (
   return events;
 }
 
-/// Copies @p events into JUCE messages at their tick timestamps.
+/** Copies @p events into JUCE messages at their tick timestamps. */
 std::vector<juce::MidiMessage>
 to_messages (const std::vector<dsp::TickBasedMidiEvent> &events)
 {
@@ -330,7 +335,7 @@ to_messages (const std::vector<dsp::TickBasedMidiEvent> &events)
   return messages;
 }
 
-/// Renders @p clip and returns its messages over its timeline length.
+/** Renders @p clip and returns its messages over its timeline length. */
 template <typename ClipT>
 std::vector<juce::MidiMessage>
 render_midi_messages (const ClipT &clip)

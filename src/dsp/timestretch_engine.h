@@ -139,7 +139,8 @@ private:
 enum class TimeStretchEngineId : std::uint8_t
 {
   RubberBand,
-  Resampler, ///< Reserved for a future varispeed/repitch engine.
+  /** Reserved for a future varispeed/repitch engine. */
+  Resampler,
 };
 
 /** Metadata describing an engine, for the settings UI. */
