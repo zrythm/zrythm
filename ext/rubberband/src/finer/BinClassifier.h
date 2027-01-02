@@ -92,14 +92,14 @@ public:
 
     void reset()
     {
-        while (m_vfQueue.getReadSpace() > 0) {
+        // Zero the queued frames in place: reset() runs in real-time
+        // context, so it must not allocate or free. Each frame leaves
+        // the queue, is zeroed and returns to it, so the queue keeps
+        // its frames in their order
+        const int count = m_vfQueue.getReadSpace();
+        for (int i = 0; i < count; ++i) {
             process_t *entry = m_vfQueue.readOne();
-            deallocate(entry);
-        }
-        
-        for (int i = 0; i < m_parameters.horizontalFilterLag; ++i) {
-            process_t *entry =
-                allocate_and_zero<process_t>(m_parameters.binCount);
+            v_zero(entry, m_parameters.binCount);
             m_vfQueue.write(&entry, 1);
         }
 
