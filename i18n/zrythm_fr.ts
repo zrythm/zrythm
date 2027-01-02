@@ -92,22 +92,22 @@
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/AdsrModulatorEditor.qml" line="85"/>
         <source>A</source>
-        <translation type="unfinished"></translation>
+        <translation>A</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/AdsrModulatorEditor.qml" line="90"/>
         <source>D</source>
-        <translation type="unfinished"></translation>
+        <translation>D</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/AdsrModulatorEditor.qml" line="95"/>
         <source>S</source>
-        <translation type="unfinished"></translation>
+        <translation>S</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/modular/AdsrModulatorEditor.qml" line="100"/>
         <source>R</source>
-        <translation type="unfinished">R</translation>
+        <translation>R</translation>
     </message>
 </context>
 <context>
@@ -130,7 +130,7 @@
     <message>
         <location filename="../src/frontends/gui/qml/components/arranger/Arranger.qml" line="738"/>
         <source>Duplicate</source>
-        <translation type="unfinished">Dupliquer</translation>
+        <translation>Dupliquer</translation>
     </message>
     <message>
         <location filename="../src/frontends/gui/qml/components/arranger/Arranger.qml" line="753"/>
