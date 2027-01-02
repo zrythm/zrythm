@@ -16,15 +16,17 @@ namespace zrythm::dsp
 /**
  * @brief Rubber Band time-stretch engine for a live stream.
  *
- * The stretcher runs the R3 (Finer) engine in real-time mode with the short
- * window and without worker threads for every supported algorithm. Its
- * start padding and output delay stay internal. Repitch is not supported.
+ * The stretcher runs the R3 (Finer) engine in real-time mode without worker
+ * threads for every supported algorithm, and always with the short analysis
+ * window, whatever @ref StretchOptions::window asks for. Its start padding
+ * and output delay stay internal. Repitch is not supported.
  */
 class RubberBandRealtimeStretchEngine final : public IRealtimeStretchEngine
 {
 public:
   /**
-   * @param options The stretch options.
+   * @param options The stretch options. The engine always uses the short
+   * analysis window.
    * @param sample_rate The sample rate the engine runs at.
    * @param channels The number of channels of every block.
    * @param max_frames_per_process The largest block @ref process accepts.

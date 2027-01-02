@@ -977,6 +977,10 @@ ClipRenderer::plan_audio_render (const AudioClip &clip, ClipRenderMode mode)
   inputs.loop_start = bounds->loop_start;
   inputs.loop_end = bounds->loop_end;
   inputs.algorithm = clip.effectiveStretchAlgorithm ();
+  inputs.window =
+    mode == ClipRenderMode::Launcher
+      ? dsp::StretchOptions::Window::Short
+      : dsp::StretchOptions::Window::Standard;
   inputs.sample_rate = clip.get_tempo_map ().get_sample_rate ();
   inputs.gain = clip.gain ();
   inputs.transform_entries =
@@ -1043,6 +1047,7 @@ ClipRenderer::prepare_audio_render (
 
   PreparedAudioRender prepared;
   prepared.algorithm = inputs.algorithm;
+  prepared.window = inputs.window;
   prepared.sample_rate = inputs.sample_rate;
   prepared.gain = inputs.gain;
   prepared.length = inputs.length;
@@ -1095,6 +1100,7 @@ ClipRenderer::finish_audio_render (PreparedAudioRender &&prepared)
   mix.clear ();
   dsp::StretchOptions stretch_opts;
   stretch_opts.algorithm = prepared.algorithm;
+  stretch_opts.window = prepared.window;
   const auto mix_frames = units::samples (mix.getNumSamples ());
   for (auto &source : prepared.sources)
     {

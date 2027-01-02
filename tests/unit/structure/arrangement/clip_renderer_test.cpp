@@ -1993,6 +1993,56 @@ TEST_F (ClipRendererTest, RenderLoopingBufferRepeatsAWholeClipLoop)
   EXPECT_EQ ((*rendered)->samples.getNumSamples (), 73500);
 }
 
+// A Launcher render stretches with the short analysis window and a Timeline
+// render with the standard window. The two windows give different samples.
+TEST_F (ClipRendererTest, LauncherAudioRenderUsesTheShortStretchWindow)
+{
+  auto clip = create_musical_test_clip (
+    units::bpm (100.0), 44100, 2, 0.0, /*amplitude_ramp=*/true);
+  clip->length ()->setTicks (1600.0);
+  clip->loopStartPosition ()->setTicks (0.0);
+  clip->loopEndPosition ()->setTicks (1600.0);
+  clip->clipStartPosition ()->setTicks (0.0);
+
+  auto launcher_inputs =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Launcher);
+  ASSERT_TRUE (launcher_inputs.has_value ());
+  EXPECT_EQ (launcher_inputs->window, dsp::StretchOptions::Window::Short);
+  auto timeline_inputs =
+    ClipRenderer::plan_audio_render (*clip, ClipRenderMode::Timeline);
+  ASSERT_TRUE (timeline_inputs.has_value ());
+  EXPECT_EQ (timeline_inputs->window, dsp::StretchOptions::Window::Standard);
+
+  auto launcher_prepared =
+    ClipRenderer::prepare_audio_render (*clip, *launcher_inputs);
+  ASSERT_TRUE (launcher_prepared.has_value ());
+  EXPECT_EQ (launcher_prepared->window, dsp::StretchOptions::Window::Short);
+  auto standard_prepared =
+    ClipRenderer::prepare_audio_render (*clip, *launcher_inputs);
+  ASSERT_TRUE (standard_prepared.has_value ());
+  standard_prepared->window = dsp::StretchOptions::Window::Standard;
+
+  const auto launcher =
+    ClipRenderer::finish_audio_render (std::move (*launcher_prepared));
+  const auto standard =
+    ClipRenderer::finish_audio_render (std::move (*standard_prepared));
+  ASSERT_EQ (
+    launcher->samples.getNumSamples (), standard->samples.getNumSamples ());
+  float max_difference = 0.f;
+  for (const auto i : std::views::iota (0, launcher->samples.getNumSamples ()))
+    {
+      for (const auto channel : std::views::iota (0, 2))
+        {
+          max_difference =
+            (std::max) (max_difference,
+                        std::abs (
+                          launcher->samples.getSample (channel, i)
+                          - standard->samples.getSample (channel, i)));
+        }
+    }
+  EXPECT_GT (max_difference, 0.f);
+}
+
 // A clip whose span holds only its first pass has no loop pass on the
 // timeline.
 TEST_F (ClipRendererTest, RenderAudioClipWithoutALoopPassRendersOnePass)

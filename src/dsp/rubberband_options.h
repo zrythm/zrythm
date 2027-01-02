@@ -30,7 +30,8 @@ enum class RubberBandEngine : std::uint8_t
  * @brief Returns the Rubber Band flags of @p options and @p process_flags.
  *
  * @p process_flags holds the process mode and any flags that do not
- * follow from @p options. @p engine selects the engine.
+ * follow from @p options. @p engine selects the engine. The analysis window
+ * follows @ref StretchOptions::window.
  *
  * @throws std::invalid_argument if @p options asks to repitch, which Rubber
  * Band cannot do.
@@ -76,6 +77,15 @@ make_rubberband_options (
         case StretchOptions::Algorithm::Repitch:
           break;
         }
+    }
+
+  switch (options.window)
+    {
+    case StretchOptions::Window::Standard:
+      break;
+    case StretchOptions::Window::Short:
+      flags = static_cast<RBS::Options> (flags | RBS::OptionWindowShort);
+      break;
     }
 
   if (options.preserve_formants)

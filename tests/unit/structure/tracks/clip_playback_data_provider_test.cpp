@@ -69,6 +69,7 @@ protected:
     clip_refs_.clear ();
     provider_.reset ();
     fake_engines_.clear ();
+    fake_engine_options_.clear ();
     tempo_map_wrapper_.reset ();
     tempo_map_.reset ();
     registry_.reset ();
@@ -122,16 +123,18 @@ protected:
   {
     provider_.reset ();
     fake_engines_.clear ();
+    fake_engine_options_.clear ();
     provider_ =
       std::make_unique<ClipPlaybackDataProvider> (dsp::PortType::Audio);
     provider_->set_max_block_length (units::samples (kBlock));
     provider_->set_stretch_engine_factory (
       [this] (
-        const dsp::StretchOptions &, units::sample_rate_t, std::size_t channels,
-        std::size_t max_frames) {
+        const dsp::StretchOptions &options, units::sample_rate_t,
+        std::size_t channels, std::size_t max_frames) {
         auto engine = std::make_unique<dsp::FakeRealtimeStretchEngine> (
           channels, max_frames, fake_lead);
         fake_engines_.push_back (engine.get ());
+        fake_engine_options_.push_back (options);
         return engine;
       });
   }
@@ -143,6 +146,7 @@ protected:
     clip_refs_.clear ();
     provider_.reset ();
     fake_engines_.clear ();
+    fake_engine_options_.clear ();
     tempo_map_wrapper_.reset ();
     tempo_map_.reset ();
     registry_.reset ();
@@ -485,6 +489,8 @@ protected:
   std::size_t fake_lead{};
   /** Fake stretch engines created by launches. */
   std::vector<dsp::FakeRealtimeStretchEngine *> fake_engines_;
+  /** Options that the launches passed to the stretch engine factory. */
+  std::vector<dsp::StretchOptions> fake_engine_options_;
   /** Timeline position of the next block. */
   int64_t position_{};
 };
@@ -1635,6 +1641,23 @@ TEST_F (ClipPlaybackDataProviderTest, RefusesAnAudioClipWithoutLength)
 }
 
 // ========== Following the live tempo map ==========
+
+// A launch creates the stretch engine with the Polyphonic algorithm and the
+// short analysis window.
+TEST_F (
+  ClipPlaybackDataProviderTest,
+  AudioClipLaunchCreatesTheStretchEngineWithTheShortWindow)
+{
+  use_audio_provider ();
+  auto * clip = create_ramp_audio_clip (kBeat);
+  ASSERT_NE (launch_audio (*clip), 0u);
+  ASSERT_EQ (fake_engine_options_.size (), 1u);
+  EXPECT_EQ (
+    fake_engine_options_.front ().algorithm,
+    dsp::StretchOptions::Algorithm::Polyphonic);
+  EXPECT_EQ (
+    fake_engine_options_.front ().window, dsp::StretchOptions::Window::Short);
+}
 
 // While the tempo map matches the launch render, the launch render plays
 // unchanged and the stretch engine stays idle.

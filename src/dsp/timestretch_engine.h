@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2026-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
@@ -50,9 +50,21 @@ public:
   };
   Q_ENUM (Algorithm)
 
+  /** The analysis window of the stretch. */
+  enum class Window
+  {
+    /** The standard window. */
+    Standard,
+    /** A shorter window with a lower delay. */
+    Short,
+  };
+  Q_ENUM (Window)
+
   Algorithm algorithm{ Algorithm::Polyphonic };
   /** Preserve formants (only meaningful when algorithm is not Repitch). */
   bool preserve_formants{ false };
+  /** The analysis window of the stretch. */
+  Window window{ Window::Standard };
 };
 
 /**

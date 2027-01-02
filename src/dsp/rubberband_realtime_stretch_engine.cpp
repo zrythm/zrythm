@@ -36,11 +36,12 @@ struct RubberBandRealtimeStretchEngine::Impl
         "the sample rate, channel count and maximum process size must be "
         "positive");
 
+    auto realtime_options = options;
+    realtime_options.window = StretchOptions::Window::Short;
     const auto flags = detail::make_rubberband_options (
-      options,
+      realtime_options,
       static_cast<Stretcher::Options> (
-        Stretcher::OptionProcessRealTime | Stretcher::OptionThreadingNever
-        | Stretcher::OptionWindowShort),
+        Stretcher::OptionProcessRealTime | Stretcher::OptionThreadingNever),
       detail::RubberBandEngine::Finer);
     stretcher = std::make_unique<Stretcher> (
       static_cast<std::size_t> (sample_rate.in (units::sample_rate)), channels,

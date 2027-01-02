@@ -267,6 +267,32 @@ TEST (RubberBandRealtimeStretchEngineTest, RejectsTheRepitchAlgorithm)
     std::invalid_argument);
 }
 
+// ========== Analysis window ==========
+
+// The engine always runs with the short analysis window: the window of the
+// options does not change its output.
+TEST (RubberBandRealtimeStretchEngineTest, WindowOptionDoesNotChangeTheOutput)
+{
+  const auto clicks = make_clicks (44100);
+  const auto run = [&clicks] (StretchOptions::Window window) {
+    const StretchOptions options{ .window = window };
+    auto                 engine = create_realtime_stretch_engine (
+      options, kSampleRate, kChannels, kMaxBlock);
+    engine->set_time_ratio (1.2);
+    engine->reset ();
+    return run_stream (
+      *engine, static_cast<std::int64_t> (clicks.size ()), kMaxBlock,
+      [&clicks] (std::int64_t frame) {
+        return clicks[static_cast<std::size_t> (frame)];
+      });
+  };
+  const auto standard = run (StretchOptions::Window::Standard);
+  const auto short_window = run (StretchOptions::Window::Short);
+  EXPECT_FALSE (standard.left.empty ());
+  EXPECT_EQ (standard.left, short_window.left);
+  EXPECT_EQ (standard.right, short_window.right);
+}
+
 // ========== Stream alignment and count ==========
 
 // Output frame k plays input frame k / ratio within one hop of the engine, at

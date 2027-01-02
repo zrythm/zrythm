@@ -61,7 +61,8 @@ enum class ClipRenderMode : std::uint8_t
   Timeline,
   /** The clip plays its first pass and repeats its loop pass for as long as
    * it plays. Both passes lie where the tempo map puts them when the clip is
-   * rendered. A later pass repeats the loop pass at its rendered length. A
+   * rendered, and the render stretches audio with the short analysis window.
+   * A later pass repeats the loop pass at its rendered length. A
    * launched audio clip that follows the live tempo map switches from its
    * launch render to a stretched stream when the tempo map changes. */
   Launcher,
@@ -124,6 +125,8 @@ struct AudioRenderInputs
   dsp::StretchOptions::Algorithm algorithm{
     dsp::StretchOptions::Algorithm::Polyphonic
   };
+  /** The window used to stretch the sources. */
+  dsp::StretchOptions::Window window{ dsp::StretchOptions::Window::Standard };
   /** The sample rate of the render. */
   units::precise_sample_rate_t sample_rate;
   /** The gain of the clip. */
@@ -183,6 +186,8 @@ struct PreparedAudioRender
   dsp::StretchOptions::Algorithm algorithm{
     dsp::StretchOptions::Algorithm::Polyphonic
   };
+  /** The window used to stretch the sources. */
+  dsp::StretchOptions::Window window{ dsp::StretchOptions::Window::Standard };
   /** The sample rate of the render. */
   units::precise_sample_rate_t sample_rate;
   /** The gain of the clip. */

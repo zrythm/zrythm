@@ -401,6 +401,7 @@ struct ClipPlaybackDataProvider::Impl
   {
     dsp::StretchOptions options;
     options.algorithm = algorithm;
+    options.window = dsp::StretchOptions::Window::Short;
     return engine_factory_ (
       options, au::round_as<int> (units::sample_rate, sample_rate), 2,
       max_block_length_);

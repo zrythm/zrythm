@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2026-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #pragma once
@@ -16,6 +16,7 @@ namespace zrythm::dsp
  * uses the R3 (Finer) engine for highest quality. Beats and Monophonic
  * switch to the R2 (Standard) engine with material-appropriate detector and
  * transient options. Repitch is not implemented and falls back to Polyphonic.
+ * The analysis window follows @ref StretchOptions::window.
  */
 class RubberBandTimeStretchEngine final : public ITimeStretchEngine
 {

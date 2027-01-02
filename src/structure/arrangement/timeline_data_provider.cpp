@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025-2026 Alexandros Theodotou <alex@zrythm.org>
+// SPDX-FileCopyrightText: © 2025-2027 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
 #include <algorithm>
@@ -246,7 +246,7 @@ differs_only_by_growth (
   const AudioRenderInputs &earlier,
   const AudioRenderInputs &now)
 {
-  return earlier.algorithm == now.algorithm
+  return earlier.algorithm == now.algorithm && earlier.window == now.window
          && earlier.sample_rate == now.sample_rate && earlier.gain == now.gain
          && earlier.sources.size () == now.sources.size ()
          && std::ranges::equal (

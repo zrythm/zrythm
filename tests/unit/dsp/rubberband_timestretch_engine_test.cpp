@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "dsp/rubberband_options.h"
 #include "dsp/rubberband_timestretch_engine.h"
 #include "dsp/time_warp_map.h"
 #include "dsp/timestretch_engine.h"
@@ -314,6 +315,30 @@ const std::vector<Plan> kChangePlans{
   { "1, 5/6, 1",
    88200, { { 0, 0 }, { 22050, 22050 }, { 66150, 58800 }, { 88200, 80850 } },
    { 16, 48, 16 } },
+};
+
+/**
+ * The Rubber Band options that the engine makes for each algorithm in
+ * offline mode.
+ */
+const std::vector<
+  std::pair<StretchOptions::Algorithm, RubberBand::RubberBandStretcher::Options>>
+  kOfflineOptionsByAlgorithm{
+    { StretchOptions::Algorithm::Polyphonic,
+     RubberBand::RubberBandStretcher::OptionProcessOffline
+        | RubberBand::RubberBandStretcher::OptionEngineFiner       },
+    { StretchOptions::Algorithm::Beats,
+     static_cast<RubberBand::RubberBandStretcher::Options> (
+        RubberBand::RubberBandStretcher::OptionProcessOffline
+        | RubberBand::RubberBandStretcher::OptionEngineFaster
+        | RubberBand::RubberBandStretcher::OptionDetectorPercussive
+        | RubberBand::RubberBandStretcher::OptionTransientsCrisp)  },
+    { StretchOptions::Algorithm::Monophonic,
+     static_cast<RubberBand::RubberBandStretcher::Options> (
+        RubberBand::RubberBandStretcher::OptionProcessOffline
+        | RubberBand::RubberBandStretcher::OptionEngineFaster
+        | RubberBand::RubberBandStretcher::OptionDetectorSoft
+        | RubberBand::RubberBandStretcher::OptionTransientsSmooth) },
 };
 
 constexpr int64_t kRampStep = 2205; // 50 ms
@@ -920,7 +945,6 @@ TEST (RubberBandTimeStretchEngineTest, ClicksLandOnPlanWithChangeInFirstHop)
 // blocks and reports the segment of 23 samples as too short for one.
 TEST (RubberBandTimeStretchEngineTest, IdentityAnchorBeforeStretchNotSilenced)
 {
-  using RBS = RubberBand::RubberBandStretcher;
   constexpr int64_t kFrames = 4410; // 0.1 s
   const auto        input = make_sine (1, kFrames, 440.0);
 
@@ -942,24 +966,9 @@ TEST (RubberBandTimeStretchEngineTest, IdentityAnchorBeforeStretchNotSilenced)
     { 16, 80 }
   };
 
-  // The options that the engine makes for each algorithm.
-  const auto option_sets = std::vector<
-    std::pair<StretchOptions::Algorithm, RBS::Options>>{
-    { StretchOptions::Algorithm::Polyphonic,
-     RBS::OptionProcessOffline | RBS::OptionEngineFiner               },
-    { StretchOptions::Algorithm::Beats,
-     static_cast<RBS::Options> (
-        RBS::OptionProcessOffline | RBS::OptionEngineFaster
-        | RBS::OptionDetectorPercussive | RBS::OptionTransientsCrisp) },
-    { StretchOptions::Algorithm::Monophonic,
-     static_cast<RBS::Options> (
-        RBS::OptionProcessOffline | RBS::OptionEngineFaster
-        | RBS::OptionDetectorSoft | RBS::OptionTransientsSmooth)      },
-  };
-
   auto engine = create_default_timestretch_engine (
     StretchOptions{}, units::sample_rate (44100));
-  for (const auto &[algorithm, engine_options] : option_sets)
+  for (const auto &[algorithm, engine_options] : kOfflineOptionsByAlgorithm)
     {
       SCOPED_TRACE (static_cast<int> (algorithm));
       StretchOptions options{ .algorithm = algorithm };
@@ -984,6 +993,31 @@ TEST (RubberBandTimeStretchEngineTest, IdentityAnchorBeforeStretchNotSilenced)
           }
       const double second_half_rms = std::sqrt (sum / count);
       EXPECT_GT (second_half_rms, 0.05);
+    }
+}
+
+// The window option selects the short Rubber Band window for every
+// algorithm, and changes no other flag.
+TEST (RubberBandOptionsTest, WindowOptionSelectsTheShortWindow)
+{
+  using RBS = RubberBand::RubberBandStretcher;
+  const auto flags_for =
+    [] (StretchOptions::Algorithm algorithm, StretchOptions::Window window) {
+      return detail::make_rubberband_options (
+        StretchOptions{ .algorithm = algorithm, .window = window },
+        RBS::OptionProcessOffline, detail::RubberBandEngine::ByAlgorithm);
+    };
+  for (const auto &[algorithm, _] : kOfflineOptionsByAlgorithm)
+    {
+      SCOPED_TRACE (static_cast<int> (algorithm));
+      const auto standard =
+        flags_for (algorithm, StretchOptions::Window::Standard);
+      const auto short_window =
+        flags_for (algorithm, StretchOptions::Window::Short);
+      EXPECT_EQ (standard & RBS::OptionWindowShort, 0);
+      EXPECT_EQ (
+        short_window,
+        static_cast<RBS::Options> (standard | RBS::OptionWindowShort));
     }
 }
 
@@ -1045,6 +1079,56 @@ TEST (RubberBandTimeStretchEngineTest, ShortWindowClicksLandOnPlan)
       const auto mean_error = mean_click_error (clicks);
       EXPECT_LE (std::abs (mean_error), kMeanTolerance)
         << "the mean click error is " << mean_error << " source frames";
+    }
+}
+
+// The engine stretches with the short window when the options ask for it,
+// for every algorithm: its output equals the output of Rubber Band with the
+// short window, which differs from the output with the standard window.
+TEST (
+  RubberBandTimeStretchEngineTest,
+  ShortWindowOptionStretchesWithTheShortWindow)
+{
+  using RBS = RubberBand::RubberBandStretcher;
+  const auto &plan = kConstantPlans.front ();
+  const auto  input = make_clicks (plan.source);
+
+  TimeWarpMap warp;
+  warp.source_length = units::samples (plan.source);
+  warp.output_length = units::samples (plan.anchors.back ().second);
+  for (const auto &[source, output] : plan.anchors)
+    {
+      warp.anchors.push_back (
+        { units::samples (source), units::samples (output) });
+    }
+
+  auto engine = create_default_timestretch_engine (
+    StretchOptions{}, units::sample_rate (44100));
+  for (const auto &[algorithm, engine_options] : kOfflineOptionsByAlgorithm)
+    {
+      SCOPED_TRACE (static_cast<int> (algorithm));
+      const auto standard = stretch_with_options (input, plan, engine_options);
+      const auto expected = stretch_with_options (
+        input, plan,
+        static_cast<RBS::Options> (engine_options | RBS::OptionWindowShort));
+      const StretchOptions options{
+        .algorithm = algorithm, .window = StretchOptions::Window::Short
+      };
+      const auto out = engine->stretch (input, warp, options);
+
+      ASSERT_EQ (out.getNumSamples (), expected.getNumSamples ());
+      const auto largest_difference = std::ranges::max (
+        std::views::iota (0, expected.getNumSamples ())
+        | std::views::transform ([&] (const int i) {
+            return std::abs (
+              expected.getSample (0, i) - standard.getSample (0, i));
+          }));
+      ASSERT_GT (largest_difference, 0.f);
+      for (const auto i : std::views::iota (0, out.getNumSamples ()))
+        {
+          EXPECT_EQ (out.getSample (0, i), expected.getSample (0, i))
+            << "sample " << i;
+        }
     }
 }
 
